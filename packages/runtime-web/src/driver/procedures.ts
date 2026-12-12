@@ -739,7 +739,8 @@ export class Procedures {
     const { answer } = this.map
     const found = await this.engine.resolve(answer.turn!, this.map.settings.resolveMs).catch(() => undefined)
     if (!found) return undefined
-    const last = found.locator.last()
+    // The last VISIBLE match, the set `engine.count` counts: a hidden trailing turn is not the newest answer.
+    const last = found.locator.filter({ visible: true }).last()
     return answer.container === 'parent' ? last.locator('xpath=..') : last
   }
 
