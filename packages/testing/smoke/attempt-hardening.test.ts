@@ -191,7 +191,7 @@ while (!existsSync(${JSON.stringify(release)}) && Date.now() < end) await new Pr
     const workId = running.stdout().trim().split('\n')[0]!
     assert.ok(workId, 'the submit printed its Work ID')
     const cancel = cli.run(['work', 'cancel', workId, '--reason', 'stop the install', '--wait'], { terminal: true })
-    assert.equal(cancel.status, 0, cancel.stderr)
+    assert.equal(cancel.status, 5, cancel.stderr)
     assert.equal((await running.done).status, 5, 'cancelled')
     assert.equal((JSON.parse(system(['work', 'show', workId]).stdout) as View).state.status, 'cancelled')
     settled(slow)
