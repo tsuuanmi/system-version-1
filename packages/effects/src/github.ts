@@ -254,7 +254,16 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       const text = (await response.text()).slice(0, 300)
       throw new GitHubError(`GitHub ${method} ${path}: HTTP ${response.status} ${text}`, response.status, text)
     }
-    return (await response.json()) as T
+    const answer = (await response.json()) as T
+    // GitHub answers a refused GraphQL call HTTP 200 with `errors`: the call failed.
+    if (path === '/graphql') {
+      const errors = (answer as { errors?: { message?: unknown }[] } | null)?.errors
+      if (Array.isArray(errors) && errors.length > 0) {
+        const text = String(errors[0]?.message ?? '').slice(0, 300)
+        throw new GitHubError(`GitHub ${method} ${path}: ${text}`, response.status, text)
+      }
+    }
+    return answer
   }
 
   /** The branch's open pull requests. */

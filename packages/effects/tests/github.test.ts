@@ -32,6 +32,8 @@ let bareOf = ''
 let server: Server
 /** How long the fake API takes to answer each request. */
 let delayMs = 0
+/** When set, the fake answers the GraphQL mutation HTTP 200 with this `errors` body and changes nothing. */
+let graphqlErrors: unknown[] | undefined
 
 before(async () => {
   server = createServer((req, res) => {
@@ -74,6 +76,7 @@ before(async () => {
           return send(201, view(pull))
         }
         if (req.method === 'POST' && url.pathname === '/graphql') {
+          if (graphqlErrors) return send(200, { data: null, errors: graphqlErrors })
           const { variables } = JSON.parse(body) as { variables: { id: string } }
           const pull = pulls.find((p) => p.node_id === variables.id)!
           pull.draft = false
@@ -234,6 +237,25 @@ test('ready: true needs approval, then marks the draft ready; other parameters a
   assert.throws(() => publisher.validate('git.publish', { branch: 'dev' }), /unknown parameter branch/)
   assert.throws(() => publisher.validate('git.publish', { ready: 'yes' }), /ready must be true or false/)
   assert.doesNotThrow(() => publisher.validate('git.publish', { ready: false }))
+})
+
+test('ready: a mutation the forge refuses with HTTP 200 and errors fails the apply and is not reported ready', async () => {
+  fresh()
+  const artifacts = store()
+  const { work } = setup()
+  const publisher = githubPublisher(artifacts, { token: async () => undefined }, config())
+  const i = intent(await subjectOf(artifacts, work), { ready: true })
+  graphqlErrors = [{ message: 'Pull request is not ready: ' + 'x'.repeat(400) }, { message: 'second' }]
+  try {
+    await assert.rejects(
+      () => publisher.apply(i),
+      (e: Error) =>
+        e.constructor.name === 'GitHubError' && e.message.includes('Pull request is not ready') && !e.message.includes('second') && e.message.length < 400,
+    )
+  } finally {
+    graphqlErrors = undefined
+  }
+  assert.equal(pulls[0]!.draft, true)
 })
 
 test('an unreachable remote reconciles as unknown, and apply throws', async () => {
