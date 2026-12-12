@@ -167,10 +167,13 @@ test("a code block's text never starts with the header label the page also shows
 
 /** A prompt sent on a fake whose answer comes only once `release` is called; the baseline of the wait. */
 async function sentAndHeld(timeouts: Record<string, number> = {}) {
+  return startHeld(MAP, timeouts)
+}
+async function startHeld(map: UiMap, timeouts: Record<string, number> = {}) {
   let release!: () => void
   const gate = new Promise<void>((resolve) => (release = resolve))
   opened.push(async () => release())
-  const made = await start({ held: () => gate }, timeouts)
+  const made = await start({ held: () => gate }, timeouts, map)
   const { procedures } = made
   for (const step of [
     () => procedures.checkAuth(),
@@ -452,4 +455,28 @@ test('a send whose act throws a plain Error after the click is unknown, reads th
   assert.equal(sent.evidence.urlBefore, urlBefore)
   assert.equal(JSON.stringify(sent.evidence).includes('Target page'), false)
   assert.equal(fake.sent.length, 1, 'never resent')
+})
+
+test("a hidden assistant turn after the visible one is not the answer: wait and read return the visible turn's text", { skip, timeout: 60_000 }, async () => {
+  // A CSS candidate matches hidden nodes too (a role candidate never does), so the turn element is matched by its class.
+  const byCss: UiMap = {
+    ...MAP,
+    elements: { ...MAP.elements, 'turn.assistant': { ...MAP.elements['turn.assistant']!, candidates: [{ css: '#log h4:has-text("ChatGPT said")' }] } },
+  }
+  const { page: tab, procedures, baseline, release } = await startHeld(byCss)
+  release()
+  const first = await procedures.waitForAnswer(baseline)
+  assert.equal(first.status, 'ok', first.reason)
+  const visible = (await procedures.readAnswer(baseline)).value?.text
+  assert.ok(visible)
+  await tab.evaluate(() => {
+    document
+      .getElementById('log')!
+      .insertAdjacentHTML('beforeend', '<div class="turn"><div style="display:none"><h4 class="sr-only">ChatGPT said:</h4><p>HIDDEN</p></div></div>')
+  })
+  const waited = await procedures.waitForAnswer(baseline)
+  assert.equal(waited.status, 'ok', waited.reason)
+  const read = await procedures.readAnswer(baseline)
+  assert.equal(read.status, 'ok', read.reason)
+  assert.equal(read.value?.text, visible)
 })
