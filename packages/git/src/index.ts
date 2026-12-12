@@ -118,7 +118,11 @@ export async function git(dir: string, args: string[], env: Record<string, strin
       maxBuffer,
       ...(timeoutMs === undefined ? {} : { timeout: timeoutMs, killSignal: 'SIGKILL' as const }),
     })
-    if (input !== undefined) call.child.stdin?.end(input)
+    if (input !== undefined) {
+      // An error of git's stdin (EPIPE when git exits before it reads) is not the call's result: git's exit is, and a late error changes nothing.
+      call.child.stdin?.on('error', () => {})
+      call.child.stdin?.end(input)
+    }
     return (await call).stdout
   } catch (error) {
     const e = error as { code?: number | string; killed?: boolean }

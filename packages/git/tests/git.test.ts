@@ -469,3 +469,22 @@ test('a batch read of more paths than a pipe holds, in a directory that is not a
     rm(outside)
   }
 })
+
+test('a git call with more input than a pipe holds, in a directory that is not a repository, rejects with GitError and leaves no uncaught error', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'system-notrepo-'))
+  const seen: unknown[] = []
+  const onError = (error: unknown) => seen.push(error)
+  process.on('uncaughtException', onError)
+  process.on('unhandledRejection', onError)
+  try {
+    const input = Array.from({ length: 10000 }, (_, i) => `directory/file-number-${String(i).padStart(8, '0')}.yaml`).join('\0')
+    assert.ok(input.length > 256 * 1024)
+    await assert.rejects(git(outside, ['check-ignore', '--no-index', '-z', '--stdin'], {}, { input }), GitError)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.deepEqual(seen, [])
+  } finally {
+    process.off('uncaughtException', onError)
+    process.off('unhandledRejection', onError)
+    rm(outside)
+  }
+})
