@@ -299,6 +299,37 @@ test('a call times out against a server that never answers', async () => {
   client.close()
 })
 
+test('a late error reply to a call that already timed out leaves the connection and the other calls alone', async () => {
+  const { createServer } = await import('node:net')
+  const path = join(sockets, 'late-error.sock')
+  let expiredId: unknown
+  const late = createServer((socket) => {
+    let buffer = ''
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString()
+      for (let i = buffer.indexOf('\n'); i >= 0; i = buffer.indexOf('\n')) {
+        const request = JSON.parse(buffer.slice(0, i)) as { id: unknown; method: string }
+        buffer = buffer.slice(i + 1)
+        const send = (message: object) => socket.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
+        if (request.method === 'first') expiredId = request.id
+        else if (request.method === 'second') {
+          send({ id: expiredId, error: { code: -32000, message: 'late' } })
+          send({ id: request.id, result: { answer: 'second' } })
+        } else send({ id: request.id, result: { answer: request.method } })
+      }
+    })
+  })
+  await new Promise<void>((resolve) => late.listen(path, resolve))
+  after(() => {
+    late.close()
+  })
+  const client = await connect(path, { timeout: 5_000 })
+  await assert.rejects(client.call('first', undefined, 50), (error) => error instanceof NotAnswering)
+  assert.deepEqual(await client.call('second'), { answer: 'second' })
+  assert.deepEqual(await client.call('third'), { answer: 'third' })
+  client.close()
+})
+
 test('a call whose Host answers after 11 s gets its answer', async (t) => {
   let entered!: () => void
   const inHandler = new Promise<void>((resolve) => {
