@@ -46,13 +46,13 @@ line.
 | `work` | `@system/work` | `work`, `capabilities` | yes | Work records, the capability registry and the controller (ADR-0002, ADR-0004) |
 | `subprocess` | `@deepseek-ai/dsh-subprocess-local` | `subprocess` | yes | Worker and verifier processes (from M3) |
 | `sandbox-local` | `@deepseek-ai/dsh-sandbox-local` | `sandbox` | no | DSH's Sandbox, with System's local patch ([patches](../../patches/README.md)): confines Worker and check processes to a policy |
-| `verifiers` | `@system/verifiers` | `verifiers` | no | `code.required-checks`, `research.citation-check` (ADR-0003, ADR-0004) |
-| `effects` | `@system/effects` | `effects` | no | `git.publish` to GitHub (ADR-0004 decision 10): push, a pull request, and a merge only into `mergeInto` (`dev`, ADR-0008); token `GITHUB_TOKEN` |
-| `runtime-cli` | `@system/runtime-cli` | `runtime-cli` | no | Claude Code and Codex Accounts as Workers, their own `config.accounts` (ADR-0004, ADR-0005); accounts without a CLI or credential are skipped; Brainstorm roles are account capabilities |
+| `verifiers` | `@system/verifiers` | `verifiers` | no | `code.required-checks`, `release.install-check`, `research.citation-check`, `plan.items-check` (ADR-0003, ADR-0004) |
+| `effects` | `@system/effects` | `effects` | no | `git.publish` to GitHub (ADR-0004 decision 10): push, a pull request, and a merge only into `mergeInto` (`dev`, ADR-0008); config `remote`, `base`, `mergeInto`, `apiUrl`, `tokenRef` (`GITHUB_TOKEN`) |
+| `runtime-cli` | `@system/runtime-cli` | `runtime-cli` | no | Claude Code and Codex Accounts as Workers, their own `config.accounts` (the bundle lists `claude-code/1` and `codex/1`; `attemptStallMinutes: 60`; other accounts, Antigravity among them, are added by a profile patch: [runtime-cli](../runtime-cli/README.md)) (ADR-0004, ADR-0005); accounts without a CLI or credential are skipped; Brainstorm roles are account capabilities |
 | `runtime-web` | `@system/runtime-web` | — | no, **off** | the `web` Runtime and its own Accounts (`config.accounts`); enable with `disabled: false` ([runbook](../../docs/operations/accounts-and-workers.md#the-web-account)); off, there are no web Accounts and nothing of the browser is loaded |
 | `credentials` | `@deepseek-ai/dsh-credentials-local` | `credentials` | no | Worker tokens (`system credentials`, ADR-0005); may be disabled when no real Worker runs |
 | `system-doctor` | `@system/doctor` | `doctor` | no | what `system doctor` reads: the rows of this composition from the Loader, the storage probe, the store walk (`--store`) and the profile check |
-| `system-host` | `@system/host` | `hostProcess` | no | the Host `system host` runs: the lock, the operation table on its sockets, signals and the upgrade exit; its `credentials.*` operations are served only while `credentials` is mounted |
+| `system-host` | `@system/host` | `hostProcess` | no | the Host `system host` runs: the lock, the operation table on its sockets, signals, the hold and the upgrade exit ([package](../host/README.md)); its `credentials.*` operations are served only while `credentials` is mounted |
 | `system-app` | `@system/cli/row` | — | no | the CLI (`doctor` and `host`; the `./row` entry of `@system/cli`) |
 
 The test-only `fakes` plugin (`@system/testing`, which the bundle depends on because a DSH profile resolves plugins
