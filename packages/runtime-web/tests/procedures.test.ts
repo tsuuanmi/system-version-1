@@ -96,6 +96,7 @@ test('the diagnostics of a page are bounded and keep structure only: no value, q
         '<section data-testid="turn" data-secret-name="SECRET-DATA" title="SECRET-TITLE" id="SECRET-ID" role="log" aria-label="Chat log"><p>SECRET-TEXT me@example.com</p></section>' +
         '<button data-test-id="send" class="send-button primary" aria-pressed="false" _ngcontent-ng-c1="">s</button>' +
         '<a aria-label="Google Account: SECRET-NAME (secret.person@example.com)" role="button">a</a>' +
+        '<div data-composer-attachments><button aria-label="SECRET_TOKEN_12345 start of the prompt…">c</button></div>' +
         '<p>pad</p>'.repeat(5000),
     )
   })
@@ -112,6 +113,8 @@ test('the diagnostics of a page are bounded and keep structure only: no value, q
   assert.doesNotMatch(found.dom, /_ngcontent|<head>/)
   // A label that holds an address is the account's own: what is before its colon stays, the rest is a length.
   assert.match(found.dom, /<a aria-label="Google Account: \[text:\d+\]" role="button">/)
+  // An attachment chip's label is the start of the prompt: only its length stays.
+  assert.match(found.dom, /<button aria-label="\[text:\d+\]">c<\/button>|<button aria-label="\[text:\d+\]">\[text:1\]<\/button>/)
   // The Site checker's snapshot is for repairing a map: class names kept, and room for the whole page.
   const whole = await pageDiagnostics(tab, MAP, { chars: 1_000_000, classes: true })
   assert.equal(whole.truncated, false)
