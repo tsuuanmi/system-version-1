@@ -224,6 +224,8 @@ export async function readManyAt(repo: string, rev: string, paths: string[]): Pr
   let stdout: Buffer
   try {
     const call = run('git', args, { env: environment({}), maxBuffer: 256 * 1024 * 1024, encoding: 'buffer' })
+    // An error of git's stdin (EPIPE when git exits before it reads) is not the call's result: git's exit is, and a late error changes nothing.
+    call.child.stdin?.on('error', () => {})
     call.child.stdin?.end(batched.map(({ path }) => `${rev}:${path}\n`).join(''))
     stdout = (await call).stdout
   } catch (error) {

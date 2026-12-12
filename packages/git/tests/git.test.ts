@@ -451,3 +451,21 @@ test('batch-1: a worktree with MERGE_HEAD is captured as a commit whose parents 
     rmSync(dirname(dir), { recursive: true, force: true })
   }
 })
+
+test('a batch read of more paths than a pipe holds, in a directory that is not a repository, rejects with GitError and leaves no uncaught error', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'system-notrepo-'))
+  const seen: unknown[] = []
+  const onError = (error: unknown) => seen.push(error)
+  process.on('uncaughtException', onError)
+  process.on('unhandledRejection', onError)
+  try {
+    const paths = Array.from({ length: 5000 }, (_, i) => `directory/file-number-${String(i).padStart(8, '0')}.yaml`)
+    await assert.rejects(readManyAt(outside, 'HEAD', paths), GitError)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.deepEqual(seen, [])
+  } finally {
+    process.off('uncaughtException', onError)
+    process.off('unhandledRejection', onError)
+    rm(outside)
+  }
+})
