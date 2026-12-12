@@ -1,0 +1,50 @@
+title: packages/host/README.md and packages/bundle/README.md say what the
+  composition does today
+goal: "`packages/host/README.md` and `packages/bundle/README.md` were last
+  edited on 2026-12-03, the oldest package READMEs; since then
+  `packages/host/src` changed in three commits (`git log --since=2026-12-04 --
+  packages/host/src`) and the packages the Host composes changed many times.
+  Bring both into agreement with the code at the tip. For every statement about
+  which plugins and services the Host composes, in what order, with which Config
+  keys and defaults, what it does at start, drain and stop, and what
+  `packages/bundle/cordis.patch.yml` holds, read the code and the file it
+  describes and correct what is no longer true; add what a reader who changes
+  the composition needs and cannot see (a plugin or Config key that exists now
+  and is not named); delete a sentence that only restates code or another
+  document, and link to the one home of that fact instead (AGENTS.md,
+  Documentation change rules; docs/architecture/host.md is the home of the
+  Host's architecture). Keep the headings and their order (the shape of
+  .agents/skills/dsh-doc/SKILL.md) and the front matter's typed edges. Never
+  state that a plugin is active from configuration documentation alone: name the
+  file that composes it. Documentation only."
+anchors:
+  - path: packages/host/README.md
+    excerpt: "# @system/host"
+  - path: packages/host/README.md
+    excerpt: "## Known Limitations and Deferred Work"
+  - path: packages/bundle/README.md
+    excerpt: "## Summary"
+files:
+  - path: packages/host/README.md
+    why: corrected against the code at the tip
+  - path: packages/bundle/README.md
+    why: corrected against the composition file and the packages at the tip
+tests: []
+entryNone: documentation only; no System entry changes and no behaviour has a
+  test to turn red
+doneWhen:
+  - text: Every plugin, service, Config key and file the two READMEs name exists at
+      the tip (the Worker lists in its result each sentence it corrected or
+      deleted, with the code path that decided it)
+  - text: "`python3 scripts/docs.py check` and `python3 scripts/docs.py sync
+      --check` pass, and `corepack pnpm format:check` passes"
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - No file outside the two READMEs and generated documentation indexes changes
+  - One home per fact
+  - No plugin is called active from documentation alone
+outOfScope:
+  - docs/architecture/host.md
+  - Any change of behaviour or of the composition
+id: i-76

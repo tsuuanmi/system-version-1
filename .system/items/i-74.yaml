@@ -1,0 +1,53 @@
+title: packages/install/README.md says what the install and update code does today
+goal: "`packages/install/README.md` was last edited on 2026-12-03; since then
+  twelve commits changed `packages/install/src` and `packages/install/bin`
+  (among them updwait-1, updwait-2, updwait-3, guard-1, relbranch-1,
+  revertstore-1, revertstore-2, i-8: `git log --since=2026-12-04 --
+  packages/install/src packages/install/bin`). Bring the README into agreement
+  with the code at the tip. For every statement it makes about a command, an
+  option, a file or directory of the install, a record, an exit code, a wait or
+  what `system update` and a revert do, read the code it describes and correct
+  what is no longer true; add, in the section where a reader would look, what
+  those commits changed for someone who uses or changes the package (how update
+  waits for a Host that is upgrading, the release branch read from
+  `.system/repository.yaml`, the revert and what the previous release must still
+  read, the release cache of the rehearsal); delete a sentence that only
+  restates the code, a test or another document, and link to the one home of
+  that fact instead (AGENTS.md, Documentation change rules). Keep the headings
+  and their order (the shape of .agents/skills/dsh-doc/SKILL.md) and the front
+  matter's typed edges. Documentation only: no file under src, bin or tests
+  changes."
+anchors:
+  - path: packages/install/README.md
+    excerpt: "# @system/install"
+  - path: packages/install/README.md
+    excerpt: "## Known Limitations and Deferred Work"
+  - path: packages/install/bin/upgrade-rehearsal.mjs
+    excerpt: // It passes only when the update ends with `current` on the new
+      release and its afterInstall Verdict passed, and then a revert
+files:
+  - path: packages/install/README.md
+    why: corrected against the code at the tip
+tests: []
+entryNone: documentation only; no System entry changes and no behaviour has a
+  test to turn red
+doneWhen:
+  - text: Every command, option, file name, record name and exit code the README
+      names exists in `packages/install` at the tip (the Worker lists in its
+      result each sentence it corrected or deleted, with the code path that
+      decided it)
+  - text: "`python3 scripts/docs.py check` and `python3 scripts/docs.py sync
+      --check` pass, and `corepack pnpm format:check` passes"
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - No file outside packages/install/README.md and generated documentation
+    indexes changes
+  - "One home per fact: the README links to
+    docs/operations/install-and-update.md and releases.md, it does not copy
+    them"
+  - Nothing is claimed as tested or reliable without naming the test
+outOfScope:
+  - docs/operations/*.md
+  - Any change of behaviour
+id: i-74

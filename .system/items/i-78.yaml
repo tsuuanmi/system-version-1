@@ -1,0 +1,50 @@
+title: docs/architecture/control-plane.md agrees with the packages and ownership
+  as built
+goal: "`docs/architecture/control-plane.md` is the first architecture document a
+  new session reads (AGENTS.md, Read before changing) and was last edited on
+  2026-12-10; since then Items i-1 to i-73 changed the packages it maps (Item
+  files and the Host-allocated IDs of ADR-0041, the Gate path hold, the reuse of
+  check runs, typed failure classes, ADR-0044). Bring it into agreement with the
+  code at the tip. For every statement about the logical topology (which package
+  owns what), the ownership contract, Work against Workflow, the kernel and
+  active-composition rule, the trust boundary and the invariants, read the
+  packages it names (`packages/README.md` and each package's entry) and correct
+  what is no longer true: a package, service or file that was renamed, moved or
+  deleted; an owner that changed; an invariant the code enforces differently.
+  Mark as not implemented anything it describes that the code does not do.
+  Delete a paragraph that restates AGENTS.md, an accepted ADR or a package
+  README, and link to it instead (one home per fact). Keep the front matter's
+  typed edges and the section headings. Documentation only."
+anchors:
+  - path: docs/architecture/control-plane.md
+    excerpt: "# System control-plane architecture"
+  - path: docs/architecture/control-plane.md
+    excerpt: "## Ownership contract"
+  - path: docs/architecture/control-plane.md
+    excerpt: "## Kernel / active-composition rule"
+files:
+  - path: docs/architecture/control-plane.md
+    why: corrected against the packages at the tip
+tests: []
+entryNone: documentation only; no System entry changes and no behaviour has a
+  test to turn red
+doneWhen:
+  - text: Every package, service, file and ADR the document names exists at the tip
+      with the role the document gives it, or the sentence says it is not
+      implemented (the Worker lists in its result each sentence it corrected,
+      marked or deleted, with the code path that decided it)
+  - text: "`python3 scripts/docs.py check`, `python3 scripts/docs.py sync --check`
+      and `python3 scripts/docs.py trace docs/architecture/control-plane.md`
+      pass, and `corepack pnpm format:check` passes"
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - No file outside the document and generated documentation indexes changes
+  - No accepted ADR is contradicted or restated
+  - No plugin is called active from documentation alone
+outOfScope:
+  - ADRs
+  - package READMEs
+  - docs/architecture/host.md
+  - Any change of behaviour
+id: i-78
