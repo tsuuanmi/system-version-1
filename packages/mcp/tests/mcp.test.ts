@@ -878,3 +878,75 @@ test('tasks/get takes an RpcError of another class with the same name as the Hos
   assert.equal(answer.error?.code, -32602)
   assert.match(answer.error.message, /^no task w-1/)
 })
+
+/** A `tools/call` through the real createMcpServer, whose Host client is a stub: `lose` says which sends lose their reply. */
+async function stubbed(lose: (method: string, n: number) => boolean) {
+  const sent: { method: string; params: Record<string, unknown> }[] = []
+  const stub = {
+    call: async (method: string, params: Record<string, unknown>) => {
+      sent.push({ method, params })
+      if (lose(method, sent.filter((s) => s.method === method).length)) throw new NotRunning('Host not running')
+      return { defect: `sha256:${'a'.repeat(64)}` }
+    },
+    close: () => {},
+    onNotice: () => {},
+  } as never
+  const session = createMcpServer('/nonexistent', async () => stub)
+  const replies = new Map<number, (reply: any) => void>()
+  const transport = {
+    start: async () => {},
+    close: async () => {},
+    send: async (message: any) => replies.get(message.id)?.(message),
+  } as any
+  await session.server.connect(transport)
+  let next = 0
+  const call = (name: string, args: Record<string, unknown>) =>
+    new Promise<any>((resolve) => {
+      next += 1
+      replies.set(next, resolve)
+      const meta = {
+        'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+        'io.modelcontextprotocol/clientInfo': { name: 'stub', version: '0' },
+        'io.modelcontextprotocol/clientCapabilities': {},
+      }
+      transport.onmessage({ jsonrpc: '2.0', id: next, method: 'tools/call', params: { name, arguments: args, _meta: meta } })
+    })
+  return { sent, call, close: () => session.close() }
+}
+
+const THREE: [string, Record<string, unknown>][] = [
+  ['defect.add', { subject: 'i-1', foundBy: 'w', reason: 'r', guardrail: 'none: x' }],
+  ['defect.withdraw', { withdraws: `sha256:${'b'.repeat(64)}`, reason: 'r' }],
+  ['artifact.confirm', { subject: `sha256:${'c'.repeat(64)}` }],
+]
+
+test('a defect.add, defect.withdraw or artifact.confirm repeated after a lost reply carries the date of the first send', async () => {
+  const h = await stubbed((_m, n) => n === 1)
+  try {
+    for (const [name, args] of THREE) {
+      const before = h.sent.length
+      const reply = await h.call(name, args)
+      assert.ok(!reply.error && !reply.result?.isError, `${name}: ${JSON.stringify(reply)}`)
+      const both = h.sent.slice(before)
+      assert.equal(both.length, 2, name)
+      assert.equal(typeof both[0]!.params.date, 'string', name)
+      assert.equal(both[1]!.params.date, both[0]!.params.date, name)
+      assert.equal(both[1]!.params.commandId, both[0]!.params.commandId, name)
+    }
+  } finally {
+    await h.close()
+  }
+})
+
+test('a date given by the caller is kept for those three tools', async () => {
+  const h = await stubbed((_m, n) => n === 1)
+  try {
+    for (const [name, args] of THREE) {
+      const before = h.sent.length
+      await h.call(name, { ...args, date: '2026-01-02' })
+      for (const s of h.sent.slice(before)) assert.equal(s.params.date, '2026-01-02', name)
+    }
+  } finally {
+    await h.close()
+  }
+})
