@@ -473,13 +473,15 @@ export function buildProgram(host: HostClient, io: CliIo, select: (run: Run) => 
       select(async () => {
         const made = await host.call(
           'milestone.merge',
-          given({ repository: resolve(options.repo), branch, ...readWorkflowFile('merge'), worker: options.worker, run: false }),
+          given({ repository: resolve(options.repo), branch, ...readWorkflowFile('merge'), worker: options.worker, run: options.run }),
         )
         io.out(`${made.work.id}\n`)
         if (!options.run) return 0
-        const followed = await host.run(made.work.id, { cancelOnInterrupt: options.cancelOnInterrupt })
+        // Item i-114: the Host admits and starts in the one call (as `work submit` does); this only follows.
+        const followed = await host.wait(made.work.id, { cancelOnInterrupt: options.cancelOnInterrupt })
         const code = exitOf(followed)
-        if (code !== 0 && typeof followed !== 'string')
+        // Held can still merge after `system approve`, and a detached follower says nothing of the outcome.
+        if (typeof followed !== 'string' && ['failed', 'cancelled'].includes(followed.state.status))
           io.err(
             `${branch} was not merged into dev. Items merged into ${branch} since it was cut: ${made.items.length ? made.items.join(', ') : 'none found'}\n`,
           )
