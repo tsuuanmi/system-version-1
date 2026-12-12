@@ -417,6 +417,10 @@ interface Request {
 /** What the adapter answers: a result or an error. */
 type Answer = { result: Record<string, unknown> } | { error: { code: number; message: string } }
 
+/** A refusal the Host answered: this process's RpcError, or one of another release's class (same name, as `client.ts` matches it). */
+const answeredRefusal = (error: unknown): boolean =>
+  error instanceof RpcError || (error instanceof Error && error.constructor.name === 'RpcError' && typeof (error as { code?: unknown }).code === 'number')
+
 /** The MCP Tasks extension of 2026-07-28, in `capabilities.extensions` and in a request's `clientCapabilities`. */
 const TASKS = 'io.modelcontextprotocol/tasks'
 const CLIENT_CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities'
@@ -743,19 +747,9 @@ export function createMcpServer(
       record = await forwarded('work.show', { workId: taskId })
     } catch (error) {
       // The Host answered and refused (it knows no such Work): the ID names no task. Anything else is a Host that does not answer.
-      if (error instanceof RpcError) return refuse(-32602, `no task ${taskId}: ${error.message}`)
-      const now = new Date().toISOString()
-      return {
-        result: {
-          resultType: 'complete',
-          taskId,
-          status: 'failed',
-          createdAt: now,
-          lastUpdatedAt: now,
-          ttlMs: null,
-          error: { code: -32603, message: (error as Error).message },
-        },
-      }
+      if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${(error as Error).message}`)
+      // No answer: a JSON-RPC error, never a terminal status, so the client polls again while the Work goes on.
+      return refuse(-32603, (error as Error).message)
     }
     const events = (record as { events?: { at?: string }[] }).events ?? []
     const state = (record as { state?: { status?: string } }).state?.status
