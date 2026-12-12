@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { stringify } from 'yaml'
@@ -303,5 +304,57 @@ test('mcprelisten-1: after system mcp execs into a new release, a client that li
     await client?.close()
     await cli.stop()
     rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test("through a real system mcp with a handed listen, tools/list is answered while the Host's sockets accept and do not answer, and one list_changed follows once a real Host answers", {
+  timeout: 240_000,
+}, async () => {
+  const cli = systemCli('mcp-silent', { SYSTEM_OPERATOR_ID: 'tester', SYSTEM_NO_SERVICE: '1', SYSTEM_MCP_POLL_MS: '100' })
+  let client: McpClient | undefined
+  const silent: Server[] = []
+  const sockets: Socket[] = []
+  try {
+    assert.equal(cli.run(['init']).status, 0)
+    // Sockets that accept a connection and never answer.
+    for (const path of [join(cli.home, 'system', 'host.sock'), join(cli.home, 'system', 'operator', 'host.sock')]) {
+      mkdirSync(join(path, '..'), { recursive: true })
+      const server = createServer((socket) => {
+        sockets.push(socket)
+        socket.on('error', () => {})
+      })
+      await new Promise<void>((resolve) => server.listen(path, resolve))
+      silent.push(server)
+    }
+    const heard: string[] = []
+    const connected = await connectMcp({
+      args: [entryOf(repo), 'mcp'],
+      env: { ...(cli.env as Record<string, string>), SYSTEM_MCP_LISTENS: JSON.stringify([{ id: 'listen:0', filter: { toolsListChanged: true } }]) },
+      name: 'claude-code',
+      notifications: {
+        'notifications/tools/list_changed': (notice) => heard.push(String(notice.params?.subscriptionId ?? notice.params?._meta?.subscriptionId ?? 'tools')),
+      },
+    })
+    client = connected.client
+    const hasApproval = async () => (await client!.listTools()).tools.some((t) => t.name === 'approval.decide')
+    const first = await client.listTools()
+    assert.ok(first.tools.length > 0 && !first.tools.some((t) => t.name === 'approval.decide'), 'answered with the tools of the code, no approval tool')
+    // The handed listen is told once at start; what follows is the change.
+    heard.length = 0
+    for (const socket of sockets) socket.destroy()
+    await Promise.all(silent.map((server) => new Promise((resolve) => server.close(resolve))))
+    silent.length = 0
+    await cli.start()
+    for (const end = Date.now() + 120_000; heard.length === 0 && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20))
+    assert.ok(heard.length > 0, 'list_changed arrives once a real Host answers')
+    assert.ok(await hasApproval(), 'the next list holds the approval tools')
+    await new Promise((r) => setTimeout(r, 500))
+    assert.equal(heard.length, 1, 'one notice for the change')
+  } finally {
+    await client?.close()
+    for (const socket of sockets) socket.destroy()
+    for (const server of silent) server.close()
+    await cli.stop()
+    rmSync(cli.home, { recursive: true, force: true })
   }
 })

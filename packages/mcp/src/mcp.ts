@@ -538,6 +538,20 @@ export function createMcpServer(
     probe.client.close()
     return { tools: [...current, ...kinds.flatMap((kind) => APPROVALS[kind].tools)], short: false }
   }
+  /** One list, waiting for the Host at most `connectRetryMs`: past it the list is the code's own tools, short, and the late answer is dropped. */
+  const bounded = async (meta: unknown): Promise<{ tools: unknown[]; short: boolean }> => {
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<{ tools: unknown[]; short: boolean }>((resolve) => {
+      timer = setTimeout(() => resolve({ tools: current, short: true }), CLOCKS.connectRetryMs).unref()
+    })
+    try {
+      const asked = listing(meta)
+      asked.catch(() => {}) // a refusal after the bound has no one to tell
+      return await Promise.race([asked, late])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
   let ended = false
   let checking = false
   /** A list that left approval tools out for want of an answer is checked again while the connection lasts; once it is complete, the client is told. */
@@ -548,7 +562,7 @@ export function createMcpServer(
       while (!ended) {
         await new Promise((resolve) => setTimeout(resolve, CLOCKS.approvalListPollMs).unref())
         if (ended) return
-        const again = await listing(meta).catch(() => undefined)
+        const again = await bounded(meta).catch(() => undefined)
         if (!again || again.short) continue
         // A refusal by policy sends nothing; a complete list is announced.
         if (again.tools.length > current.length) toolsChanged()
@@ -563,7 +577,7 @@ export function createMcpServer(
   }
   server.setRequestHandler('tools/list', async (_request, ctx) => {
     const meta = ctx.mcpReq.envelope
-    const { tools, short } = await listing(meta)
+    const { tools, short } = await bounded(meta)
     if (short) void checkAgain(meta)
     return { tools: tools as never }
   })
