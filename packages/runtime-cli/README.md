@@ -193,7 +193,7 @@ account has no quota reader`; `no plan limits: API key, third-party provider or 
 not exist and could not be created`; `signed out` (a read failed with an authentication error, until a later read
 succeeds; or an Attempt failed `signed-out`, until the credential `tokenRef` names changes or a later read or Attempt succeeds. A `setup-token`
 token's quota read says "no plan limits", so only the Attempt shows it. The Account keeps a sha256 digest of that credential in memory, never
-the value; an Account with no `tokenRef` leaves only on a success); `not registered: <why>` or `still registering` for an account that is not up.
+the value; an Account with no `tokenRef` leaves only on a success, or on `workers.recheck`, which removes the mark and sends nothing; an Account with no quota reader answers `signed out` too while marked, so routing gives it no step); `not registered: <why>` or `still registering` for an account that is not up.
 
 ### Routing by headroom
 

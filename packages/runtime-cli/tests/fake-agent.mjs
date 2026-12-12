@@ -25,7 +25,7 @@
 //   FAKE:background=FILE  (claude) start a background job (its pid in FILE), unless background tasks are disabled and Monitor is disallowed
 //   FAKE:fail     report an error
 //   FAKE:locked   (agy) report an ERROR result whose error is the provider's lock sentence
-//   FAKE:signedout  (claude) report an error with api_error_status 401, as a revoked token does
+//   FAKE:signedout  (claude) report an error with api_error_status 401, as a revoked token does; (agy) an UNAUTHENTICATED result
 //   FAKE:blocked=REASON  (claude, codex, agy) end with structured result { status: 'blocked', reason: REASON }
 //   FAKE:no-result       (claude, codex, agy) omit the structured final result
 //   FAKE:invalid-result  (claude) end with a structured result that is not {status: done|blocked, reason}
@@ -65,7 +65,10 @@ function finish(ok, message) {
     console.log(JSON.stringify({ event: 'init', init: { model, cwd: process.cwd() } }))
     const usage = { input_tokens: 100, output_tokens: 7, thinking_tokens: 0, cache_read_tokens: 40, total_tokens: 107 }
     console.log(
-      JSON.stringify({ event: 'result', result: ok ? { status: 'SUCCESS', response: payload, num_turns: 1, usage } : { status: 'ERROR', error: message } }),
+      JSON.stringify({
+        event: 'result',
+        result: ok ? { status: 'SUCCESS', response: payload, num_turns: 1, usage } : { status: has('signedout') ? 'UNAUTHENTICATED' : 'ERROR', error: message },
+      }),
     )
   } else if (codex) {
     console.log(JSON.stringify({ type: 'thread.started' }))

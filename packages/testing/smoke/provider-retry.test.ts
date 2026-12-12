@@ -6,10 +6,10 @@ import assert from 'node:assert/strict'
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { systemCli } from '../support/cli.ts'
+import { fakeAgent, systemCli } from '../support/cli.ts'
 import { withFakes } from '../support/fakes.ts'
 import { stringify } from 'yaml'
-import { gitIn } from '../support/repo.ts'
+import { git, gitIn } from '../support/repo.ts'
 
 const caps = ['repo.write', 'develop.implement', 'tier.standard']
 const setups = {
@@ -128,5 +128,67 @@ for (const [name, { refs }] of Object.entries(setups)) {
     assert.equal(needsOperator.length, 1, JSON.stringify(needsOperator))
     assert.equal(needsOperator[0].cause, 'signed-out')
     assert.equal(needsOperator[0].count, 1)
+  })
+}
+
+{
+  const cli = systemCli('system-signed-out-routing', { SYSTEM_OPERATOR_ID: 'tester' })
+  const home = cli.home
+  const logOf = (n: string) => join(home, `agy-${n}.log`)
+  let repo = ''
+  before(async () => {
+    assert.equal(cli.run(['init']).status, 0)
+    for (const n of ['1', '2']) {
+      mkdirSync(join(home, 'system', 'antigravity', n, '.gemini', 'antigravity-cli'), { recursive: true })
+      writeFileSync(join(home, 'system', 'antigravity', n, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), '{}')
+      // One wrapper per Account, logging each run of the fake agent, so a test counts the runs of an Account.
+      writeFileSync(join(home, `agy-${n}`), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(logOf(n))}\nexec ${JSON.stringify(fakeAgent)} "$@"\n`, {
+        mode: 0o755,
+      })
+    }
+    writeFileSync(
+      join(home, 'profiles', 'system', 'cordis.patch.yml'),
+      `- id: runtime-cli
+  config:
+    $patch: replace
+    accounts:
+      - {ref: antigravity/1, runtime: antigravity, capabilities: [repo.write], command: ${join(home, 'agy-1')}, agyHome: antigravity/1}
+      - {ref: antigravity/2, runtime: antigravity, capabilities: [repo.write], command: ${join(home, 'agy-2')}, agyHome: antigravity/2}
+`,
+    )
+    appendFileSync(logOf('1'), '')
+    appendFileSync(logOf('2'), '')
+    await cli.start()
+    repo = mkdtempSync(join(home, 'repo-'))
+    git(repo, 'init', '--quiet')
+    writeFileSync(join(repo, 'README.md'), 'base\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '--quiet', '-m', 'base')
+  })
+  after(async () => {
+    await cli.stop()
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  test('through a real Host, a second Work is not dispatched to the Account whose attempt failed signed-out', () => {
+    const submit = (instructions: string, ...only: string[]) => {
+      const task = cli.run(['task', 'new', '--text', instructions, '--repo', repo]).stdout.trim()
+      const id = cli.run(['work', 'submit', '--capability', 'repo.write', ...only, '--input', task], { timeoutMs: 120_000 }).stdout.trim()
+      assert.ok(id)
+      return JSON.parse(cli.run(['work', 'show', id]).stdout) as { state: { status: string } }
+    }
+    const runs = (n: string) =>
+      readFileSync(logOf(n), 'utf8')
+        .split('\n')
+        .filter((c) => c.includes('--mode')).length
+    assert.equal(submit('FAKE:signedout', '--worker', 'antigravity/1').state.status, 'failed')
+    assert.equal(runs('1'), 1)
+    assert.match(cli.run(['workers']).stdout, /antigravity\/1[^\n]*\n?[^\n]*signed out/)
+    // Unmarked, the Accounts tie on attempts after the first of these, and the next would go to antigravity/1.
+    for (const n of [1, 2]) {
+      assert.equal(submit('FAKE:edit').state.status, 'succeeded')
+      assert.equal(runs('2'), n)
+    }
+    assert.equal(runs('1'), 1, 'the signed-out Account took no second step')
   })
 }

@@ -210,6 +210,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     const status = statuses.find((s) => s.ref === ref)
     if (!status) return { unreadable: `no quota reader for ${ref}` }
+    // An Account with no quota reader is marked signed out only by an Attempt: routing reads the mark here, as it does a failed read.
+    if ((await statusOf(status)).reason === SIGNED_OUT_REASON) return { unreadable: SIGNED_OUT_REASON, signedOut: true }
     if (status.reason === REGISTERING) return { unreadable: 'still registering' }
     return { unreadable: status.available ? `no quota reader for ${ref}` : `not registered: ${status.reason}` }
   }
@@ -325,7 +327,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           // When the provider still refuses, the next attempt fails `locked` and stores the lock again.
           recheck: async () => {
             const lock = locks.get(account.ref)
-            if (!lock) return { ready: true, state: 'ready', detail: 'not locked' }
+            if (!lock) {
+              // The operator vouches for a signed-out Account too: the mark leaves the set, nothing is sent; the next attempt that fails `signed-out` sets it again.
+              const mark = signedOut.get(account.ref)
+              if (!mark) return { ready: true, state: 'ready', detail: 'not locked' }
+              signedOut.delete(account.ref)
+              return { ready: true, state: 'ready', detail: `signed-out mark set by ${mark.byAttempt ? 'an attempt' : 'a quota read'} removed` }
+            }
             await lockTable?.delete(account.ref)
             locks.delete(account.ref)
             return { ready: true, state: 'ready', detail: `lock recorded at ${new Date(lock.at).toISOString()} cleared` }
