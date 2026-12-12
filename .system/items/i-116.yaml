@@ -1,0 +1,64 @@
+title: A failed navigation to the Site in a web turn is a site network failure,
+  not a process exception
+goal: "Found by second-pass review of packages/runtime-web on dev: the turn
+  opens the Site with `page.goto` (stage `open`, and the reopen), and
+  `requireSignedIn` with `page.reload`. When the network is down or the host
+  does not resolve, Playwright rejects with a plain Error. `askError` maps an
+  error that is neither a ProviderError, a timeout nor a Failure to `{code:
+  'failed'}` with no kind, and `failureOf` maps `kind === undefined` to `{kind:
+  'process', cause: 'exception'}`: a System bug. The branch `error.kind ===
+  'network'` of `failureOf` exists but nothing raises
+  `ProviderError('network')`. The Account's health breaker and routing get the
+  wrong class. Wanted behaviour: in the turn, a rejection of those navigations
+  that is not Playwright's TimeoutError (still a timeout), not a ProviderError
+  and not caused by a cancel (still a cancel) is raised as
+  `ProviderError('network')`, so the attempt fails as `{kind: 'site', cause:
+  'network'}`. Decide by the error's class and the signal, never by its message
+  (no `net::` text). A page closed by the browser keeps `session_broken` and a
+  browser that ended keeps `browser_failed` (ask.ts checks those first). Two
+  attempts at once each classify their own error. The release before gave
+  `process/exception`; no stored record changes shape."
+anchors:
+  - path: packages/runtime-web/src/turn.ts
+    excerpt: "  await staged('open', () => page.goto(web.url, { waitUntil:
+      'domcontentloaded' }))"
+  - path: packages/runtime-web/src/worker.ts
+    excerpt: "  if (error.kind === 'network') return { kind: 'site', cause: 'network' }"
+  - path: packages/runtime-web/src/ask.ts
+    excerpt: "  return { code: stage === 'launch' ? 'browser_failed' : 'failed',
+      message: `${label}: ${first}`, ...at }"
+  - path: packages/runtime-web/tests/attempt-ask.test.ts
+    excerpt: "      goto: async () => undefined,"
+files:
+  - path: packages/runtime-web/src/turn.ts
+    why: the three navigations (open, reopen, reload) turn a plain rejection into
+      ProviderError('network')
+  - path: packages/runtime-web/tests/attempt-ask.test.ts
+    why: a fake page whose goto rejects with a plain Error, a TimeoutError and a
+      cancel; asserts the response's code and kind
+tests:
+  - path: packages/runtime-web/tests/attempt-ask.test.ts
+    name: a goto that rejects with a plain Error fails the request as kind network,
+      a TimeoutError stays a timeout
+    redFirst: true
+entryNone: the smoke suite runs with SYSTEM_NO_BROWSER=1 and no Host call can
+  make a real navigation reject; the test uses ask() of this package with the
+  fake page the file already builds, the function the Worker calls
+doneWhen:
+  - text: "`ask` on a page whose goto rejects with a plain Error returns error kind
+      `network` (and `failureOf` gives site/network); with a TimeoutError the
+      code stays `timeout`"
+    test:
+      path: packages/runtime-web/tests/attempt-ask.test.ts
+      name: a goto that rejects with a plain Error fails the request as kind network,
+        a TimeoutError stays a timeout
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - No regex or substring over an error message
+  - A cancelled request stays cancelled
+  - Every other failure keeps its class
+outOfScope:
+  - The navigations inside Procedures (checkAuth, openChat)
+  - Whether a network failure is retried on another Account
+id: i-116

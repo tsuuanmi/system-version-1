@@ -1,0 +1,59 @@
+title: system --help and -h print the usage of the Host client and exit 0 with
+  no profile
+goal: "Found by second-pass review of the CLI on dev. `thin` in
+  packages/cli/src/bin.ts is false for any first argument that starts with `-`,
+  so `system --help` and `system -h` fall through to the DSH branch. On a home
+  with no `system` profile (a fresh machine, before `system init`) they print
+  `system: no system profile under <home>/profiles: run `system init` first` and
+  exit 1 (observed by running bin.ts with an empty HOME: exit 1 for `--help`,
+  `-h` and no arguments). With a profile they print DSH's own help, not
+  System's. packages/cli/README.md says the row `system --help` is `help, exit
+  0`, and `system work --help` already works with no profile through the thin
+  client (exit 0, commander usage). The release before printed the profile
+  refusal and returned 1 for these two flags. Wanted behaviour: a first argument
+  that is exactly `--help` or `-h` goes to the thin client like every other
+  System command, which prints System's usage on stdout and exits 0 without a
+  profile, a Host or any file written; `system init --help`, `system update
+  --help` (answered earlier by USAGE), `--version`/`-V`, `system host ...` and
+  `system doctor ...` are unchanged. Other leading flags keep going to DSH. Bare
+  `system` with no arguments is out of scope (not a documented help form). Two
+  calls at once: independent processes, nothing shared."
+anchors:
+  - path: packages/cli/src/bin.ts
+    excerpt: "const thin = (args: string[]): boolean => args.length > 0 &&
+      !args[0]!.startsWith('-') && !['host', 'doctor'].includes(args[0]!)"
+  - path: packages/cli/src/bin.ts
+    excerpt: "  if (!existsSync(join(profileDir, 'package.json'))) fail(`no
+      ${PROFILE} profile under ${home}/profiles: run \\`system init\\` first`)"
+  - path: packages/testing/smoke/cli-help.test.ts
+    excerpt: for (const flag of ['--version', '-V']) {
+files:
+  - path: packages/cli/src/bin.ts
+    why: "`thin` is true for a first argument of exactly `--help` or `-h`"
+  - path: packages/testing/smoke/cli-help.test.ts
+    why: "pins `system --help` and `-h` with an empty home: exit 0, usage on stdout
+      naming `work`, nothing written"
+tests:
+  - path: packages/testing/smoke/cli-help.test.ts
+    name: system --help and -h with no profile print the usage of the commands and
+      exit 0 and write nothing
+    redFirst: true
+entry: "CLI: the `system` binary run through spawnSync with an empty HOME, as
+  the existing tests of this file do (packages/testing/smoke/cli-help.test.ts)"
+doneWhen:
+  - text: "`system --help` and `system -h` on a home with no profile exit 0, print a
+      usage that lists `work` on stdout and leave the home empty"
+    test:
+      path: packages/testing/smoke/cli-help.test.ts
+      name: system --help and -h with no profile print the usage of the commands and
+        exit 0 and write nothing
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - Every command but init, update, host and doctor still goes to the thin
+    client; DSH flags other than --help/-h still reach DSH
+  - init and update --help text is unchanged
+outOfScope:
+  - Bare `system` with no arguments
+  - Changing the usage text
+id: i-113

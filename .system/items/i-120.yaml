@@ -1,0 +1,77 @@
+title: A Tasks-path work.submit, tasks/get or tasks/cancel does not hold back
+  the messages after it
+goal: "Found by second-pass review of packages/mcp/src on dev. `receive` chains
+  every incoming line on one serial `queue` (`queue = queue.then(() =>
+  deliver(message))`) and `deliver` awaits `tasks(message)` for `tools/call
+  work.submit` that offers Tasks, `tasks/get` and `tasks/cancel`. The first of
+  these waits for the Host to admit and start the Work
+  (`callTool('work.submit')`; the Host may be fetching, full, or restarting);
+  `tasks/cancel` waits for `work.show` then `work.cancel`. Every later message
+  on the connection (`tools/list`, an ordinary `tools/call`, `resources/read`,
+  `notifications/cancelled`) waits behind it, because only the Tasks answer is
+  awaited inside the chain and the rest reaches the SDK in `wrapper.onmessage`
+  after it. A client that polls `tasks/get` while a slow `work.submit` is open
+  sees its whole connection stall, and a `notifications/cancelled` for that very
+  submit is not read until it ends. Wanted: a Tasks-path request is answered
+  when its own work ends, in its own time, and does not delay the delivery of
+  any later message. Cases: (a) a Tasks `work.submit` whose Host call is held,
+  then `tools/list`: the `tools/list` answer arrives before the submit is
+  released, and the submit's answer arrives after release with its task; (b) two
+  Tasks requests at once each get their own answer with their own id; (c) a
+  Tasks request that throws still gets the -32603 answer it gets today; (d) the
+  exec hand-over to a newer release (`attempt`) still waits for every open
+  request, including the Tasks ones (`unprocessed`/`open` are still counted
+  until the answer is sent); (e) answers to non-Tasks requests keep the order
+  they have today. Previous release: the same serial chain."
+anchors:
+  - path: packages/mcp/src/mcp.ts
+    excerpt: "      const answer = await tasks(message).catch((error): Answer => ({
+      error: { code: -32603, message: (error as Error).message } }))"
+  - path: packages/mcp/src/mcp.ts
+    excerpt: "      .then(() => deliver(message))"
+  - path: packages/mcp/src/mcp.ts
+    excerpt: "      const result = await callTool('work.submit',
+      message.params.arguments ?? {}, message.params._meta)"
+files:
+  - path: packages/mcp/src/mcp.ts
+    why: the Tasks answer is awaited off the serial chain, still counted by
+      unprocessed so the hand-over waits for it
+  - path: packages/mcp/tests/mcp.test.ts
+    why: a stub Host whose work.submit is held proves tools/list is answered first
+tests:
+  - path: packages/mcp/tests/mcp.test.ts
+    name: a Tasks work.submit that the Host holds does not delay the answer to a
+      later tools/list
+    redFirst: true
+  - path: packages/mcp/tests/mcp.test.ts
+    name: two Tasks requests at once each get their own answer
+entryNone: the case needs a Host call that stays open while a second message is
+  sent; a real Host admits a Work in milliseconds and no CLI, Host or MCP call
+  can hold it. The test drives the real createMcpServer through its stdio
+  transport with a stub Host client whose work.submit is held; the existing
+  smoke tests mcptask-1 and mcptask-2 in packages/testing/smoke/mcp-2026.test.ts
+  keep covering the unchanged answers through a real Host
+doneWhen:
+  - text: With the Host's work.submit held, a Tasks work.submit followed by
+      tools/list gets the tools/list answer first, and the submit's task answer
+      after the release
+    test:
+      path: packages/mcp/tests/mcp.test.ts
+      name: a Tasks work.submit that the Host holds does not delay the answer to a
+        later tools/list
+  - text: Two Tasks requests in flight each get their own answer
+    test:
+      path: packages/mcp/tests/mcp.test.ts
+      name: two Tasks requests at once each get their own answer
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - "The Tasks adapter keeps no state: a task is the Work and its ID is the Work
+    ID"
+  - An exec hand-over never happens while a request is unanswered
+  - A Tasks answer is still one JSON-RPC response with the request's id
+outOfScope:
+  - The 32 KiB bound of structuredContent
+  - The tasks/get poll cost
+  - Deleting the adapter (typescript-sdk issue 2189)
+id: i-120

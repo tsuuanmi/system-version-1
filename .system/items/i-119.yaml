@@ -1,0 +1,65 @@
+title: A late error reply to a call that expired or was aborted does not close
+  the connection
+goal: "Found by second-pass review of the client on dev. In the client's data
+  handler (packages/host-protocol/src/index.ts), a reply whose id is not pending
+  is treated like an error without an id: `if (reply.error) drop(new
+  RpcError(...))`. A call that expired (`expire` after the call timeout) or was
+  aborted by its signal is removed from `pending`, so when the Host later
+  answers it with an error, that reply calls `drop`, which sets `gone` and
+  rejects every other call in flight; afterwards every `call` on that client
+  rejects at once with the stale RpcError. `read()` in
+  packages/cli/src/client.ts drops its cached session only on
+  NotRunning/NotAnswering, so in a long process (`system mcp`, a Pass) the dead
+  client is kept and every later call fails. Trigger: a write times out and is
+  sent again, or an MCP request is cancelled, and the Host then answers the
+  first one with an error. The release before did the same. Wanted behaviour: a
+  reply that carries an id that is not pending (any result or error) is ignored;
+  only an error WITHOUT an id (the oversize-frame reply) still fails the
+  connection for whoever waits. Two calls at once: call 1 expires, call 2 is in
+  flight when the late error for call 1 arrives: call 2 gets its own answer and
+  a call made afterwards on the same client succeeds."
+anchors:
+  - path: packages/host-protocol/src/index.ts
+    excerpt: "          // An error without an id (an oversize frame) is for whoever
+      waits."
+  - path: packages/host-protocol/src/index.ts
+    excerpt: "          if (reply.error) drop(new RpcError(reply.error.code,
+      reply.error.message, reply.error.data))"
+  - path: packages/host-protocol/tests/transport.test.ts
+    excerpt: test('a call times out against a server that never answers', async () => {
+files:
+  - path: packages/host-protocol/src/index.ts
+    why: an unmatched reply with an id is ignored; only an id-less error drops the
+      connection
+  - path: packages/host-protocol/tests/transport.test.ts
+    why: a call that expired, then a late error reply for it, then another call on
+      the same client that still gets its answer
+tests:
+  - path: packages/host-protocol/tests/transport.test.ts
+    name: a late error reply to a call that already timed out leaves the connection
+      and the other calls alone
+    redFirst: true
+entryNone: the failure needs a Host that answers after the client gave up on a
+  call; a started Host cannot be told to do that from the CLI or MCP, so the
+  test serves a slow method with the real `serve` of @system/host-protocol and
+  calls it through the real client, as the neighbouring timeout tests of this
+  file do
+doneWhen:
+  - text: After a call times out and the server answers it with an error, a second
+      call on the same client resolves with its own answer, and a later call
+      also succeeds
+    test:
+      path: packages/host-protocol/tests/transport.test.ts
+      name: a late error reply to a call that already timed out leaves the connection
+        and the other calls alone
+after:
+  - i-48
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - An error reply without an id still rejects the waiting calls
+  - A closed or reset socket still rejects every call with NotRunning
+outOfScope:
+  - Dropping a dead session in mutate (i-53 area)
+  - Reconnect rules of the follower (i-47)
+id: i-119
