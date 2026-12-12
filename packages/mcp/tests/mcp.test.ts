@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { connectMcp, type McpClient } from '../../testing/support/mcp.ts'
@@ -707,5 +708,65 @@ test('credmask-1: the descriptions of workers.recheck and workers.loginRemote sa
     const description = src.slice(at, src.indexOf('inputSchema', at))
     assert.match(description, /sent to the Host as a human caller with channel `mcp`/, name)
     assert.doesNotMatch(description, /recorded/, name)
+  }
+})
+
+test('a list whose Host answers within connectRetryMs is complete in the first answer; one that does not is short, and the complete list is announced exactly once', {
+  timeout: 120_000,
+}, async () => {
+  const dir = mkdtempSync('/tmp/sm-bound-')
+  mkdirSync(join(dir, 'data'))
+  mkdirSync(join(dir, 'system', 'operator'), { recursive: true })
+  const f = fixture()
+  const host = await f.startHost(join(dir, 'data'))
+  const methods = operations({ capabilities: f.capabilities, artifact: (id: string) => artifacts.get(id) } as Services)
+  const paths = { path: join(dir, 'system', 'host.sock'), operatorPath: join(dir, 'system', 'operator', 'host.sock') }
+  // Sockets that accept and never answer.
+  const sockets: Socket[] = []
+  const silent = await Promise.all(
+    [paths.path, paths.operatorPath].map(
+      (path) =>
+        new Promise<ReturnType<typeof createServer>>((resolve) => {
+          const server = createServer((socket) => {
+            sockets.push(socket)
+            socket.on('error', () => {})
+          })
+          server.listen(path, () => resolve(server))
+        }),
+    ),
+  )
+  const heard: unknown[] = []
+  let client!: McpClient
+  let served: Awaited<ReturnType<typeof serve>> | undefined
+  const hasApproval = async () => (await client.listTools()).tools.some((tool) => tool.name === 'approval.decide')
+  try {
+    client = (
+      await connectMcp({
+        args: [entry, 'mcp'],
+        env: { ...process.env, DSH_HOME: dir, SYSTEM_OPERATOR_ID: 'o1' },
+        name: 'claude-code',
+        notifications: { 'notifications/tools/list_changed': (notice) => heard.push(notice) },
+        listen: { toolsListChanged: true },
+      })
+    ).client
+    clients.push(client)
+    assert.ok(!(await hasApproval()), 'short: the Host does not answer')
+    heard.length = 0
+    for (const socket of sockets) socket.destroy()
+    await Promise.all(silent.map((server) => new Promise((resolve) => server.close(resolve))))
+    served = await serve(host, { ...paths, methods })
+    await until('tools/list_changed', async () => heard.length > 0)
+    assert.ok(await hasApproval(), 'the next list holds the approval tools')
+    assert.equal(heard.length, 1, 'announced exactly once')
+    // A Host that answers within the bound: complete at the first answer, nothing announced.
+    heard.length = 0
+    assert.ok(await hasApproval(), 'complete in the first answer')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(heard.length, 0)
+  } finally {
+    await client.close()
+    await served?.close()
+    await host.close()
+    rmSync(dir, { recursive: true, force: true })
   }
 })

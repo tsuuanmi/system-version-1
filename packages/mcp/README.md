@@ -92,8 +92,9 @@ ADR-0038): each does what an operator command does after its terminal confirmati
 - **Listed only where allowed.** A tool is listed when the Operator socket answers, its switch is on (default on), and
   the client's name (`clientInfo`) is in `approval.clients` (default `['claude-code']`); the server reads the policy
   from the Host's `approval.policy`.
-- **Listed again after a restart.** A list left short only because the Host or the Operator socket did not answer is
-  checked again every `CLOCKS.approvalListPollMs` while the connection lasts; once the tools can be listed the server
+- **Listed again after a restart.** A list waits for the Host's answer at most `CLOCKS.connectRetryMs`; past it, it
+  answers the code's own tools without the approval tools, as short. A list left short only because the Host or the
+  Operator socket did not answer (or did not in time) is checked again every `CLOCKS.approvalListPollMs` while the connection lasts; once the tools can be listed the server
   sends `tools/list_changed`, so the client lists again with no `/mcp reconnect`. A refusal by policy sends nothing.
 - **A person confirms each call.** Each tool carries `_meta["anthropic/requiresUserInteraction"]`, so Claude Code asks
   the person at every call, in every permission mode; a client that cannot ask (`claude -p`, `dontAsk`) denies it.
