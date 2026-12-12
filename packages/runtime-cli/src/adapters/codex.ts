@@ -60,6 +60,7 @@ function parse(stdout: string, options?: ParseOptions): Parsed {
   let split = true
   let failure: string | undefined
   let failed: FailureFields | undefined
+  let turnFailed = false
   let message = ''
   for (const line of stdout.split('\n')) {
     if (!line.trim()) continue
@@ -71,6 +72,11 @@ function parse(stdout: string, options?: ParseOptions): Parsed {
     }
     if (event.type === 'turn.completed') {
       turns += 1
+      // An `error` event the stream recovers from (a reconnect) is not a failure; `turn.failed` always is.
+      if (!turnFailed) {
+        failure = undefined
+        failed = undefined
+      }
       const u = event.usage
       if (u && Number.isInteger(u.input_tokens) && Number.isInteger(u.output_tokens)) {
         input += u.input_tokens!
@@ -84,6 +90,7 @@ function parse(stdout: string, options?: ParseOptions): Parsed {
     if (event.type === 'turn.failed' || event.type === 'error') {
       failure = event.error?.message ?? event.message ?? event.type
       failed = codexFailure(event) ?? vendorFailure(failure)
+      if (event.type === 'turn.failed') turnFailed = true
     }
     if (event.type === 'item.completed' && event.item?.type === 'agent_message') message = event.item.text ?? message
   }

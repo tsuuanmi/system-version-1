@@ -57,6 +57,22 @@ test('codex: a typed error is the field; a message-only error goes through the v
   assert.equal(codex.parse(codexEvents({ type: 'turn.failed', error: { message: 'the model refused' } }), { structured: false }).failure, undefined)
 })
 
+test('a codex error after the last turn.completed still fails with its typed kind', () => {
+  const done = { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } }
+  const error = { type: 'error', message: 'x', error: { message: 'x', codex_error_info: 'usage_limit_exceeded' } }
+  const after = codex.parse(codexEvents(done, error), { structured: false })
+  assert.equal(after.ok, false)
+  assert.equal(after.message, 'x')
+  assert.deepEqual(after.failure, { kind: 'quota', cause: 'usage_limit_exceeded' })
+  const before = codex.parse(codexEvents(error, done), { structured: false })
+  assert.equal(before.ok, true)
+  assert.equal(before.failure, undefined)
+  assert.ok(before.usage)
+  const failed = codex.parse(codexEvents(error, { type: 'turn.failed', error: { message: 'boom' } }, done), { structured: false })
+  assert.equal(failed.ok, false)
+  assert.equal(failed.message, 'boom')
+})
+
 test("an invalid structured final result is the adapter's failure; a missing one is not", () => {
   const done = (text: string) =>
     codexEvents({ type: 'item.completed', item: { type: 'agent_message', text } }, { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } })
