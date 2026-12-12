@@ -433,3 +433,23 @@ test('an unknown send reads the page URLs, composer characters and mode once mor
   assert.equal(sent.evidence.requiredMode, false)
   assert.equal(fake.sent.length, 1, 'never resent')
 })
+
+test('a send whose act throws a plain Error after the click is unknown, reads the page once more and is never resent', { skip, timeout: 60_000 }, async () => {
+  const { fake, page: tab, procedures } = await start({ dropSend: true }, { sendAck: 0.3 })
+  await requireSignedIn(procedures, tab, MAP)
+  await enterChat(procedures, MAP, false)
+  assert.equal((await procedures.insertInstructions('Anything')).status, 'ok')
+  const act = procedures.engine.act.bind(procedures.engine)
+  procedures.engine.act = async (...args: Parameters<typeof act>) => {
+    await act(...args)
+    throw new Error('Target page, context or browser has been closed')
+  }
+  const urlBefore = tab.url()
+  const sent = await procedures.send()
+  assert.equal(sent.status, 'unknown', sent.reason)
+  assert.equal(sent.evidence.outcome, 'unknown')
+  assert.equal('error' in sent.evidence, false)
+  assert.equal(sent.evidence.urlBefore, urlBefore)
+  assert.equal(JSON.stringify(sent.evidence).includes('Target page'), false)
+  assert.equal(fake.sent.length, 1, 'never resent')
+})
