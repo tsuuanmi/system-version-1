@@ -250,7 +250,10 @@ function summarize(output: string): AttemptSummary {
       }
     } else if (event.type === 'tool_progress' && typeof event.elapsed_time_seconds === 'number') {
       // The heartbeats of one tool call carry its ID; the longest one is how long the call took.
-      const key = String(event.tool_use_id ?? event.parent_tool_use_id)
+      // A 2.1.346 heartbeat has an ID of its own and names its call in parent_tool_use_id.
+      const key = String(
+        event.heartbeat === true && event.parent_tool_use_id !== undefined ? event.parent_tool_use_id : (event.tool_use_id ?? event.parent_tool_use_id),
+      )
       const before = elapsed.get(key)
       if (!before || event.elapsed_time_seconds > before.seconds)
         elapsed.set(key, { tool: String(event.tool_name ?? before?.tool ?? 'unknown'), seconds: event.elapsed_time_seconds })
