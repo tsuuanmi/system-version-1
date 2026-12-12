@@ -71,6 +71,24 @@ test('a send the page never shows is unknown: the attempt fails and nothing is r
   assert.equal(evidence.send?.requiredMode, true)
 })
 
+test('a page closed right after a send the page never shows still records send_unknown', { skip, timeout: 60_000 }, async () => {
+  const fake = await site({ dropSend: true })
+  const config = web(fake, { timeouts: { load: 10, answer: 20, stable: 0.5, sendAck: 3 } })
+  const session = new BrowserSession({ web: config, subprocess: realSubprocess() })
+  const origTab = session.tab.bind(session)
+  session.tab = async (signal) => {
+    const tab = await origTab(signal)
+    // Close the page as soon as the click reached it, while the send is still being checked.
+    void eventually(() => fake.sent.length > 0, 'the prompt never reached the page').then(() => tab.page.close().catch(() => undefined))
+    return tab
+  }
+  const { artifacts } = memory()
+  const result = await webWorker(account(config, { session }), artifacts, join(root, 'attempts')).run(request({ task: await task(artifacts, 'x') }, ['report']))
+  assert.equal(result.status, 'failed')
+  assert.equal(fake.sent.length, 1)
+  assert.deepEqual(result.failure, { kind: 'site', cause: 'send_unknown' })
+})
+
 test('a cancel and the attempt time limit each end Chrome with its tab closed, and keep the evidence as partial output', {
   skip,
   timeout: 60_000,
