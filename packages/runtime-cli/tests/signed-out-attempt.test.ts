@@ -232,3 +232,17 @@ test('after an Attempt fails signed-out, the quota answer of an Account whose qu
   assert.equal((await row.run('hello')).status, 'succeeded')
   assert.deepEqual(await row.quota('claude-code/1'), own)
 })
+
+test("after a signed-out Attempt, a changed credential makes the quota answer the read's own report with no status read between", async (t) => {
+  const dir = tempDir('signout-')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const credential = { value: 'revoked-token' }
+  const row = await mount(dir, claude(dir, { tokenRef: 'MY_TOKEN' }), credential)
+  const own = await row.quota('claude-code/1')
+  assert.ok('unreadable' in own && !own.signedOut, JSON.stringify(own))
+  assert.equal((await row.run('FAKE:signedout')).failure?.kind, 'signed-out')
+  assert.deepEqual(await row.quota('claude-code/1'), { unreadable: 'signed out', signedOut: true })
+  credential.value = 'new-token'
+  assert.deepEqual(await row.quota('claude-code/1'), own)
+  assert.equal((await row.accounts())[0]!.available, true)
+})

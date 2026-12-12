@@ -187,11 +187,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const value = key ? (await credentials.resolve(key).catch(() => undefined))?.value : undefined
     return value === undefined ? undefined : createHash('sha256').update(value).digest('hex')
   }
+  // One home for the rule: a mark whose credential now differs from the one it was set under is removed (the status and both quota answers call this).
+  const dropIfCredentialChanged = async (ref: string): Promise<void> => {
+    const out = signedOut.get(ref)
+    if (out?.digest !== undefined && (await digestOf(ref)) !== out.digest) signedOut.delete(ref)
+  }
   // The Account's view as its Runtime tells it: a refused or registering one included; its version is asked apart (`versions`).
   const statusOf = async (status: AccountStatus): Promise<AccountStatus> => {
     if (locks.has(status.ref)) return { ...status, available: false, reason: LOCKED_REASON }
-    const out = signedOut.get(status.ref)
-    if (out?.digest !== undefined && (await digestOf(status.ref)) !== out.digest) signedOut.delete(status.ref)
+    await dropIfCredentialChanged(status.ref)
     return signedOut.has(status.ref) ? { ...status, available: false, reason: SIGNED_OUT_REASON } : { ...status }
   }
   const quotas = new Map<string, QuotaCache>()
@@ -204,6 +208,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (cache) {
       if (options?.fresh) cache.invalidate()
       const report = await cache.get()
+      await dropIfCredentialChanged(ref)
       if ('unreadable' in report && report.signedOut) signedOut.set(ref, { byAttempt: false, digest: await digestOf(ref) })
       else if (!('unreadable' in report) || !signedOut.get(ref)?.byAttempt) signedOut.delete(ref)
       // A mark an Attempt set outlives an unreadable read: routing reads this answer, and ranks any other unreadable one as a step it may take.
