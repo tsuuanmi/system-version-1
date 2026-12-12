@@ -36,6 +36,7 @@ import {
   type CitationOptions,
   citationCheckSchema,
   citationCriteriaSchema,
+  looseMatch,
   normalize,
 } from '../src/citations.ts'
 
@@ -2301,4 +2302,52 @@ test('items check is selected by YAML/schema/tool changes and not by STATUS.md',
     assert.ok(selected(items, [touched], 'release'), touched)
   assert.ok(!selected(items, ['STATUS.md'], 'release'))
   assert.ok(!selected(items, ['packages/work/src/status-parse.ts'], 'release'))
+})
+
+/** `looseMatch` as the previous release ran it, synchronously: the reference. */
+function looseMatchBefore(page: string, quote: string, minWordMatch: number): { ratio: number; passage: string } {
+  const WORD = /[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu
+  const q = [...quote.matchAll(WORD)].map((m) => m[0])
+  const words = [...page.matchAll(WORD)].map((m) => ({ word: m[0], start: m.index!, end: m.index! + m[0].length }))
+  if (!q.length) return { ratio: 0, passage: '' }
+  const size = Math.ceil(q.length * 1.5)
+  const leading = new Set(q.slice(0, q.length - Math.ceil(q.length * minWordMatch) + 1))
+  let best = { matched: 0, from: 0, to: 0 }
+  for (let i = 0; i < words.length && best.matched < q.length; i++) {
+    if (!leading.has(words[i]!.word)) continue
+    const end = Math.min(words.length, i + size)
+    let row = new Array<number>(end - i + 1).fill(0)
+    for (const w of q) {
+      const next = [0]
+      for (let j = 1; j <= end - i; j++) next[j] = words[i + j - 1]!.word === w ? row[j - 1]! + 1 : Math.max(row[j]!, next[j - 1]!)
+      row = next
+    }
+    const matched = row[end - i]!
+    if (matched > best.matched) best = { matched, from: i, to: end }
+  }
+  if (!best.matched) return { ratio: 0, passage: '' }
+  return { ratio: best.matched / q.length, passage: page.slice(words[best.from]!.start, words[best.to - 1]!.end).slice(0, 300) }
+}
+
+test('a long quote matched against a long page lets a timer tick and gives the same ratio and passage as before', async () => {
+  let seed = 777
+  const next = (n: number) => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    return (seed >>> 8) % n
+  }
+  const vocab = ['the', 'of', 'and', 'to', 'a', 'in', 'zebra', 'Straße', 'x1']
+  const text = (n: number) => Array.from({ length: n }, () => vocab[next(vocab.length)]).join(next(2) ? ' ' : ', ')
+  for (let i = 0; i < 40; i++) {
+    const page = text(next(300))
+    const quote = next(3) ? text(1 + next(30)) : ''
+    for (const min of [0.5, 0.8, 1]) assert.deepEqual(await looseMatch(page, quote, min), looseMatchBefore(page, quote, min), `${i} ${min}`)
+  }
+  const page = 'the of and to a in '.repeat(300)
+  const quote = `${'the of and to a in '.repeat(50)}zebra`
+  let ticks = 0
+  const timer = setInterval(() => ticks++, 1)
+  const got = await looseMatch(page, quote, 0.8)
+  clearInterval(timer)
+  assert.ok(ticks > 0, 'the event loop ran during the match')
+  assert.deepEqual(got, looseMatchBefore(page, quote, 0.8))
 })

@@ -28,6 +28,10 @@ const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
     return res.end('if (a < b) {\\n  // System verifies citations exactly\\n  run()\\n} else if (c > d) {}\\n')
   }
+  if (req.url === '/common') {
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
+    return res.end('the of and to a in '.repeat(5000))
+  }
   if (req.url === '/unclosed') {
     res.writeHead(200, { 'content-type': 'text/html' })
     return res.end('<p>'.concat('<a '.repeat(350000)))
@@ -489,6 +493,23 @@ describe('verify', { concurrency: true }, () => {
 
   test('citestall-1: through a real Host, a citation whose page is a megabyte of unclosed tags reaches its verdict and the Host keeps answering', async () => {
     const running = cli.runAsync(['work', 'submit', '--workflow', RESEARCH, '--input', await task(`FAKE:outputs FAKE:cite=${site}/unclosed`)])
+    const status = await system(['status'])
+    assert.equal(status.status, 0, status.stderr)
+    const ran = await running.done
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'fail', JSON.stringify(record))
+  })
+
+  test('citestall-2: through a real Host, a citation check that matches a 300-word quote against a long common-word page keeps the Host answering and ends fail under citations-v5', async () => {
+    const running = cli.runAsync([
+      'work',
+      'submit',
+      '--workflow',
+      RESEARCH,
+      '--input',
+      await task(`FAKE:outputs FAKE:longquote FAKE:cite=${site}/common FAKE:cite2=${site}/other`),
+    ])
     const status = await system(['status'])
     assert.equal(status.status, 0, status.stderr)
     const ran = await running.done
