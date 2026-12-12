@@ -288,7 +288,19 @@ async function attempt(
           } catch {
             /* a bad hook cannot fail the attempt */
           }
-        const parsed = adapter.parse(out, { ws })
+        // The CLI has ended: a refreshed login is copied back whatever follows, since Codex has rotated the token the Account still holds.
+        let parsed: ReturnType<typeof adapter.parse>
+        try {
+          parsed = adapter.parse(out, { ws })
+        } catch (error) {
+          // The first error is the one the Attempt reports; a failing copy-back does not replace it.
+          try {
+            await staged.finish()
+          } catch {
+            /* the parse error is the one reported */
+          }
+          throw error
+        }
         await staged.finish()
         if (parsed.servedModels?.length) executor.servedModels = parsed.servedModels
         const summary = adapter.summarize(out)

@@ -190,6 +190,14 @@ test('cancel from another process stops the attempt, keeps its partial tree, and
   assert.equal(system(['work', 'replay', workId]).status, 0)
 })
 
+test('a Codex Attempt whose result cannot be read still copies its refreshed login back to the Account', () => {
+  const login = join(home, 'system', 'codex', '1', 'auth.json')
+  const ran = system(['work', 'submit', '--capability', 'repo.write', '--worker', 'codex/1', '--input', newTask('FAKE:refresh FAKE:result-dir')])
+  assert.equal(ran.status, 1, ran.stderr)
+  assert.equal(readFileSync(login, 'utf8'), '{}\n')
+  assert.equal(show(ran.stdout.trim()).state.status, 'failed')
+})
+
 test('a retry naming an unknown Worker is refused', () => {
   const ran = system(['work', 'submit', '--capability', 'repo.write', '--input', newTask('FAKE:fail')])
   assert.equal(ran.status, 1)
