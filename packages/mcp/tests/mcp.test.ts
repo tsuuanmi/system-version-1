@@ -16,7 +16,8 @@ import { entryOf, repo } from '../../testing/support/cli.ts'
 import { fixture } from '../../testing/support/fixture.ts'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
-import { VERSION, connect, serve, tableOf } from '../../host-protocol/src/index.ts'
+import { NotRunning, VERSION, connect, serve, tableOf } from '../../host-protocol/src/index.ts'
+import { createMcpServer } from '../src/mcp.ts'
 import { operations, type Services } from '../../host-protocol/src/operations.ts'
 
 const entry = entryOf(repo)
@@ -853,4 +854,27 @@ test('two Tasks requests at once each get their own answer', { timeout: 120_000 
   } finally {
     await raw.close()
   }
+})
+
+const taskGet = (error: Error) => {
+  const stub = { call: async () => Promise.reject(error), close: () => {}, onNotice: () => {} } as never
+  const session = createMcpServer('/nonexistent', async () => stub)
+  const meta = { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/tasks': {} } } }
+  return session.tasks({ id: 1, method: 'tasks/get', params: { taskId: 'w-1', _meta: meta } }).finally(() => session.close())
+}
+
+test('tasks/get while the Host is not running answers a JSON-RPC error and no task status', async () => {
+  const answer = (await taskGet(new NotRunning('Host not running'))) as any
+  assert.equal(answer.error?.code, -32603)
+  assert.equal(answer.result, undefined)
+})
+
+test('tasks/get takes an RpcError of another class with the same name as the Host refusal', async () => {
+  class Other extends Error {
+    code = -32000
+  }
+  Object.defineProperty(Other, 'name', { value: 'RpcError' })
+  const answer = (await taskGet(new Other('no such work'))) as any
+  assert.equal(answer.error?.code, -32602)
+  assert.match(answer.error.message, /^no task w-1/)
 })
