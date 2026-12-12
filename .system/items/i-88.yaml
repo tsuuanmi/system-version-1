@@ -1,0 +1,70 @@
+title: An approved merge commit is pushed to the base only when it contains the change
+goal: "Found by reading `dev`: in `mergeIn` of `packages/effects/src/github.ts`,
+  `approvedOn(subject, tip)` accepts an approved merge Artifact when its
+  `parent` equals the base tip, and the `approved` branch then pushes that
+  commit and skips the gate and the checks. Unlike its sibling `pushChecked`,
+  which requires `isAncestor(change, checkedCommit)`, the approved path never
+  checks that the commit contains the change being published.
+  `intent.approvedMerge` is deleted only on a new hold or on a decision other
+  than approved (packages/work/src/record.ts), not when the subject changes, so
+  an approved merge made for an earlier subject of the same operation can be
+  pushed in place of the current change: main would move to a commit without the
+  current change, the effect would record it as merged. Wanted behaviour: the
+  approved merge is pushed as it is only when the change commit is an ancestor
+  of it (same test as `pushChecked`); otherwise it is not used and the flow
+  continues as when nothing is approved (gate check, then checks on a new
+  merge). Cases: approved commit contains the change: pushed as today with no
+  check; approved commit made on the tip but not containing the change: not
+  pushed, the change is checked and merged as without an approval; isAncestor
+  fails with an error: treated as not an ancestor (same as pushChecked). Two
+  applies at once on one remote keep the existing per-remote queue. The release
+  before had no ancestor check on this path."
+anchors:
+  - path: packages/effects/src/github.ts
+    excerpt: "      const approved = intent.approvedMerge ?
+      approvedOn(intent.approvedMerge, tip) : undefined"
+  - path: packages/effects/src/github.ts
+    excerpt: "      const pushChecked = checkedCommit && (await
+      isAncestor(t.tree.repository, change, checkedCommit).catch(() => false)) ?
+      checkedCommit : undefined"
+  - path: packages/effects/src/github.ts
+    excerpt: "          approvedMerge = true"
+  - path: packages/effects/tests/github.test.ts
+    excerpt: "test('merge: a held check leaves main alone and names the merge
+      commit; once that commit is approved it is pushed as it is, with no check
+      again', async () => {"
+files:
+  - path: packages/effects/src/github.ts
+    why: the approved merge is used only when the change is an ancestor of it
+  - path: packages/effects/tests/github.test.ts
+    why: "pins an approved merge that does not contain the change: not pushed"
+tests:
+  - path: packages/effects/tests/github.test.ts
+    name: "merge: an approved merge commit that does not contain the change is not
+      pushed"
+    redFirst: true
+entryNone: an approval reaches the effect through the Work record, which clears
+  it whenever a new subject is held; no CLI, Host or MCP call is known to
+  produce an approvedMerge naming a merge made for another subject, so the case
+  is built by handing githubPublisher an intent whose approvedMerge is such an
+  Artifact. The test calls githubPublisher, the same function the Host builds
+doneWhen:
+  - text: "An intent whose approvedMerge is a merge on the current tip that lacks
+      the change leaves main unchanged by that commit: the change is checked and
+      merged as if unapproved"
+    test:
+      path: packages/effects/tests/github.test.ts
+      name: "merge: an approved merge commit that does not contain the change is not
+        pushed"
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - An approved merge that contains the change is pushed as it is, with no
+    check, as the existing test pins
+  - Every git call goes through @system/git
+outOfScope:
+  - Clearing approvedMerge in packages/work/src/record.ts
+  - Reconcile of closed or merged pull requests
+after:
+  - i-84
+id: i-88
