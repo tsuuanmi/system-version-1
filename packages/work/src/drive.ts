@@ -41,6 +41,8 @@ export function enter(core: Core, workId: string, command?: Command): Promise<()
 
 export function leave(core: Core, workId: string, release: () => void): void {
   core.expected.delete(workId)
+  // A cancel the run did not read came too late for it: it is forgotten, not applied to a later run.
+  core.cancels.delete(workId)
   release()
 }
 

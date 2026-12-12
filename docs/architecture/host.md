@@ -373,6 +373,8 @@ guarantees and their tests are in the table below.
 7. **Cancellation:** preserve observed partial outputs as unaccepted Artifacts; a cancel from a client never grants
    another process the right to run a step. A caller may also cancel a held Work (superseded by another); it is
    refused, naming the step, when an effect of the Work is applied or not known. Approve and deny stay human acts.
+   A cancel asked of a running Work lasts only for that run: one the run did not read (it ended held) is forgotten,
+   and a later `decide` or `run` does not apply it.
 8. **Operator:** a Work status, actual effect outcome and reason remain explainable after recovery.
 
 The implementation is a **trusted, single-operator prototype**. These invariants address correctness and durability,
