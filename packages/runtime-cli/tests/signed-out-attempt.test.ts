@@ -8,6 +8,7 @@ import { TASK_KIND, taskSchema, type WorkerPort, type WorkerRequest } from '@sys
 import { fakeClaudeHome, tempDir } from '../../testing/support/accounts.ts'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { nodeSubprocess } from '../../testing/support/process.ts'
+import { claudeUsage, fakeQuotaCli } from '../../testing/support/quota.ts'
 import { observed, viewOf } from '../../testing/support/accounts-view.ts'
 import { apply, type AccountConfig } from '../src/index.ts'
 
@@ -244,5 +245,27 @@ test("after a signed-out Attempt, a changed credential makes the quota answer th
   assert.deepEqual(await row.quota('claude-code/1'), { unreadable: 'signed out', signedOut: true })
   credential.value = 'new-token'
   assert.deepEqual(await row.quota('claude-code/1'), own)
+  assert.equal((await row.accounts())[0]!.available, true)
+})
+
+test("a recheck of an Account whose quota read marked it signed out drops the cached read, so the next quota answer is the provider's new one", async (t) => {
+  const dir = tempDir('signout-')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const errorFile = join(dir, 'error.txt')
+  const readable = claudeUsage({ five_hour: { utilization: 42, resets_at: '2099-01-01T00:00:00.000Z' } })
+  const fakeCli = fakeQuotaCli(join(dir, 'cli'), { kind: 'claude', version: '2.1.322', answer: readable, errorFile })
+  const row = await mount(dir, claude(dir, { command: fakeCli.command }), { value: 'tok' })
+  writeFileSync(errorFile, '401 Unauthorized')
+  assert.deepEqual(await row.quota('claude-code/1'), { unreadable: 'signed out', signedOut: true })
+  assert.equal((await row.accounts())[0]!.available, false)
+  // Still signed out: the recheck drops the cache, the next read asks again and marks it again.
+  await row.recheck()
+  assert.deepEqual(await row.quota('claude-code/1'), { unreadable: 'signed out', signedOut: true })
+  assert.equal((await row.accounts())[0]!.available, false)
+  // Repaired login: the recheck drops the cache and the next read is the provider's new answer.
+  rmSync(errorFile)
+  await row.recheck()
+  const report = await row.quota('claude-code/1')
+  assert.ok('windows' in report, JSON.stringify(report))
   assert.equal((await row.accounts())[0]!.available, true)
 })
