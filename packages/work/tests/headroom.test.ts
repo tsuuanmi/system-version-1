@@ -130,3 +130,20 @@ test('room counts the Accounts with a free slot and Headroom under the Ceiling, 
   ])
   assert.deepEqual(room, { accounts: 5, free: 2, unknown: ['blind'] })
 })
+
+test('rankByHeadroom gives each Account a typed state, and roomOf counts free and unknown from it', async () => {
+  const { rankByHeadroom, roomOf } = await import(new URL('../src/headroom.ts', import.meta.url).href)
+  const cases: [string, QuotaReport | undefined, string][] = [
+    ['under', reading(10), 'headroom'],
+    ['noreader', undefined, 'blind'],
+    ['unreadable', { unreadable: 'x' }, 'blind'],
+    ['nowindow', { windows: {} }, 'blind'],
+    ['over', reading(85), 'over'],
+    ['locked', { unreadable: 'l', locked: true }, 'locked'],
+    ['out', { unreadable: 'o', signedOut: true }, 'signed-out'],
+  ]
+  const ranked = rankByHeadroom(cases.map(([ref, r]) => ({ ref, attempts: 0, reading: r, ceiling: 80 })))
+  assert.deepEqual(Object.fromEntries(cases.map(([ref]) => [ref, ranked.states[ref]])), Object.fromEntries(cases.map(([ref, , state]) => [ref, state])))
+  const room = roomOf(cases.map(([ref, r]) => ({ ref, slot: true, reading: r, ceiling: 80 })))
+  assert.deepEqual(room, { accounts: 7, free: 4, unknown: ['noreader', 'unreadable', 'nowindow'] })
+})

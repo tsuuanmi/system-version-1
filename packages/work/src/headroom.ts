@@ -36,11 +36,16 @@ export interface Candidate {
   ceiling: number
 }
 
+/** What a ranking found of one Account: a closed set, computed for each call and stored nowhere. */
+export type AccountState = 'headroom' | 'blind' | 'over' | 'locked' | 'signed-out'
+
 interface Ranking {
   /** The Account that takes the step; absent when every reading is over the ceiling (see `waitUntil`). */
   selected?: string
   /** Why each Account ranks where it does, by ref. */
   reasons: Record<string, string>
+  /** The typed state of each Account, by ref. */
+  states: Record<string, AccountState>
   /** Every Account is over the ceiling and none unreadable: the step waits, until `resetsAt` if one is known. */
   waitUntil?: { resetsAt?: string }
 }
@@ -52,6 +57,7 @@ type Window = [keyof typeof NAMES, QuotaWindowReading]
 /** A window at the ceiling is over it. */
 export function rankByHeadroom(candidates: readonly Candidate[]): Ranking {
   const reasons: Record<string, string> = {}
+  const states: Record<string, AccountState> = {}
   const blind: { ref: string; attempts: number }[] = []
   const under: { ref: string; headroom: number; attempts: number }[] = []
   const waits: { resetsAt?: string; at?: number }[] = []
@@ -63,23 +69,27 @@ export function rankByHeadroom(candidates: readonly Candidate[]): Ranking {
     // Locked (lockkind-3): never chosen; the step waits when no other Account is left.
     if (reading && 'unreadable' in reading && reading.locked) {
       reasons[ref] = `unavailable: ${LOCKED_REASON}`
+      states[ref] = 'locked'
       waits.push({})
       continue
     }
     // Signed out (authgate-1): takes no step until a later read succeeds; the step waits when no other Account is left.
     if (reading && 'unreadable' in reading && reading.signedOut) {
       reasons[ref] = 'unavailable: signed out'
+      states[ref] = 'signed-out'
       waits.push({})
       continue
     }
     if (!windows.length) {
       reasons[ref] = !reading ? 'no quota reader' : 'unreadable' in reading ? `quota unreadable: ${reading.unreadable}` : 'quota unreadable: no window reported'
+      states[ref] = 'blind'
       blind.push({ ref, attempts })
       continue
     }
     const text = (list: Window[]) => list.map(([name, w]) => `${NAMES[name]} ${shown(w.percentUsed)}`).join(', ')
     const over = windows.filter(([, w]) => w.percentUsed >= ceiling)
     if (over.length) {
+      states[ref] = 'over'
       reasons[ref] = `over ${ceiling}% (${text(over)})`
       // It is free again when its last over window resets; unknown if any of them has no usable reset.
       const stamps = over.map(([, w]) => ({ resetsAt: w.resetsAt, at: w.resetsAt ? Date.parse(w.resetsAt) : NaN }))
@@ -89,6 +99,7 @@ export function rankByHeadroom(candidates: readonly Candidate[]): Ranking {
     }
     const headroom = 100 - Math.max(...windows.map(([, w]) => w.percentUsed))
     reasons[ref] = `headroom ${shown(headroom)} (${text(windows)})`
+    states[ref] = 'headroom'
     under.push({ ref, headroom, attempts })
   }
   // Most headroom, then fewest attempts that day, then registration order (strict comparisons keep the first).
@@ -97,11 +108,11 @@ export function rankByHeadroom(candidates: readonly Candidate[]): Ranking {
     undefined,
   )
   const selected = best?.ref ?? blind.reduce<(typeof blind)[number] | undefined>((top, a) => (!top || a.attempts < top.attempts ? a : top), undefined)?.ref
-  if (selected) return { selected, reasons }
-  if (!waits.length) return { reasons }
+  if (selected) return { selected, reasons, states }
+  if (!waits.length) return { reasons, states }
   const known = waits.filter((w): w is { resetsAt: string; at: number } => w.at !== undefined)
   const earliest = known.length ? known.reduce((a, b) => (b.at < a.at ? b : a)) : undefined
-  return { reasons, waitUntil: earliest ? { resetsAt: earliest.resetsAt } : {} }
+  return { reasons, states, waitUntil: earliest ? { resetsAt: earliest.resetsAt } : {} }
 }
 
 /** One Account for `roomOf`: whether it has a free slot, and what `rankByHeadroom` reads of it. */
@@ -121,6 +132,6 @@ interface RoomAccount {
 export function roomOf(accounts: readonly RoomAccount[]): { accounts: number; free: number; unknown: string[] } {
   const open = accounts.filter((a) => a.slot)
   const ranked = rankByHeadroom(open.map((a) => ({ ref: a.ref, attempts: 0, reading: a.reading, ceiling: a.ceiling })))
-  const free = open.filter((a) => /^headroom |^no quota reader$|^quota unreadable/.test(ranked.reasons[a.ref] ?? ''))
-  return { accounts: accounts.length, free: free.length, unknown: free.filter((a) => !/^headroom /.test(ranked.reasons[a.ref]!)).map((a) => a.ref) }
+  const free = open.filter((a) => ranked.states[a.ref] === 'headroom' || ranked.states[a.ref] === 'blind')
+  return { accounts: accounts.length, free: free.length, unknown: free.filter((a) => ranked.states[a.ref] === 'blind').map((a) => a.ref) }
 }
