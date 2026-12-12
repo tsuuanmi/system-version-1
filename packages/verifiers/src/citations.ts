@@ -304,21 +304,32 @@ function ipv6Bytes(address: string): number[] | undefined {
   return groups.flatMap((g) => [parseInt(g, 16) >> 8, parseInt(g, 16) & 255])
 }
 
-/** Whether `address` is loopback, private, link-local, unique-local or unspecified (IPv4, IPv6 or IPv4-mapped); an address that cannot be read counts as internal. */
+/** Whether `address` is loopback, private, link-local, unique-local, unspecified, carrier-grade NAT, benchmarking, IETF-protocol, multicast or reserved (IPv4, IPv6, IPv4-mapped, or NAT64 by its embedded IPv4); an address that cannot be read counts as internal. */
 function isInternalAddress(address: string): boolean {
   const kind = isIP(address)
   if (kind === 0) return true
-  const v4 = (a: number, b: number) =>
-    a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+  const v4 = (a: number, b: number, c: number) =>
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 192 && b === 0 && c === 0) ||
+    a >= 224
   if (kind === 4) {
-    const [a, b] = address.split('.').map(Number)
-    return v4(a!, b!)
+    const [a, b, c] = address.split('.').map(Number)
+    return v4(a!, b!, c!)
   }
   const bytes = ipv6Bytes(address)
   if (!bytes) return true
-  if (bytes.slice(0, 10).every((b) => b === 0) && bytes[10] === 255 && bytes[11] === 255) return v4(bytes[12]!, bytes[13]!)
+  if (bytes.slice(0, 10).every((b) => b === 0) && bytes[10] === 255 && bytes[11] === 255) return v4(bytes[12]!, bytes[13]!, bytes[14]!)
+  if (bytes[0] === 0 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b && bytes.slice(4, 12).every((b) => b === 0))
+    return v4(bytes[12]!, bytes[13]!, bytes[14]!) // NAT64
   if (bytes.slice(0, 15).every((b) => b === 0) && bytes[15]! <= 1) return true // :: and ::1
-  return (bytes[0] === 0xfe && (bytes[1]! & 0xc0) === 0x80) || (bytes[0]! & 0xfe) === 0xfc
+  return (bytes[0] === 0xfe && (bytes[1]! & 0xc0) === 0x80) || (bytes[0]! & 0xfe) === 0xfc || bytes[0] === 0xff
 }
 
 /** Throws `internal address` unless `url` is http(s) and its host resolves only to public addresses (or is listed in `internalHosts`). */

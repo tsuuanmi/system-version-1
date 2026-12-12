@@ -396,6 +396,15 @@ describe('verify', { concurrency: true }, () => {
     )
   })
 
+  test('citeaddr-1: through a real Host, a citation whose URL is on 100.100.100.200 is unreachable as an internal address', async () => {
+    const ran = await system(['work', 'submit', '--workflow', RESEARCH, '--input', await task('FAKE:outputs FAKE:cite=http://100.100.100.200/x')])
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.find((e) => e.type === 'verified' && e.stepId === 'citations')!
+    const evidence = await artifact(verified.evidence![0]!)
+    assert.equal(evidence.envelope.kind, 'citation-check')
+    assert.equal((evidence.envelope.content.results as { error?: string }[])[0]?.error, 'fetch failed: internal address', JSON.stringify(evidence))
+  })
+
   test('Research: a Task with a repository base passes citations with report bytes', async () => {
     const ran = await system(['work', 'submit', '--workflow', RESEARCH, '--input', await task(`FAKE:outputs FAKE:cite=${site}/article`, gitRepo())])
     const record = await show(ran.stdout.trim())
