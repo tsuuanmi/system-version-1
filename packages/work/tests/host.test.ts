@@ -360,6 +360,56 @@ test('a Work whose held publish the operator approved while the Host drained is 
   await second.close()
 })
 
+test('a cancel asked during an apply that comes back held is not applied after decide approves', async () => {
+  const f = fixture()
+  const publisher = f.capabilities.routeEffect('git.publish').selected!
+  const apply = publisher.apply.bind(publisher)
+  const merge = `sha256:${'a'.repeat(64)}`
+  let applies = 0
+  let inside!: () => void
+  const arrived = new Promise<void>((resolve) => (inside = resolve))
+  let leaveApply!: () => void
+  const gate = new Promise<void>((resolve) => (leaveApply = resolve))
+  publisher.apply = async (intent) => {
+    if (intent.approvedMerge) {
+      applies++
+      return apply(intent)
+    }
+    inside()
+    await gate
+    return { state: 'failed', reason: 'inconclusive', held: merge, detail: {} }
+  }
+  const host = await f.startHost(newHome())
+  const { id } = await host.submit(f.admission('develop.yaml'))
+  const running = host.run(id)
+  await arrived
+  assert.equal(await host.cancel(id, { caller, reason: 'stop', commandId: 'cancel-1' }), 'requested')
+  leaveApply()
+  const held = await running
+  assert.equal(held.state.status, 'held')
+  assert.equal(host.view.get(id)!.state.status, 'held')
+  const decided = await host.decide(id, { decision: 'approved', caller, reason: 'reviewed' })
+  assert.equal(decided.state.status, 'succeeded')
+  assert.equal(applies, 1)
+  assert.notEqual((decided.receipts ?? []).find((r) => r.commandId === 'cancel-1')?.result.status, 'cancelled')
+  await host.close()
+})
+
+test('a cancel asked while an attempt is in flight still records cancelled', async () => {
+  const f = fixture()
+  const host = await f.startHost(newHome())
+  const { id } = await host.submit(f.admission('brainstorm.yaml'))
+  f.hold('idea-b')
+  const running = host.run(id)
+  await f.arrived('idea-b')
+  assert.equal(await host.cancel(id, { caller, reason: 'stop', commandId: 'cancel-1' }), 'requested')
+  f.release('idea-b')
+  const done = await running
+  assert.equal(done.state.status, 'cancelled')
+  assert.equal(done.receipts!.find((r) => r.commandId === 'cancel-1')!.result.status, 'cancelled')
+  await host.close()
+})
+
 test('a Work whose held publish was denied is not carried on by the next Host', async () => {
   const f = fixture()
   f.capabilities.routeEffect('git.publish').selected!.approval = () => 'marking the pull request ready for review'
