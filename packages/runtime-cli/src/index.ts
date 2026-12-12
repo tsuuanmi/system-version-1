@@ -339,6 +339,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
               const mark = signedOut.get(account.ref)
               if (!mark) return { ready: true, state: 'ready', detail: 'not locked' }
               signedOut.delete(account.ref)
+              // The cached report may be the signed-out read that set the mark: drop it, so the next quota read asks the provider again (nothing is sent now).
+              quotas.get(account.ref)?.invalidate()
               return { ready: true, state: 'ready', detail: `signed-out mark set by ${mark.byAttempt ? 'an attempt' : 'a quota read'} removed` }
             }
             await lockTable?.delete(account.ref)
