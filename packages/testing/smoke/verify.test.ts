@@ -116,8 +116,13 @@ after(async () => {
   rmSync(home, { recursive: true, force: true })
 })
 
-const task = async (text: string, repository?: string) =>
-  (await system(['task', 'new', '--text', text, ...(repository ? ['--repo', repository] : [])])).stdout.trim().split('\n').at(-1)!
+/** The ID `task new` prints; a command that did not exit 0 fails here, with its stderr, not two calls later as an invalid input. */
+const newId = async (args: string[]) => {
+  const made = await system(['task', 'new', ...args])
+  assert.equal(made.status, 0, made.stderr)
+  return made.stdout.trim().split('\n').at(-1)!
+}
+const task = (text: string, repository?: string) => newId(['--text', text, ...(repository ? ['--repo', repository] : [])])
 /** The Software Engineering file without its publish step: these tests are about verification (packages/testing/smoke/publish.test.ts covers the whole file). */
 const SE = join(home, 'software-engineering-checks.yaml')
 writeFileSync(
@@ -512,8 +517,7 @@ describe('verify', { concurrency: true }, () => {
           }),
         },
       })
-    const item = async (dir: string) =>
-      (await system(['task', 'new', '--text', 'unused: a file Item carries its YAML', '--repo', dir, '--item', 'd-1'])).stdout.trim().split('\n').at(-1)!
+    const item = (dir: string) => newId(['--text', 'unused: a file Item carries its YAML', '--repo', dir, '--item', 'd-1'])
 
     test('a change that leaves the named test as it is fails the implement attempt with cause entry-test-unchanged, naming the file', async () => {
       const made = itemRepo('FAKE:edit')
@@ -526,31 +530,6 @@ describe('verify', { concurrency: true }, () => {
       assert.equal(observed.status, 'failed')
       assert.deepEqual(observed.failure, { kind: 'no-change', cause: 'entry-test-unchanged' })
       assert.match(observed.reason!, /t\/d\.test\.ts/)
-    })
-
-    test('unchangedEntryTests reads YAML bases and does not read STATUS for stored legacy bases', async () => {
-      // A stored Task from before Item files: its base holds only a STATUS.md line whose Done when names t/d.test.ts. STATUS.md is never read, so no test is named.
-      const made = makeRepo({
-        tmp: home,
-        branch: 'dev',
-        files: {
-          '.system/checks.yaml': 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n',
-          '.system/repository.yaml': 'entryTests: [t/]\n',
-          'README.md': 'base\n',
-          'STATUS.md': '- [ ] d-1 Do `README.md`: "base" (Done when: `t/d.test.ts`)\n',
-        },
-      })
-      await cli.stop()
-      const old = await seedTask(home, {
-        repository: realpathSync(made.dir),
-        commit: made.git('rev-parse', 'HEAD'),
-        tree: made.git('rev-parse', 'HEAD^{tree}'),
-        instructions: 'FAKE:edit Carry out Item d-1 of STATUS.md',
-        item: 'd-1',
-      })
-      await cli.start()
-      const ran = await system(['work', 'submit', '--workflow', SE, '--input', old, '--force'])
-      assert.equal(ran.status, 0, ran.stdout + ran.stderr)
     })
 
     test('a change that adds the named test is not refused', async () => {
@@ -590,5 +569,46 @@ describe('gate', () => {
     assert.equal(piped.status, 1)
     assert.match(piped.stderr, /needs a human at a terminal/)
     assert.equal(g.show(ran.stdout.trim()).state.status, 'held')
+  })
+})
+
+/** The test seeds a stored Task into a stopped Host, so it has a Host and home of its own: the concurrent `verify` suite never stops the Host it shares. */
+describe('verify: stored legacy base', () => {
+  const g = createPublishEnv('system-verify-legacy')
+  before(() => g.init())
+  after(() => g.close())
+
+  test('unchangedEntryTests reads YAML bases and does not read STATUS for stored legacy bases', async () => {
+    // A stored Task from before Item files: its base holds only a STATUS.md line whose Done when names t/d.test.ts. STATUS.md is never read, so no test is named.
+    const made = makeRepo({
+      tmp: g.home,
+      branch: 'dev',
+      files: {
+        '.system/checks.yaml': 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n',
+        '.system/repository.yaml': 'entryTests: [t/]\n',
+        'README.md': 'base\n',
+        'STATUS.md': '- [ ] d-1 Do `README.md`: "base" (Done when: `t/d.test.ts`)\n',
+      },
+    })
+    const checksOnly = join(g.home, 'software-engineering-checks.yaml')
+    writeFileSync(
+      checksOnly,
+      readFileSync(g.SE_MERGE, 'utf8')
+        .replace('uses: integrate.yaml', 'uses: checks.yaml')
+        .replace('    with: { event: pull_request }\n', '')
+        .replace('integrate.checks, integrate.publish', 'integrate.checks'),
+    )
+    g.profile('http://127.0.0.1:1')
+    await g.cli.stop()
+    const old = await seedTask(g.home, {
+      repository: realpathSync(made.dir),
+      commit: made.git('rev-parse', 'HEAD'),
+      tree: made.git('rev-parse', 'HEAD^{tree}'),
+      instructions: 'FAKE:edit Carry out Item d-1 of STATUS.md',
+      item: 'd-1',
+    })
+    await g.restart()
+    const ran = await g.systemAsync(['work', 'submit', '--workflow', checksOnly, '--input', old, '--force'])
+    assert.equal(ran.status, 0, ran.stdout + ran.stderr)
   })
 })
