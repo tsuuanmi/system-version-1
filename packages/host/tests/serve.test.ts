@@ -65,3 +65,45 @@ test('a Host whose process outlives its stop is made to exit with its status, na
     clearInterval(lingering)
   }
 })
+
+test("an upgrade started by a client's hello that rejects is logged as upgrade failed and raises no unhandled rejection", { timeout: 120_000 }, async () => {
+  const { connectHello } = await import('@system/host-protocol')
+  const home = fresh()
+  const real = await fixture().startHost(home)
+  const host = Object.create(real, {
+    view: {
+      value: Object.create(real.view, {
+        drain: {
+          value: async () => {
+            throw new Error('drain broke')
+          },
+        },
+      }),
+    },
+  })
+  const lines: string[] = []
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown) => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+  const serving = await serveHost({
+    host,
+    home,
+    services: {} as Services,
+    log: (line) => lines.push(line),
+    version: 'code-1',
+    codeVersion: () => 'code-2',
+    building: () => false,
+    upgradePoll: 3_600_000,
+  })
+  try {
+    const caller = { type: 'human', operatorId: 'tan' } as const
+    await assert.rejects(connectHello(socketPath(home), { version: 'code-2', caller, retry: 0 }))
+    for (let tries = 0; tries < 500 && !lines.some((line) => line.startsWith('upgrade failed:')); tries++) await new Promise((r) => setTimeout(r, 10))
+    await new Promise((r) => setTimeout(r, 20))
+    assert.ok(lines.includes('upgrade failed: drain broke'), lines.join('\n'))
+    assert.deepEqual(unhandled, [])
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+    await serving.stop()
+  }
+})
