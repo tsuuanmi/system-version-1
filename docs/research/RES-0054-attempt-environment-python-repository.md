@@ -43,14 +43,15 @@ The same install as a required check takes 3 s (the repository's `.system/checks
 From the stored logs of every `implement` Attempt on the two Python repositories this Host serves (95 Attempts, read on
 2026-12-12; an install command is one that holds `uv sync`, `uv pip` or `pip install`):
 
-| Repository | Attempts | Ran an install 3 times or more | Ran `pytest` | Median | Longest | Total |
+| Repository | Attempts | Ran an install 3 times or more | Named `pytest` | Median | Longest | Total |
 | --- | --- | --- | --- | --- | --- | --- |
 | adopted 2026-12-12 (heavy lock file) | 12 | 8 | 11 | 73.5 min | 120.1 min | 12.0 h |
 | the other | 83 | 0 | 3 | 4.7 min | 26.8 min | 9.6 h |
 
 On the first, the eight Attempts spent most of their time on the install and two never finished it; one that succeeded
-after 102 minutes got there by leaving the GPU packages out of the install. On the second, 80 of 83 Attempts ran no test
-at all, so the Worker never saw the test it wrote go red or green; the checks were the first to run it.
+after 102 minutes got there by leaving the GPU packages out of the install. The second repository does not show the problem: 63 of its 83 Attempts ran Python through `uv run`, `unittest` or a
+script of the repository (only 3 named `pytest`), with no repeated install; its lock file is small enough for an install
+from an empty cache to finish. So the cost depends on the size of the lock file, not on Python as such.
 
 Not measured: whether the environment (5.9 GiB here) is linked or copied when the Attempt directory is on another file
 system than the cache.
