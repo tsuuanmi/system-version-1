@@ -117,18 +117,77 @@ export const citationCheckSchema = z
   .strict()
 type CheckResult = z.infer<typeof citationCheckSchema>['results'][number]
 
-const INLINE_TAG = /<\/?(?:a|abbr|b|bdi|bdo|cite|code|data|dfn|em|i|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)(?:\s[^>]*)?>/gi
+/** A tag name of the inline-tag regex of the previous release, found at the start of a tag only when `>` or whitespace follows (the regex tries the alternatives in turn until that holds). */
+const INLINE_TAG_START = /<\/?(?:a|abbr|b|bdi|bdo|cite|code|data|dfn|em|i|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)(?=[\s>])/gi
+const BLOCK_START = /<(script|style)/gi
+
+/**
+ * The text with its tags removed, in linear time. It gives what these three
+ * regexes in turn gave (a stored Verdict stays what it was), which rescan to
+ * the end of the text from every `<` that no `>` follows, so a page of
+ * unclosed `<` took quadratic time:
+ * `<(script|style)[\s\S]*?<\/\1>` to one space, `<\/?(?:inline names)(?:\s[^>]*)?>`
+ * to nothing, `<[^>]+>` to one space. Each pass remembers that no closer is left.
+ */
+function removeTags(text: string): string {
+  const closed = { script: /<\/script>/gi, style: /<\/style>/gi }
+  const gone = { script: false, style: false }
+  const blocks = replaceMatches(text, BLOCK_START, ' ', (m, from) => {
+    const name = m[1]!.toLowerCase() as 'script' | 'style'
+    if (gone[name]) return -1
+    const closer = closed[name]
+    closer.lastIndex = from
+    const found = closer.exec(text)
+    if (!found) {
+      gone[name] = true
+      return -1
+    }
+    return found.index + found[0].length
+  })
+  let noGt = false
+  const inline = replaceMatches(blocks, INLINE_TAG_START, '', (m, from) => {
+    if (blocks[from] === '>') return from + 1
+    if (noGt) return -1
+    const gt = blocks.indexOf('>', from + 1)
+    if (gt < 0) {
+      noGt = true
+      return -1
+    }
+    return gt + 1
+  })
+  let noClose = false
+  return replaceMatches(inline, /</g, ' ', (_m, from) => {
+    if (noClose) return -1
+    const gt = inline.indexOf('>', from)
+    if (gt < 0) {
+      noClose = true
+      return -1
+    }
+    return gt === from ? -1 : gt + 1
+  })
+}
+
+/** Replaces each span that starts at a match of the global `start` and ends where `end` says (the index after it, or -1 for no span here), left to right, never overlapping. */
+function replaceMatches(text: string, start: RegExp, replacement: string, end: (m: RegExpExecArray, from: number) => number): string {
+  let out = ''
+  let last = 0
+  start.lastIndex = 0
+  for (let m = start.exec(text); m; m = start.exec(text)) {
+    const to = end(m, m.index + m[0].length)
+    if (to < 0) continue
+    out += text.slice(last, m.index) + replacement
+    last = to
+    start.lastIndex = to
+  }
+  start.lastIndex = 0
+  return out + text.slice(last)
+}
 
 /** Text for matching: scripts and styles removed, inline tags (`a`, `span`, `em`...) removed with nothing because they are not word boundaries, every other tag read as a space, Markdown links reduced to their text and code/emphasis marks dropped, common entities decoded, `|` read as whitespace, case and whitespace folded, and no space before `,.;:!?)`. */
 export function normalize(text: string, html = true): string {
   const marked = text.replace(/\[([^\]]*)\]\([^)\s]*\)/g, '$1').replace(/[`*_]/g, '')
   // Tags are markup only in HTML: a page of another media type keeps every `<` and `>` (Item citetext-1).
-  const tagless = html
-    ? marked
-        .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
-        .replace(INLINE_TAG, '')
-        .replace(/<[^>]+>/g, ' ')
-    : marked
+  const tagless = html ? removeTags(marked) : marked
   return tagless
     .replace(/&nbsp;|&#160;/g, ' ')
     .replace(/&amp;/g, '&')

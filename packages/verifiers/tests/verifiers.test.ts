@@ -769,6 +769,80 @@ test('normalize folds markup, entities, typographic quotes and whitespace', () =
   assert.equal(normalize('<p>It’s  &quot;A&quot;\n<b>B</b></p>'), 'it\'s "a" b')
 })
 
+/** The previous release's tag removal, verbatim: the reference the linear form must equal. */
+const oldNormalize = (text: string, html = true): string => {
+  const INLINE = /<\/?(?:a|abbr|b|bdi|bdo|cite|code|data|dfn|em|i|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)(?:\s[^>]*)?>/gi
+  const marked = text.replace(/\[([^\]]*)\]\([^)\s]*\)/g, '$1').replace(/[`*_]/g, '')
+  const tagless = html
+    ? marked
+        .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+        .replace(INLINE, '')
+        .replace(/<[^>]+>/g, ' ')
+    : marked
+  return tagless
+    .replace(/&nbsp;|&#160;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;|&#34;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/[–—]/g, '-')
+    .replace(/[\s|]+/g, ' ')
+    .replace(/ ([,.;:!?)])/g, '$1')
+    .trim()
+    .toLowerCase()
+}
+
+test('normalize gives the same text as the tag regexes on generated inputs and takes linear time on unclosed tags', () => {
+  let seed = 12345
+  const next = (n: number) => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    return (seed >>> 8) % n
+  }
+  const pieces = [
+    '<',
+    '>',
+    '/',
+    ' ',
+    '"',
+    "'",
+    'a',
+    'b',
+    'x',
+    'script',
+    'style',
+    'SCRIPT',
+    'Style',
+    '</script>',
+    '</style>',
+    '<script',
+    '<style',
+    '<a ',
+    '</a>',
+    '<b>',
+    '<span ',
+    '\n',
+    'abbr',
+    'i',
+    's',
+  ]
+  for (let n = 0; n < 6000; n++) {
+    let text = ''
+    for (let k = next(14); k > 0; k--) text += pieces[next(pieces.length)]
+    for (const html of [true, false]) assert.equal(normalize(text, html), oldNormalize(text, html), JSON.stringify(text))
+  }
+  for (const unit of ['<a ', '<script ', '<style ', '<', '</script', '<span x="', '<a>< ']) {
+    const page = unit.repeat(Math.ceil(2_000_000 / unit.length))
+    const started = Date.now()
+    normalize(page)
+    assert.ok(Date.now() - started < 2000, `${JSON.stringify(unit)} took ${Date.now() - started} ms`)
+  }
+  const small = '<a '.repeat(300) + '<script '.repeat(300)
+  assert.equal(normalize(small), oldNormalize(small))
+})
+
 test('normalize drops Markdown code and emphasis marks and keeps link text (real cases from held research Works)', () => {
   // The Worker read pages as Markdown; the page text is rendered, so the marks must not matter.
   assert.equal(normalize('the `"input"` field'), normalize('the "input" field'))
