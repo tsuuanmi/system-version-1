@@ -282,6 +282,23 @@ test('i-12: an Item with workflow: investigate is done after its Work succeeded,
   )
 })
 
+test("an Item whose title contains ' - ' and names a workflow is carried with that workflow", () => {
+  const dir = mkdtempSync(join(home, 'dash-repo-'))
+  const git = (...args: string[]) => gitIn(dir, args)
+  git('init', '--quiet', '-b', 'dev')
+  writeFileSync(join(dir, 'README.md'), 'smoke test\n')
+  writeItem(dir, 'd-1', 'Fix a - b', { anchor: 'smoke test', workflow: 'investigate' })
+  git('add', '.')
+  git('commit', '--quiet', '-m', 'init')
+  rmSync(log, { force: true })
+  const carried = system(['items', 'carry', 'd-1', '--repo', dir])
+  assert.equal(JSON.parse(carried.stdout).outcome, 'succeeded', carried.stdout + carried.stderr)
+  assert.deepEqual(
+    calls().map((l) => l.split(' ')[1]),
+    ['investigate'],
+  )
+})
+
 test('sch-5: system items carry --schedule <file> --check starts nothing and names a repository whose status cannot be read', () => {
   const schedule = join(home, 'check.yaml')
   writeFileSync(schedule, `kind: items\nrepositories: [${project}, ${join(home, 'no-such-repo')}]\nat: daily\n`)
