@@ -262,10 +262,12 @@ export async function ask(deps: AskDeps, request: AskRequest, options: AskOption
     else {
       // The browser ending under the tab (a crash, another tab's forced close) is the cause, whatever the page's call said;
       // if the browser lives and the tab's own page is closed, the session is broken, whatever the pending call threw.
+      // A send that may have gone out keeps its cause (`send_unknown`) whatever the page or browser did meanwhile.
       let cause = error
+      const sendUnknown = error instanceof Failure && error.code === 'send_unknown'
       try {
-        tab?.check()
-        if (tab?.page.isClosed() && !(cause instanceof ProviderError && cause.kind === 'session_broken')) {
+        if (!sendUnknown) tab?.check()
+        if (!sendUnknown && tab?.page.isClosed() && !(cause instanceof ProviderError && cause.kind === 'session_broken')) {
           cause = new ProviderError('session_broken', 'the page was closed')
         }
       } catch (ended) {
