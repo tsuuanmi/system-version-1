@@ -4,7 +4,8 @@
  * fake Workers.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type Socket } from 'node:net'
 import { join } from 'node:path'
@@ -768,5 +769,88 @@ test('a list whose Host answers within connectRetryMs is complete in the first a
     await served?.close()
     await host.close()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+/** A raw `system mcp` over stdio on a Host whose `work.submit` waits for `release()`: the SDK client cannot offer the Tasks extension. */
+async function heldSubmit() {
+  const dir = mkdtempSync('/tmp/sm-held-')
+  mkdirSync(join(dir, 'system'))
+  mkdirSync(join(dir, 'data'))
+  const f = fixture()
+  const host = await f.startHost(join(dir, 'data'))
+  const methods = operations({ capabilities: f.capabilities, artifact: (id: string) => artifacts.get(id) } as Services)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const submit = methods['work.submit']
+  const held = { ...methods, 'work.submit': { ...submit, handler: async (h: any, p: unknown, c: any) => (await gate, submit.handler(h, p, c)) } }
+  const server = await serve(host, { path: join(dir, 'system', 'host.sock'), methods: held as typeof methods })
+  const child = spawn(process.execPath, [entry, 'mcp'], { env: { ...process.env, DSH_HOME: dir, SYSTEM_OPERATOR_ID: 'o1' }, stdio: ['pipe', 'pipe', 'ignore'] })
+  const replies = new Map<number, (reply: any) => void>()
+  const got: any[] = []
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    const reply = JSON.parse(line)
+    got.push(reply)
+    replies.get(reply.id)?.(reply)
+  })
+  const answer = (id: number) =>
+    new Promise<any>((resolve) => (got.find((r) => r.id === id) ? resolve(got.find((r) => r.id === id)) : replies.set(id, resolve)))
+  let next = 0
+  const send = (method: string, params: Record<string, unknown>, tasks: boolean): number => {
+    const meta = {
+      'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+      'io.modelcontextprotocol/clientInfo': { name: 'raw', version: '0' },
+      'io.modelcontextprotocol/clientCapabilities': tasks ? { extensions: { 'io.modelcontextprotocol/tasks': {} } } : {},
+    }
+    next += 1
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: next, method, params: { ...params, _meta: meta } })}\n`)
+    return next
+  }
+  const close = async () => {
+    release()
+    child.kill()
+    await server.close()
+    await host.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+  return { send, answer, release, got, close }
+}
+
+test('a Tasks work.submit that the Host holds does not delay the answer to a later tools/list', { timeout: 120_000 }, async () => {
+  const raw = await heldSubmit()
+  try {
+    const submit = raw.send('tools/call', { name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } }, true)
+    const list = raw.send('tools/list', {}, false)
+    const listed = await raw.answer(list)
+    assert.ok(Array.isArray(listed.result.tools))
+    assert.equal(
+      raw.got.some((r) => r.id === submit),
+      false,
+    )
+    raw.release()
+    const task = await raw.answer(submit)
+    assert.equal(task.result.resultType, 'task')
+    assert.equal(typeof task.result.taskId, 'string')
+  } finally {
+    await raw.close()
+  }
+})
+
+test('two Tasks requests at once each get their own answer', { timeout: 120_000 }, async () => {
+  const raw = await heldSubmit()
+  try {
+    const first = raw.send('tools/call', { name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } }, true)
+    const second = raw.send('tools/call', { name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } }, true)
+    const unknown = raw.send('tasks/get', { taskId: 'no-such-work' }, true)
+    assert.equal((await raw.answer(unknown)).error.code, -32602)
+    raw.release()
+    const [a, b] = await Promise.all([raw.answer(first), raw.answer(second)])
+    assert.equal(a.result.resultType, 'task')
+    assert.equal(b.result.resultType, 'task')
+    assert.notEqual(a.result.taskId, b.result.taskId)
+  } finally {
+    await raw.close()
   }
 })

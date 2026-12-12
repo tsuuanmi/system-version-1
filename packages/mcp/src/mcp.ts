@@ -944,7 +944,8 @@ function stdioTransport(
     wrapper.onclose?.()
   }
 
-  const deliver = async (message: JSONRPCMessage): Promise<void> => {
+  /** Delivers a message; resolves once the chain may go on, to the rest of a Tasks request (boxed: an async function would await a bare promise) that is still waiting for the Host. */
+  const deliver = async (message: JSONRPCMessage): Promise<{ detached: Promise<void> } | undefined> => {
     if (isRequest(message)) {
       if (message.params?._meta?.[PROTOCOL_VERSION] === undefined) {
         // basic/index `_meta`: a request missing a required field MUST get -32602 (an unsupported version is -32022, served by the SDK).
@@ -952,19 +953,24 @@ function stdioTransport(
         const error =
           message.method === 'initialize' ? { code: -32022, message: RECONNECT, data: { supported: ['2026-07-28'] } } : { code: -32602, message: RECONNECT }
         await wrapper.send({ jsonrpc: '2.0', id: message.id, error })
-        return
+        return undefined
       }
       if (message.method === 'subscriptions/listen' && (message.params?.notifications as SubscriptionFilter | undefined)?.resourceSubscriptions !== undefined) {
         await wrapper.send({ jsonrpc: '2.0', id: message.id, error: { code: -32602, message: NO_RESOURCE_SUBSCRIPTIONS } })
-        return
+        return undefined
       }
     }
     if (isRequest(message) && (message.method === 'tools/call' || message.method.startsWith('tasks/'))) {
-      const answer = await tasks(message).catch((error): Answer => ({ error: { code: -32603, message: (error as Error).message } }))
-      if (answer) {
-        await wrapper.send({ jsonrpc: '2.0', id: message.id, ...answer } as JSONRPCMessage)
-        return
-      }
+      const answered = tasks(message)
+        .catch((error): Answer => ({ error: { code: -32603, message: (error as Error).message } }))
+        .then(async (answer) => {
+          if (answer) await wrapper.send({ jsonrpc: '2.0', id: message.id, ...answer } as JSONRPCMessage)
+          else wrapper.onmessage?.(message)
+        })
+      // A Tasks request waits for the Host in its own time: only it is taken off the chain, and still counted until its answer is sent.
+      if (message.method.startsWith('tasks/') || (message.params?.name === 'work.submit' && offersTasks(message))) return { detached: answered }
+      await answered
+      return undefined
     }
     wrapper.onmessage?.(message)
   }
@@ -987,12 +993,19 @@ function stdioTransport(
     }
     unprocessed++
     // In order, so that the answers keep the order of the requests.
+    const finish = () => {
+      unprocessed--
+      attempt()
+    }
     queue = queue
       .then(() => deliver(message))
-      .catch((error) => wrapper.onerror?.(error))
-      .finally(() => {
-        unprocessed--
-        attempt()
+      .then((rest) => {
+        if (!rest) return finish()
+        void rest.detached.catch((error) => wrapper.onerror?.(error)).finally(finish)
+      })
+      .catch((error) => {
+        wrapper.onerror?.(error)
+        finish()
       })
   }
   function onData(chunk: Buffer | string): void {
