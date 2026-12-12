@@ -322,6 +322,71 @@ test('readStatus starts the same number of git processes for 3 Item files as for
   assert.equal(many, few)
 })
 
+function countGitFetches(tracePath: string): number {
+  return readFileSync(tracePath, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { event: string; name?: string })
+    .filter((e) => e.event === 'cmd_name' && e.name === 'fetch').length
+}
+
+test('concurrent readStatus calls start one git fetch and a read after a failed fetch starts none', async () => {
+  const bin = mkdtempSync(join(tmpdir(), 'system-fetch-trace-'))
+  const trace = join(bin, 'trace.json')
+  const realPath = process.env.PATH
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nPATH='${realPath}' GIT_TRACE2_EVENT='${trace}' exec git "$@"\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  writeFileSync(trace, '')
+  process.env.PATH = `${bin}:${realPath}`
+
+  const r1 = makeRepo({ branch: 'dev', files: { '.system/items/i-1.yaml': itemYaml('i-1') } })
+  const bare1 = join(r1.root, 'origin.git')
+  const r2 = makeRepo({ branch: 'dev', files: { '.system/items/i-2.yaml': itemYaml('i-2') } })
+  const bare2 = join(r2.root, 'origin.git')
+
+  try {
+    sh(r1.root, 'init', '--bare', '--quiet', '-b', 'dev', bare1)
+    sh(r1.dir, 'remote', 'add', 'origin', bare1)
+    sh(r1.dir, 'push', '--quiet', 'origin', 'dev')
+    sh(r1.dir, 'fetch', '--quiet', 'origin', 'dev')
+
+    writeFileSync(trace, '')
+    const concurrent = await Promise.all([readStatus(r1.dir), readStatus(r1.dir), readStatus(r1.dir)])
+    for (const st of concurrent) {
+      assert.equal(st.items.length, 1)
+      assert.match(st.note, /^read origin\/dev /)
+    }
+    assert.equal(countGitFetches(trace), 1)
+
+    sh(r2.root, 'init', '--bare', '--quiet', '-b', 'dev', bare2)
+    sh(r2.dir, 'remote', 'add', 'origin', bare2)
+    sh(r2.dir, 'push', '--quiet', 'origin', 'dev')
+    sh(r2.dir, 'fetch', '--quiet', 'origin', 'dev')
+    rmSync(bare2, { recursive: true, force: true })
+
+    writeFileSync(trace, '')
+    const first = await readStatus(r2.dir)
+    assert.equal(first.items.length, 1)
+    assert.match(first.note, /fetch failed \(/)
+    assert.equal(countGitFetches(trace), 1)
+
+    const second = await readStatus(r2.dir)
+    assert.equal(second.items.length, 1)
+    assert.match(second.note, /fetch failed \(/)
+    assert.equal(second.note, first.note)
+    assert.equal(countGitFetches(trace), 1)
+
+    const forced = await readStatus(r2.dir, { fetchAfterMs: 0 })
+    assert.match(forced.note, /fetch failed \(/)
+    assert.equal(countGitFetches(trace), 2)
+  } finally {
+    process.env.PATH = realPath
+    rmSync(bin, { recursive: true, force: true })
+    rmSync(r1.root, { recursive: true, force: true })
+    rmSync(r2.root, { recursive: true, force: true })
+  }
+})
+
 test('itemf-2: readStatus reads .system/items/ when present, names bad files by path, keeps markers, and checks itemFileAnchorProblems', async () => {
   const r = makeRepo({
     branch: 'dev',

@@ -58,8 +58,9 @@ async function refAge(repository: string, ref: string): Promise<string | undefin
   }
 }
 
-/** `status` fetches `origin dev` when the last fetch of the repository (by this process) is older than `CLOCKS.statusFetchMaxAgeMs`. */
-const lastFetch = new Map<string, number>()
+/** `status` fetches `origin dev` when the last fetch of the repository (by this process) is older than `CLOCKS.statusFetchMaxAgeMs`, remembering failures too. */
+const lastFetch = new Map<string, { at: number; error?: string }>()
+const inFlight = new Map<string, Promise<Awaited<ReturnType<typeof fetchOrigin>>>>()
 
 interface ReadStatusOptions {
   /** Fetch again when the last fetch is older than this (default `CLOCKS.statusFetchMaxAgeMs`); 0 always fetches. */
@@ -144,14 +145,28 @@ export async function readStatus(path: string, options: ReadStatusOptions = {}):
   const { integrationBranch, remote: origin, batchPrefix } = await repositoryConfig(top)
   const was = lastFetch.get(top)
   const maxAge = options.fetchAfterMs ?? CLOCKS.statusFetchMaxAgeMs
-  let fetched = was !== undefined && Date.now() - was < maxAge ? `fetched ${Math.round((Date.now() - was) / 1000)} s ago` : undefined
+  let fetched: string | undefined
   let failed: string | undefined
-  if (!fetched) {
-    const result = await fetchOrigin(top, integrationBranch)
-    if (result.state === 'fetched') {
-      lastFetch.set(top, Date.now())
-      fetched = 'fetched just now'
-    } else if (result.state === 'failed') failed = result.error
+  if (maxAge > 0 && was !== undefined && Date.now() - was.at < maxAge) {
+    if (was.error !== undefined) failed = was.error
+    else fetched = `fetched ${Math.round((Date.now() - was.at) / 1000)} s ago`
+  } else {
+    let pending = inFlight.get(top)
+    if (!pending) {
+      pending = fetchOrigin(top, integrationBranch)
+        .then((result) => {
+          if (result.state === 'fetched') lastFetch.set(top, { at: Date.now() })
+          else if (result.state === 'failed') lastFetch.set(top, { at: Date.now(), error: result.error })
+          return result
+        })
+        .finally(() => {
+          inFlight.delete(top)
+        })
+      inFlight.set(top, pending)
+    }
+    const result = await pending
+    if (result.state === 'fetched') fetched = 'fetched just now'
+    else if (result.state === 'failed') failed = result.error
   }
   const remote = (await resolve(top, `refs/remotes/${origin}/${integrationBranch}`)) !== undefined
   const ref = remote ? `${origin}/${integrationBranch}` : integrationBranch
