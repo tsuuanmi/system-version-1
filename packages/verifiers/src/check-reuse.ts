@@ -30,7 +30,7 @@ export interface ReuseIndex {
 
 /**
  * The reuse index of one verify. The earlier passes are read once, at the first `find`: one Map of key and check name to the first run with it that passed
- * (evidence of a `code.required-checks` pass verdict, a verdict that ran it over one that itself reused it); `repositoryConfig` is read once, and the
+ * (evidence of a `code.required-checks` pass verdict, one whose subject is in the run's inputs over one that only cites it); `repositoryConfig` is read once, and the
  * file list of a commit is read and indexed by name once.
  */
 export function reuseIndex(
@@ -127,22 +127,26 @@ export function reuseIndex(
   let passes: Map<string, { run: string; verdict: string }> | undefined
   const passesOf = (): Map<string, { run: string; verdict: string }> => {
     if (passes) return passes
-    // Evidence ID to the pass verdict that holds it (a verdict that ran it, over one that itself reused it).
-    const held = new Map<string, string>()
+    // Evidence ID to the pass verdicts that hold it, with each one's subject, in the store's order.
+    const held = new Map<string, { id: string; subject: string }[]>()
     for (const id of artifacts.idsByKind('verdict')) {
-      const verdict = artifacts.content<{ verdict: string; reason: string; evidence: string[]; verifier: { ref: string } }>(id, 'verdict')
+      const verdict = artifacts.content<{ verdict: string; subject: string; evidence: string[]; verifier: { ref: string } }>(id, 'verdict')
       if (!verdict) continue
       if (verdict.verdict !== 'pass' || verdict.verifier.ref !== 'code.required-checks') continue
-      for (const evidence of verdict.evidence) if (!held.has(evidence) || !verdict.reason.includes('(reused ')) held.set(evidence, id)
+      for (const evidence of verdict.evidence) held.set(evidence, [...(held.get(evidence) ?? []), { id, subject: verdict.subject }])
     }
     // Each held run that passed cleanly, by key and name; the first in the store's order wins.
     passes = new Map()
     for (const id of artifacts.idsByKind('check-run')) {
-      const verdict = held.get(id)
-      if (!verdict) continue
+      const holders = held.get(id)
+      if (!holders) continue
       const run = artifacts.content<CheckRun>(id, 'check-run')
       if (!run) continue
       if (run.key === undefined || run.exitCode !== 0 || run.timedOut || run.leftovers?.length) continue
+      // A verdict ran the run when the run's inputs hold the verdict's subject; one that only cites it comes after; a run without inputs was run by none.
+      const read = artifacts.get(id)
+      const inputs = read.state === 'stored' ? (read.envelope.inputs ?? []) : []
+      const verdict = (holders.find((holder) => inputs.includes(holder.subject)) ?? holders[0]!).id
       const at = `${run.key}\0${run.name}`
       if (!passes.has(at)) passes.set(at, { run: id, verdict })
     }
