@@ -17,12 +17,12 @@ function setup() {
   const local = seed.clone('local').dir
   const other = seed.clone('other').dir
   /** A commit on `branch` of the origin, its message ending with the trailers `Item: <id>` for each of `items`. */
-  const land = (branch: string, file: string, items: string[]) => {
+  const land = (branch: string, file: string, items: string[], body = '') => {
     if (git(other, 'branch', '--list', branch) === '') git(other, 'checkout', '-q', '-b', branch, 'origin/dev')
     else git(other, 'checkout', '-q', branch)
     writeFileSync(join(other, file), `${file}\n`)
     git(other, 'add', '.')
-    git(other, 'commit', '-qm', `${file}: change\n\n${items.map((i) => `Item: ${i}`).join('\n')}\nWork: work:x`)
+    git(other, 'commit', '-qm', `${file}: change\n\n${body}${items.map((i) => `Item: ${i}`).join('\n')}\nWork: work:x`)
     git(other, 'push', '-q', 'origin', branch)
     return git(other, 'rev-parse', 'HEAD')
   }
@@ -52,6 +52,19 @@ test('the milestone Task has the tip of origin/dev as its base and names the Ite
     const text = task.state === 'stored' ? (task.envelope.content as { instructions: string }).instructions : ''
     assert.match(text, /Merge `origin\/m\/demo` into this tree/)
     assert.match(text, /Items merged into m\/demo since it was cut: a-1, a-2/)
+  } finally {
+    s.cleanup()
+  }
+})
+
+test('a body line `Item: x` outside the trailer block is not an Item of the milestone branch', async () => {
+  const s = setup()
+  try {
+    s.land('m/demo', 'one.txt', ['y'], 'Quoting a trailer:\nItem: x\nmore prose\n\n')
+    s.land('m/demo', 'two.txt', ['y', 'z'])
+    const { work } = service()
+    const made = await work.milestoneTask(s.local, 'm/demo', caller)
+    assert.deepEqual(made.items, ['y', 'z'])
   } finally {
     s.cleanup()
   }

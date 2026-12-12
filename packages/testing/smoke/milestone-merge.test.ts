@@ -13,7 +13,7 @@ import { gitIn, makeRepo } from '../support/repo.ts'
 
 const { system, restart, github, home, show } = publishHarness('system-milestone-merge')
 
-test('a milestone branch whose change passes lands on dev; one whose checks fail leaves dev unchanged and names its Items', async () => {
+test('a milestone branch whose commit quotes an Item line in its body names only the trailer Items', async () => {
   const bare = makeRepo({ tmp: home, bare: true, branch: 'dev' }).dir
   const made = makeRepo({ tmp: home, branch: 'dev', files: { '.system/checks.yaml': 'checks:\n  - name: no-bad\n    run: test ! -f BAD.md\n' } })
   const work = made.dir
@@ -23,15 +23,15 @@ test('a milestone branch whose change passes lands on dev; one whose checks fail
   git('remote', 'add', 'origin', `file://${bare}`)
   git('push', '--quiet', 'origin', 'dev')
   /** A milestone branch cut from dev with one commit adding `file`, carrying the Items as trailers, pushed to the origin. */
-  const milestone = (branch: string, file: string, items: string[]) => {
+  const milestone = (branch: string, file: string, items: string[], body = '') => {
     git('checkout', '--quiet', '-b', branch, 'dev')
     writeFileSync(join(work, file), `${file}\n`)
     git('add', '.')
-    git('commit', '--quiet', '-m', `${file}\n\n${items.map((i) => `Item: ${i}`).join('\n')}\nWork: work:x`)
+    git('commit', '--quiet', '-m', `${file}\n\n${body}${items.map((i) => `Item: ${i}`).join('\n')}\nWork: work:x`)
     git('push', '--quiet', 'origin', branch)
     git('checkout', '--quiet', 'dev')
   }
-  milestone('m/bad', 'BAD.md', ['b-1', 'b-2'])
+  milestone('m/bad', 'BAD.md', ['b-1', 'b-2'], 'A quoted line follows.\nItem: quoted-9\n\n')
   milestone('m/ok', 'NOTE.md', ['a-1'])
 
   const gh = await github('--bare', bare)

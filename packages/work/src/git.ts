@@ -95,8 +95,16 @@ export async function milestoneItems(repo: RepoRef, branch: string): Promise<str
   const fetched = await fetchOrigin(repo, branch)
   if (!(await exists(repo, remoteRef(repo.config, branch))))
     throw new WorkError(`${branch} does not exist on ${remote}${fetched.state === 'failed' ? ` (fetch failed: ${fetched.error})` : ''}`)
-  const log = await git(repo.top, ['log', '--reverse', '--format=%B%x00', `${repo.integrationRef()}..${remoteRef(repo.config, branch)}`])
-  const items = [...log.matchAll(/^Item: (\S+)\s*$/gm)].map((m) => m[1]!)
+  const log = await git(repo.top, [
+    'log',
+    '--reverse',
+    '--format=%(trailers:key=Item,valueonly,separator=%x1d)%x1e',
+    `${repo.integrationRef()}..${remoteRef(repo.config, branch)}`,
+  ])
+  const items = log
+    .split(/[\x1d\x1e]/)
+    .map((v) => v.trim())
+    .filter(Boolean)
   return [...new Set(items)]
 }
 
