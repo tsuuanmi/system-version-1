@@ -1,0 +1,85 @@
+title: The citation check removes tags from a page in linear time, even a page
+  full of unclosed `<`
+goal: "Found by reading `normalize` in `packages/verifiers/src/citations.ts` and
+  timing its three tag regexes in node (verbatim copies, 2026-12-13).
+  `normalize(page.text, page.html)` runs on up to `maxBytes` (2 MiB) of a page
+  the Worker chose; for an HTML page it applies
+  `<(script|style)[\\s\\S]*?<\\/\\1>`, `INLINE_TAG` and `<[^>]+>` to it. When
+  `<` is not followed by a `>`, each of them rescans to the end of the text from
+  every `<`, so the cost is quadratic: `'<a '.repeat(n)` took 0.5 s (INLINE_TAG)
+  and 0.5 s (`<[^>]+>`) at n=10000 and 1.2 s and 1.7 s at n=20000; `'<script
+  '.repeat(n)` 0.3 s then 1.3 s. At 2 MiB that is many minutes of one
+  synchronous loop in the Host process (`askVerifier` awaits `verify`
+  in-process), which `AbortSignal.timeout` cannot interrupt, so every other Work
+  and every CLI call waits. A legitimate page with many unescaped `<` (code,
+  maths) does the same. Wanted behaviour: `normalize` returns exactly the same
+  string as today for every input (it is the matcher of citations-v2 to v5 and a
+  stored Verdict must stay what it was), but its time grows linearly with the
+  page: a page of 700000 repeats of `<a ` (about 2 MiB) and a page of repeats of
+  `<script ` are normalised in well under a second, and a Work citing such a
+  page reaches its verdict (a quote that is not on the page is `fail` under
+  citations-v5 as today) while the Host keeps answering `system host status`.
+  Cases to keep: an unclosed `<script` or `<style` keeps its text (no match
+  today); `<a href=\"x>y\">` ends at the first `>` as today; a closed script or
+  style block is replaced by one space; `html=false` leaves every `<` and `>`
+  (Item citetext-1). Two checks at once each normalise their own text. The
+  previous release ran the same regexes, so its results are the reference: the
+  Worker pins old and new on a set of inputs (random strings over `<`, `>`, `/`,
+  letters, spaces, quotes) before it changes the code."
+anchors:
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "        .replace(/<(script|style)[\\s\\S]*?<\\/\\1>/gi, ' ')"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "        .replace(/<[^>]+>/g, ' ')"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "    const page = await fetchText(source.url, criteria, options)"
+  - path: packages/testing/smoke/verify.test.ts
+    excerpt: "  if (req.url === '/plain') {"
+files:
+  - path: packages/verifiers/src/citations.ts
+    why: the tag removal of normalize gets a linear-time form that gives the same
+      text as the three regexes
+  - path: packages/verifiers/tests/verifiers.test.ts
+    why: pins the same output as the old regexes on many generated inputs, and the
+      time on an unclosed-tag page
+  - path: packages/testing/smoke/verify.test.ts
+    why: a route that serves the unclosed-tag page and the Work through a real Host
+tests:
+  - path: packages/testing/smoke/verify.test.ts
+    name: "citestall-1: through a real Host, a citation whose page is a megabyte of
+      unclosed tags reaches its verdict and the Host keeps answering"
+    redFirst: true
+  - path: packages/verifiers/tests/verifiers.test.ts
+    name: normalize gives the same text as the tag regexes on generated inputs and
+      takes linear time on unclosed tags
+    redFirst: true
+entry: packages/testing/smoke/verify.test.ts
+doneWhen:
+  - text: Through a Host, a research Work whose cited page is about 1 MiB of `<a `
+      repeats reaches its citation verdict, and `system host status` answers
+      while it runs
+    test:
+      path: packages/testing/smoke/verify.test.ts
+      name: "citestall-1: through a real Host, a citation whose page is a megabyte of
+        unclosed tags reaches its verdict and the Host keeps answering"
+  - text: "`normalize` returns the same string as the previous regexes for generated
+      inputs, including unclosed script, style and inline tags"
+    test:
+      path: packages/verifiers/tests/verifiers.test.ts
+      name: normalize gives the same text as the tag regexes on generated inputs and
+        takes linear time on unclosed tags
+after:
+  - i-80
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - "What `normalize` returns does not change for any input: citations-v2 to v5
+    judge as before and a stored Verdict stays what it was"
+  - No new criteria version and no new key in criteria or evidence
+  - "No total-time limit is added: the fix is a faster algorithm, not a deadline"
+outOfScope:
+  - The Markdown-link regex and the backtick regexes of `stripCode` (not
+    measured)
+  - The fetch timeout and the 2 MiB bound
+  - The word matcher `looseMatch`
+id: i-105
