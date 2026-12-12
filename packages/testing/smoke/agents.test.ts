@@ -198,6 +198,12 @@ test('a Codex Attempt whose result cannot be read still copies its refreshed log
   assert.equal(show(ran.stdout.trim()).state.status, 'failed')
 })
 
+test('a Codex run with an error event before its completed turn succeeds through the real Host', () => {
+  const ran = system(['work', 'submit', '--capability', 'repo.write', '--worker', 'codex/1', '--input', newTask('FAKE:edit FAKE:codex-error-first')])
+  assert.equal(ran.status, 0, ran.stderr)
+  assert.equal(show(ran.stdout.trim()).state.status, 'succeeded')
+})
+
 test('a retry naming an unknown Worker is refused', () => {
   const ran = system(['work', 'submit', '--capability', 'repo.write', '--input', newTask('FAKE:fail')])
   assert.equal(ran.status, 1)

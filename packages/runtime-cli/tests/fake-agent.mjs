@@ -38,6 +38,7 @@
 //   FAKE:unified=<five>,<seven> (claude, stream-json) emit both fractional unified quota windows
 //   (agy: told by `--mode`; prints the init and result events of `--output-format stream-json`, and FAKE:fail prints an ERROR result)
 //   FAKE:result-dir  (codex) make the `-o` result path a directory instead of writing it, so reading it throws
+//   FAKE:codex-error-first  (codex) print an `error` event before the turn completes, as a reconnect does
 //   FAKE:refresh  (codex) rewrite $CODEX_HOME/auth.json, as a token refresh does
 // The model given with --model / -m is written into ENV.json and reported as served.
 import { execFileSync, spawn } from 'node:child_process'
@@ -73,6 +74,7 @@ function finish(ok, message) {
     )
   } else if (codex) {
     console.log(JSON.stringify({ type: 'thread.started' }))
+    if (has('codex-error-first')) console.log(JSON.stringify({ type: 'error', message: 'Reconnecting... 1/5' }))
     if (ok) {
       if (structured && args.includes('-o')) {
         const resultPath = args[args.indexOf('-o') + 1]
