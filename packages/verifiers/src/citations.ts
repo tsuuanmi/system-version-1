@@ -208,6 +208,8 @@ const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3', 'citations-v4'
 const USER_AGENT_V2 = 'System-citation-check/1.0 (+https://github.com/tsuuanmi/System)'
 const MAX_PASSAGE = 300
 
+/** Cells of the matcher's table computed between two turns of the event loop: the Host serves other work while a long match goes on. */
+const YIELD_CELLS = 200_000
 const WORD = /[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu
 
 /**
@@ -221,13 +223,14 @@ const WORD = /[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu
  * can skip no more leading words than that), and the page is capped at
  * `maxBytes`. `passage` is the best window's text, cut to 300 characters.
  */
-function looseMatch(page: string, quote: string, minWordMatch: number): { ratio: number; passage: string } {
+export async function looseMatch(page: string, quote: string, minWordMatch: number): Promise<{ ratio: number; passage: string }> {
   const q = [...quote.matchAll(WORD)].map((m) => m[0])
   const words = [...page.matchAll(WORD)].map((m) => ({ word: m[0], start: m.index!, end: m.index! + m[0].length }))
   if (!q.length) return { ratio: 0, passage: '' }
   const size = Math.ceil(q.length * 1.5)
   const leading = new Set(q.slice(0, q.length - Math.ceil(q.length * minWordMatch) + 1))
   let best = { matched: 0, from: 0, to: 0 }
+  let cells = 0
   for (let i = 0; i < words.length && best.matched < q.length; i++) {
     if (!leading.has(words[i]!.word)) continue
     const end = Math.min(words.length, i + size)
@@ -237,6 +240,11 @@ function looseMatch(page: string, quote: string, minWordMatch: number): { ratio:
       const next = [0]
       for (let j = 1; j <= end - i; j++) next[j] = words[i + j - 1]!.word === w ? row[j - 1]! + 1 : Math.max(row[j]!, next[j - 1]!)
       row = next
+      cells += end - i
+      if (cells >= YIELD_CELLS) {
+        cells = 0
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      }
     }
     const matched = row[end - i]!
     if (matched > best.matched) best = { matched, from: i, to: end }
@@ -438,7 +446,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
           try {
             const page = await fetchText(source.url, criteria, options)
             const readable = page.status < 400
-            const near = readable ? looseMatch(normalize(page.text, page.html), normalize(source.quote, page.html), loose) : { ratio: 0, passage: '' }
+            const near = readable ? await looseMatch(normalize(page.text, page.html), normalize(source.quote, page.html), loose) : { ratio: 0, passage: '' }
             results.push({
               id: source.id,
               url: source.url,
