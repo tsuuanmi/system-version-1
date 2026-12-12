@@ -438,9 +438,14 @@ async function upgrade({
     const { record: stored, invalid } = readInstallRecord({ read }, install)
     if (invalid) log(`${invalid}; it is replaced by a new Install record`)
     if (before === `releases/${commit}`) {
-      const waiting = stored?.commit === commit && installCheckPending(stored)
+      const pending = stored?.commit === commit && installCheckPending(stored)
+      // A pending check whose updater is gone is finished here, as the Host does (Item i-92); a live updater finishes its own.
+      if (pending && !updateAlive(stored)) {
+        log(`${commit.slice(0, 12)} is already current; its install check is pending and its update is gone: finishing it`)
+        return (await finishInstallCheck({ install, run, read, write, remove, exists, switchLink, log, sleep, now, waitMs })) ? 0 : 1
+      }
       log(
-        `${commit.slice(0, 12)} is already current${waiting ? '; its install check is pending, and the Host that runs it finishes it (`system update --finish-pending`)' : ''}`,
+        `${commit.slice(0, 12)} is already current${pending ? '; its install check is pending, and the Host that runs it finishes it (`system update --finish-pending`)' : ''}`,
       )
       return 0
     }

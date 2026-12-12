@@ -111,7 +111,8 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   finds the pending check for its own commit and runs
   `system update --finish-pending` itself: the same check and the same switch
   back, with no session. A live `system update` completes its own check, and
-  one run again on the commit already current leaves the check to the Host.
+  one run again on the commit already current leaves the check to a live
+  updater, and finishes it itself when that updater is gone.
 
 While it upgrades the Host starts no new attempt and lets the running ones
 finish; Works can still be submitted and wait. The log lines, exit status,
