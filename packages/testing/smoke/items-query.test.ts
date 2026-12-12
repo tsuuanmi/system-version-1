@@ -108,3 +108,18 @@ test('itemf-6: items.query filters by state, and `status` shows the stale flag',
   assert.match(status.stdout, /q-2.*todo.*stale/)
   assert.doesNotMatch(status.stdout, /q-1.*stale/)
 })
+
+test('through a real Host, status lists every Item file and names the one that is not YAML, read in one batch', () => {
+  const other = realpathSync(mkdtempSync(join(home, 'repo-')))
+  const git = (...args: string[]) => gitIn(other, args)
+  git('init', '--quiet', '-b', 'dev')
+  writeFileSync(join(other, 'README.md'), 'hello world\nsecond line\n')
+  mkdirSync(join(other, '.system', 'items'), { recursive: true })
+  for (const id of ['b-1', 'b-2', 'b-3']) writeFileSync(join(other, '.system', 'items', `${id}.yaml`), file(id, 'hello world'))
+  writeFileSync(join(other, '.system', 'items', 'bad-1.yaml'), 'id: bad-1\ntitle: [unclosed\n')
+  git('add', '.')
+  git('commit', '--quiet', '-m', 'items')
+  const status = cli.run(['status', '--repo', other])
+  for (const id of ['b-1', 'b-2', 'b-3']) assert.match(status.stdout + status.stderr, new RegExp(id))
+  assert.match(status.stdout + status.stderr, /\.system\/items\/bad-1\.yaml/)
+})

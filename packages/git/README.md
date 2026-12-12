@@ -55,6 +55,7 @@ Reads that tell "absent" from a failure by git's own exit status, never by messa
 
 - `readAt(repo, rev, path)` is the file's content, or `undefined` when the path or rev does not exist
   (`rev-parse --verify --quiet rev:path` exits 1, a real failure 128);
+- `readManyAt(repo, rev, paths)` is `readAt` for many paths with one process (`cat-file --batch`), one result per path;
 - `resolve(repo, rev, kind?)` is the full id of a `commit` (default) or `tree`, `undefined` on exit 1;
 - `listTree(repo, rev)` lists every file (`ls-tree -r -z`);
 - `listRefs(repo, prefix?)` lists refs under `prefix` (or all refs) as `{ ref, oid }[]` (`for-each-ref`);

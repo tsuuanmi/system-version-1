@@ -14,6 +14,7 @@ import {
   listRefs,
   listTree,
   readAt,
+  readManyAt,
   readAtSync,
   removeWorktree,
   resolve,
@@ -265,6 +266,33 @@ test('readAt tells an absent path or rev from a failure', async () => {
     assert.equal(readAtSync(dir, 'HEAD', 'sub'), undefined)
     await assert.rejects(readAt(outside, 'HEAD', 'a.txt'), GitError)
     assert.throws(() => readAtSync(outside, 'HEAD', 'a.txt'), GitError)
+  } finally {
+    rm(dirname(dir), outside)
+  }
+})
+
+test('reading many paths at a revision takes one git process and tells text, a missing path, a directory and a missing revision apart', async () => {
+  const { dir } = repo()
+  const outside = mkdtempSync(join(tmpdir(), 'system-notrepo-'))
+  try {
+    mkdirSync(join(dir, 'sub'))
+    writeFileSync(join(dir, 'sub', 'b.txt'), 'two\n')
+    writeFileSync(join(dir, 'empty.txt'), '')
+    writeFileSync(join(dir, 'nonl.txt'), 'no newline')
+    writeFileSync(join(dir, 'odd\nname.txt'), 'odd')
+    writeFileSync(join(dir, 'uni.txt'), 'é→✓\n')
+    sh(dir, 'add', '.')
+    sh(dir, 'commit', '-qm', 'files')
+    const paths = ['a.txt', 'empty.txt', 'nonl.txt', 'nope.txt', 'sub', 'sub/b.txt', 'odd\nname.txt', 'uni.txt']
+    const got = await readManyAt(dir, 'HEAD', paths)
+    assert.deepEqual(got, await Promise.all(paths.map((p) => readAt(dir, 'HEAD', p))))
+    assert.deepEqual(got, ['one\n', '', 'no newline', undefined, undefined, 'two\n', 'odd', 'é→✓\n'])
+    assert.deepEqual(
+      await readManyAt(dir, 'no-such-rev', paths),
+      paths.map(() => undefined),
+    )
+    assert.deepEqual(await readManyAt(dir, 'HEAD', []), [])
+    await assert.rejects(readManyAt(outside, 'HEAD', ['a.txt']), GitError)
   } finally {
     rm(dirname(dir), outside)
   }

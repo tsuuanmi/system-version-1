@@ -8,7 +8,7 @@
 import { parse as parseYaml } from 'yaml'
 import { CLOCKS } from './clocks.ts'
 import { ItemFinishedError, WorkError } from './errors.ts'
-import { git, readAt, resolve, toplevel } from '@system/git'
+import { git, readManyAt, resolve, toplevel } from '@system/git'
 import { batchPattern } from './branch-names.ts'
 import { fetchOrigin, snapshot } from './git.ts'
 import { itemSchema, type ItemFile } from './item.ts'
@@ -83,9 +83,14 @@ async function readItemFiles(repository: string, commit: string, batchPrefix: st
   const items: Item[] = []
   const problems: string[] = []
   const itemFiles = new Map<string, ItemFile>()
-  for (const name of names) {
+  const texts = await readManyAt(
+    repository,
+    commit,
+    names.map((name) => `.system/items/${name}`),
+  )
+  for (const [index, name] of names.entries()) {
     const path = `.system/items/${name}`
-    const text = await readAt(repository, commit, path)
+    const text = texts[index]
     let raw: unknown
     try {
       raw = parseYaml(text ?? '')

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { itemFileAnchorProblems } from '../src/anchors.ts'
 import { ItemFinishedError, WorkError } from '../src/errors.ts'
@@ -282,6 +283,43 @@ test('itemid-1: task.new refuses an Item whose earlier Work merged, naming the W
   )
   await gate.checkTask('a-2', REPO, true)
   await gate.checkTask('a-3', REPO)
+})
+
+const itemYaml = (id: string) =>
+  [`id: ${id}`, `title: T ${id}`, `goal: Do ${id}`, 'anchors: []', 'files: []', 'tests: []', 'entryNone: none', 'doneWhen: []', ''].join('\n')
+
+/** How many git processes `readStatus` starts for a repository of `count` Item files, counted from git's own trace2 events (`start`). */
+async function gitProcessesFor(count: number): Promise<number> {
+  const files: Record<string, string> = {}
+  for (let i = 1; i <= count; i++) files[`.system/items/i-${i}.yaml`] = itemYaml(`i-${i}`)
+  const r = makeRepo({ branch: 'dev', files })
+  const bin = mkdtempSync(join(tmpdir(), 'system-trace-'))
+  const trace = join(bin, 'trace.json')
+  const realPath = process.env.PATH
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nPATH='${realPath}' GIT_TRACE2_EVENT='${trace}' exec git "$@"\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  writeFileSync(trace, '')
+  process.env.PATH = `${bin}:${realPath}`
+  try {
+    const st = await readStatus(r.dir)
+    assert.equal(st.items.length, count)
+    return readFileSync(trace, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { event: string })
+      .filter((e) => e.event === 'start').length
+  } finally {
+    process.env.PATH = realPath
+    rmSync(bin, { recursive: true, force: true })
+    rmSync(dirname(r.dir), { recursive: true, force: true })
+  }
+}
+
+test('readStatus starts the same number of git processes for 3 Item files as for 30', async () => {
+  const few = await gitProcessesFor(3)
+  const many = await gitProcessesFor(30)
+  assert.ok(few > 0)
+  assert.equal(many, few)
 })
 
 test('itemf-2: readStatus reads .system/items/ when present, names bad files by path, keeps markers, and checks itemFileAnchorProblems', async () => {
