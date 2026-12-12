@@ -81,7 +81,7 @@ To use System from a Claude Code session in any repository, register its MCP
 server once for your user ([agents](using-system.md#using-system-from-an-agent)):
 
 ```
-claude mcp add --scope user system -- ~/.local/bin/system mcp
+claude mcp add --scope user system -- ~/.system/bin/system mcp
 ```
 
 ## Install gitleaks
