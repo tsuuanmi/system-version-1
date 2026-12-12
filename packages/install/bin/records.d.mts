@@ -30,3 +30,6 @@ export function readHold(io: Pick<RecordIo, 'read'>, install: string): { hold?: 
 export function writeHold(io: Pick<RecordIo, 'write'>, install: string, hold: Hold): void
 export function removeHold(io: Pick<RecordIo, 'remove'>, install: string): void
 export function holdAlive(hold: Hold, alive?: (pid: number) => boolean): boolean
+export const LOCK: string
+export type UpdateLock = { held: true; setCommit(commit: string): void; release(): void } | { held: false; holder: { pid: number; commit?: string } }
+export function acquireUpdateLock(install: string, options?: { pid?: number; commit?: string; alive?: (pid: number) => boolean }): UpdateLock

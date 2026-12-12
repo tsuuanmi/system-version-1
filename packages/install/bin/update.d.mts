@@ -1,3 +1,4 @@
+import type { acquireUpdateLock } from './records.mjs'
 export interface UpdateDeps {
   install: string
   cli: string
@@ -23,6 +24,8 @@ export interface UpdateDeps {
   to?: string
   /** Path to the installed Host's systemd user unit (`unitPath(homedir())`), if any. */
   unit?: string
+  /** The install-wide exclusion of one update at a time (Item i-91); a test with a fake filesystem gives its own. */
+  acquireLock?: typeof acquireUpdateLock
 }
 export function update(deps: UpdateDeps): Promise<number>
 export function hasAfterInstall(yamlText: string): Promise<boolean>
