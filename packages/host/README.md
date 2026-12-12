@@ -42,14 +42,35 @@ The row in [`packages/bundle/cordis.patch.yml`](../bundle/cordis.patch.yml):
 ```
 
 **Injects**, each declared optional, so a composition without one still starts and `run()` names what is missing:
-`work`, `artifacts` and `capabilities` (needed to serve), `credentials` (see below).
+`work`, `artifacts` and `capabilities` (needed to serve: `run()` throws naming the missing one, `system doctor` shows the
+rows), `credentials` (see below). The bundle mounts all four (`work` provides `work` and `capabilities`).
+
+### What `run()` does
+
+In `src/index.ts` (`runHost`) and `src/serve.ts` (`serveHost`); the architecture is in the
+[Host architecture](../../docs/architecture/host.md).
+
+- **Start:** takes over SIGTERM and SIGINT from the launcher, starts the Host core (`work.startHost`, which takes the
+  lock; `releaseHolds` is passed to it), then `serveHost` makes the home's `system` and `operator` directories (mode
+  0700), removes stale socket files, listens on both sockets, and runs the Works the previous Host left in
+  `$DSH_HOME/system/upgrade.json`. A stop asked before it serves waits until it does.
+- **Followed at start:** `completePendingInstallCheck` and `upgradeHoldFollower` of
+  [`@system/install`](../install/README.md). The hold file is followed every `CLOCKS.holdPollMs` (2 s), at most every
+  `SYSTEM_UPGRADE_POLL_MS` when that environment variable is set; only Worker attempts wait on a hold.
+- **Upgrade:** every `CLOCKS.upgradePollMs` (10 s, or `SYSTEM_UPGRADE_POLL_MS`) it reads the code version on disk; code
+  that differs twice in a row, or a client hello built from the code on disk, starts a drain: no new attempt, running
+  ones finish, the held Works go to `upgrade.json`, exit `UPGRADE_EXIT` (75). A build in progress (`.building`) is
+  never upgraded to.
+- **Stop:** SIGTERM or SIGINT, or unloading the row, closes the sockets, then the Host core (releasing the lock), and
+  exits 0. `exitWithin` ends a process that is still alive `CLOCKS.exitGraceMs` (10 s) after it stopped.
 
 ### Serving rules
 
-- The `credentials.*` operations are served only while the `credentials` row is mounted; with it disabled the Host boots
-  and answers them as unknown methods.
-- `workflowFile`, `workersView` and `releaseHolds` are the services the operation table reads. A Workflow file not in
-  the input's base commit comes from [`packages/workflows`](../workflows).
+- The `credentials.*` operations are served only while the `credentials` row is mounted (`servedOperations` in
+  `src/serve.ts`); with it disabled the Host boots and answers them as unknown methods.
+- `workflowFile`, `workersView` and `releaseHolds` are the services the operation table reads. A Workflow file comes
+  from `workflows/<name>` at the input Task's base commit, else from [`packages/workflows`](../workflows).
+  `workersView` reads the registrations of `capabilities`; no Runtime's own service.
 
 ### N-1 re-exports
 
@@ -69,7 +90,7 @@ path.
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | The row (`name`, `Config`, `apply`), `run`, `workflowFile`, `workersView`, `releaseHolds`, and the N-1 re-exports |
+| [`src/index.ts`](src/index.ts) | The row (`name`, `Config`, `apply`), `run` (`runHost`), the service tracking (`track`), `workflowFile`, `workersView`, `releaseHolds`, and the N-1 re-exports |
 | [`src/contract.ts`](src/contract.ts) | The `hostProcess` service type (`HostProcessService`), exported as `@system/host/contract` |
 | [`src/serve.ts`](src/serve.ts) | `serveHost` (the table on the sockets of `@system/host-protocol/socket`, the timer that notices new code, the upgrade and its `upgrade.json` handoff), `exitWithin`, `UPGRADE_EXIT` |
 | [`src/socket.ts`](src/socket.ts), [`src/operations.ts`](src/operations.ts) | N-1 re-exports of `@system/host-protocol/socket` and `/operations` |
