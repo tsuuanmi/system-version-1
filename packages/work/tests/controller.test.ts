@@ -1873,3 +1873,74 @@ test('review: the four findings run on three Providers and summary is among the 
   assert.equal(new Set(['findings-correctness', 'findings-design', 'findings-tests', 'findings-risk'].map((n) => received[n])).size, 4)
   assert.equal(h.controller.replay(done.id).matches, true)
 })
+
+const SIBLINGS = `schema: system.workflow/v1
+id: siblings
+version: 1
+steps:
+  - id: left
+    capabilities: [repo.write]
+    inputs: { task: $work.input }
+    outputs: [change]
+  - id: right
+    capabilities: [repo.write]
+    inputs: { task: $work.input }
+    outputs: [change]
+`
+
+test("a failed attempt's error is thrown only after the sibling attempts of the Work have settled, and the lock is held until then", async () => {
+  const memory = memoryWorkTable()
+  // The observation of `left` is an internal error of its settle, which no Worker can cause.
+  const table: WorkTable = {
+    ...memory,
+    update: (key, fn) =>
+      memory.update(key, (record) => {
+        const next = fn(record)
+        if (next.events.some((e) => e.type === 'observed' && e.stepId === 'left')) throw new Error('store write failed')
+        return next
+      }),
+  }
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  let heldOnce = false
+  let started!: () => void
+  const rightStarted = new Promise<void>((resolve) => (started = resolve))
+  const h = harness({
+    table,
+    worker: {
+      maxConcurrentAttempts: 2,
+      async run(request) {
+        // Only the first attempt of `right` is held: a second dispatch (the defect) must not hang the test.
+        if (request.stepId === 'right' && !heldOnce) {
+          heldOnce = true
+          started()
+          await held
+        }
+        const out = id(`${request.attemptId}/out`)
+        h.specs.stored.add(out)
+        return { status: 'succeeded', outputs: Object.fromEntries(request.outputs.map((slot) => [slot, out])) }
+      },
+    },
+  })
+  const spec = resolve(parseWorkflow(SIBLINGS), h.capabilities.available())
+  const admitted = await h.controller.admit({ spec, input: await input(h), caller, source: { kind: 'workflow-file', path: 'siblings.yaml' } })
+  let settled = false
+  const running = h.controller.run(admitted.id).finally(() => (settled = true))
+  const outcome = running.then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  await rightStarted
+  // Let `left` fail while `right` is still held open.
+  for (let n = 0; n < 50; n++) await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(settled, false, 'the error is not thrown while a sibling is in flight')
+  await assert.rejects(() => h.controller.run(admitted.id), /is already being run/)
+  await assert.rejects(() => h.controller.retry(admitted.id, { caller, reason: 'again' }), /is already being run/)
+  release()
+  const error = await outcome
+  assert.ok(error instanceof Error && error.message === 'store write failed')
+  assert.ok(
+    memory.rows.get(admitted.id)!.events.some((e) => e.type === 'observed' && e.stepId === 'right'),
+    'the sibling was observed before the throw',
+  )
+})

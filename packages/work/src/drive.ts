@@ -97,6 +97,12 @@ export async function advanceToEnd(core: Core, workId: string): Promise<WorkReco
       })
     flying.add(done)
   }
+  // The first failure is thrown only once no attempt is in flight: the lock outlives every attempt of the Work.
+  const throwFirst = async () => {
+    if (!failures.length) return
+    await Promise.all(flying)
+    throw failures[0]
+  }
   // An attempt's observation may end the Work, so the record is read again at each turn.
   while (!TERMINAL.has(core.require(workId).state.status)) {
     // Quotas are read before the lane section, which decides from them; a reading may spawn a CLI.
@@ -107,14 +113,14 @@ export async function advanceToEnd(core: Core, workId: string): Promise<WorkReco
       return decided
     })
     for (const settle of turn.settles) fly(settle)
-    if (failures.length) throw failures[0]
+    await throwFirst()
     if (TERMINAL.has(turn.record.state.status)) break
     if (turn.waiting) {
       // With nothing of its own in flight, the Work asks whether a lost attempt it waits on is gone by now.
       if (!flying.size && core.slots.uncertain().length && (await core.slots.settle()).length) continue
       if (core.epoch === turn.epoch) await idle(core, workId, flying)
     }
-    if (failures.length) throw failures[0]
+    await throwFirst()
   }
   core.waitingForCheck.delete(workId)
   core.accounts.stopWork(workId)
