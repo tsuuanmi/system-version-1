@@ -1,0 +1,86 @@
+title: status flags an Item stale by the same Anchor rule task.new refuses it by
+goal: "Measured on 2026-12-12 on the installed release: `system status` listed
+  `i-30 ... - todo: nobody` with no stale flag, and `task.new` for i-30 at the
+  same tip refused it: `Item i-30 needs Anchors: path
+  packages/work/src/hand-merges.ts is missing (mark it new: true for a file to
+  create)` (the file was deleted by i-16 after the Item was written). Cause: two
+  rules. `task.new` applies the whole Anchor rule over the Item file at the tip
+  (`anchorProblemsAt`: the excerpts of `anchors[]`, every `files[]` path that is
+  not `new` exists, and the `entryTests` rule); `status` checks the excerpts of
+  `anchors[]` only. So an Item a predecessor made unstartable shows as ready
+  work, a caller learns it only from the refusal, and a Pass skips it as needs
+  Anchors with nothing in `status` saying why. The `items` check cannot see it
+  either: it reads an Item file at the commit that last wrote it. Wanted
+  behaviour: `status` and `items.query` flag a `todo` Item stale exactly when
+  `task.new` at the same tip would refuse it by the Anchor rule, with the same
+  problem texts in `staleReason`; one home for the rule, called by both. A tip
+  or a file git cannot read flags nothing, as now. The cost stays bounded: paths
+  are read once per status call for the `todo` Items only (as the anchors are
+  now). Two status calls at once: each reads the tip it was given; no shared
+  state. What the previous release did: flagged only a failed excerpt."
+anchors:
+  - path: packages/work/src/project-status.ts
+    excerpt: "        const problems = anchors.length ? checkAnchors(anchors, (path)
+      => texts.get(path), '') : []"
+  - path: packages/work/src/index.ts
+    excerpt: "async function anchorProblemsAt(top: string, commit: string, file:
+      ItemFile): Promise<string[]> {"
+  - path: packages/work/src/anchors.ts
+    excerpt: "      problems.push(`path \\`${file.path}\\` is missing (mark it new:
+      true for a file to create)`)"
+  - path: packages/testing/smoke/items-query.test.ts
+    excerpt: "test('itemf-6: items.query filters by state, and `status` shows the
+      stale flag', async () => {"
+files:
+  - path: packages/work/src/project-status.ts
+    why: the stale flag uses the whole Anchor rule over the Item file
+  - path: packages/work/src/index.ts
+    why: task.new and status call one function for the rule at a commit
+  - path: packages/work/src/anchors.ts
+    why: the home of the rule, if the shared function moves here
+  - path: packages/work/tests/project-status.test.ts
+    why: pins the flag for a missing non-new file path
+  - path: packages/testing/smoke/items-query.test.ts
+    why: "through a real Host: status flags the Item task.new refuses, with the same
+      text"
+  - path: GLOSSARY.md
+    why: Stale says the whole Anchor rule, if its wording names excerpts only
+tests:
+  - path: packages/work/tests/project-status.test.ts
+    name: a todo Item whose files[] names a path missing at the tip is stale, with
+      the reason task.new gives
+    redFirst: true
+  - path: packages/testing/smoke/items-query.test.ts
+    name: through a real Host, status flags stale the Item that task.new refuses for
+      a deleted file, with the same problem text
+    redFirst: true
+entry: packages/testing/smoke/items-query.test.ts
+doneWhen:
+  - text: "Through a real Host: an Item whose `files[]` names a file a later commit
+      deleted shows the stale flag in `status` and counts as stale in
+      `items.query`, and `task.new` for it is refused with a problem text that
+      `staleReason` holds too"
+    test:
+      path: packages/testing/smoke/items-query.test.ts
+      name: through a real Host, status flags stale the Item that task.new refuses for
+        a deleted file, with the same problem text
+  - text: An Item whose excerpts hold and whose non-new paths exist is not flagged;
+      a path marked `new` that is missing is not a problem
+    test:
+      path: packages/work/tests/project-status.test.ts
+      name: a todo Item whose files[] names a path missing at the tip is stale, with
+        the reason task.new gives
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - "Report only: status ends, deletes and rewrites nothing"
+  - task.new's refusal texts are unchanged
+  - A done or doing Item is never flagged stale
+  - "No new key in a stored record or a public file: `stale` and `staleReason`
+    exist already"
+outOfScope:
+  - The `items` check reading every not-done Item at the tip
+  - Repairing a stale Item automatically
+id: i-65
+after:
+  - i-30
