@@ -66,3 +66,12 @@ Option 1 is the smallest change inside System and is independent of the other tw
 
 Standard considered: git itself keeps large content out of the index (objects by ID, packs on disk) and OCI images keep
 layers as blobs named by digest from a small manifest; option 1 is that shape with the blob store System already has.
+
+## Also seen
+
+- Each verify builds the index of earlier passes by reading every Artifact record twice (`packages/verifiers/src/check-reuse.ts`:
+  "for (const id of artifacts.idsByKind('check-run')) {"). On a read-only copy of this store (41476 records) the first
+  lookup of a new index takes 420 to 520 ms, on the Host's one thread, and the time grows with the store.
+- The same function tells a verdict that reused a run from one that ran it by a word of the verdict's reason
+  (`packages/verifiers/src/check-reuse.ts`: "if (!held.has(evidence) || !verdict.reason.includes('(reused ')) held.set(evidence, id)"),
+  against the rule that no consumer reads a reason's text.
