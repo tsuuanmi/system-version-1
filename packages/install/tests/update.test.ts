@@ -25,6 +25,8 @@ function machine(
     installCheck?: number
     skew?: boolean
     unitFailed?: boolean
+    /** The status of `git show <commit>:.system/checks.yaml` (a failed read), when not 0. */
+    checksShow?: number
     unregistered?: string[]
     /** What `<home>/.claude/skills/item-line` is before the update: a link to this target, or a directory. */
     skillLink?: string
@@ -117,6 +119,7 @@ function machine(
       }
       if (args[0] === 'task') return { status: 0, stdout: 'sha256:task\n' }
       if (args.includes('show') && args.some((a) => a.endsWith(':checks.yaml') || a.includes('.system/checks.yaml'))) {
+        if (options.checksShow) return { status: options.checksShow, stdout: '' }
         return options.afterInstall
           ? { status: 0, stdout: 'checks:\n  - name: x\n    run: "true"\nafterInstall:\n  - name: answers\n    run: system ping\n' }
           : { status: 0, stdout: 'checks:\n  - name: x\n    run: "true"\n' }
@@ -527,6 +530,14 @@ test('without afterInstall in the release checks file, nothing more is run or wr
   assert.equal(await update(m.deps), 0)
   assert.deepEqual([...m.written.keys()], ['/i/bin/system'])
   assert.ok(!m.ran.some((line) => line.includes('install-check')))
+})
+
+test("upgrade: a failed read of the commit's checks.yaml stops the update and leaves current and the records alone", async () => {
+  const m = machine({ current: OLD, afterInstall: true, checksShow: 128 })
+  assert.equal(await update(m.deps), 1)
+  assert.equal(m.links.get('/i/current'), `releases/${OLD}`)
+  assert.ok(!m.written.has('/i/install-check.yaml') && !m.written.has('/i/bin/system') && !pendingIn(m.written))
+  assert.ok(m.log.some((l) => l.includes('checks.yaml') && l.includes('128')))
 })
 
 test('a passing afterInstall check leaves the new release current, with its Work named', async () => {

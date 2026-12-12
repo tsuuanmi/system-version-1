@@ -583,7 +583,12 @@ async function upgrade({
 
     // The afterInstall checks of this commit, run against the installed release (not the checkout). When there are any, the switch
     // leaves a record (Item upd-1): a killed update, or a Host that restarts, still finds the check to complete.
-    const listed = (await git('show', `${commit}:.system/checks.yaml`)).stdout
+    const shown = await git('show', `${commit}:.system/checks.yaml`)
+    if (shown.status !== 0) {
+      log(`the .system/checks.yaml of ${commit.slice(0, 12)} could not be read (git show exited ${shown.status}); current stays ${before ?? 'unset'}`)
+      return 1
+    }
+    const listed = shown.stdout
     const pending = (await hasAfterInstall(listed)) && before !== undefined
     if (pending) {
       write(join(install, 'install-check.yaml'), INSTALL_CHECK_WORKFLOW)
