@@ -3,7 +3,7 @@
  * flag of a todo Item whose Anchor no longer holds at the integration tip. Called as the MCP tool of the operation, through a real `system mcp`.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, test } from 'node:test'
@@ -122,4 +122,57 @@ test('through a real Host, status lists every Item file and names the one that i
   const status = cli.run(['status', '--repo', other])
   for (const id of ['b-1', 'b-2', 'b-3']) assert.match(status.stdout + status.stderr, new RegExp(id))
   assert.match(status.stdout + status.stderr, /\.system\/items\/bad-1\.yaml/)
+})
+
+test('through a real Host, status against an unreachable origin fetches once within the window and says the fetch failed each time', async () => {
+  const bin = mkdtempSync(join(home, 'git-trace-'))
+  const trace = join(bin, 'trace.json')
+  const realPath = process.env.PATH
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nPATH='${realPath}' GIT_TRACE2_EVENT='${trace}' exec git "$@"\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  writeFileSync(trace, '')
+
+  const tracedCli = systemCli('system-items-query-fetch', { SYSTEM_OPERATOR_ID: 'tester', PATH: `${bin}:${realPath}` })
+  const repoDir = realpathSync(mkdtempSync(join(tracedCli.home, 'repo-')))
+  const bareDir = join(tracedCli.home, 'origin.git')
+  try {
+    assert.equal(tracedCli.run(['init']).status, 0)
+    await tracedCli.start()
+
+    const git = (...args: string[]) => gitIn(repoDir, args)
+    git('init', '--quiet', '-b', 'dev')
+    writeFileSync(join(repoDir, 'README.md'), 'hello world\n')
+    mkdirSync(join(repoDir, '.system', 'items'), { recursive: true })
+    writeFileSync(join(repoDir, '.system', 'items', 'u-1.yaml'), file('u-1', 'hello world'))
+    git('add', '.')
+    git('commit', '--quiet', '-m', 'items')
+
+    gitIn(tracedCli.home, ['init', '--bare', '--quiet', '-b', 'dev', bareDir])
+    git('remote', 'add', 'origin', bareDir)
+    git('push', '--quiet', 'origin', 'dev')
+    git('fetch', '--quiet', 'origin', 'dev')
+    rmSync(bareDir, { recursive: true, force: true })
+
+    writeFileSync(trace, '')
+    const first = tracedCli.run(['status', '--repo', repoDir, '--json'])
+    assert.equal(first.status, 0, first.stderr)
+    const firstJson = JSON.parse(first.stdout) as { notes: string[] }
+    assert.ok(firstJson.notes.some((n) => n.includes('fetch failed')))
+
+    const second = tracedCli.run(['status', '--repo', repoDir, '--json'])
+    assert.equal(second.status, 0, second.stderr)
+    const secondJson = JSON.parse(second.stdout) as { notes: string[] }
+    assert.ok(secondJson.notes.some((n) => n.includes('fetch failed')))
+
+    const fetches = readFileSync(trace, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { event: string; name?: string })
+      .filter((e) => e.event === 'cmd_name' && e.name === 'fetch')
+    assert.equal(fetches.length, 1)
+  } finally {
+    await tracedCli.stop()
+    rmSync(bin, { recursive: true, force: true })
+    rmSync(tracedCli.home, { recursive: true, force: true })
+  }
 })
