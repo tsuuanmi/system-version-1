@@ -352,6 +352,14 @@ test('work wait on a silent Host exits 6 after the bound', { timeout: 120_000 },
   }
 })
 
+test('work wait --timeout 40000 is refused with exit 1 and does not time out at once', async () => {
+  const ran = await cli.runAsync(['work', 'wait', 'work:x', '--timeout', '40000']).done
+  assert.equal(ran.status, 1, ran.stderr)
+  assert.match(ran.stderr, /--timeout/)
+  assert.match(ran.stderr, /35791/)
+  assert.ok(!ran.stderr.includes('timed out'), ran.stderr)
+})
+
 test('status shows an Item as todo, then doing while its Work runs; a second Work is refused unless forced', { timeout: 120_000 }, async () => {
   const project = realpathSync(mkdtempSync(join(home, 'project-')))
   const git = (...args: string[]) => gitIn(project, args)

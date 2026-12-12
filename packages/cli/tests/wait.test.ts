@@ -129,6 +129,15 @@ test('work wait refuses a timeout that is not a positive number', async () => {
   assert.match(bad.message, /--timeout/)
 })
 
+test('work wait refuses a timeout above the largest a timer holds', async () => {
+  const bad = await wait(['work:a', '--timeout', '40000'], { records: [], timedOut: false }).catch((e: Error) => e)
+  assert.ok(bad instanceof Error)
+  assert.match(bad.message, /--timeout/)
+  assert.match(bad.message, /35791/)
+  const edge = await wait(['work:a', '--timeout', '35791'], { records: [record('work:a', 'running')], timedOut: true })
+  assert.equal(edge.seen.options.timeoutMs, 35791 * 60_000)
+})
+
 for (const [status, code] of [
   ['succeeded', 0],
   ['failed', 1],

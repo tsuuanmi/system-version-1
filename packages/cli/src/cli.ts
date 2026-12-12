@@ -37,6 +37,9 @@ const base64 = (data: Uint8Array): string => Buffer.from(data).toString('base64'
 /** What a human types to confirm: the first eight characters of an ID or digest, without its prefix. */
 const shortCode = (id: string): string => id.replace(/^\w+:/, '').slice(0, 8)
 
+/** The largest delay `setTimeout` holds. */
+const MAX_TIMER_MS = 2 ** 31 - 1
+
 export interface CliIo {
   out(text: string): void
   /** Warnings and notes for the operator, on stderr. */
@@ -671,6 +674,8 @@ export function buildProgram(host: HostClient, io: CliIo, select: (run: Run) => 
           const minutes = Number(options.timeout)
           if (!Number.isFinite(minutes) || minutes <= 0) throw new Error('--timeout takes a positive number of minutes')
           timeoutMs = minutes * 60_000
+          // A timer holds at most 2^31-1 ms; a larger one fires after 1 ms.
+          if (timeoutMs > MAX_TIMER_MS) throw new Error(`--timeout takes at most ${Math.floor(MAX_TIMER_MS / 60_000)} minutes`)
         }
         const waited = await host.waitFor(workIds, { any: Boolean(options.any), timeoutMs })
         if (waited.unreachable !== undefined) {
