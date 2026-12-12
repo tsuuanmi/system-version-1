@@ -667,8 +667,9 @@ function connectOnce(path: string, options: ConnectOptions): Promise<Client> {
         }
         const call = reply.id === undefined ? undefined : pending.get(reply.id as number)
         if (!call) {
-          // An error without an id (an oversize frame) is for whoever waits.
-          if (reply.error) drop(new RpcError(reply.error.code, reply.error.message, reply.error.data))
+          // A reply with an id that is not pending (its call expired or was aborted) is ignored;
+          // an error without an id (an oversize frame) is for whoever waits.
+          if (reply.id === undefined && reply.error) drop(new RpcError(reply.error.code, reply.error.message, reply.error.data))
           continue
         }
         pending.delete(reply.id as number)
