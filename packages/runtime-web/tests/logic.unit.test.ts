@@ -484,3 +484,16 @@ test('a reasoning.effort that is not one of the efforts is answered invalid_requ
   assert.equal(response.error?.code, 'invalid_request')
   assert.match(response.error?.message ?? '', /reasoning\.effort is maximum; it is one of/)
 })
+
+test('a ProviderError has a kind and its optional markers and no disposition', () => {
+  const plain = new ProviderError('network', 'x')
+  assert.equal('disposition' in plain, false)
+  assert.equal(plain.kind, 'network')
+  assert.equal(plain.feature, undefined)
+  assert.equal('siteError' in plain, false)
+  assert.equal('attach' in plain, false)
+  const marked = new ProviderError('quota_exhausted', 'y', { feature: 'f', siteError: true, attach: true })
+  assert.equal(marked.feature, 'f')
+  assert.equal(marked.siteError, true)
+  assert.equal(marked.attach, true)
+})
