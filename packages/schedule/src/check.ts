@@ -1,5 +1,5 @@
 /** `--check`: what a Pass would hit, found without starting anything (ADR-0020 decision 5). */
-import { basename, resolve } from 'node:path'
+import { basename } from 'node:path'
 import { dshHomeFromEnv, countedFailedWorks } from '@system/work/contract'
 import { explain, type HostClient } from '@system/host-protocol/client'
 import { parseStatusItems } from './candidates.ts'
@@ -8,7 +8,7 @@ import { HELD_FINDING_MS, heldLine, heldWorks } from './held.ts'
 import type { ItemsIo } from './io.ts'
 import { notifyPass } from './notify.ts'
 import { singleLine } from './report.ts'
-import { sameRepository } from './repository.ts'
+import { canonicalRepo, sameRepository } from './repository.ts'
 import { capableAccounts, type WorkersView } from './workflow-choice.ts'
 
 /** A sign-in that ends within this long is worth a warning while the Operator can still act (ADR-0020 decision 5). */
@@ -36,7 +36,8 @@ async function skippedByTheRule(host: HostClient, repository: string, now: numbe
  * Otherwise it says each finding on stderr, sends one line to the notifier and returns 1.
  */
 export async function carryCheck(host: HostClient, repoPaths: string[], options: { now?: () => Date; home?: string }, io: ItemsIo): Promise<number> {
-  const repos = repoPaths.map((path) => resolve(path))
+  // Each repository once, by canonical path, in the order first named, as a Pass reads them.
+  const repos = [...new Set(repoPaths.map((path) => canonicalRepo(path)))]
   const now = (options.now ?? (() => new Date()))()
   const findings: string[] = []
   let ready = 0
