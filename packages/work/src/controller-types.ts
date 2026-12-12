@@ -110,6 +110,8 @@ export interface Turn {
   waiting?: boolean
   /** The slot epoch the decision was made at: a change since means the wait is over. */
   epoch: number
+  /** A later step of the turn threw after `settles` were dispatched: the drive flies them, then throws it. */
+  failure?: { error: unknown }
 }
 
 /** A dispatched Worker attempt: what `execute` needs and `observe` reports on. */
