@@ -38,9 +38,22 @@ The same install as a required check takes 3 s (the repository's `.system/checks
   base's `pnpm-lock.yaml` is filled once, outside the Sandbox, by `pnpm install --frozen-lockfile`". The lock file name and
   the install command are constants of the engine; a repository of another toolchain gets a bare worktree.
 
-Not measured: how many of the other Works on Python repositories (58 on one, 11 on the other, most succeeded) ran no test
-in the Attempt and left it to the checks; whether the environment (5.9 GiB here) is linked or copied when the Attempt
-directory is on another file system than the cache.
+## How often, measured
+
+From the stored logs of every `implement` Attempt on the two Python repositories this Host serves (95 Attempts, read on
+2026-12-12; an install command is one that holds `uv sync`, `uv pip` or `pip install`):
+
+| Repository | Attempts | Ran an install 3 times or more | Ran `pytest` | Median | Longest | Total |
+| --- | --- | --- | --- | --- | --- | --- |
+| adopted 2026-12-12 (heavy lock file) | 12 | 8 | 11 | 73.5 min | 120.1 min | 12.0 h |
+| the other | 83 | 0 | 3 | 4.7 min | 26.8 min | 9.6 h |
+
+On the first, the eight Attempts spent most of their time on the install and two never finished it; one that succeeded
+after 102 minutes got there by leaving the GPU packages out of the install. On the second, 80 of 83 Attempts ran no test
+at all, so the Worker never saw the test it wrote go red or green; the checks were the first to run it.
+
+Not measured: whether the environment (5.9 GiB here) is linked or copied when the Attempt directory is on another file
+system than the cache.
 
 ## Options
 
