@@ -13,14 +13,18 @@ Part of the [runbook](runbook.md).
 
 ## Back up and restore
 
-The store is the only place that knows an Item is done. Copy, as one set:
+The store is the only place that knows an Item is done. Stop the Host first
+(`systemctl --user stop system`, see
+[Stop, restart, status](install-and-update.md#stop-restart-status)), then copy,
+as one set, so that all of it is from one moment:
 
-- `$DSH_HOME/system/state.sqlite` with its `-wal` and `-shm` files, or a copy
-  made with the Host stopped;
+- `$DSH_HOME/system/state.sqlite` with its `-wal` and `-shm` files;
 - the attachment store the profile configures (`$DSH_HOME/attachments`);
 - the rest of `$DSH_HOME/system` (Account profiles);
 - the repositories, at the same absolute paths: a git-tree Artifact names its
   repository by absolute path, and the pinned refs live in them.
+
+Start the Host again afterwards (`systemctl --user start system`).
 
 To restore, stop the Host, put those back (same paths), start the Host, and end
 with the check:
