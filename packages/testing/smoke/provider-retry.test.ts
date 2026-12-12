@@ -192,3 +192,69 @@ for (const [name, { refs }] of Object.entries(setups)) {
     assert.equal(runs('1'), 1, 'the signed-out Account took no second step')
   })
 }
+
+{
+  const cli = systemCli('system-signed-out-claude', { SYSTEM_OPERATOR_ID: 'tester' })
+  const home = cli.home
+  const logOf = (n: string) => join(home, `claude-${n}.log`)
+  let repo = ''
+  before(async () => {
+    assert.equal(cli.run(['init']).status, 0)
+    for (const n of ['1', '2']) {
+      mkdirSync(join(home, 'claude', n), { recursive: true })
+      writeFileSync(join(home, 'claude', n, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: `claude-account-${n}` } }))
+      // One wrapper per Account, logging each run of the fake agent, so a test counts the runs of an Account.
+      writeFileSync(join(home, `claude-${n}`), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(logOf(n))}\nexec ${JSON.stringify(fakeAgent)} "$@"\n`, {
+        mode: 0o755,
+      })
+    }
+    writeFileSync(
+      join(home, 'profiles', 'system', 'cordis.patch.yml'),
+      `- id: runtime-cli
+  config:
+    $patch: replace
+    accounts:
+      - {ref: claude-code/1, runtime: claude-code, capabilities: [repo.write], command: ${join(home, 'claude-1')}, claudeHome: ${join(home, 'claude', '1')}, tokenRef: CLAUDE_CODE_OAUTH_TOKEN}
+      - {ref: claude-code/2, runtime: claude-code, capabilities: [repo.write], command: ${join(home, 'claude-2')}, claudeHome: ${join(home, 'claude', '2')}, tokenRef: CLAUDE_CODE_OAUTH_TOKEN}
+`,
+    )
+    appendFileSync(logOf('1'), '')
+    appendFileSync(logOf('2'), '')
+    await cli.start()
+    const set = cli.run(['credentials', 'set', 'CLAUDE_CODE_OAUTH_TOKEN'], { input: 'fake\n', terminal: true })
+    assert.equal(set.status, 0, set.stderr)
+    await cli.start()
+    repo = mkdtempSync(join(home, 'repo-'))
+    git(repo, 'init', '--quiet')
+    writeFileSync(join(repo, 'README.md'), 'base\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '--quiet', '-m', 'base')
+  })
+  after(async () => {
+    await cli.stop()
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  test('through a real Host, a second Work is not dispatched to a claude-code Account whose attempt failed signed-out while its quota read is unreadable', () => {
+    const submit = (instructions: string, ...only: string[]) => {
+      const task = cli.run(['task', 'new', '--text', instructions, '--repo', repo]).stdout.trim()
+      const id = cli.run(['work', 'submit', '--capability', 'repo.write', ...only, '--input', task], { timeoutMs: 120_000 })
+      assert.ok(id.stdout.trim(), id.stderr)
+      return JSON.parse(cli.run(['work', 'show', id.stdout.trim()]).stdout) as { state: { status: string } }
+    }
+    const runs = (n: string) =>
+      readFileSync(logOf(n), 'utf8')
+        .split('\n')
+        .filter((c) => c.includes('--json-schema')).length
+    const first = submit('FAKE:signedout', '--worker', 'claude-code/1')
+    assert.equal(first.state.status, 'failed')
+    assert.equal(runs('1'), 1)
+    assert.match(cli.run(['workers']).stdout, /claude-code\/1[^\n]*\n?[^\n]*signed out/)
+    // Unmarked, the Accounts tie on attempts after the first of these, and the next would go to claude-code/1.
+    for (const n of [1, 2]) {
+      assert.equal(submit('FAKE:edit').state.status, 'succeeded')
+      assert.equal(runs('2'), n)
+    }
+    assert.equal(runs('1'), 1, 'the signed-out Account took no second step')
+  })
+}

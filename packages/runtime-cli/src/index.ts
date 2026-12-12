@@ -206,6 +206,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const report = await cache.get()
       if ('unreadable' in report && report.signedOut) signedOut.set(ref, { byAttempt: false, digest: await digestOf(ref) })
       else if (!('unreadable' in report) || !signedOut.get(ref)?.byAttempt) signedOut.delete(ref)
+      // A mark an Attempt set outlives an unreadable read: routing reads this answer, and ranks any other unreadable one as a step it may take.
+      if ('unreadable' in report && signedOut.has(ref)) return { unreadable: SIGNED_OUT_REASON, signedOut: true }
       return report
     }
     const status = statuses.find((s) => s.ref === ref)
