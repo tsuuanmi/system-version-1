@@ -22,7 +22,9 @@ goal: "Measured on 2026-12-12 on the installed release: `system status` listed
   whether a path exists at the tip comes from one listing of the tip's tree per
   status call (`listTree`), and a path that several Items anchor is read once
   per call. Two status calls at once: each reads the tip it was given; no shared
-  state. What the previous release did: flagged only a failed excerpt."
+  state. What the previous release did: flagged only a failed excerpt. The
+  anchored paths of one status call are read through the batch read Item i-67
+  adds to `@system/git` (one git process for all of them)."
 anchors:
   - path: packages/work/src/project-status.ts
     excerpt: "        const problems = anchors.length ? checkAnchors(anchors, (path)
@@ -101,3 +103,4 @@ outOfScope:
 id: i-65
 after:
   - i-30
+  - i-67
