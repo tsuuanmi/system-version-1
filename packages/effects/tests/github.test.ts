@@ -485,6 +485,25 @@ test('merge: a held check leaves main alone and names the merge commit; once tha
   assert.equal(done.detail.mergeCommit, merge)
 })
 
+test('merge: an approved merge commit that does not contain the change is not pushed', async () => {
+  const w = await checkedMergeWorld()
+  // A merge made on the tip for another subject: it parents the tip and lacks `second`.
+  const tip = w.remoteRef('main')
+  const stray = w.artifacts.put({
+    ...GIT_TREE_KIND,
+    content: { repository: w.work, commit: tip, tree: git(w.work, 'rev-parse', `${tip}^{tree}`).trim(), parent: tip },
+    subject: { type: 'git-commit', ref: tip },
+    classification: 'local-private',
+    producer: { type: 'system', ref: 'git.publish' },
+  })
+  const { publisher, checked } = queue(w.artifacts)
+  const done = await publisher.apply({ ...intent(w.second, merging), approvedMerge: (await stray).id })
+  assert.equal(done.state, 'applied', done.reason)
+  assert.equal(checked.length, 1)
+  assert.notEqual(w.remoteRef('main'), tip)
+  assert.doesNotMatch(done.reason, /approved by the operator/)
+})
+
 /** ADR-0027 decision 2 (speed-4): a checked merge (here the held one, a git-tree Artifact whose parent is the tip it was made on) as the checks step leaves it. */
 async function checkedMergeWorld() {
   fresh()
