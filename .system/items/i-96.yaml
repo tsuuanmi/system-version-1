@@ -1,0 +1,55 @@
+title: system work cancel --wait reports the Work's end and exits with its status
+goal: "Found by review of packages/cli/src/cli.ts on dev: after `work.cancel`
+  answers `requested`, `--wait` calls `host.wait(workId)`, which follows the
+  Work to its end and returns the Work's record (or the string `detached` when
+  the operator interrupts). The action prints `the running host has stopped; see
+  system work show` whenever the answer is NOT `detached`, i.e. in the normal
+  case where the Work ended as cancelled, and then returns 0. So a successful
+  cancel names the wrong cause, and the exit code ignores the Work's status (the
+  same command when the cancel is immediate returns the code of the status:
+  cancelled 5). Wanted: when the wait returns the record, print `<id> cancelled`
+  (or the record's status when it ended otherwise, such as failed or succeeded
+  before the SIGTERM landed) and exit with the code of that status, as the
+  immediate path does; when the wait returns `detached` (Ctrl-C), print nothing
+  new and keep today's exit code; the `host has stopped` text appears nowhere.
+  Without `--wait` nothing changes. Two cancels of the same Work at once each
+  wait and each get the final status. The release before returned 0 here."
+anchors:
+  - path: packages/cli/src/cli.ts
+    excerpt: if ((await host.wait(workId)) !== 'detached')
+  - path: packages/cli/src/cli.ts
+    excerpt: "const exitOf = (followed: Followed): number => (typeof followed ===
+      'string' ? 0 : exitCode(followed.state.status))"
+  - path: packages/cli/src/cli.ts
+    excerpt: .option('--wait', 'wait until the running host has recorded the
+      cancellation')
+files:
+  - path: packages/cli/src/cli.ts
+    why: the --wait branch of work cancel prints the Work's end and returns exitOf
+      of what the wait returned
+  - path: packages/testing/smoke/work.test.ts
+    why: cancel --wait of a running Work through a real Host prints cancelled and
+      exits 5
+tests:
+  - path: packages/testing/smoke/work.test.ts
+    name: work cancel --wait of a running Work says it was cancelled and exits 5
+    redFirst: true
+entry: system work cancel <id> --wait against a real Host with a running stub
+  Work (packages/testing/smoke/work.test.ts)
+doneWhen:
+  - text: cancel --wait on a running Work exits 5, prints `<id> cancelled` and never
+      prints `the running host has stopped`
+    test:
+      path: packages/testing/smoke/work.test.ts
+      name: work cancel --wait of a running Work says it was cancelled and exits 5
+after:
+  - i-47
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - "Exit codes: succeeded 0, failed 1, held 3, not terminal 4, cancelled 5,
+    host unreachable 6"
+outOfScope:
+  - The Host-unreachable case of a follower (i-47)
+  - The text of cancel without --wait
+id: i-96

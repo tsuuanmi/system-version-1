@@ -17,7 +17,7 @@ goal: "Found by review of packages/work/src on dev (2026-12-12). `flagged` in
   does today); a claimed idle Item is flagged as before; no todo Item reads
   nothing. Two calls at once are independent. The release before read per Anchor
   with the same output, so output is unchanged. This Item changes the same lines
-  as i-65 (the Anchor rule status applies): it comes after it."
+  as i-65 (the Anchor rule status applies): i-65 comes after it."
 anchors:
   - path: packages/work/src/project-status.ts
     excerpt: "        for (const { path } of anchors) texts.set(path, await
@@ -61,8 +61,6 @@ doneWhen:
       path: packages/testing/smoke/items-query.test.ts
       name: through a real Host, status flags the todo Item whose Anchor no longer
         holds and no other
-after:
-  - i-65
 intent: 6cf392f22e29
 tier: economy
 invariants:

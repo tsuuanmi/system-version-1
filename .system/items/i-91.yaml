@@ -1,0 +1,96 @@
+title: A second `system update` while one runs refuses and leaves the first
+  one's hold and record alone
+goal: "Found by review of the update path on `dev` at a4850753 (2026-12-12),
+  confirmed by reading: `upgrade` and the revert never look for another update.
+  `upgrade` overwrites the hold (`writeHold({ write }, install, { commit, pid:
+  process.pid, since })`) and the Install record whatever is there; `holdAlive`
+  exists but only the Host reads it (`packages/install/src/upgrade-hold.ts`).
+  When the first of two updates ends, its `finally` removes the hold and
+  `removeInstallRecord` removes the record that the second still needs, its
+  old-release sweep can delete the release the second is building or has just
+  switched to, and a revert (`--to`) writes a pending record at the same time
+  with no check. Cost: a Host told by the hold to start no new Worker attempt
+  starts them again in the middle of a build; an unverified release can become
+  `current` with its record gone. Wanted behaviour: (1) while another `system
+  update` (an upgrade or a `--to`) of the same install is alive, a new one logs
+  which pid holds the install and its commit, returns 1, and changes NOTHING:
+  not the hold, not the record, not `releases/`, not `current`. (2) Two started
+  at the same moment: exactly one proceeds, the other refuses as in (1); the
+  choice is atomic, not read-then-write. (3) A lock left by a killed update (its
+  pid is gone) does not block: the next update takes it over, and two updates
+  that both find such a stale lock still end with exactly one proceeding (do not
+  reuse `takeLock` of `build-lock.mjs` as is: its stale takeover is
+  read-then-remove and is not atomic). (4) The lock ends however the update ends
+  (success, failure, thrown error), as the hold does today. (5)
+  `--finish-pending` and the Host's own call are not blocked by it: they already
+  defer to a live updater through `updateAlive`. The release before had no
+  exclusion, so there is no earlier refusal to keep; the exit status of a
+  refused update is 1, the one every failed update already has."
+anchors:
+  - path: packages/install/bin/update.mjs
+    excerpt: "    writeHold({ write }, install, { commit, pid: process.pid, since })"
+  - path: packages/install/bin/update.mjs
+    excerpt: "    if (since !== undefined) removeHold({ remove }, install)"
+  - path: packages/install/bin/update.mjs
+    excerpt: "      writeInstallRecord({ write }, install, { commit, previous:
+      before, task, workflow: join(install, 'install-check.yaml'), updatePid:
+      process.pid })"
+  - path: packages/install/bin/records.mjs
+    excerpt: export const holdAlive = (hold, alive = isAlive) => alive(hold.pid)
+files:
+  - path: packages/install/bin/update.mjs
+    why: upgrade and revert take the install-wide exclusion first and release it
+      however they end
+  - path: packages/install/bin/records.mjs
+    why: the exclusion's creation and stale takeover live beside the other install
+      records (atomic, pid-based like the hold)
+  - path: packages/testing/smoke/update-exclusion.test.ts
+    why: two real `update()` runs at once through
+      packages/testing/support/update-driver.mjs
+    new: true
+  - path: packages/install/tests/records.test.ts
+    why: "unit cases of the exclusion: live holder, stale holder, two takers of a
+      stale one"
+tests:
+  - path: packages/testing/smoke/update-exclusion.test.ts
+    name: a second update while the first waits for the Host refuses and leaves the
+      first's hold and record in place
+    redFirst: true
+  - path: packages/testing/smoke/update-exclusion.test.ts
+    name: an update left by a killed one does not block the next update
+    redFirst: true
+  - path: packages/install/tests/records.test.ts
+    name: "two takers of one stale exclusion: exactly one proceeds"
+    redFirst: true
+entry: packages/testing/smoke/update-exclusion.test.ts drives the real
+  `update()` (update-driver.mjs) against a real Host, as
+  pending-install-check.test.ts does
+doneWhen:
+  - text: With one update alive and waiting for the Host to drain, a second update
+      exits 1, and the hold file and the Install record are byte-identical
+      afterwards
+    test:
+      path: packages/testing/smoke/update-exclusion.test.ts
+      name: a second update while the first waits for the Host refuses and leaves the
+        first's hold and record in place
+  - text: After the first update is killed, the next update runs to its end
+    test:
+      path: packages/testing/smoke/update-exclusion.test.ts
+      name: an update left by a killed one does not block the next update
+  - text: "Two takers of the same stale exclusion: exactly one proceeds"
+    test:
+      path: packages/install/tests/records.test.ts
+      name: "two takers of one stale exclusion: exactly one proceeds"
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - packages/install/bin files stay plain JS that runs before any build
+  - No regex over English text; liveness is a pid, as for the hold
+  - "No new key in a stored record or public file: the exclusion is a new file
+    of its own, not a key of the hold or the Install record"
+  - Every git call of update.mjs stays as it is (the file runs unbuilt)
+outOfScope:
+  - The stale takeover race of build-lock.mjs used by the rehearsal
+  - Pid reuse (a pid is the only liveness evidence today)
+  - Changing what the hold tells the Host
+id: i-91

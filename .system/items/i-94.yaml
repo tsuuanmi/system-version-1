@@ -1,0 +1,58 @@
+title: A failure of the upgrade a Host starts on a client's hello is logged, not
+  left unhandled
+goal: "Found by review of packages/host/src/serve.ts on dev: `asked` (the hook a
+  hello of another version calls) starts the upgrade with `void upgrade(now)`
+  and no catch, while the timer path a few lines below ends in `.catch(...
+  options.log(`upgrade failed: ...`))`. `upgrade` awaits
+  `options.host.view.drain()`, `served.close()`, `options.host.view.held()` and
+  `writeFileAtomic` of the held-Works file; a rejection from any of them on the
+  hello path is an unhandled rejection, and Node's default ends the Host process
+  with in-flight Attempts running and the held-Works file unwritten. No
+  `unhandledRejection` handler exists in packages/host/src or packages/cli/src.
+  Wanted: an upgrade started by a hello that fails is logged exactly as the
+  timer's failure is (`upgrade failed: <message>`), the Host keeps serving, and
+  a later hello or timer tick may try again (the flags `upgrading`/`stopping`
+  are not left set so that nothing can ever retry, unless the failure came after
+  `stopping` was set, as today for the timer path). A hello that starts no
+  upgrade (same version, or a version that is not the code on disk) is
+  unchanged. Two hellos at once start one upgrade, as today. The release before
+  had the same bare `void`."
+anchors:
+  - path: packages/host/src/serve.ts
+    excerpt: "      if (now === clientVersion && now !== version) void upgrade(now)"
+  - path: packages/host/src/serve.ts
+    excerpt: "      void upgrade(now).catch((error: unknown) => options.log(`upgrade
+      failed: ${error instanceof Error ? error.message : String(error)}`))"
+files:
+  - path: packages/host/src/serve.ts
+    why: the hello path handles a rejected upgrade the way the timer path does
+  - path: packages/host/tests/serve.test.ts
+    why: pins that a failing upgrade started by a hello is logged and leaves the
+      process alive
+tests:
+  - path: packages/host/tests/serve.test.ts
+    name: an upgrade started by a client's hello that rejects is logged as upgrade
+      failed and raises no unhandled rejection
+    redFirst: true
+entryNone: the rejection needs drain(), held() or the held-file write to throw
+  inside a running Host; no CLI, Host or MCP call can make them throw, so the
+  test drives serveHost with a host view whose drain rejects and sends a hello
+  of the on-disk version
+doneWhen:
+  - text: "a hello of the on-disk version against a Host whose drain rejects logs
+      `upgrade failed: <message>` and the test process sees no
+      unhandledRejection"
+    test:
+      path: packages/host/tests/serve.test.ts
+      name: an upgrade started by a client's hello that rejects is logged as upgrade
+        failed and raises no unhandled rejection
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - "A successful upgrade is unchanged: it drains, writes the held Works and
+    exits with the upgrade code"
+  - A stop asked meanwhile still wins
+outOfScope:
+  - Adding a process-wide unhandledRejection handler
+  - The drain and the held-Works file themselves
+id: i-94

@@ -1,0 +1,63 @@
+title: "A Pass reads an Item's `(workflow: ...)` marker even when its title
+  contains ` - `"
+goal: "Found by review of packages/schedule/src/workflow-choice.ts on dev:
+  `workflowPathFor` takes `itemLine.split(' - ', 1)[0]` as the part that holds
+  the marker. The line `status.items` returns is built as `<id> <title><markers>
+  - <state text>` (packages/work/src/status.ts), so a title that itself contains
+  ` - ` (for example `Fix a - b in the parser`) cuts the line before `(workflow:
+  critique)`, the regex finds no marker and the Pass runs the `develop`
+  Workflow, and also sizes the Account capacity (`workerStepNeeds`,
+  `capableAccounts`) from develop. The Task the Pass creates with the same line
+  goes through `workflowFor`/prepareWork in packages/schedule/src/carry.ts, so
+  check that path too: the Workflow the Pass submits must be the one the marker
+  names. Wanted: for an Item whose title contains ` - `, and also contains the
+  marker `(workflow: X)`, a Pass picks workflow X (repository `workflows/X.yaml`
+  first, else the bundled one, as today) for the submit and for the capacity
+  estimate; an Item with no marker still gets develop; a title that merely looks
+  like a marker inside the state text is not read as one. This is a guess of
+  structure from printed text, so prefer the structured Item data the status
+  call already carries if it is available there; if it is not, say so in the
+  Item's result rather than adding a key to a stored record. The release before
+  had the same cut."
+anchors:
+  - path: packages/schedule/src/workflow-choice.ts
+    excerpt: "  const head = itemLine.split(' - ', 1)[0] ?? ''"
+  - path: packages/schedule/src/workflow-choice.ts
+    excerpt: "  const match = /\\(workflow:\\s*([a-z0-9][a-z0-9-]*)\\)/.exec(head)"
+  - path: packages/work/src/status.ts
+    excerpt: ${item.id} ${item.title}${markers}
+files:
+  - path: packages/schedule/src/workflow-choice.ts
+    why: the marker is read from the part of the line that holds the title and
+      markers, however many ` - ` the title has
+  - path: packages/schedule/src/carry.ts
+    why: the Workflow submitted by the Pass and by items carry is the one chosen
+      here
+  - path: packages/testing/smoke/items-carry.test.ts
+    why: an Item with ` - ` in its title and a workflow marker runs that Workflow
+      through a real Host
+tests:
+  - path: packages/testing/smoke/items-carry.test.ts
+    name: an Item whose title contains ' - ' and names a workflow is carried with
+      that workflow
+    redFirst: true
+entry: system items carry <id> against a real Host with stub Workers
+  (packages/testing/smoke/items-carry.test.ts); the submitted Work's pinned spec
+  names the marker's Workflow
+doneWhen:
+  - text: "carrying an Item titled `Fix a - b` with `workflow: maintain` submits a
+      Work of the maintain Workflow, not develop"
+    test:
+      path: packages/testing/smoke/items-carry.test.ts
+      name: an Item whose title contains ' - ' and names a workflow is carried with
+        that workflow
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - An Item with no workflow marker is carried with develop
+  - No new key in a stored record or public file
+  - A repository's own workflows/<name>.yaml wins over the bundled one, as today
+outOfScope:
+  - The format of the line status prints
+  - Which Account is chosen
+id: i-95
