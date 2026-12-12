@@ -136,7 +136,7 @@ checks:
   base, change, base. When all four runs of every such check have the same exit code and signal, none timed out, and the same
   output signature (i-38: the SHA-256 of the last 20 lines with the run's own directories removed and every digit dropped,
   kept in memory and only compared for equality), the verdict is `base-broken`: `failure: { kind: 'check', check, cause:
-  'base-broken' }`; any other case stays `load`. The bound is one re-run per verdict. A subject that is the base itself is not run twice. A check
+  'base-broken' }`; any other case is `load` only when a pressure reading (`some avg10` of `/proc/pressure/{cpu,io,memory}`, taken when the checks start and when `decide` decides) is over the Host's `loadPressureMax` (verifiers Config, unset means off), recorded as a `check-load@1` Artifact in the verdict's evidence (the bound, both readings, the one-minute load average, which never decides) and `{ kind: 'load', check }`, else `unstable`: `{ kind: 'check', check, cause: 'unstable' }` (also on a machine with no `/proc/pressure`). The bound is one re-run per verdict. A subject that is the base itself is not run twice. A check
   that fails twice on the same change (`retry.rerunUnchanged`, sc-9) is also recorded `inconclusive`, with both runs'
   evidence. An `inconclusive` verdict does not reopen `implement` (retry `onFail` fires on `fail` only): the Work is
   held for an operator Approval before `publish`; approve lets it publish and merge, deny fails it.
@@ -380,7 +380,7 @@ is its scratch directory.
 ### Observable outcomes and failures
 
 A failed or inconclusive Verdict carries `failure` (`@system/work` `failure.ts`): `{ kind: 'check', check, cause? }`
-(`cause` is `timeout` or `leftovers`), `{ kind: 'check', check, cause: 'base-broken' }` when the check fails the same way on the change and on its base, or `{ kind: 'load', check }` for any other check the base fails too. The named tests
+(`cause` is `timeout` or `leftovers`), `{ kind: 'check', check, cause: 'base-broken' }` when the check fails the same way on the change and on its base, `{ kind: 'load', check }` for any other check the base fails too while a pressure reading is over `loadPressureMax`, or `{ kind: 'check', check, cause: 'unstable' }` without one. The named tests
 of `satisfied-tests-v1` run with `--test-reporter=tap` and are named by their check (`<file> "<test>"`). A check's
 free-form output is quoted as its tail (the last lines, unfiltered, secrets masked): no reporter glyph or
 package-manager noise is parsed or filtered, and no reporter is injected into the check's environment (a NODE_OPTIONS

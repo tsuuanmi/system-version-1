@@ -99,7 +99,7 @@ break: a pass on the change's re-run gives `pass`, a pass on the base's gives
 `fail`. Only when they still fail on both is the `checks` verdict `inconclusive`
 (`<check>: the base fails it too`, evidence of all the runs) and the Work
 **held** before `publish`. `system work report` names the class `base-broken` when all four runs failed the same way
-(same exit code, signal and output signature: a fault of the base, such as a missing module or a read-only cache), else `load`. `system work show <id>` shows the base runs
+(same exit code, signal and output signature: a fault of the base, such as a missing module or a read-only cache), else `load` when a pressure reading (`some avg10`, `/proc/pressure`) at the start of the checks or at decision time is over the Host's `loadPressureMax`, else `unstable`; neither counts toward an Item's two failed Works. `system work show <id>` shows the base runs
 (`--ndjson <id>...` reads many Works in one call);
 `system approve <work> --reason ...` lets it publish and merge, `system deny
 <work> --reason ...` fails it.

@@ -84,6 +84,8 @@ export interface DecideInput {
   rerunChange: (names: string[]) => Promise<Map<string, string | undefined>>
   /** The runs of one check in this verify, in the order they ran: the change, the base, the change again, the base again. */
   factsOf?: (name: string) => readonly RunFacts[]
+  /** i-40: takes the decision-time pressure reading and says whether a reading of this verify (that one or the one at the start) is over the Host's `loadPressureMax`; absent when the bound is unset (no failure is `load`). */
+  overBound?: () => boolean | Promise<boolean>
 }
 
 /** Whether every run of `name` has the same exit code, signal and signature and none timed out, over the four runs (i-38). */
@@ -91,8 +93,8 @@ const failsAlike = (runs: readonly RunFacts[]): boolean =>
   runs.length === 4 && runs.every((r) => !r.timedOut && r.exitCode === runs[0]!.exitCode && r.signal === runs[0]!.signal && r.signature === runs[0]!.signature)
 
 export type Decision =
-  /** The verdict is settled here: `inconclusive` (cause `load`, or `base-broken` when all four runs failed alike) or `fail`, of the check `check`. */
-  | { kind: 'settled'; verdict: 'inconclusive' | 'fail'; reason: string; cause?: 'load' | 'base-broken'; check: string }
+  /** The verdict is settled here: `inconclusive` (cause `base-broken` when all four runs failed alike, else `load` only with a pressure reading over the bound, else `unstable`) or `fail`, of the check `check`. */
+  | { kind: 'settled'; verdict: 'inconclusive' | 'fail'; reason: string; cause?: 'load' | 'base-broken' | 'unstable'; check: string }
   /** The ordinary verdict goes on with these failures (the change's, or the re-run's), a note on the base and, when the re-run passed, the `flaky` field (the checks and the human note for the reason) when the re-run passed. */
   | { kind: 'go-on'; failed: string[]; baseNote: string; flaky?: { checks: string[]; note: string } }
 
@@ -101,7 +103,7 @@ export type Decision =
  * failing check fails on the base too, the failing checks run once more (sc-13), on the change and then on the base: the evidence is
  * change, base, change, base. The re-run passing gives the ordinary verdict (flaky); the base passing now, `fail`; still failing on both, `inconclusive`.
  */
-export async function decide({ failedOnChange, base, runBase, rerunChange, factsOf }: DecideInput): Promise<Decision> {
+export async function decide({ failedOnChange, base, runBase, rerunChange, factsOf, overBound }: DecideInput): Promise<Decision> {
   const failedNames = failedOnChange.map((f) => f.name)
   let failed = failedOnChange.map((f) => f.failure)
   let baseNote = ''
@@ -125,7 +127,7 @@ export async function decide({ failedOnChange, base, runBase, rerunChange, facts
           kind: 'settled',
           verdict: 'inconclusive',
           reason: `${still.map((name) => `${name}: the base fails it too (base ${base})`).join('; ')}, also on a re-run once; failed on the change: ${firstFailed}; and again: ${failed.join('; ')}`,
-          cause: factsOf && baseAgain && still.every((name) => failsAlike(factsOf(name))) ? 'base-broken' : 'load',
+          cause: factsOf && baseAgain && still.every((name) => failsAlike(factsOf(name))) ? 'base-broken' : (await overBound?.()) ? 'load' : 'unstable',
           check: still[0]!,
         }
       }

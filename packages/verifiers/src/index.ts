@@ -10,6 +10,7 @@ import { subprocessSpawner, type Confiner } from '@system/attempt'
 import type { Artifacts } from '@system/artifacts/contract'
 import type { Capabilities } from '@system/work/contract'
 import { CHECKS_KIND, CHECK_RUN_KIND, DEFAULT_NAMED_TEST_TIMEOUT_SECONDS, checkRunSchema, checksSchema, requiredChecks } from './checks.ts'
+import { CHECK_LOAD_KIND, checkLoadSchema } from './load-evidence.ts'
 import { installCheck } from './install-check.ts'
 import { CITATION_CHECK_KIND, CITATION_CRITERIA_KIND, citationCheck, citationCheckSchema, citationCriteriaSchema } from './citations.ts'
 import { PLAN_ITEMS_CHECK_KIND, PLAN_ITEMS_CRITERIA_KIND, planItemsCheck, planItemsCheckSchema, planItemsCriteriaSchema } from './plan-items.ts'
@@ -18,6 +19,7 @@ export * from './checks.ts'
 export { inDependencyOrder, outputTail, stopLeftovers } from './check-run.ts'
 export * from './citations.ts'
 export * from './install-check.ts'
+export * from './load-evidence.ts'
 export * from './plan-items.ts'
 export { checkEnvironment, runningRelease } from './environment.ts'
 
@@ -37,6 +39,10 @@ export interface Config {
   namedTestTimeoutSeconds: number
   /** Host names or addresses `research.citation-check` may fetch although internal (loopback, private, link-local); empty by default. Only a test profile sets it. */
   citationInternalHosts: string[]
+  /** Pressure (`some avg10` of /proc/pressure/{cpu,io,memory}) over which a failure is `load`; unset means off, so no failure is `load` (i-40). */
+  loadPressureMax?: number
+  /** The `/proc` the pressure is read from; default `/proc`. Only a test profile sets it. */
+  procRoot?: string
 }
 export const Config: Schema<Config> = Schema.object({
   checkEnv: Schema.dict(Schema.string()).description(
@@ -60,6 +66,10 @@ export const Config: Schema<Config> = Schema.object({
   citationInternalHosts: Schema.array(Schema.string())
     .default([])
     .description('Host names or IP addresses that research.citation-check may fetch even when they resolve to internal addresses.'),
+  loadPressureMax: Schema.number().description(
+    'Pressure (avg10 of the some line of /proc/pressure/cpu, io and memory) over which a failure that is not the change is load; unset means no failure is load, it is unstable.',
+  ),
+  procRoot: Schema.string().description('The /proc directory the pressure is read from; only a test profile sets it.'),
 })
 
 export function apply(ctx: Context, config: Config): void {
@@ -70,6 +80,7 @@ export function apply(ctx: Context, config: Config): void {
   const dispose = [
     artifacts.registerKind({ ...CHECKS_KIND, content: checksSchema }),
     artifacts.registerKind({ ...CHECK_RUN_KIND, content: checkRunSchema }),
+    artifacts.registerKind({ ...CHECK_LOAD_KIND, content: checkLoadSchema }),
     artifacts.registerKind({ ...CITATION_CRITERIA_KIND, content: citationCriteriaSchema }),
     artifacts.registerKind({ ...CITATION_CHECK_KIND, content: citationCheckSchema }),
     artifacts.registerKind({ ...PLAN_ITEMS_CRITERIA_KIND, content: planItemsCriteriaSchema }),
@@ -83,6 +94,8 @@ export function apply(ctx: Context, config: Config): void {
         maxConcurrentChecks: config.maxConcurrentChecks,
         sandbox,
         namedTestTimeoutSeconds: config.namedTestTimeoutSeconds,
+        loadPressureMax: config.loadPressureMax,
+        procRoot: config.procRoot,
       }),
     ),
     capabilities.registerVerifier(installCheck(artifacts, subprocessSpawner(ctx.get('subprocess') as SubprocessRuntime))),
