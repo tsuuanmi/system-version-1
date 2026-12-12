@@ -289,7 +289,9 @@ CLI and agents act on Work only by asking it.
 _Avoid_: daemon, server, backend
 
 **Machine**:
-A computer the Host can run a step on: its own, or another it reaches over SSH.
+A computer the Host runs a step on. Today that is its own only; running a step
+on another computer over SSH is proposed in
+[ADR-0040](docs/decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md).
 _Avoid_: remote host, node, runner, server
 
 **Release**:
