@@ -1092,6 +1092,22 @@ test('a check with paths runs only when the change touches one of them, and the 
   )
 })
 
+test('a check with paths runs when the change touches only a file whose name git would quote', async () => {
+  const artifacts = store()
+  const repository = repo('checks:\n  - name: text\n    run: "true"\n    paths: ["*.txt"]\n')
+  const { task, tree } = await taskOn(artifacts, repository)
+  const verifier = requiredChecks({ artifacts, spawner: processSpawner })
+  const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v2', input: task, operatorId: 't' })
+  const verify = (subject: string) =>
+    verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'checks', capability: 'code.required-checks', subject, criteria })
+  for (const name of ['é.txt', 'a b.txt', 'q"uote.txt']) {
+    const result = await verify(await change(artifacts, repository, tree.commit, { [name]: 'x\n' }))
+    assert.equal(result.verdict, 'pass', `${name}: ${result.reason}`)
+    assert.deepEqual(result.skipped, [], name)
+    assert.equal(result.evidence.length, 1, name)
+  }
+})
+
 test("a reopened step's change is checked by the files that differ from the Task's base, not from the previous attempt's change", async () => {
   const artifacts = store()
   const repository = repo('checks:\n  - name: always\n    run: "true"\n  - name: packages\n    run: "true"\n    paths: ["packages/**"]\n')

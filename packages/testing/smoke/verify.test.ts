@@ -155,6 +155,17 @@ describe('verify', { concurrency: true }, () => {
     assert.equal((await artifact(record.state.criteria['integrate.checks']!)).envelope.kind, 'checks')
   })
 
+  test('Software Engineering: a change touching only a non-ASCII file name runs the check limited by paths that selects it', async () => {
+    const repository = gitRepo('checks:\n  - name: text\n    run: test -f é.txt\n    paths: ["*.txt"]\n')
+    const ran = await system(['work', 'submit', '--workflow', SE, '--input', await task('FAKE:write=é.txt', repository)])
+    assert.equal(ran.status, 0, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.find((e) => e.type === 'verified')!
+    assert.equal(verified.verdict, 'pass')
+    const run = await artifact(verified.evidence![0]!)
+    assert.deepEqual([run.envelope.kind, run.envelope.content.name, run.envelope.content.exitCode], ['check-run', 'text', 0])
+  })
+
   test('Software Engineering: a change failing a check fails the Work with the check named', async () => {
     const repository = gitRepo('checks:\n  - name: no-env\n    run: test ! -f ENV.json\n')
     const ran = await system(['work', 'submit', '--workflow', SE, '--input', await task('FAKE:env', repository)])

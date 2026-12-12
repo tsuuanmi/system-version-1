@@ -151,7 +151,7 @@ export function requiredChecks({
   if (notEnv.length) throw new Error(`checkWritable names a variable that is not in checkEnv: ${notEnv.join(', ')}`)
   const producer = { type: 'verifier' as const, ref: 'code.required-checks' }
   const diffNames = async (repository: string, from: string, to: string): Promise<string[]> =>
-    from === to ? [] : (await git(repository, ['diff', '--name-only', '--no-renames', from, to])).split('\n').filter(Boolean)
+    from === to ? [] : (await git(repository, ['diff', '--name-only', '-z', '--no-renames', from, to])).split('\0').filter(Boolean)
 
   return {
     ref: 'code.required-checks',
