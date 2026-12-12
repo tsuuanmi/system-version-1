@@ -350,8 +350,9 @@ is its scratch directory.
   - **Fetch:** User-Agent `System-citation-check/1.0 (+https://github.com/tsuuanmi/System)`.
   - **Internal addresses** (Item cite-1; no new criteria version, since what passes is unchanged for public pages):
     `fetchText` follows redirects itself (at most 10) and, before each request, refuses a URL whose scheme is not http
-    or https or whose host resolves (`dns.lookup`, every address) to a loopback, private, link-local, unique-local or
-    unspecified address (IPv4, IPv6, IPv4-mapped). That citation is unreachable (`fetch failed: internal address`), not
+    or https or whose host resolves (`dns.lookup`, every address) to a loopback, private, link-local, unique-local,
+    unspecified, carrier-grade NAT (100.64/10), benchmarking (198.18/15), 192.0.0/24, multicast or reserved (224/4, 240/4,
+    ff00::/8) address (IPv4, IPv6, IPv4-mapped; NAT64 `64:ff9b::/96` by its embedded IPv4). That citation is unreachable (`fetch failed: internal address`), not
     counted. The `verifiers` row's Config `citationInternalHosts` (host names or addresses, empty by default, never set
     in the Operator's profile) lists hosts that may be fetched anyway;
     [`packages/testing/smoke/verify.test.ts`](../testing/smoke/verify.test.ts) sets it for its 127.0.0.1 site.

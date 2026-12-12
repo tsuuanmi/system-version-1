@@ -577,6 +577,41 @@ test('internal addresses of every kind are refused, a relative redirect to a pub
   }
 })
 
+test('carrier-grade NAT, benchmarking, multicast, reserved and NAT64 addresses are refused, and the addresses just outside those ranges are not', async () => {
+  for (const address of [
+    '100.64.0.1',
+    '100.100.100.200',
+    '100.127.255.255',
+    '192.0.0.1',
+    '198.18.0.1',
+    '198.19.255.255',
+    '224.0.0.1',
+    '240.0.0.1',
+    '255.255.255.255',
+    'ff02::1',
+    '64:ff9b::7f00:1',
+    '64:ff9b::a00:1',
+    '::ffff:100.64.0.1',
+  ]) {
+    const { results } = await citeWith({ resolve: async () => [address] }, 'http://example.test/x')
+    assert.match(results.results[0]!.error ?? '', /internal address/, address)
+  }
+  assert.equal((await citeWith({ resolve: async () => ['100.64.0.1'], internalHosts: ['100.64.0.1'] }, `${base}/article`)).result.verdict, 'pass')
+  for (const address of [
+    '100.63.255.255',
+    '100.128.0.0',
+    '198.17.255.255',
+    '198.20.0.0',
+    '223.255.255.255',
+    '64:ff9b::5db8:d822',
+    '93.184.216.34',
+    '2606:2800:220:1::1',
+  ]) {
+    const { results } = await citeWith({ resolve: async () => [address] }, 'http://127.0.0.1:1/x')
+    assert.doesNotMatch(results.results[0]!.error ?? '', /internal address/, address)
+  }
+})
+
 test('a quote found at its URL passes, ignoring markup, entities, case and whitespace; evidence keeps the page hash', async () => {
   const { result, evidence } = await cite({
     sources: [{ id: 's1', url: `${base}/article`, quote: 'system verifies CITATIONS exactly & carefully', claims: ['c'] }],
