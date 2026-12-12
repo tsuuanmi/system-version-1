@@ -561,8 +561,9 @@ export function buildProgram(host: HostClient, io: CliIo, select: (run: Run) => 
         }
         io.out(`${workId}: cancellation requested from the running host\n`)
         if (!options.wait) return 0
-        if ((await host.wait(workId)) !== 'detached') io.out(`${workId}: the running host has stopped; see system work show\n`)
-        return 0
+        const followed = await host.wait(workId)
+        if (typeof followed !== 'string') io.out(`${workId} ${followed.state.status}\n`)
+        return exitOf(followed)
       })
     })
   /** Whether `step` of the Work's pinned spec is a verify step. */

@@ -169,7 +169,7 @@ test('a stop after the first proposal reuses it: the retry runs only the second 
   const first = show(workId).state.steps['idea-a']!.outputs.proposal!
   assert.ok(first, 'idea-a finished while idea-b hangs')
 
-  assert.equal(system(['work', 'cancel', workId, '--reason', 'stop after the first idea', '--wait']).status, 0)
+  assert.equal(system(['work', 'cancel', workId, '--reason', 'stop after the first idea', '--wait']).status, 5)
   assert.equal((await submit.done).status, 5)
   assert.equal(show(workId).state.status, 'cancelled')
 
