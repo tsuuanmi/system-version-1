@@ -1,5 +1,5 @@
 id: i-42
-title: "A failed unit check names its file and test: SYSTEM_CHECK_REPORT"
+title: "A failed unit or smoke check names its file and test: SYSTEM_CHECK_REPORT"
 goal: "Prototype note
   sha256:d60309ec1ef2139d40ae12adaa096e4c03906fd1bcb295c4324639e5d9413645
   (proto/junit-test-names). Today every unit failure is `change:unit:` in `work
@@ -31,15 +31,25 @@ goal: "Prototype note
   keeps `failureSchema` unchanged. A missing, unreadable, malformed or
   no-failing-testcase report (and any check that does not set it up, `lint`,
   `docs`) keeps today's output-tail reason and `{ kind: 'check', check }`, and
-  never throws. A timeout stays `<check> (timed out after <n> s)`. Update
-  `packages/verifiers/src/reasons.ts`'s header (it says no JUnit file is parsed)
-  and the verifiers README's Reasons paragraph to say what the code does,
-  removing both false lines. Consequence to state in the README and PLAN.md:
-  `work report` classes fragment, since a Recurring failure now needs the same
-  test to fail twice. The prototype did not verify a Host with the Sandbox on,
-  nor the cost of the junit reporter: measure the `unit` check's wall time on
-  this repository before and after (every package, the same machine) and write
-  both numbers in the Item's result."
+  never throws. A timeout stays `<check> (timed out after <n> s)`. (2b) The
+  `smoke` and `smoke-full` checks get the same: measured on 2026-12-12, three
+  smoke failures (Works of i-34, i-48, i-10) gave reasons that name no test
+  (`smoke: stdout: at async Suite.run (node:internal/test_runner/test:1905:7)
+  ...`). When `SYSTEM_CHECK_REPORT` is set, the ONE `node --test` that `corepack
+  pnpm smoke` and `corepack pnpm smoke:full` start gets the same four reporter
+  arguments (as arguments, never `NODE_OPTIONS`, since every smoke file starts
+  `system` and Hosts as child processes); unset, the two commands run exactly as
+  today. `.system/checks.yaml` is not changed: the two `run` lines stay
+  `corepack pnpm smoke` and `corepack pnpm smoke:full`. The reporter arguments
+  have one home that `scripts/unit-affected.ts` and the smoke commands share.
+  Update `packages/verifiers/src/reasons.ts`'s header (it says no JUnit file is
+  parsed) and the verifiers README's Reasons paragraph to say what the code
+  does, removing both false lines. Consequence to state in the README and
+  PLAN.md: `work report` classes fragment, since a Recurring failure now needs
+  the same test to fail twice. The prototype did not verify a Host with the
+  Sandbox on, nor the cost of the junit reporter: measure the `unit` check's
+  wall time on this repository before and after (every package, the same
+  machine) and write both numbers in the Item's result."
 anchors:
   - path: packages/verifiers/src/check-run.ts
     excerpt: "    HOME: home,"
@@ -61,6 +71,14 @@ anchors:
   - path: packages/verifiers/tests/verifiers.test.ts
     excerpt: "  assert.deepEqual(result.failure, { kind: 'check', check: 'docs' },
       'a check names itself and no test')"
+  - path: package.json
+    excerpt: '"smoke": "SYSTEM_NO_BROWSER=1 node --import
+      ./packages/testing/support/clean-git-env.mjs --test $(node
+      scripts/test-sets.ts smoke)",'
+  - path: package.json
+    excerpt: '"smoke:full": "SYSTEM_NO_BROWSER=1 node --import
+      ./packages/testing/support/clean-git-env.mjs --test $(node
+      scripts/test-sets.ts smoke-full)",'
 files:
   - path: packages/verifiers/src/check-run.ts
     why: the env variable, the cleared report path, the read after a failed exit,
@@ -86,6 +104,15 @@ files:
     why: the Reasons paragraph says what the code does; the two false lines go
   - path: PLAN.md
     why: one line, with the unit check's time before and after
+  - path: package.json
+    why: the smoke and smoke:full scripts pass the reporter arguments when
+      SYSTEM_CHECK_REPORT is set
+  - path: scripts/test-sets.ts
+    why: one home for the reporter arguments the unit and smoke commands share
+  - path: scripts/tests/smoke-report.test.ts
+    why: runs the real smoke script line on a failing fixture file and reads the
+      report
+    new: true
 tests:
   - path: packages/testing/smoke/verify.test.ts
     name: "i-42: a failed unit check reports its file and test through a real Host,
@@ -115,6 +142,11 @@ tests:
       (else stdout) into the reason
   - path: packages/work/tests/summary.test.ts
     name: "rewording a reason does not change the class: the fields decide"
+  - path: scripts/tests/smoke-report.test.ts
+    name: the smoke script with SYSTEM_CHECK_REPORT set writes a JUnit report naming
+      the failing test of a fixture file, and without it writes none and prints
+      the same spec text
+    redFirst: true
 entry: packages/testing/smoke/verify.test.ts
 doneWhen:
   - text: "Through a real Host with the Sandbox on (the Host the smoke tests start,
@@ -151,6 +183,15 @@ doneWhen:
       the two false lines (`failing tests` summary, `timed out ... while
       running`) are gone; PLAN.md has one line with the `unit` check's time
       before and after
+  - text: With `SYSTEM_CHECK_REPORT` set, the `node --test` of `pnpm smoke` and
+      `pnpm smoke:full` writes the JUnit report and `failingTests` reads the
+      failing test from it; unset, no file is written; `.system/checks.yaml` is
+      unchanged
+    test:
+      path: scripts/tests/smoke-report.test.ts
+      name: the smoke script with SYSTEM_CHECK_REPORT set writes a JUnit report naming
+        the failing test of a fixture file, and without it writes none and
+        prints the same spec text
 after:
   - i-41
   - i-40
@@ -165,6 +206,7 @@ invariants:
   - a failed check with no usable report keeps today's reason and fields exactly
   - the variable is not passed through `NODE_OPTIONS`
   - no regex over the English output of the runner
+  - "`.system/checks.yaml` is not changed by this Item"
 outOfScope:
   - Naming more than the first failing test in `failure.test` (the count is in
     the reason only)
