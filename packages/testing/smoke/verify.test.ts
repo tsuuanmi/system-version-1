@@ -28,6 +28,10 @@ const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
     return res.end('if (a < b) {\\n  // System verifies citations exactly\\n  run()\\n} else if (c > d) {}\\n')
   }
+  if (req.url === '/unclosed') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return res.end('<p>'.concat('<a '.repeat(350000)))
+  }
   res.writeHead(req.url === '/article' || req.url === '/other' ? 200 : 404, { 'content-type': 'text/html' })
   res.end(req.url === '/article' ? '<p>System <i>verifies</i> citations exactly.</p>' : req.url === '/other' ? '<p>Nothing relevant here at all.</p>' : 'gone')
 })
@@ -481,6 +485,16 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(verified.verdict, 'pass', JSON.stringify(record))
     const verdict = await artifact(verified.verdictId!)
     assert.equal((verdict.envelope.content.verifier as { version: string }).version, '8')
+  })
+
+  test('citestall-1: through a real Host, a citation whose page is a megabyte of unclosed tags reaches its verdict and the Host keeps answering', async () => {
+    const running = cli.runAsync(['work', 'submit', '--workflow', RESEARCH, '--input', await task(`FAKE:outputs FAKE:cite=${site}/unclosed`)])
+    const status = await system(['status'])
+    assert.equal(status.status, 0, status.stderr)
+    const ran = await running.done
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'fail', JSON.stringify(record))
   })
 
   test('Research: an empty sources file fails', async () => {
