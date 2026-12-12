@@ -95,9 +95,16 @@ export async function serveHost(options: ServeHostOptions): Promise<ServingHost>
     options.log(
       `upgrading: this Host runs ${version}, the code on disk is ${now}; no new attempt starts, running ones finish, then this Host exits ${UPGRADE_EXIT}`,
     )
-    await options.host.view.drain()
+    try {
+      await options.host.view.drain()
+    } catch (error) {
+      // Nothing stopped yet: let a later hello or tick try again.
+      upgrading = false
+      target = undefined
+      throw error
+    }
     if (stopping) return
-    stopping = (async () => {
+    await (stopping = (async () => {
       // Nothing is accepted from here, so no run begins after the held Works are named.
       await served.close()
       const held = await options.host.view.held()
@@ -105,14 +112,19 @@ export async function serveHost(options: ServeHostOptions): Promise<ServingHost>
       await options.host.close()
       options.log(`stopped for the upgrade to ${now}, holding ${held.length} Works; exiting ${UPGRADE_EXIT}`)
       finish(UPGRADE_EXIT)
-    })()
+    })())
+  }
+
+  /** An upgrade that is started where nobody awaits it: its failure is logged, never unhandled. */
+  const upgradeLogged = (now: string): void => {
+    void upgrade(now).catch((error: unknown) => options.log(`upgrade failed: ${error instanceof Error ? error.message : String(error)}`))
   }
 
   /** A hello of another version asks the disk at once; the Host upgrades only to the code that client was built from. Returns the code it is upgrading to, if it is. */
   const asked = (clientVersion: string): string | undefined => {
     if (!upgrading && !stopping && !building()) {
       const now = onDisk()
-      if (now === clientVersion && now !== version) void upgrade(now)
+      if (now === clientVersion && now !== version) upgradeLogged(now)
     }
     return upgrading ? target : undefined
   }
@@ -133,8 +145,7 @@ export async function serveHost(options: ServeHostOptions): Promise<ServingHost>
     }
     const now = onDisk()
     if (now === version) candidate = undefined
-    else if (now === candidate)
-      void upgrade(now).catch((error: unknown) => options.log(`upgrade failed: ${error instanceof Error ? error.message : String(error)}`))
+    else if (now === candidate) upgradeLogged(now)
     else candidate = now
   }, options.upgradePoll ?? UPGRADE_POLL)
   timer.unref()
