@@ -474,3 +474,32 @@ test('Accounts with one slotKey share one slot; other Accounts and the Account l
   slots.release('antigravity/a2-3p', 'two')
   assert.equal(slots.hasFree(a), true)
 })
+
+test('a dispatch write that rejects in the middle of a turn leaves no slot reserved by the attempt dispatched before it', { timeout: 120_000 }, async () => {
+  const f = fixture({ slots: 1 })
+  const host = await f.startHost(newHome())
+  try {
+    const injected = new Error('injected dispatch write failure')
+    const update = f.table.update.bind(f.table)
+    let armed = true
+    f.table.update = ((key: string, fn: (current: WorkRecord) => WorkRecord) =>
+      update(key, (current) => {
+        const next = fn(current)
+        const last = next.events[next.events.length - 1]
+        if (armed && last?.type === 'dispatched' && last.stepId === 'idea-b') {
+          armed = false
+          throw injected
+        }
+        return next
+      })) as typeof f.table.update
+    const a = await host.submit(f.admission('brainstorm.yaml'))
+    await assert.rejects(host.run(a.id), (error) => error === injected)
+    assert.deepEqual(host.slots.uncertain(), [])
+    assert.equal(host.slots.hasFree({ ref: CLAUDE } as never), true, 'the Account of idea-a has a free slot')
+    const b = await host.submit(f.admission('brainstorm.yaml'))
+    const done = await host.run(b.id)
+    assert.equal(done.state.status, 'succeeded')
+  } finally {
+    await host.close()
+  }
+})

@@ -115,6 +115,7 @@ export async function advanceToEnd(core: Core, workId: string): Promise<WorkReco
       return decided
     })
     for (const settle of turn.settles) fly(settle)
+    if (turn.failure) failures.push(turn.failure.error)
     await throwFirst()
     if (TERMINAL.has(turn.record.state.status)) break
     if (turn.waiting) {
