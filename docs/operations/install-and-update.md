@@ -40,6 +40,7 @@ place), apart from any checkout you develop in:
   build-cache/<commit>-<lock>/   the last build (`node_modules`, `packages`), copied into a new release of that commit
   pending-install-check.json     the Install record: the steps the commit being installed has passed
   upgrade-hold.json              while `system update` runs: the Host starts no new Worker attempt
+  update.lock                    while `system update` runs (upgrade or `--to`): a second one logs the pid and commit that hold it, exits 1 and changes nothing; a lock whose pid is gone is taken over
   bin/system                     the install's entry: a Node launcher that `system init` and `system update` write; it runs, as `node <entry>`,
                                  the entry `current` declares (the `bin` field of its packages/cli/package.json; a release without one is refused, naming it); a release is run through one function, `releaseEntry` in service.mjs, and its bundled Workflow is read through `releaseWorkflow` (`packages/workflows/<name>`)
   current -> releases/<commit>   the code the Host runs; `system init` and `system update` link `$HOME/.claude/skills/item-line` to its `.agents/skills/item-line` (only over nothing or a link into the install; anything else is kept and any link error is logged on one stderr line without failing init or update)

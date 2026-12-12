@@ -50,6 +50,8 @@ function machine(
     cli: '/cli/bin/system',
     origin: 'git@example:o/System.git',
     waitMs: 60_000,
+    // The fake filesystem has no real directory to lock in (records.test.ts and the smoke test cover the lock).
+    acquireLock: () => ({ held: true as const, setCommit: () => {}, release: () => {} }),
     home: '/h',
     mkdir: (path: string) => {
       made.push(path)

@@ -27,7 +27,16 @@
 // `system update --to <release>` (Item revert-1) is the way back: it switches `current` to a kept release through steps 4-6 only.
 import { createHash } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
-import { installCheckPending, readInstallRecord, removeHold, removeInstallRecord, updateAlive, writeHold, writeInstallRecord } from './records.mjs'
+import {
+  acquireUpdateLock,
+  installCheckPending,
+  readInstallRecord,
+  removeHold,
+  removeInstallRecord,
+  updateAlive,
+  writeHold,
+  writeInstallRecord,
+} from './records.mjs'
 import { launcherText, linkItemSkill, releaseEntry, releaseWorkflow, unitOverlays } from './service.mjs'
 
 /**
@@ -295,6 +304,7 @@ const linkSkill = ({ install, home, readlink, exists, switchLink, mkdir, log }) 
 }
 
 async function revert({
+  lock,
   install,
   home,
   mkdir,
@@ -369,12 +379,25 @@ async function revert({
   }
 }
 
-export async function update({ to, ...deps }) {
-  if (to !== undefined) return revert({ to, ...deps })
-  return upgrade(deps)
+export async function update({ to, acquireLock = acquireUpdateLock, ...deps }) {
+  // Item i-91: one update at a time on an install; a second refuses and changes nothing. The lock ends however the update ends.
+  const lock = acquireLock(deps.install, { commit: to })
+  if (!lock.held) {
+    deps.log(
+      `another system update (pid ${lock.holder.pid}${lock.holder.commit ? `, ${lock.holder.commit.slice(0, 12)}` : ''}) holds this install; nothing was changed`,
+    )
+    return 1
+  }
+  try {
+    if (to !== undefined) return await revert({ to, ...deps, lock })
+    return await upgrade({ ...deps, lock })
+  } finally {
+    lock.release()
+  }
 }
 
 async function upgrade({
+  lock,
   install,
   home,
   mkdir,
@@ -410,6 +433,7 @@ async function upgrade({
     if (!exists(repo)) await must('git clone', run('git', ['clone', '--no-checkout', origin, repo]))
     await must('git fetch', git('fetch', '--quiet', 'origin', 'main'))
     const commit = lastLine(await must('git rev-parse', git('rev-parse', 'FETCH_HEAD')))
+    lock.setCommit(commit)
     const before = readlink(link)
     const { record: stored, invalid } = readInstallRecord({ read }, install)
     if (invalid) log(`${invalid}; it is replaced by a new Install record`)
