@@ -1,0 +1,78 @@
+title: workers recheck forgets the cached quota read that marked the Account
+  signed out
+goal: "Found by a release review of 99d7d6e6..d593da0a. `recheck` of a
+  runtime-cli Account whose signed-out mark was set by a quota read (byAttempt
+  false) only deletes the mark (`signedOut.delete(account.ref)` in the `recheck`
+  branch of `apply`); it never touches the Account's QuotaCache. The cache keeps
+  the report with `signedOut: true` until its ttl ends, so the next routing read
+  goes `quota()` -> `cache.get()` returns the cached report ->
+  `signedOut.set(ref, { byAttempt: false, ... })` puts the mark back. The
+  operator who has just repaired the login is told `ready: true` (detail
+  `signed-out mark set by a quota read removed`) while the Account stays out of
+  routing until the cache expires; only `{ fresh: true }` calls
+  `cache.invalidate()`. The existing recheck tests set the mark by an Attempt
+  (`byAttempt: true`) or by an Account with no quota reader, so they never meet
+  the cache. Wanted behaviour: when `recheck` removes a signed-out mark, the
+  Account's cached quota report is dropped in the same step, so the next quota
+  read asks the provider again: a repaired login then reads available, a login
+  still signed out is marked again by that read (one read, no Attempt spent).
+  Cases: mark set by a quota read (cache dropped, new read decides); mark set by
+  an Attempt on an Account with a quota reader (cache dropped too, the Account
+  is routable until the next failing Attempt, as today); Account with no quota
+  reader (nothing to drop, unchanged); no mark and no lock (answer `not locked`,
+  cache untouched); a lock (unchanged, the lock path does not touch the cache).
+  Two rechecks at once: both delete an absent-or-present mark and invalidate,
+  which is idempotent. `recheck` still sends nothing to the provider and spawns
+  no process itself; the read happens at the next quota call. The release before
+  behaved the same as today (mark deleted, cache kept), so this is a fix of the
+  same unreleased-or-released path with no stored data involved."
+anchors:
+  - path: packages/runtime-cli/src/index.ts
+    excerpt: "              signedOut.delete(account.ref)"
+  - path: packages/runtime-cli/src/index.ts
+    excerpt: "      if (options?.fresh) cache.invalidate()"
+  - path: packages/runtime-cli/src/index.ts
+    excerpt: "      if ('unreadable' in report && report.signedOut)
+      signedOut.set(ref, { byAttempt: false, digest: await digestOf(ref) })"
+  - path: packages/runtime-cli/tests/signed-out-attempt.test.ts
+    excerpt: test('after an Attempt fails signed-out, the quota answer of an Account
+      whose quota read is unreadable says signedOut until a recheck or a
+      success', async (t) => {
+files:
+  - path: packages/runtime-cli/src/index.ts
+    why: the recheck branch drops the Account's QuotaCache when it removes a
+      signed-out mark
+  - path: packages/runtime-cli/tests/signed-out-attempt.test.ts
+    why: "pins a mark set by a quota read: recheck, then the next quota read
+      decides, through apply"
+tests:
+  - path: packages/runtime-cli/tests/signed-out-attempt.test.ts
+    name: a recheck of an Account whose quota read marked it signed out drops the
+      cached read, so the next quota answer is the provider's new one
+    redFirst: true
+entryNone: a signed-out quota read that is later repaired needs the provider's
+  usage endpoint to answer 401 and then 200, which no CLI, Host or smoke
+  stand-in arranges (the smoke Hosts run fake CLIs with no quota reader of that
+  kind); the test goes through the plugin's real `apply` entry with the same
+  stand-in reader the existing signed-out tests use
+doneWhen:
+  - text: after a quota read reports signed out and the stand-in answers readable,
+      `recheck` followed by `quota(ref)` (no fresh flag) returns the readable
+      report and `accounts()` shows the Account available; while the stand-in
+      still answers signed out, the same sequence marks it again
+    test:
+      path: packages/runtime-cli/tests/signed-out-attempt.test.ts
+      name: a recheck of an Account whose quota read marked it signed out drops the
+        cached read, so the next quota answer is the provider's new one
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - recheck sends nothing to the provider and spawns no process
+  - A lock is cleared exactly as today
+  - An Account with no quota reader behaves as today
+  - No key is added to a stored record
+outOfScope:
+  - The lock path of recheck
+  - The quota cache ttl
+  - "Marks set by an Attempt: when they are cleared by a success"
+id: i-79
