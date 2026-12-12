@@ -192,3 +192,27 @@ test('lockkind-4: recheck removes a stored lock and says when it was recorded; o
   assert.equal((await (await mount(dir, agy(), { value: 'tok' }, { store })).accounts())[0]!.available, true, 'a new row reads no lock')
   assert.equal(spawned <= after, true)
 })
+
+test('after an Attempt fails signed-out, the quota answer of an Account with no quota reader says signedOut, and a recheck removes the mark without spawning a process', async (t) => {
+  const dir = tempDir('signout-')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const home = join(dir, 'agy-home')
+  mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true })
+  writeFileSync(join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), '{}')
+  const agy: AccountConfig = { ref: 'antigravity/1', runtime: 'antigravity', capabilities: ['research'], command: fake, agyHome: home }
+  const stand = nodeSubprocess()
+  const row = await mount(dir, agy, { value: 'tok' }, { subprocess: stand })
+  const noReader = { unreadable: 'no quota reader for antigravity/1' }
+  assert.deepEqual(await row.quota('antigravity/1'), noReader)
+  const result = await row.run('FAKE:signedout')
+  assert.equal(result.failure?.kind, 'signed-out')
+  assert.deepEqual(await row.quota('antigravity/1'), { unreadable: 'signed out', signedOut: true })
+  const spawned = stand.spawned.length
+  const report = await row.recheck()
+  assert.equal(report!.ready, true)
+  assert.match(report!.detail, /signed-out/)
+  assert.equal(stand.spawned.length, spawned, 'recheck spawns nothing')
+  assert.equal((await row.accounts())[0]!.available, true)
+  assert.deepEqual(await row.quota('antigravity/1'), noReader)
+  assert.deepEqual(await row.recheck(), { ready: true, state: 'ready', detail: 'not locked' })
+})
