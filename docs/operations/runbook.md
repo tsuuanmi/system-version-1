@@ -11,7 +11,7 @@ How to run the Host of the default home (`~/.dsh`) as a user service, and
 what to do when it does not. The design is in [Host](../architecture/host.md#running-it).
 
 The Host runs as a process and the CLI is its thin client: every command but
-`init`, `update`, `host` and `doctor` talks to the Host on
+`init`, `update`, `host`, `doctor`, `bootstrap check` and `checks preflight` talks to the Host on
 `$DSH_HOME/system/host.sock` (the commands of the Operator's Authority, such as `approve`, on
 `$DSH_HOME/system/operator/host.sock`; [ADR-0016](../decisions/ADR-0016-the-gate-is-enforced-by-reachability.md)),
 so a Host must run for them.
