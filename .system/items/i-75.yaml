@@ -25,7 +25,11 @@ anchors:
 files:
   - path: packages/host-protocol/README.md
     why: corrected against the code at the tip
-tests: []
+tests:
+  - path: scripts/tests/docs.test.ts
+    name: a covered path changed without its doc fails, naming DOC-IMP-001 and the
+      changed path
+    redFirst: false
 entryNone: documentation only; no System entry changes and no behaviour has a
   test to turn red
 doneWhen:
