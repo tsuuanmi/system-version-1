@@ -4,12 +4,13 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { errors } from 'patchright-core'
 import { realSubprocess } from '../../testing/support/process.ts'
 import { ask } from '../src/ask.ts'
 import { Failure } from '../src/failure.ts'
 import { profileLockPid } from '../src/launch.ts'
 import { BrowserSession } from '../src/session.ts'
-import { webWorker } from '../src/worker.ts'
+import { failureOf, webWorker } from '../src/worker.ts'
 import { CHATGPT, MAP } from './chatgpt-site.ts'
 import { account, blocks, idleConfig, memory, root, site, skip, standInSession, web } from './attempt-support.ts'
 
@@ -182,4 +183,52 @@ test('ask() treats any error on a closed page as session_broken while the browse
   assert.equal(navigated.status, 'failed')
   assert.equal(navigated.error?.code, 'failed')
   assert.equal(navigated.error?.kind, undefined)
+})
+
+test('a goto that rejects with a plain Error fails the request as kind network, a TimeoutError stays a timeout', async () => {
+  const config = idleConfig('profile-ask-goto')
+  const sessionOf = (reject: () => Error) => ({
+    tab: async () => ({
+      page: {
+        setDefaultNavigationTimeout: () => {},
+        goto: async () => {
+          throw reject()
+        },
+        evaluate: async () => ({ width: 1, height: 1 }),
+        isClosed: () => false,
+        url: () => 'about:blank',
+        frames: () => [],
+        on: () => {},
+        off: () => {},
+        removeListener: () => {},
+      },
+      shared: false,
+      facts: () => ({ initial: 0, closedInherited: 0, closedLate: 0, closeFailed: 0 }),
+      check: () => {},
+      compose: async (_s: AbortSignal | undefined, run: () => Promise<unknown>) => run(),
+      release: async () => undefined,
+    }),
+  })
+  const plain = await ask({ site: CHATGPT, web: config, session: sessionOf(() => new Error('anything')) as never }, { input: 'hello' })
+  assert.equal(plain.status, 'failed')
+  assert.equal(plain.error?.kind, 'network')
+  assert.equal(failureOf(plain.error as never)?.kind, 'site')
+
+  const timeout = await ask({ site: CHATGPT, web: config, session: sessionOf(() => new errors.TimeoutError('slow')) as never }, { input: 'hello' })
+  assert.equal(timeout.error?.code, 'timeout')
+
+  const ac = new AbortController()
+  const cancelled = await ask(
+    {
+      site: CHATGPT,
+      web: config,
+      session: sessionOf(() => {
+        ac.abort()
+        return new Error('aborted')
+      }) as never,
+    },
+    { input: 'hello' },
+    { signal: ac.signal },
+  )
+  assert.equal(cancelled.status, 'cancelled')
 })

@@ -3,7 +3,7 @@
  * power, insert, attach, send, wait, read. Nothing here knows a selector or a Site's name: the map is the Procedures'. The
  * pre-send checks (`requireSignedIn`, `enterChat`) are also what the login and the recheck run, so there is one page logic.
  */
-import type { Page } from 'patchright-core'
+import { errors, type Page } from 'patchright-core'
 import { bindsPower, Procedures, ProviderError, type PowerTier, type ProviderErrorKind, type Result, type UiMap } from './driver/index.ts'
 import { clockMs, procedureMap, type WebConfig } from './config.ts'
 import type { Evidence } from './evidence.ts'
@@ -54,13 +54,26 @@ function authFailure(map: UiMap, auth: Result): ProviderError {
 }
 
 /**
+ * A navigation to the Site. A rejection that is not a timeout, a System error or a cancel is the network failing
+ * (it does not resolve, the connection drops): a site failure, decided by the error's class and the signal.
+ */
+export async function navigated(signal: AbortSignal | undefined, go: () => Promise<unknown>): Promise<void> {
+  try {
+    await go()
+  } catch (error) {
+    if (signal?.aborted || error instanceof errors.TimeoutError || error instanceof ProviderError || error instanceof Failure) throw error
+    throw new ProviderError('network', `the Site could not be reached: ${(error as Error).message.split('\n')[0] ?? ''}`)
+  }
+}
+
+/**
  * A signed-in app on the page, or the error that says what shows instead. The Site's own error page in place of the
  * app is loaded once more first (nothing is typed yet); a second one fails as transient.
  */
-export async function requireSignedIn(procedures: Procedures, page: Page, map: UiMap): Promise<void> {
+export async function requireSignedIn(procedures: Procedures, page: Page, map: UiMap, signal?: AbortSignal): Promise<void> {
   let auth = await procedures.checkAuth()
   if (auth.status === 'failed' && auth.evidence.auth === 'error-page') {
-    await page.reload({ waitUntil: 'domcontentloaded' })
+    await navigated(signal, () => page.reload({ waitUntil: 'domcontentloaded' }))
     auth = await procedures.checkAuth()
   }
   if (auth.status === 'ok') return
@@ -141,7 +154,7 @@ export async function genericTurn(port: TurnPort): Promise<{ text: string; block
     if (result.evidence.kind === 'challenge') throw new ProviderError('challenge', `${map.provider}: ${result.reason}`)
     return need(result, result.status === 'unknown' ? 'timeout' : kind)
   }
-  await staged('open', () => page.goto(web.url, { waitUntil: 'domcontentloaded' }))
+  await staged('open', () => navigated(port.signal, () => page.goto(web.url, { waitUntil: 'domcontentloaded' })))
   const procedures = proceduresOf(page, web, map, port.note)
   /** Nothing is left in the composer as a draft when the prompt was not sent. */
   const unsent = async <T>(run: () => Promise<T>): Promise<T> => {
@@ -153,7 +166,7 @@ export async function genericTurn(port: TurnPort): Promise<{ text: string; block
     }
   }
   try {
-    await staged('auth', () => requireSignedIn(procedures, page, map))
+    await staged('auth', () => requireSignedIn(procedures, page, map, port.signal))
     const queued = Date.now()
     const baseline = await port.compose(async () => {
       evidence.set({ composeWaitMs: Date.now() - queued })
@@ -164,8 +177,8 @@ export async function genericTurn(port: TurnPort): Promise<{ text: string; block
         reopened = true
         port.note(`the ${missing} did not open: the page is opened once more`)
         evidence.set({ reloaded: missing })
-        await page.goto(web.url, { waitUntil: 'domcontentloaded' })
-        await requireSignedIn(procedures, page, map)
+        await navigated(port.signal, () => page.goto(web.url, { waitUntil: 'domcontentloaded' }))
+        await requireSignedIn(procedures, page, map, port.signal)
         return true
       }
       await staged('mode', async () => {
