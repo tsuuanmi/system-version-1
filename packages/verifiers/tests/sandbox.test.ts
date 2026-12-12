@@ -3,7 +3,7 @@
  * writable, the passwd home and `$DSH_HOME/system` are hidden, the network is kept. Real bubblewrap, a real git repository, a real process.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -16,7 +16,7 @@ import { makeRepo } from '../../testing/support/repo.ts'
 import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, gitTreeSchema, putVerdict, snapshot, taskSchema, verdictSchema } from '@system/work'
 import { z } from 'zod'
 import { CHECKS_KIND, CHECK_RUN_KIND, checkRunSchema, checksSchema, requiredChecks } from '../src/checks.ts'
-import { scratchOf } from '../src/check-run.ts'
+import { runCheck, scratchOf } from '../src/check-run.ts'
 import { envBinds } from '../src/confine.ts'
 import { INSTALL_CHECK_V1, installCheck } from '../src/install-check.ts'
 
@@ -87,6 +87,39 @@ test('a required check still writes its worktree and scratch home inside the San
   const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
   const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-w`, stepId: 'checks', capability: 'code.required-checks', subject: treeId, criteria })
   assert.equal(result.verdict, 'pass', result.reason)
+})
+
+test('three checks run at once in one home under the Sandbox all exit 0, and a fifo left by a killed run does not fail the next run', { skip }, async () => {
+  const dir = repo('checks:\n  - name: x\n    run: "true"\n')
+  const home = mkdtempSync(join(root, 'alongside-home-'))
+  // What a killed run of the old shell left at the name the next run in this namespace (pid 2) would take.
+  writeFileSync(join(home, '.system-check.2'), '')
+  const deps = {
+    spawner: processSpawner,
+    now: () => Date.now(),
+    sandbox: () => localSandbox(),
+    givenEnv: {},
+    extra: [],
+    checkBase: 'base',
+    path: process.env.PATH ?? '/usr/bin:/bin',
+    scratch: home,
+    node: undefined,
+    pnpmVersion: undefined,
+    stopped: new Set<number>(),
+    keyOf: async () => 'k',
+  }
+  const run = (name: string) => runCheck(deps, { name, run: `sleep 2; echo ran-${name}`, timeoutSeconds: 60 } as never, dir, 'c', home, true)
+  const results = await Promise.all(['a', 'b', 'c'].map(run))
+  for (const [i, name] of ['a', 'b', 'c'].entries()) {
+    assert.equal(results[i]!.run.exitCode, 0, results[i]!.run.stderrTail)
+    assert.match(results[i]!.run.stdoutTail, new RegExp(`ran-${name}`))
+  }
+  assert.deepEqual(
+    readdirSync(home).filter((n) => n.startsWith('.system-check.') && n !== '.system-check.2'),
+    [],
+    'a run removes what it made',
+  )
+  assert.ok(existsSync(join(home, '.system-check.2')))
 })
 
 test('a check sees the paths checkEnv names: read-only, writable only by name in checkWritable (Item sbxenv-1)', { skip }, async () => {

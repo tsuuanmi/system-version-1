@@ -255,6 +255,15 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(record.state.status, 'succeeded')
   })
 
+  test('through a real Host with the Sandbox on and maxConcurrentChecks above one, a verify of three passing checks that run at once passes', async () => {
+    const check = (n: string) => `  - name: ${n}\n    run: sleep 2 && echo ${n}\n`
+    const repository = gitRepo(`parallel: 3\nchecks:\n${check('one')}${check('two')}${check('three')}`)
+    const ran = await system(['work', 'submit', '--workflow', SE, '--input', await task('FAKE:edit', repository)])
+    assert.equal(ran.status, 0, ran.stdout + ran.stderr)
+    const record = await show(ran.stdout.trim())
+    assert.equal(record.events.find((e) => e.type === 'verified')!.verdict, 'pass')
+  })
+
   test('through a real Host, the check-run of a check that timed out names the hung test file its runner printed after the interrupt', async () => {
     // A wrapper runs `node --test` with spawnSync over a hung first file and much later output: the interrupt kills the wrapper at once.
     const files: Record<string, string> = {

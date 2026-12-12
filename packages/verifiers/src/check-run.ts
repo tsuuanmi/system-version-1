@@ -217,9 +217,14 @@ export interface CheckRunDeps {
  * fifo to a `cat`, which sees end of file only when every process holding the check's stdout has exited: after `timeout` returns, the shell
  * waits for that `cat`, at most `<kill>` seconds (the timer is `timeout` itself, not a sleep), and then kills what is left (the check's
  * process group). A check that did not time out has its group killed first, as the end of the namespace did, so nothing is waited for.
- * The shell exits with `timeout`'s status.
+ * The shell exits with `timeout`'s status. The fifo lies in a directory `mktemp` made in HOME: every run's shell has the same pid under the
+ * Sandbox's pid namespace and the checks alongside share one HOME, so no name made of the pid is its own. The directory is removed when the shell
+ * ends, also by a signal; a leftover of a killed shell is under a name no later run takes.
  */
-const SUPERVISE = `d="$HOME/.system-check.$$"
+const SUPERVISE = `t=$(mktemp -d "$HOME/.system-check.XXXXXX") || exit 125
+trap 'rm -rf "$t"' EXIT
+trap 'exit 143' HUP INT TERM
+d="$t/out"
 mkfifo "$d" || exit 125
 exec 3>&1
 cat <"$d" >&3 &
