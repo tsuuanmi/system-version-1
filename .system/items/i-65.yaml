@@ -14,9 +14,14 @@ goal: "Measured on 2026-12-12 on the installed release: `system status` listed
   behaviour: `status` and `items.query` flag a `todo` Item stale exactly when
   `task.new` at the same tip would refuse it by the Anchor rule, with the same
   problem texts in `staleReason`; one home for the rule, called by both. A tip
-  or a file git cannot read flags nothing, as now. The cost stays bounded: paths
-  are read once per status call for the `todo` Items only (as the anchors are
-  now). Two status calls at once: each reads the tip it was given; no shared
+  or a file git cannot read flags nothing, as now. Cost, measured on 2026-12-12
+  on the installed release with 12 `todo` Items: `status --state todo` takes 8.9
+  s and `status --state done` 5.6 s, so the stale check costs about 3.4 s today,
+  one git process for each Anchor of each `todo` Item, one after the other. This
+  Item must not add a git process per `files[]` path (an Item names up to 33):
+  whether a path exists at the tip comes from one listing of the tip's tree per
+  status call (`listTree`), and a path that several Items anchor is read once
+  per call. Two status calls at once: each reads the tip it was given; no shared
   state. What the previous release did: flagged only a failed excerpt."
 anchors:
   - path: packages/work/src/project-status.ts
@@ -31,6 +36,9 @@ anchors:
   - path: packages/testing/smoke/items-query.test.ts
     excerpt: "test('itemf-6: items.query filters by state, and `status` shows the
       stale flag', async () => {"
+  - path: packages/git/src/index.ts
+    excerpt: "export async function listTree(repo: string, rev: string): Promise<{
+      path: string; mode: string; type: string; oid: string }[]> {"
 files:
   - path: packages/work/src/project-status.ts
     why: the stale flag uses the whole Anchor rule over the Item file
@@ -54,6 +62,9 @@ tests:
     name: through a real Host, status flags stale the Item that task.new refuses for
       a deleted file, with the same problem text
     redFirst: true
+  - path: packages/work/tests/project-status.test.ts
+    name: the stale check lists the tip once and reads a path two Items anchor once
+    redFirst: true
 entry: packages/testing/smoke/items-query.test.ts
 doneWhen:
   - text: "Through a real Host: an Item whose `files[]` names a file a later commit
@@ -70,6 +81,12 @@ doneWhen:
       path: packages/work/tests/project-status.test.ts
       name: a todo Item whose files[] names a path missing at the tip is stale, with
         the reason task.new gives
+  - text: For two `todo` Items that anchor the same path and name ten `files[]`
+      paths between them, one status call lists the tip's tree once and reads
+      the anchored path once (the test counts the calls of a stand-in reader)
+    test:
+      path: packages/work/tests/project-status.test.ts
+      name: the stale check lists the tip once and reads a path two Items anchor once
 intent: 6cf392f22e29
 tier: standard
 invariants:
