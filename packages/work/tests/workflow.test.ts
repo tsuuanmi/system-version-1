@@ -913,3 +913,17 @@ test("i-9: develop, maintain and merge resolve to the same steps with integrate.
   assert.equal(alone[0]!.verify.event, undefined, 'alone, the verifier runs its default event: pull_request')
   assert.deepEqual(alone[2]!.accept.requires, ['checks'])
 })
+
+test('parseWorkflow marks a value that is not a mapping, and not a mapping the schema refuses', () => {
+  for (const text of ['develop-x', '7', '[a]', '']) {
+    assert.throws(
+      () => parseWorkflow(text),
+      (error) => error instanceof WorkflowError && error.notAMapping === true,
+      JSON.stringify(text),
+    )
+  }
+  assert.throws(
+    () => parseWorkflow('wrong: key\n'),
+    (error) => error instanceof WorkflowError && !error.notAMapping && error.problems.length > 0,
+  )
+})
