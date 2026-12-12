@@ -53,10 +53,7 @@ files:
   - path: packages/doctor/tests/store-check.test.ts
     why: pins the walk over stored Artifacts
   - path: packages/testing/smoke/newer-release.test.ts
-    why: "Created by Item i-39, which this Item comes after (not new when this Item
-      is carried; marked new only because the file is absent until i-39 merges):
-      add a real-Host case with an envelope holding an unknown key"
-    new: true
+    why: add a real-Host case with an envelope holding an unknown key
   - path: .system/checks.yaml
     why: "`packages/artifacts/src/envelope.ts` and `tolerant.ts` join the `upgrade`
       check's `paths`"
