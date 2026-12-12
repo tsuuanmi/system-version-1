@@ -1,7 +1,4 @@
 // Ported from System 1 (tsuuanmi/system @ f199a277): packages/provider-core/src/errors.ts. Changes: packages/runtime-web/README.md.
-/** Retry disposition per failure class (docs/design/workflow-engine.md#recovery). */
-type Disposition = 'IMMEDIATE' | 'BACKOFF' | 'RECREATE_SESSION' | 'USER_ACTION' | 'CODE_FIX' | 'CONFIG_FIX' | 'NONE'
-
 export type ProviderErrorKind =
   | 'network'
   | 'timeout'
@@ -16,29 +13,9 @@ export type ProviderErrorKind =
   | 'invalid_input'
   | 'overloaded'
 
-const DISPOSITIONS: Record<ProviderErrorKind, Disposition> = {
-  network: 'BACKOFF',
-  timeout: 'BACKOFF',
-  provider_stalled: 'RECREATE_SESSION',
-  session_broken: 'RECREATE_SESSION',
-  reauth_required: 'USER_ACTION',
-  challenge: 'USER_ACTION',
-  quota_exhausted: 'USER_ACTION',
-  ui_drift: 'CONFIG_FIX', // update the provider's UI map (ADR-0021)
-  config_error: 'CODE_FIX',
-  overloaded: 'BACKOFF',
-  aborted: 'NONE',
-  invalid_input: 'NONE',
-}
-
-function dispositionOf(kind: ProviderErrorKind): Disposition {
-  return DISPOSITIONS[kind]
-}
-
-/** A typed provider-runtime failure; `disposition` tells the engine how to recover. */
+/** A typed provider-runtime failure. */
 export class ProviderError extends Error {
   readonly kind: ProviderErrorKind
-  readonly disposition: Disposition
   /** The account feature a usage limit applies to (`quota_exhausted`, ADR-0034); none means the whole account. */
   readonly feature: string | undefined
   /**
@@ -56,7 +33,6 @@ export class ProviderError extends Error {
     super(message, options)
     this.name = 'ProviderError'
     this.kind = kind
-    this.disposition = dispositionOf(kind)
     this.feature = options?.feature
     if (options?.siteError === true) this.siteError = true
     if (options?.attach === true) this.attach = true
