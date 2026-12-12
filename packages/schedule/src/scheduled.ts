@@ -9,6 +9,9 @@ import { carryPass } from './pass.ts'
 import { singleLine } from './report.ts'
 import { readSchedule } from './schedule.ts'
 
+/** The part after `scheduled/` that the Host's `item.claim` accepts (packages/host-protocol/src/operations.ts). */
+const SCHEDULE_NAME = /^[A-Za-z0-9._-]+$/
+
 function positiveEnvMs(name: string): number | undefined {
   const raw = process.env[name]
   if (raw === undefined) return undefined
@@ -34,6 +37,10 @@ export async function carrySchedule(host: HostClient, file: string, options: Car
   const home = options.home ?? dshHomeFromEnv()
   const now = options.now ?? (() => new Date())
   try {
+    // The Pass claims Items as `scheduled/<name>`; the Host refuses a name outside this rule (SCHEDULED_WHO), so refuse it before any Task is stored.
+    const scheduleName = basename(file, '.yaml') || file
+    if (!SCHEDULE_NAME.test(scheduleName))
+      throw new Error(`Schedule file ${basename(file)} has a name the Claim refuses: use only letters, digits, '.', '_' and '-' before .yaml`)
     const schedule = readSchedule(file)
     if (options.check) return await carryCheck(host, schedule.repositories, { home, now }, io)
     const waitForHostMs = options.waitForHostMs ?? positiveEnvMs('SYSTEM_SCHEDULE_HOST_WAIT_MS') ?? CLOCKS.scheduleHostWaitMs
