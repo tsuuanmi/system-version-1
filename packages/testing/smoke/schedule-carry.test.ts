@@ -140,7 +140,7 @@ test('a Schedule file whose name has a space is refused before any Task is store
     rmSync(log, { force: true })
     rmSync(sent, { force: true })
     const res = system(['items', 'carry', '--schedule', file, ...(check ? ['--check'] : [])])
-    assert.equal(res.status, 1, res.stderr)
+    assert.equal(res.status, 1, JSON.stringify(res))
     assert.match(res.stderr, /my sched\.yaml/)
     assert.match(res.stderr, /letters, digits/)
     assert.equal(res.stdout, '')
@@ -155,5 +155,26 @@ test('a Schedule file whose name has a space is refused before any Task is store
     )
     const works = JSON.parse(system(['work', 'list', '--json']).stdout) as { item?: string }[]
     assert.equal(works.filter((w) => w.item === 'sp-1').length, 0)
+  }
+})
+
+test('--check on a Schedule that names a repository twice counts its Ready Items once', async () => {
+  // No Account is free (none is registered), so the check fails and its notifier line says what it counted.
+  writeFileSync(patch, ACCOUNTS.replace('tokenRef: CLAUDE_CODE_OAUTH_TOKEN', 'tokenRef: UNSET_TOKEN'))
+  await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
+  try {
+    const repo = repository('twice', 't-1', 'Ready item')
+    const file = join(home, 'twice.yaml')
+    writeFileSync(file, `kind: items\nrepositories: [${repo}, ${repo}]\nat: daily\n`)
+    rmSync(sent, { force: true })
+    const res = system(['items', 'carry', '--schedule', file, '--check'])
+    assert.equal(res.status, 1, JSON.stringify(res))
+    assert.equal(res.stderr.match(/no free Account/g)?.length, 1, res.stderr)
+    const [line] = lines(sent)
+    assert.match(line!, /ready 1$/)
+    assert.equal(line!.split(repo.split('/').pop()!).length - 1, 1, line)
+  } finally {
+    writeFileSync(patch, FAKES_ON)
+    await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
   }
 })

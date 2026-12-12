@@ -93,7 +93,7 @@ Enable a timer with `systemctl --user enable --now system-schedule-<name>.timer`
 
 ## The check before a pass
 
-`system items carry --schedule <file> --check` starts nothing. It asks `workers.list` once and reports any of:
+`system items carry --schedule <file> --check` starts nothing. It asks `workers.list` once, for each repository of the Schedule once (by canonical path, in the order first named), and reports any of:
 
 - the Host does not answer;
 - a repository's status cannot be read;
