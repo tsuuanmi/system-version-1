@@ -210,6 +210,40 @@ export interface CheckRunDeps {
   keyOf: (check: Check, commit: string) => Promise<string>
 }
 
+/**
+ * How a check runs: `timeout -s INT -k <kill> <limit> /bin/sh -c <run>` (`$1` kill, `$2` limit, `$3` run). `timeout` returns when its own child
+ * dies, but a wrapper (`spawnSync`, `corepack pnpm`, `uv run`) dies at the interrupt while the test runner it started goes on printing its
+ * summary, and under the Sandbox's pid namespace the end of this shell would kill that runner at once. So the check's stdout goes through a
+ * fifo to a `cat`, which sees end of file only when every process holding the check's stdout has exited: after `timeout` returns, the shell
+ * waits for that `cat`, at most `<kill>` seconds (the timer is `timeout` itself, not a sleep), and then kills what is left (the check's
+ * process group). A check that did not time out has its group killed first, as the end of the namespace did, so nothing is waited for.
+ * The shell exits with `timeout`'s status.
+ */
+const SUPERVISE = `d="$HOME/.system-check.$$"
+mkfifo "$d" || exit 125
+exec 3>&1
+cat <"$d" >&3 &
+f=$!
+timeout -s INT -k "$1" "$2" /bin/sh -c "$3" >"$d" 3>&- &
+p=$!
+wait "$p"
+rc=$?
+rm -f "$d"
+if [ "$rc" != 124 ]; then
+  kill -s KILL -- "-$p" 2>/dev/null
+fi
+{
+  timeout "$1" tail -f /dev/null
+  kill -s KILL -- "-$p" 2>/dev/null
+  kill -s KILL "$f" 2>/dev/null
+} >/dev/null 2>&1 3>&- &
+k=$!
+wait "$f"
+kill "$k" 2>/dev/null
+kill -s KILL -- "-$p" 2>/dev/null
+exit "$rc"
+`
+
 /** One check on one commit's worktree: the change and the base run it the same way, so "fails" means the same on both. */
 export async function runCheck(
   deps: CheckRunDeps,
@@ -234,7 +268,7 @@ export async function runCheck(
     HOME: home,
     CI: '1',
   }
-  const argv = ['timeout', '-s', 'INT', '-k', String(CLOCKS.checkKillAfterMs / 1000), String(check.timeoutSeconds), '/bin/sh', '-c', check.run]
+  const argv = ['/bin/sh', '-c', SUPERVISE, 'system-check', String(CLOCKS.checkKillAfterMs / 1000), String(check.timeoutSeconds), check.run]
   const spawned = spawner.spawn({
     argv: sandbox ? await confine(sandbox, argv, { scratch, cwd, env, binds }) : argv,
     cwd,

@@ -255,6 +255,37 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(record.state.status, 'succeeded')
   })
 
+  test('through a real Host, the check-run of a check that timed out names the hung test file its runner printed after the interrupt', async () => {
+    // A wrapper runs `node --test` with spawnSync over a hung first file and much later output: the interrupt kills the wrapper at once.
+    const files: Record<string, string> = {
+      'wrap.mjs':
+        "import { spawnSync } from 'node:child_process'\nimport { readdirSync } from 'node:fs'\n" +
+        "const files = readdirSync('t').sort().map((f) => `t/${f}`)\n" +
+        "process.exit(spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit' }).status ?? 1)\n",
+      // Only the change (it adds NOTE.md) hangs: the base passes, so the timeout is the change's.
+      't/a-hang.test.mjs':
+        "import { test } from 'node:test'\nimport { existsSync } from 'node:fs'\n" +
+        "test('hangs', () => existsSync('NOTE.md') ? new Promise(() => setInterval(() => {}, 1000)) : undefined)\n",
+    }
+    for (let i = 0; i < 40; i++) {
+      let body = "import { test } from 'node:test'\n"
+      for (let j = 0; j < 300; j++) body += `test('file ${i} test ${j}', () => {})\n`
+      files[`t/b-${String(i).padStart(2, '0')}.test.mjs`] = body
+    }
+    const repository = gitRepo('checks:\n  - name: hung\n    timeoutSeconds: 8\n    run: node wrap.mjs\n', files)
+    const ran = await system(['work', 'submit', '--workflow', SE, '--input', await task('FAKE:edit', repository)])
+    assert.equal(ran.status, 1, ran.stdout + ran.stderr)
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.find((e) => e.type === 'verified')!
+    assert.equal(verified.verdict, 'fail')
+    const verdict = await artifact(verified.verdictId!)
+    assert.deepEqual((verdict.envelope.content as { failure?: unknown }).failure, { kind: 'check', check: 'hung', cause: 'timeout' })
+    const run = await artifact(verified.evidence![0]!)
+    assert.equal(run.envelope.content.timedOut, true)
+    assert.match(String(run.envelope.content.stdoutTail), /failing tests/)
+    assert.match(String(run.envelope.content.stdoutTail), /t\/a-hang\.test\.mjs/)
+  })
+
   test('Software Engineering: a Worker that writes `satisfied` on a base that already holds ends the Work Satisfied; the named tests ran on the base, and `system status` counts the Item done', async () => {
     const repository = gitRepo('checks:\n  - name: install\n    run: "true"\n  - name: unit\n    run: "false"\n', {
       't/ok.test.mjs': "import { test } from 'node:test'\ntest('holds', () => {})\n",

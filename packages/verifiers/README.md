@@ -149,6 +149,10 @@ checks:
   `timeout -s INT`, so on its time limit the runner prints what it was running:
   `<check>: timed out after <n> s while running <file> "<test>"`. Other commands keep `<check> (exit <n>)`. Several
   failures are joined by `; `.
+  After the interrupt the processes of the check that still run keep running, and their output is still read, until they
+  have all exited or `checkKillAfterMs` has passed; only then is what is left killed (the wrapper of a runner, such as
+  `corepack pnpm` or `uv run`, dies at the interrupt while the runner prints its summary). A check that ends by itself
+  waits for nothing.
 
 ### Events
 

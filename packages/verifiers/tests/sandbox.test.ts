@@ -619,3 +619,48 @@ test('writable binds beside, linked from or holding no read-only root still run 
     rmSync(inTmp, { recursive: true, force: true })
   }
 })
+
+/** A hung first test file, many later files that print a lot, and a wrapper that runs `node --test` with `spawnSync`, as `scripts/unit-affected.ts` does. */
+const hungRunnerFiles = (): Record<string, string> => {
+  const files: Record<string, string> = {
+    'wrap.mjs':
+      "import { spawnSync } from 'node:child_process'\nimport { readdirSync } from 'node:fs'\n" +
+      "const files = readdirSync('t').sort().map((f) => `t/${f}`)\n" +
+      "const r = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit' })\nprocess.exit(r.status ?? 1)\n",
+    't/a-hang.test.mjs': "import { test } from 'node:test'\ntest('hangs', () => new Promise(() => setInterval(() => {}, 1000)))\n",
+  }
+  for (let i = 0; i < 40; i++) {
+    let body = "import { test } from 'node:test'\n"
+    for (let j = 0; j < 300; j++) body += `test('file ${i} test ${j}', () => {})\n`
+    files[`t/b-${String(i).padStart(2, '0')}.test.mjs`] = body
+  }
+  return files
+}
+
+test("a check that times out in the Sandbox while its test runner is a grandchild of a wrapper keeps the runner's failing tests summary in its stdout tail", {
+  skip,
+}, async () => {
+  const artifacts = store()
+  const dir = makeRepo({
+    tmp: root,
+    files: { '.system/checks.yaml': 'checks:\n  - name: hung\n    timeoutSeconds: 8\n    run: node wrap.mjs\n', ...hungRunnerFiles() },
+  }).dir
+  const { task, treeId } = await taskOn(artifacts, dir)
+  const verifier = requiredChecks({ artifacts, spawner: processSpawner, sandbox: () => localSandbox() })
+  const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
+  const result = await verifier.verify({
+    workId: 'w',
+    attemptId: `${RUN}-hung`,
+    stepId: 'checks',
+    capability: 'code.required-checks',
+    subject: treeId,
+    criteria,
+  })
+  assert.equal(result.verdict, 'fail', result.reason)
+  const stored = artifacts.get(result.evidence[0]!)
+  assert.ok(stored.state === 'stored')
+  const run = stored.envelope.content as { timedOut: boolean; stdoutTail: string }
+  assert.equal(run.timedOut, true)
+  assert.match(run.stdoutTail, /failing tests/)
+  assert.match(run.stdoutTail, /t\/a-hang\.test\.mjs/)
+})
