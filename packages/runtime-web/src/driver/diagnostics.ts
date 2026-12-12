@@ -1,7 +1,7 @@
 // Ported from System 1 (tsuuanmi/system @ f199a277): the `diagnostics` of packages/plugins/provider-chatgpt-web/src/driver.ts. Changes: packages/runtime-web/README.md.
 /** What a page shows, kept for a failure nobody watched: structure only, never its text. */
 import type { Page } from 'patchright-core'
-import type { UiMap } from './ui-ops/map.ts'
+import { attachBinding, type UiMap } from './ui-ops/map.ts'
 
 /** What `diagnostics` keeps of a page: bounded, with no cookie, token, input value or text: lengths stand for text and values. */
 export interface PageDiagnostics {
@@ -23,25 +23,40 @@ export interface DiagnosticsOptions {
 /**
  * What the page shows, for a failure nobody watched: its URL without query, the viewport, the UI
  * map's version, and the body's structure: tags, attribute names, the values of role, aria-label (one that holds an
- * address is cut at its colon) and a test id, and a
+ * address is cut at its colon; an attachment chip's is its length) and a test id, and a
  * control's state (`type`, `aria-checked` and the like, when the value is one lowercase word). Scripts, styles, input
  * values and the attributes a framework generates (a name that starts with `_`) are taken out; every text node and
  * other attribute value (URLs included) is replaced by its length (`[text:42]`); the result is cut to a size. No
  * cookie or storage is read.
  */
-export async function pageDiagnostics(page: Page, map: Pick<UiMap, 'uiRevision' | 'hash'>, options: DiagnosticsOptions = {}): Promise<PageDiagnostics> {
+export async function pageDiagnostics(
+  page: Page,
+  map: Pick<UiMap, 'uiRevision' | 'hash' | 'attach' | 'elements'>,
+  options: DiagnosticsOptions = {},
+): Promise<PageDiagnostics> {
+  // The elements an attachment chip is: its label is the start of the pasted prompt, so it is kept as a length only.
+  const chips = (map.elements[attachBinding(map).chip]?.candidates ?? []).flatMap((c) => ('css' in c ? [c.css] : []))
   const captured = await page.evaluate(
-    ({ limit, classes }) => {
+    ({ limit, classes, chips }) => {
       const root = document.documentElement.cloneNode(true) as HTMLElement
       root.querySelectorAll('head,script,style,noscript,svg,link,meta,template,iframe').forEach((el) => el.remove())
       root.querySelectorAll('input,textarea,select,[contenteditable]').forEach((el) => {
         el.textContent = ''
       })
+      const chipEls = new Set<Element>()
+      for (const sel of chips) {
+        try {
+          root.querySelectorAll(sel).forEach((el) => chipEls.add(el))
+        } catch {
+          // a selector the DOM does not take (an engine extension) names no chip here
+        }
+      }
       const kept = /^(role|aria-label|data-testid|data-test-id)$/
       const state = /^(type|contenteditable|aria-(checked|pressed|expanded|selected|disabled|haspopup|hidden))$/
       for (const el of [root, ...root.querySelectorAll('*')]) {
         for (const attr of [...el.attributes]) {
           if (/^(on|_|style$|value$|checked$|srcset$)/.test(attr.name)) el.removeAttribute(attr.name)
+          else if (attr.name === 'aria-label' && chipEls.has(el)) el.setAttribute(attr.name, `[text:${attr.value.length}]`)
           else if (attr.name === 'aria-label' && attr.value.includes('@')) {
             // A label that holds an address is the account's own ("Google Account: <name> (<address>)"): what is before its colon stays.
             const colon = attr.value.indexOf(':')
@@ -62,7 +77,7 @@ export async function pageDiagnostics(page: Page, map: Pick<UiMap, 'uiRevision' 
         height: window.innerHeight,
       }
     },
-    { limit: options.chars ?? DIAGNOSTIC_DOM_CHARS, classes: options.classes ?? false },
+    { limit: options.chars ?? DIAGNOSTIC_DOM_CHARS, classes: options.classes ?? false, chips },
   )
   const at = new URL(page.url())
   return {
