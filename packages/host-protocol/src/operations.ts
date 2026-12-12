@@ -167,7 +167,7 @@ export function operations(services: Services) {
       try {
         return parseWorkflow(text)
       } catch (error) {
-        if (error instanceof WorkflowError && error.message.includes('expected object, received'))
+        if (error instanceof WorkflowError && error.notAMapping)
           throw new Error('workflow is neither the path of a readable .yaml file nor the contents of a Workflow file')
         throw error
       }

@@ -531,6 +531,12 @@ test('work.submit rejects scalar Workflow contents with a clear path-or-contents
   )
 })
 
+test('work.submit with a workflow that parses to a list says it is neither a readable file nor a Workflow', async () => {
+  const { open } = await started()
+  const client = await open()
+  await assert.rejects(client.call('work.submit', { workflow: '[a]', run: false }), /neither the path of a readable \.yaml file nor the contents of a Workflow/)
+})
+
 test('the same work.submit with the same commandId gives one Work, and another body is refused', async () => {
   const { f, open } = await started()
   const client = await open()
