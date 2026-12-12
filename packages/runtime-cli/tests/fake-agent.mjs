@@ -37,6 +37,7 @@
 //   FAKE:ratelimit=<five_hour|seven_day>:<fraction> (claude, stream-json) emit a quota event before the result
 //   FAKE:unified=<five>,<seven> (claude, stream-json) emit both fractional unified quota windows
 //   (agy: told by `--mode`; prints the init and result events of `--output-format stream-json`, and FAKE:fail prints an ERROR result)
+//   FAKE:result-dir  (codex) make the `-o` result path a directory instead of writing it, so reading it throws
 //   FAKE:refresh  (codex) rewrite $CODEX_HOME/auth.json, as a token refresh does
 // The model given with --model / -m is written into ENV.json and reported as served.
 import { execFileSync, spawn } from 'node:child_process'
@@ -73,7 +74,11 @@ function finish(ok, message) {
   } else if (codex) {
     console.log(JSON.stringify({ type: 'thread.started' }))
     if (ok) {
-      if (structured && args.includes('-o')) writeFileSync(args[args.indexOf('-o') + 1], payload)
+      if (structured && args.includes('-o')) {
+        const resultPath = args[args.indexOf('-o') + 1]
+        if (has('result-dir')) mkdirSync(resultPath, { recursive: true })
+        else writeFileSync(resultPath, payload)
+      }
       console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: payload } }))
       console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 7 } }))
     } else {
