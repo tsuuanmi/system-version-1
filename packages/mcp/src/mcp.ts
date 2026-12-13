@@ -225,8 +225,13 @@ function boundShow(record: unknown): unknown {
 
 /** The text of a tool result: itself when within the bound, else its first bytes and a marker line with the full size and the call that returns the rest. */
 function boundText(text: string, tool: string): string {
+  return cutText(text, tool).text
+}
+
+/** `boundText` and whether it cut. */
+function cutText(text: string, tool: string): { text: string; cut: boolean } {
   const size = Buffer.byteLength(text)
-  if (size <= RESULT_BOUND) return text
+  if (size <= RESULT_BOUND) return { text, cut: false }
   const kept = Buffer.from(text)
     .subarray(0, RESULT_BOUND)
     .toString('utf8')
@@ -241,7 +246,7 @@ function boundText(text: string, tool: string): string {
           : tool === 'work.trace'
             ? 'call `artifact.cat` on the log or check-run IDs, or run `system work trace` in the CLI'
             : `call \`${tool}\` again with narrower arguments for the rest`
-  return `${kept}\n[cut: the result is ${size} bytes, the first ${Buffer.byteLength(kept)} are shown; ${rest}]`
+  return { text: `${kept}\n[cut: the result is ${size} bytes, the first ${Buffer.byteLength(kept)} are shown; ${rest}]`, cut: true }
 }
 
 const DECIDE = 'approval.decide'
@@ -705,12 +710,21 @@ export function createMcpServer(
       return { isError: true, content: [{ type: 'text' as const, text: (error as Error).message }] }
     }
   }
-  /** A Host result as the tool result `system mcp` gives: bounded text, and `structuredContent` when the row declares a result. */
-  const shownResult = (name: string, result: unknown) => {
+  /**
+   * A Host result as the tool result `system mcp` gives: bounded text, and `structuredContent` when the row declares a result.
+   * A result whose text is cut is an error result with the cut text and no `structuredContent`: a structured value is whole or absent
+   * (a cut one would break the `outputSchema`), and the SDK client does not check an error result against it.
+   */
+  const shownResult = (
+    name: string,
+    result: unknown,
+  ): { content: { type: 'text'; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean } => {
     const shown = name === 'work.show' ? boundShow(result) : result
     const method = methods.get(name)
+    const { text, cut } = cutText(JSON.stringify(shown) ?? 'null', name)
+    if (cut) return { isError: true, content: [{ type: 'text' as const, text }] }
     return {
-      content: [{ type: 'text' as const, text: boundText(JSON.stringify(shown) ?? 'null', name) }],
+      content: [{ type: 'text' as const, text }],
       ...(method?.result ? { structuredContent: structuredOf(method, shown) } : {}),
     }
   }
