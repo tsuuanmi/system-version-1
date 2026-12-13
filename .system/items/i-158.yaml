@@ -1,0 +1,85 @@
+title: A web answer with ambiguous or overrunning output blocks fails with its
+  failure fields
+goal: "On dev, `webAttempt` in `packages/runtime-web/src/worker.ts` ends two
+  cases with a `failure` text and no `fields`: two rendered blocks under one
+  output label (\"N rendered blocks are labelled X (ambiguous)\") and an answer
+  that runs on past its output blocks by more than `maxOutsideChars` (\"the
+  answer continues outside its output blocks\"). ADR-0031 decision 1 says every
+  failed web attempt records its failure fields and a failure written without
+  them is a defect of its producer. Without fields,
+  `packages/attempt/src/lifecycle.ts` (`if (outcome.failure !== undefined)`
+  branch) writes no `failure` on the result, so `work report` counts the attempt
+  as `unrecorded` (the class for records written before the fields existed), the
+  Recurring Failure Rate does not see it, and the controller makes no routing
+  decision from it. The previous release wrote no fields on these two paths
+  either (so this is not a regression; it is the ADR's own rule left unmet).
+  Wanted behaviour: both cases return `fields` of kind `adapter`, the kind the
+  lifecycle already gives a missing or empty output block (`adapter`/
+  `no-output`): an answer whose shape is not usable, an Outside failure run
+  again on another Account and not counted toward a Pass's two-failed-Works
+  rule, with a `cause` that names the case: `ambiguous-output` for the
+  ambiguous blocks, `outside-blocks` for the overrun. Everything else the two returns
+  carry today stays: the `failure` text, `partial: kept` (the conversation), and
+  for the overrun `captured`. A `missing` or empty block is unchanged (lifecycle
+  already marks it `adapter`/`no-output`). Two attempts at once: each returns
+  its own value, nothing is shared. The result a successful attempt returns is
+  unchanged."
+anchors:
+  - path: packages/runtime-web/src/worker.ts
+    excerpt: "        return { failure: `${account.ref}: ${found.ambiguous.blocks}
+      rendered blocks are labelled ${found.ambiguous.slot} (ambiguous)`,
+      partial: kept }"
+  - path: packages/runtime-web/src/worker.ts
+    excerpt: "          failure: `${account.ref}: the answer continues outside its
+      output blocks (${found.outside} characters): an output may be cut short`,"
+  - path: packages/attempt/src/lifecycle.ts
+    excerpt: "          ...(outcome.fields ? { failure: outcome.fields } : {}),"
+  - path: packages/runtime-web/tests/attempt-outputs.test.ts
+    excerpt: "test('an answer that continues outside its output block fails and
+      keeps what was found as partial output', { skip, timeout: 60_000 }, async
+      () => {"
+files:
+  - path: packages/runtime-web/src/worker.ts
+    why: the two failure returns carry `fields` of kind adapter with the cause of the
+      case
+  - path: packages/runtime-web/tests/attempt-outputs.test.ts
+    why: the overrun test also asserts `result.failure`; a new test for two blocks
+      under one label asserts it too
+tests:
+  - path: packages/runtime-web/tests/attempt-outputs.test.ts
+    name: an answer that continues outside its output block fails and keeps what was
+      found as partial output
+    redFirst: true
+  - path: packages/runtime-web/tests/attempt-outputs.test.ts
+    name: two rendered blocks under one output label fail the attempt with its
+      failure fields
+    redFirst: true
+entryNone: the smoke suite runs with SYSTEM_NO_BROWSER=1 and no CLI, Host or MCP
+  call can make a Site render a chosen answer; the tests run the Worker
+  (webWorker(...).run) on the package's fake Site, as the file's other tests do
+doneWhen:
+  - text: "the overrun answer (CUT) fails with `result.failure` deep-equal to `{
+      kind: 'adapter', cause: 'outside-blocks' }`, and its `status`, `outputs` and
+      `partial` are as the test pins them today"
+    test:
+      path: packages/runtime-web/tests/attempt-outputs.test.ts
+      name: an answer that continues outside its output block fails and keeps what was
+        found as partial output
+  - text: "an answer with two ```report blocks fails with `result.failure`
+      deep-equal to `{ kind: 'adapter', cause: 'ambiguous-output' }` and keeps the
+      conversation as partial"
+    test:
+      path: packages/runtime-web/tests/attempt-outputs.test.ts
+      name: two rendered blocks under one output label fail the attempt with its
+        failure fields
+intent: 893ca27d3ac8
+tier: economy
+invariants:
+  - "ADR-0031 decision 1: every failed web attempt records its failure fields"
+  - "No regex over English text: the cause is a code, not read from the message"
+  - The failure text (`reason`) of both cases keeps saying what happened
+outOfScope:
+  - The Open question on resending a send_unknown on another Account
+  - Changing maxOutsideChars or how blocks are found (fillOutputs)
+  - The README rows (a separate docs Item)
+id: i-158

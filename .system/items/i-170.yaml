@@ -1,0 +1,80 @@
+title: system update --to stops with status 1 when git show of the target's
+  checks file fails
+goal: "Found by the docs review of 2026-12-14, read at origin/dev. The upgrade
+  path of `packages/install/bin/update.mjs` reads the commit's
+  `.system/checks.yaml` with `git show` and stops when the status is not 0: it
+  logs `the .system/checks.yaml of <commit> could not be read (git show exited
+  <status>); current stays <before>` and returns 1 (i-93). The revert path
+  (`revert`, `system update --to <release>`) runs `run('git', ['-C', repo,
+  'show', `${commit}:.system/checks.yaml`])` and reads only `.stdout`; a failed
+  read gives an empty string, `hasAfterInstall('')` is false, `pending` is
+  false, and the revert switches `current` (and asks the Host to drain) with no
+  afterInstall check at all: the silent failure i-93 removed for upgrades.
+  Wanted behaviour: the revert reads the file the same way and stops the same
+  way. When `git show` of the target commit's checks file exits non-zero,
+  `revert` logs one line naming the commit and the exit status and saying
+  `current stays <before or unset>`, returns 1, and changes nothing: no launcher
+  written, no skill link, no Install record, no switch of `current`, no Host
+  call. When the read succeeds the revert is unchanged for every case the
+  existing revert tests name (afterInstall check listed or not, first install
+  with no `current`, Host that never comes up, failed check switches back). Use
+  the exit status of the process, not its text. Two reverts at once are already
+  refused by the update lock (i-91), so nothing new is needed. The release
+  before did not stop here (the previous release had the gap); no earlier
+  behaviour is kept. This is on the update path: the Work's goal says it must be
+  rehearsed by hand before merge (`node
+  packages/install/bin/upgrade-rehearsal.mjs`, `--to` pass) and the operator
+  approves the Gate-path Work. The comment on the `--to` line of the header of
+  update.mjs and docs/operations/releases.md are not changed here (Items on the
+  header and on releases.md follow this one)."
+anchors:
+  - path: packages/install/bin/update.mjs
+    excerpt: "    const listed = (await run('git', ['-C', repo, 'show',
+      `${commit}:.system/checks.yaml`])).stdout"
+  - path: packages/install/bin/update.mjs
+    excerpt: "    if (shown.status !== 0) {"
+  - path: packages/install/bin/update.mjs
+    excerpt: "      log(`the .system/checks.yaml of ${commit.slice(0, 12)} could not
+      be read (git show exited ${shown.status}); current stays ${before ??
+      'unset'}`)"
+  - path: packages/install/tests/update.test.ts
+    excerpt: "    /** The status of `git show <commit>:.system/checks.yaml` (a
+      failed read), when not 0. */"
+files:
+  - path: packages/install/bin/update.mjs
+    why: revert reads the checks file with its status and returns 1 before any
+      change when it is not 0
+  - path: packages/install/tests/update.test.ts
+    why: a revert test with the existing `checksShow` stand-in option set to a
+      non-zero status
+tests:
+  - path: packages/install/tests/update.test.ts
+    name: "revert: a failed git show of the target's checks file stops with status 1
+      and changes nothing"
+    redFirst: true
+entryNone: the failing `git show` of a release kept in releases/ whose commit is
+  in the source clone cannot be arranged through `system update --to` on a real
+  Host without corrupting the clone, and the unit stand-in (`machine`, with its
+  `checksShow` option) is how the upgrade path's twin test does it; the
+  rehearsal by hand covers the passing path
+doneWhen:
+  - text: "With `checksShow: 1`, `update({ ...deps, to: OLD })` returns 1, `current`
+      is still the release it was, no launcher, skill link or Install record was
+      written, no Host probe or check Work ran, and a log line names the commit
+      and the exit status; the existing revert tests still pass"
+    test:
+      path: packages/install/tests/update.test.ts
+      name: "revert: a failed git show of the target's checks file stops with status 1
+        and changes nothing"
+intent: 893ca27d3ac8
+tier: economy
+invariants:
+  - The upgrade path is unchanged
+  - "No pattern over git's English text: the status is the process exit status"
+  - Every git call goes through the existing `run` of the script; no new
+    dependency, the file stays plain JavaScript
+outOfScope:
+  - The header comment of update.mjs
+  - docs/operations/releases.md
+  - A retry of the git read
+id: i-170

@@ -1,0 +1,90 @@
+title: An Attempt's setup checks come from .system/checks.yaml at its base
+  commit, not the worktree's file
+goal: >-
+  Today `attemptSetup` reads the setup checks from the worktree's file
+  (`join(worktree, CHECKS_FILE)`), and the lifecycle calls it after `prepare`,
+  which on a reopen has already applied the Worker's earlier change to that
+  worktree (packages/runtime-cli/src/reopen.ts carryOver: `git cherry-pick
+  --no-commit`). So on a reopen the setup runs the `.system/checks.yaml` the
+  earlier Worker wrote, while the verify step keeps the base's criteria
+  (packages/verifiers/src/checks.ts: "The criteria stay the base's"). Two costs:
+  (1) a change that broke `.system/checks.yaml` fails its verify (chkparse-1,
+  `cannot be read`), is reopened, and the reopen then fails before the Worker
+  starts with `toolchain`/`setup` (the earlier Worker's file cannot be parsed),
+  so the Worker never gets the chance to fix it and the failure is charged to
+  the toolchain, not the change; (2) `run` lines an earlier Worker wrote run
+  with the check's `checkWritable` binds, which the Attempt's own Sandbox does
+  not have. docs/operations/accounts-and-workers.md already says the setup
+  checks are those of the base commit's file.
+
+
+  Wanted: the setup checks are read from `.system/checks.yaml` at the Attempt's
+  base commit (`ws.base.commit` in `ws.base.repository`, the starting commit
+  before any carried change: the new tip when the base moved on), through
+  `@system/git` (`readAt`), and run in the worktree as now. Cases: the base
+  commit has no `.system/checks.yaml` → `{ ran: [] }` as for a missing file
+  today; the base's file cannot be parsed → the same `fail(CHECKS_FILE, …)` as
+  today; a first attempt (nothing carried) behaves exactly as today, because the
+  worktree's file is the base's. Two Attempts at once read their own base
+  commits; nothing is shared. The previous release read the worktree file; no
+  stored record or public file changes.
+anchors:
+  - path: packages/verifiers/src/attempt-setup.ts
+    excerpt: "    const file = join(worktree, CHECKS_FILE)"
+  - path: packages/attempt/src/lifecycle.ts
+    excerpt: "    if (o.setup && ws.base && !ws.dependencies) {"
+  - path: packages/runtime-cli/src/reopen.ts
+    excerpt: "    await git(work, ['cherry-pick', '--no-commit', commit])"
+  - path: packages/verifiers/src/checks.ts
+    excerpt: "      // Item chkparse-1: a change to the checks file must leave one
+      the Host can read, or no later Work is admitted from it. The criteria stay
+      the base's."
+files:
+  - path: packages/verifiers/src/attempt-setup.ts
+    why: read the setup checks at the base commit (readAt from @system/git) instead
+      of the worktree file; the AttemptSetup signature gains the base
+      (repository and commit) or the lifecycle passes it
+  - path: packages/attempt/src/lifecycle.ts
+    why: pass ws.base (repository, commit) to the setup hook
+  - path: packages/verifiers/README.md
+    why: the attemptSetup line says where the setup checks are read from
+  - path: packages/testing/smoke/attempt-setup.test.ts
+    why: the entry test of a reopen whose earlier change edited .system/checks.yaml
+tests:
+  - path: packages/testing/smoke/attempt-setup.test.ts
+    name: a reopened Attempt runs the base commit's setup checks, not the ones its
+      earlier change wrote into .system/checks.yaml
+    redFirst: true
+  - path: packages/testing/smoke/attempt-setup.test.ts
+    name: a Worker starts in a worktree prepared by the base's setup checks, and a
+      failing setup check ends the Attempt as a toolchain failure with cause
+      setup before the Worker runs
+entry: packages/testing/smoke/attempt-setup.test.ts
+doneWhen:
+  - text: "Through a real Host: a Work whose first attempt changes
+      .system/checks.yaml so that its setup check would fail (or writes an
+      unparsable file) and whose checks fail, so the step is reopened; the
+      reopened Attempt runs the base's setup check (its marker file appears) and
+      the Worker starts, with no toolchain/setup failure. The test fails today."
+    test:
+      path: packages/testing/smoke/attempt-setup.test.ts
+      name: a reopened Attempt runs the base commit's setup checks, not the ones its
+        earlier change wrote into .system/checks.yaml
+  - text: The existing first-attempt setup test still passes unchanged.
+    test:
+      path: packages/testing/smoke/attempt-setup.test.ts
+      name: a Worker starts in a worktree prepared by the base's setup checks, and a
+        failing setup check ends the Attempt as a toolchain failure with cause
+        setup before the Worker runs
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - Setup checks still run in the Attempt's worktree, through runCheck, in file
+    order, with the check's own binds; the Attempt's Sandbox gains nothing.
+  - Every git call goes through @system/git.
+  - The verify step's criteria are unchanged (still pinned from the base).
+outOfScope:
+  - Which checks the verify step runs.
+  - Reopen and carry-over behaviour.
+  - Running setup for an Attempt with linked dependencies.
+id: i-159
