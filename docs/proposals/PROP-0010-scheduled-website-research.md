@@ -3,7 +3,7 @@ id: PROP-0010
 type: proposal
 status: proposed
 created: 2026-12-13
-summary: Evaluate scheduled Website Worker research and brainstorm Works with durable evidence and a daily synthesis gate.
+summary: Evaluate scheduled Website Worker research and brainstorm with evidence-backed daily synthesis.
 related: [PROP-0009, PROP-0008, ADR-0012, ADR-0020, ADR-0003, ADR-0013]
 ---
 
