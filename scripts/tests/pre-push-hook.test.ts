@@ -38,7 +38,7 @@ describe('the hook runs the checks', () => {
       'node',
       `case "$1" in *check-items.ts) echo "check-items base=$SYSTEM_CHECK_BASE" >> "$UNITLOG";; esac\ncase "$1" in *unit-affected.ts|*lint-affected.ts) echo "$*" >> "$UNITLOG"; case "$1" in *"/$FAIL.ts") [ -n "$FAIL" ] && exit 1;; esac; exit 0;; esac\n${check}`,
     )
-    stub(nodeDir, 'corepack', check) // corepack is run beside the chosen Node, not from PATH (Item ns-2)
+    stub(nodeDir, 'corepack', `case "$*" in *"pnpm build"*) [ -n "$UNITLOG" ] && echo "corepack $*" >> "$UNITLOG";; esac\n${check}`) // corepack is run beside the chosen Node, not from PATH (Item ns-2)
     const remote = join(root, 'remote.git')
     // `origin` must not be a local path (the hook skips those, Escaped defect 01d80c6a): an ssh URL, reached through a stand-in that runs the command on the bare repository.
     writeFileSync(
@@ -123,12 +123,38 @@ describe('the hook runs the checks', () => {
     const r = pushUnits()
     assert.equal(r.status, 0, r.stderr)
     const head = sh(repo, 'git', ['rev-parse', 'HEAD']).stdout.trim()
-    assert.equal(unitLog().length, 3)
+    assert.equal(unitLog().length, 4)
     // Item cistatus-1: the Item check gets the base, so the Anchor rule runs on the push.
     assert.equal(unitLog()[0], 'check-items base=origin/dev')
-    assert.match(unitLog()[1]!, new RegExp(`unit-affected\\.ts --base origin/dev --head ${head}$`))
+    assert.equal(unitLog()[1], 'corepack pnpm build')
+    assert.match(unitLog()[2]!, new RegExp(`unit-affected\\.ts --base origin/dev --head ${head}$`))
     // A hand push skips the pull_request tier, where the `lint` check runs.
-    assert.match(unitLog()[2]!, new RegExp(`lint-affected\\.ts --base origin/dev --head ${head}$`))
+    assert.match(unitLog()[3]!, new RegExp(`lint-affected\\.ts --base origin/dev --head ${head}$`))
+  })
+
+  test('a push to dev builds before the affected unit tests, and a failing build refuses the push, naming it', () => {
+    const r = pushUnits()
+    assert.equal(r.status, 0, r.stderr)
+    const log = unitLog()
+    const buildIndex = log.indexOf('corepack pnpm build')
+    const unitIndex = log.findIndex((line) => line.includes('unit-affected.ts'))
+    assert.notEqual(buildIndex, -1)
+    assert.notEqual(unitIndex, -1)
+    assert.ok(buildIndex < unitIndex, `expected build before unit-affected, got: ${log.join(', ')}`)
+
+    const failed = pushUnits('build')
+    assert.notEqual(failed.status, 0)
+    assert.match(failed.stderr, /refusing the push to dev: 'corepack pnpm build' failed/)
+    assert.match(failed.stderr, /--no-verify/)
+
+    rmSync(join(root, 'units.log'), { force: true })
+    const topic = sh(repo, 'git', ['push', 'origin', 'HEAD:refs/heads/topic'], {
+      ...env,
+      UNITLOG: join(root, 'units.log'),
+      FAIL: 'build',
+    })
+    assert.equal(topic.status, 0, topic.stderr)
+    assert.deepEqual(unitLog(), [])
   })
 
   test('a failing lint refuses the push, naming it', () => {
