@@ -12,6 +12,7 @@
 //   FAKE:hang=STEP:FILE  at step STEP, unless FILE exists: create it and wait (until SIGTERM, then exit 143)
 //   FAKE:cite=URL with FAKE:outputs, "sources" cites URL with the quote QUOTE below, and every other output ends with the citation [s1]
 //   FAKE:cite2=URL  with FAKE:cite, a second source s2 cites URL with the same quote, and the report cites [s2] too
+//   FAKE:cite3=URL  with FAKE:cite2, a third source s3 cites URL with the same quote, and the report cites [s3] too
 //   FAKE:longquote  with FAKE:cite, the quote is 60 words of `the of and to a in` then 240 words no page has
 //   FAKE:answered=VALUE  with FAKE:outputs, sets "answered" in "sources" (default "full" when FAKE:cite is set; "omit" leaves the field out)
 //   FAKE:sleep    unless PARTIAL.md exists: wait; on SIGTERM write PARTIAL.md and exit 143
@@ -240,6 +241,7 @@ const QUOTE = has('longquote')
   : 'System verifies citations exactly'
 const cited = /FAKE:cite=(\S+)/.exec(prompt)?.[1]
 const cited2 = cited ? /FAKE:cite2=(\S+)/.exec(prompt)?.[1] : undefined
+const cited3 = cited2 ? /FAKE:cite3=(\S+)/.exec(prompt)?.[1] : undefined
 const answered = /FAKE:answered=(\S+)/.exec(prompt)?.[1]
 const outputFile = /FAKE:output-file=(\S+)/.exec(prompt)?.[1]
 if (has('outputs')) {
@@ -251,6 +253,7 @@ if (has('outputs')) {
         ? [
             { id: 's1', url: cited, quote: QUOTE, claims: ['System checks quotes'] },
             ...(cited2 ? [{ id: 's2', url: cited2, quote: QUOTE, claims: ['System checks quotes'] }] : []),
+            ...(cited3 ? [{ id: 's3', url: cited3, quote: QUOTE, claims: ['System checks quotes'] }] : []),
           ]
         : [],
     }
@@ -261,8 +264,8 @@ if (has('outputs')) {
         : slot === 'sources'
           ? `${JSON.stringify(sources)}\n`
           : has('sign')
-            ? `${signed(slot)}${cited ? `\n[s1]${cited2 ? ' [s2]' : ''}\n` : ''}`
-            : `# ${slot} [s1]${cited2 ? ' [s2]' : ''}\n`,
+            ? `${signed(slot)}${cited ? `\n[s1]${cited2 ? ' [s2]' : ''}${cited3 ? ' [s3]' : ''}\n` : ''}`
+            : `# ${slot} [s1]${cited2 ? ' [s2]' : ''}${cited3 ? ' [s3]' : ''}\n`,
     )
   }
 }

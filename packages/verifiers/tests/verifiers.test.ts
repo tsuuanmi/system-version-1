@@ -68,6 +68,12 @@ before(async () => {
       if (req.url === '/code-bare') res.writeHead(200)
       else res.writeHead(200, { 'content-type': req.url === '/code-plain' ? 'text/plain; charset=utf-8' : 'text/html' })
       res.end('if (a < b) {\n  // Paris is the capital and largest city of France.\n  run()\n} else if (c > d) {}\n')
+    } else if (req.url === '/pdf') {
+      res.writeHead(200, { 'content-type': 'application/pdf' })
+      res.end('%PDF-1.4 Paris is the capital and largest city of France.')
+    } else if (req.url === '/multiple') {
+      res.writeHead(300)
+      res.end()
     } else if (req.url === '/forbidden') {
       res.writeHead(403)
       res.end('no bots')
@@ -641,10 +647,10 @@ test('an unknown criteria version, citations-v1 among them, is refused at admiss
   const artifacts = store()
   const verifier = citationCheck(artifacts, LOCAL)
   const subject = await sources(artifacts, { sources: [{ id: 's1', url: `${base}/article`, quote: 'system verifies citations', claims: ['c'] }] })
-  for (const name of ['citations-v1', 'citations-v6', 'v1']) {
+  for (const name of ['citations-v1', 'citations-v7', 'v1']) {
     await assert.rejects(
       verifier.criteria({ capability: 'research.citation-check', name, operatorId: 't' }),
-      /unknown criteria .* known: citations-v2, citations-v3, citations-v4, citations-v5$/,
+      /unknown criteria .* known: citations-v2, citations-v3, citations-v4, citations-v5, citations-v6$/,
       name,
     )
     // Criteria already pinned under that name (a Work admitted before its removal), with or without the loose-match setting.
@@ -715,7 +721,7 @@ async function citeV2(json: unknown, report?: string, name = 'citations-v2') {
         ? (evidence.envelope.content as {
             problems: string[]
             confirmedRatio?: number
-            results: { id: string; found: boolean; readable?: boolean; wordRatio?: number; passage?: string }[]
+            results: { id: string; status?: number | null; found: boolean; readable?: boolean; wordRatio?: number; passage?: string }[]
           })
         : undefined,
   }
@@ -1641,6 +1647,33 @@ test("citev5-1: citations-v5 fails on a readable source with none of its quote's
   const partialAnswer = await citeV2({ ...two(franceQuote, `${base}/france`), answered: 'partial' }, report, 'citations-v5')
   assert.equal(partialAnswer.result.verdict, 'fail')
   assert.match(partialAnswer.result.reason, /"answered" is "partial"/)
+})
+
+test('citations-v6: a PDF body and a 300 without Location are unreadable and not counted, and citations-v5 judges the same pages as before', async () => {
+  const three = (name: string) => ({
+    ...(name === 'citations-v2' ? {} : { answered: 'full' }),
+    sources: [
+      { id: 's1', url: `${base}/france`, quote: franceQuote, claims: ['c'] },
+      { id: 's2', url: `${base}/pdf`, quote: franceQuote, claims: ['c'] },
+      { id: 's3', url: `${base}/multiple`, quote: franceQuote, claims: ['c'] },
+    ],
+  })
+  const report = 'A [s1] B [s2] C [s3].'
+  const v6 = await citeV2(three('citations-v6'), report, 'citations-v6')
+  assert.equal(v6.result.verdict, 'pass', v6.result.reason)
+  assert.match(v6.result.reason, /unreadable, not counted: s2 \(application\/pdf\), s3 \(HTTP 300 without Location\)/)
+  const byId = Object.fromEntries((v6.evidence?.results ?? []).map((r) => [r.id, r]))
+  assert.equal(byId.s1?.readable, true)
+  assert.equal(byId.s2?.readable, false)
+  assert.equal(byId.s2?.status, 200)
+  assert.equal(byId.s3?.readable, false)
+  assert.equal(byId.s3?.status, 300)
+  // The same pages under v5: both are readable with 0 percent of the words, so it fails as before.
+  const v5 = await citeV2(three('citations-v5'), report, 'citations-v5')
+  assert.equal(v5.result.verdict, 'fail')
+  // With every source unreadable the verdict is inconclusive.
+  const none = await citeV2({ answered: 'full', sources: three('x').sources.slice(1) }, 'B [s2] C [s3].', 'citations-v6')
+  assert.equal(none.result.verdict, 'inconclusive')
 })
 
 test('citetext-1: a quote that stands between a < and a later > is found on a text/plain page and on a page with no Content-Type it is matched as before; the same bytes as text/html lose their tags as before', async () => {

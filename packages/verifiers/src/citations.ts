@@ -32,6 +32,10 @@
  * has a word share of 0 (none of its words found nearby) fails the check, naming it,
  * whatever the ratio. An unreadable source still counts neither way; a partial match
  * below `minWordMatch` stays unconfirmed.
+ *
+ * `citations-v6` (verifier version 9): as v5, except that a source whose response media type is
+ * present, parsed and not text-like (a PDF), or whose status is 3xx with no `Location`, is
+ * unreadable (not counted, status kept) rather than a readable page with no words.
  */
 import { createHash } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
@@ -204,7 +208,7 @@ export function normalize(text: string, html = true): string {
     .toLowerCase()
 }
 
-const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5']
+const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5', 'citations-v6']
 const USER_AGENT_V2 = 'System-citation-check/1.0 (+https://github.com/tsuuanmi/System)'
 const MAX_PASSAGE = 300
 
@@ -355,12 +359,31 @@ function isHtml(contentType: string | null): boolean {
   return essence === 'text/html' || essence === 'application/xhtml+xml'
 }
 
+/** The media type that is present and parsed but not text-like (text/*, application/json, application/xml, application/xhtml+xml, any +xml or +json), else undefined: a missing or unparseable type stays readable, as `isHtml` treats it. */
+function nonTextMediaType(contentType: string | null): string | undefined {
+  if (contentType === null) return undefined
+  let essence: string
+  try {
+    essence = new MIMEType(contentType).essence
+  } catch {
+    return undefined
+  }
+  const textLike =
+    essence.startsWith('text/') ||
+    essence === 'application/json' ||
+    essence === 'application/xml' ||
+    essence === 'application/xhtml+xml' ||
+    essence.endsWith('+xml') ||
+    essence.endsWith('+json')
+  return textLike ? undefined : essence
+}
+
 /** Follows redirects itself (at most 10), checking every URL before the request. */
 async function fetchText(
   start: string,
   criteria: CitationCriteria,
   options: CitationOptions,
-): Promise<{ status: number; text: string; contentHash: string; html: boolean }> {
+): Promise<{ status: number; text: string; contentHash: string; html: boolean; nonText?: string; noLocation: boolean }> {
   const signal = AbortSignal.timeout(criteria.fetchTimeoutMs)
   let url = new URL(start)
   let response: Response
@@ -383,11 +406,14 @@ async function fetchText(
     size += value.byteLength
   }
   await reader?.cancel().catch(() => undefined)
+  const nonText = nonTextMediaType(response.headers.get('content-type'))
   const bytes = Buffer.concat(chunks).subarray(0, criteria.maxBytes)
   return {
     status: response.status,
     text: bytes.toString('utf8'),
     html: isHtml(response.headers.get('content-type')),
+    ...(nonText === undefined ? {} : { nonText }),
+    noLocation: response.status >= 300 && response.status < 400 && !response.headers.get('location'),
     contentHash: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
   }
 }
@@ -396,7 +422,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
   const producer = { type: 'verifier' as const, ref: 'research.citation-check' }
   return {
     ref: 'research.citation-check',
-    version: '8',
+    version: '9',
     capabilities: ['research.citation-check'],
     accepts: ['file'],
     async criteria({ name }) {
@@ -420,7 +446,8 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
         }
       const problems: string[] = []
       const results: CheckResult[] = []
-      const isV5 = criteria.name === 'citations-v5'
+      const isV6 = criteria.name === 'citations-v6'
+      const isV5 = criteria.name === 'citations-v5' || isV6
       const isV4 = criteria.name === 'citations-v4' || isV5
       let parsed: z.infer<typeof sourcesSchemaV4> | undefined
       try {
@@ -456,7 +483,9 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
         for (const source of parsed.sources) {
           try {
             const page = await fetchText(source.url, criteria, options)
-            const readable = page.status < 400
+            // v6: a non-text body or a 3xx without Location is unreadable, not a page with no words.
+            const unreadableV6 = isV6 ? (page.nonText ?? (page.noLocation ? `HTTP ${page.status} without Location` : undefined)) : undefined
+            const readable = page.status < 400 && unreadableV6 === undefined
             const near = readable ? await looseMatch(normalize(page.text, page.html), normalize(source.quote, page.html), loose) : { ratio: 0, passage: '' }
             results.push({
               id: source.id,
@@ -465,6 +494,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
               found: readable && near.ratio >= loose,
               contentHash: page.contentHash,
               readable,
+              ...(unreadableV6 === undefined ? {} : { error: unreadableV6 }),
               ...(readable ? { wordRatio: near.ratio, passage: near.passage } : {}),
             })
           } catch (error) {

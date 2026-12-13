@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fakeAgent, repo, systemCli } from '../support/cli.ts'
@@ -27,6 +27,14 @@ const server = createServer((req, res) => {
   if (req.url === '/plain') {
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
     return res.end('if (a < b) {\\n  // System verifies citations exactly\\n  run()\\n} else if (c > d) {}\\n')
+  }
+  if (req.url === '/pdf') {
+    res.writeHead(200, { 'content-type': 'application/pdf' })
+    return res.end('%PDF-1.4 System verifies citations exactly')
+  }
+  if (req.url === '/multiple') {
+    res.writeHead(300)
+    return res.end()
   }
   if (req.url === '/common') {
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
@@ -141,6 +149,18 @@ writeFileSync(
     .replace('integrate.checks, integrate.publish', 'integrate.checks'),
 )
 const RESEARCH = join(repo, 'packages', 'workflows', 'research.yaml')
+/** A copy of research.yaml whose citations step is pinned to `criteria`, in its own directory (the bundled file is left alone; the later citations-v6 Items reuse this). */
+function researchPinned(criteria: string): string {
+  const dir = mkdtempSync(join(home, 'research-'))
+  const file = join(dir, 'research.yaml')
+  const bundled = readFileSync(RESEARCH, 'utf8')
+  const pinned = bundled.replace('criteria: citations-v5', `criteria: ${criteria}`)
+  assert.notEqual(pinned, bundled, 'research.yaml pins citations-v5')
+  // The file's relative references (prompts) keep working from its own directory.
+  cpSync(join(repo, 'packages', 'workflows', 'prompts'), join(dir, 'prompts'), { recursive: true })
+  writeFileSync(file, pinned)
+  return file
+}
 const CANARY = join(repo, 'packages', 'workflows', 'canary.yaml')
 
 describe('verify', { concurrency: true }, () => {
@@ -490,6 +510,30 @@ describe('verify', { concurrency: true }, () => {
     assert.match(String(verdict.envelope.content.reason), /s2/)
   })
 
+  test('cite6-1: through a real Host, a research citation step pinned to citations-v6 passes one good source beside a PDF and a 300 without Location, which are listed as unreadable', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      researchPinned('citations-v6'),
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:cite2=${site}/pdf FAKE:cite3=${site}/multiple`),
+    ])
+    assert.equal(ran.status, 0, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v6')
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'pass', JSON.stringify(record))
+    const verdict = await artifact(verified.verdictId!)
+    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '9')
+    assert.match(String(verdict.envelope.content.reason), /unreadable, not counted: s2 .*s3 /)
+    const evidence = await artifact(verified.evidence![0]!)
+    assert.deepEqual(
+      (evidence.envelope.content.results as { readable: boolean }[]).map((r) => r.readable),
+      [true, false, false],
+    )
+  })
+
   test("citetext-1: through a real Host, the research Workflow's citation step passes a source served as text/plain whose quote stands between a < and a later >", async () => {
     const ran = await system(['work', 'submit', '--workflow', RESEARCH, '--input', await task(`FAKE:outputs FAKE:cite=${site}/plain`)])
     assert.equal(ran.status, 0, ran.stderr)
@@ -497,7 +541,7 @@ describe('verify', { concurrency: true }, () => {
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
     assert.equal(verified.verdict, 'pass', JSON.stringify(record))
     const verdict = await artifact(verified.verdictId!)
-    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '8')
+    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '9')
   })
 
   test('citestall-1: through a real Host, a citation whose page is a megabyte of unclosed tags reaches its verdict and the Host keeps answering', async () => {
