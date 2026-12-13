@@ -127,3 +127,47 @@ test('anchorfix-2: carryPass builds the Anchor skip reason from error.data.probl
     rmSync(repo, { recursive: true, force: true })
   }
 })
+
+test('i-111: a read that fails for one Item fails that Item alone and the Pass carries the other', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'sched-i111-home-'))
+  const repo = mkdtempSync(join(tmpdir(), 'sched-i111-repo-'))
+  await git(repo, ['init', '--quiet'])
+  let out = ''
+  let err = ''
+  const submitted: unknown[] = []
+  const host = {
+    async call(method: string, params: Record<string, unknown>) {
+      if (method === 'status.items')
+        return {
+          repository: repo,
+          ref: 'HEAD',
+          items: [
+            { id: 'a-1', listed: true, title: 'One', state: 'todo', line: '[ ] a-1 One - todo: nobody' },
+            { id: 'a-2', listed: true, title: 'Two', state: 'todo', line: '[ ] a-2 Two - todo: nobody' },
+          ],
+          notes: [],
+          missing: false,
+        }
+      if (method === 'work.list') return [{ id: 'work:one', item: 'a-1' }]
+      if (method === 'work.show') throw new Error('the store broke')
+      if (method === 'workers.list') return { registered: ['claude/a'], accounts: [], room: { accounts: 2, free: 2, unknown: [], ready: [] } }
+      if (method === 'task.new') {
+        submitted.push(params)
+        throw new RpcError(ANCHORS_REQUIRED, 'refused', { problems: ['no Anchor'] })
+      }
+      if (method === 'artifact.put') return { id: 'sha256:report' }
+      throw new Error(`unexpected method: ${method}`)
+    },
+  } as unknown as HostClient
+  try {
+    const code = await carryPass(host, [repo], { home }, { out: (s) => (out += s), err: (s) => (err += s) })
+    assert.equal(code, 1, err)
+    assert.match(err, /a-1 failed: the store broke/)
+    assert.match(err, /skipping a-2: needs Anchors/)
+    assert.equal(submitted.length, 1)
+    assert.equal(out.trim(), 'sha256:report')
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
