@@ -1,0 +1,97 @@
+title: A cancel that came too late for its run is forgotten when the run ends,
+  not applied to a later one
+goal: "Found by second-pass review of the drive loop in packages/work/src on dev
+  (2026-12-13). `cancel` on a locked Work stores the request
+  (`core.cancels.set(workId, request)`) and returns `requested`; only
+  `cancelled` and `reopen` ever delete it, and `leave` (the end of every run)
+  deletes only `core.expected`. When the run ends on a held status (or any exit
+  that did not read the entry) the request stays in `core.cancels` and the next
+  drive of that Work applies it. Trace: (1) `Host.cancel` is called while
+  `provider.apply` of an integrate Work's effect step is in flight (record
+  running, locked), the caller gets `requested`; (2) the apply comes back held
+  with nothing published (`observeEffect`: `if (applied.held) ...
+  core.finish(absent, 'held', ...)`), the loop exits and `leave` drops only the
+  receipt; (3) later `Host.decide(approved)` runs `advanceToEnd` ->
+  `recoverToRun`, applies the effect and then `advance` sees the stale entry and
+  records `cancelled`: the effect is published while the Work reports cancelled,
+  against the caller's intent. The same happens when one step holds the Work
+  while a sibling attempt still flies and the cancel arrives in that window. A
+  cancel request must never outlive the run it was asked for and fire on a
+  later, approved run. Wanted behaviour: (a) a cancel that arrives while a drive
+  is in flight and is read by that drive's next turn still works exactly as
+  today: the attempts in flight are aborted or finish and are recorded, then the
+  Work is recorded `cancelled` with the cancel receipt (this case is named by a
+  test and must stay green); (b) a cancel that arrived too late for the run it
+  targeted, that is the run ended without applying it (it ended held, or any
+  other exit that did not read the entry), is forgotten when that run ends: no
+  later drive (`run`, `retry`, `decide`) applies it, and `decide(approved)`
+  after it applies the effect and finishes the Work as it would have had no
+  cancel been asked; (c) what the caller sees: it already got `requested`, and
+  that was true when given; the Work's own status then reads what the run
+  recorded (held), not `cancelled`, and the receipt for that command is not a
+  cancelled outcome. The caller asks again with `cancel`, which on a held Work
+  with an applied, intended or unknown effect is refused as today (`it cannot be
+  cancelled, only decided`), and on a held Work without such an effect records
+  `cancelled` at once. Two cancels at once on a locked Work: the later request
+  replaces the earlier as today. A cancel that lands after the run ended takes
+  the not-locked path as today. The release before kept the request for the next
+  drive; the new behaviour is a bug fix of that, nothing stored changes."
+anchors:
+  - path: packages/work/src/drive.ts
+    excerpt: "      core.cancels.set(workId, request)"
+  - path: packages/work/src/drive.ts
+    excerpt: "export function leave(core: Core, workId: string, release: () =>
+      void): void {"
+  - path: packages/work/src/drive.ts
+    excerpt: "  const cancel = core.cancels.get(workId)"
+  - path: packages/work/src/drive.ts
+    excerpt: "  core.cancels.delete(record.id)"
+files:
+  - path: packages/work/src/drive.ts
+    why: the end of a run drops the cancel request of that run
+  - path: packages/work/tests/host.test.ts
+    why: an integrate Work whose apply is held while a cancel is asked;
+      decide(approved) later publishes and is not cancelled; and a cancel during
+      a drive in flight still ends cancelled
+tests:
+  - path: packages/work/tests/host.test.ts
+    name: a cancel asked during an apply that comes back held is not applied after
+      decide approves
+    redFirst: true
+  - path: packages/work/tests/host.test.ts
+    name: a cancel asked while an attempt is in flight still records cancelled
+    redFirst: false
+entryNone: the case needs a barrier inside the publisher's apply, which no CLI,
+  MCP call or process boundary can place; the tests drive the real Host
+  operations (`Host.cancel`, `Host.decide`, `Host.run`) with the fixture
+  publisher
+doneWhen:
+  - text: cancel during an apply that returns held answers `requested`; the run ends
+      held; `decide(approved)` then applies the effect once and the Work does
+      not end cancelled
+    test:
+      path: packages/work/tests/host.test.ts
+      name: a cancel asked during an apply that comes back held is not applied after
+        decide approves
+  - text: a cancel asked while a Worker attempt is in flight is read by the drive's
+      next turn and the Work ends cancelled with the receipt
+    test:
+      path: packages/work/tests/host.test.ts
+      name: a cancel asked while an attempt is in flight still records cancelled
+after:
+  - i-85
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - Nothing publishes against a cancel the caller asked while the run was still
+    the one it targeted
+  - An effect is never applied twice or dropped silently
+  - No key is added to a stored record or public file
+  - Cancel of a Work that is not locked, and of a held Work with an applied,
+    intended or unknown effect, behaves as today
+outOfScope:
+  - Making a cancel during an effect apply stop the apply or end the Work
+    cancelled
+  - A cancel signal to a running verifier
+  - The other exits of the drive loop (i-85)
+id: i-104

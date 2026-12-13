@@ -40,7 +40,7 @@ and `terminal` events (and in `verdict@1`, an additive optional field, so no ver
 controller's own failures carry `noChange` on `observed` and `hold` (`approval`, `inconclusive`)
 on `terminal`. A `terminal` that an accept step decided (`succeeded` or `failed`) names it in an optional `accept`, and the fold sets that step's state to the outcome (accstate-1); a held, cancelled or earlier-ended Work leaves the accept step `pending`, as does a record stored without the field. `outside.ts` and `failureClass` (measures.ts) read the fields and never a reason's words, so
 a rewording changes no class and no hold. A record written before the fields (including the
-retired `cause` and `rateLimited` marks, which still load) has no `failure` and classes `unrecorded` (counted apart, never recurring; `unknown` is a failure with fields System could not place);
+retired `cause` and `rateLimited` marks, which still load) has no `failure`; it is placed at read time from the event's other typed fields (`failures.ts`) and classes `unrecorded` only when none places it (`unknown` is a failure with fields System could not place);
 nothing is read back from its text. A failed attempt whose `failure.kind` is `toolchain` or
 `adapter` keeps the step `pending` in `fold` so the controller tries another Account.
 A succeeded attempt clears the step's `partial` in `fold`, so a retry's `previous` is the latest change, never an older failed attempt's partial.
@@ -82,3 +82,9 @@ redacted Attempt log as `log` (truncated only at the spawner's 64 MiB capture
 limit, with a marker in its last line) and may carry an optional `prompt`
 Artifact ID holding the redacted prompt given to the Worker. Earlier records
 stored without `prompt` parse and fold unchanged.
+
+## A record a newer release wrote (i-39)
+
+The `work`, `claims` and `item_ids` tables of `system_work` read through `readStored` (`@system/artifacts/contract`): the strict schema parses the stored document, and while the only issues are unknown keys, those keys are dropped from a copy and it parses again. Any other issue (an unknown event `type`, an enum value, a wrong type, a missing field) makes the row an `UnreadableRecord`; the Host still starts. Writers stay strict. A Work read with a dropped key is frozen; a frozen and an unreadable Work are both hidden from `keys()` (so absent from `work list`, drive's wake order and Host recovery: it is not resumed, recovered or driven): `get` of either (`work show`, `work run`, `work cancel`), and `put` or `update`, throw `NewerReleaseError` before anything is written, so its stored bytes are never rewritten and no event is appended (an append would erase the dropped keys). `newer()` keeps each such Work with the Item its raw `admitted` event names (i-49), so the Item gate treats that Item as busy (a second Work is refused, naming the Work and "needs a newer release"), `highestItemNumber` still counts its `i-<n>`, and `status` shows the Item as `doing` with the Work in `workId` and `line`, plus one `note:` line; no key or `state` value of `status.items` is new, so a reader of the previous release reads it unchanged. After an update forward the Host reads the Work whole and drive resumes it like any interrupted Work. `system doctor --store` names each such Work by ID as a problem and lists the IDs in the `unreadable` array of its `--json` report.
+
+This reader protects only a revert from the release after the one that ships it: a revert from the release that ships it to the one before still meets the strict reader. The rule that no new key or event type enters a stored record therefore stays until then.

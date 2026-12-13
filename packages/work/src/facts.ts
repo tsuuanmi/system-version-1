@@ -8,7 +8,7 @@ import type { UsageObserved, WorkEvent, WorkRecord, WorkState } from './record.t
 import { cacheReadShare } from './usage.ts'
 
 type Admitted = Extract<WorkEvent, { type: 'admitted' }>
-/** The Item of a repository's STATUS.md the Work was admitted for. */
+/** The Item of a repository's `.system/items/` the Work was admitted for. */
 export type ItemRef = NonNullable<Admitted['item']>
 
 /** Token and cost totals over a Work's observed attempts; an attempt that reported no usage is only in `unknownAttempts`, never counted as zero. */

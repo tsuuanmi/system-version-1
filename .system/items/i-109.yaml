@@ -1,0 +1,90 @@
+title: The citation check's word matcher lets the Host serve other work while it
+  matches a long quote
+goal: "Found by reading `looseMatch` in `packages/verifiers/src/citations.ts`
+  and timing a verbatim copy (2026-12-13). For each page word that equals one of
+  the quote's leading words it computes a longest common subsequence of the
+  quote and a window of 1.5 x the quote's words: cost is (matching page words) x
+  (quote words)^2 x 1.5, all in one synchronous loop. The quote has no maximum
+  length (`quote: z.string()`, only `minQuoteChars` is checked) and the early
+  exit `best.matched < q.length` only helps when the whole quote is found. A
+  30000-word page of `the of and to a in` with a 301-word quote of those words
+  plus one word that is not on the page took 51 s; a 2 MiB page (about 350000
+  words) would take about ten minutes. `askVerifier` awaits `verify` in the Host
+  process and `AbortSignal.timeout` cannot interrupt a synchronous loop, so for
+  that time no other Work, no CLI call and no heartbeat is served. Wanted
+  behaviour: `looseMatch` gives exactly the ratio and passage it gives today for
+  every input (citations-v2 to v5 judge as before; a stored Verdict stays what
+  it was), but it hands control back to the event loop regularly (for example
+  after a fixed number of DP cells) so the Host stays responsive while a long
+  match runs, and the check goes on while it makes progress. No time limit and
+  no cut-off is added: the AGENTS.md rule is that a wait goes on while there is
+  progress, so the verdict of the case above is still `fail` under citations-v5
+  (ratio below 0.8), only later. Cases: two citation checks at once interleave
+  and each returns its own result; a short quote on a short page returns the
+  same ratio and passage as today; a verify whose fetch fails never reaches the
+  matcher. The previous release ran the same function, so its results are the
+  reference."
+anchors:
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "function looseMatch(page: string, quote: string, minWordMatch:
+      number): { ratio: number; passage: string } {"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "      for (let j = 1; j <= end - i; j++) next[j] = words[i + j -
+      1]!.word === w ? row[j - 1]! + 1 : Math.max(row[j]!, next[j - 1]!)"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "            const near = readable ? looseMatch(normalize(page.text,
+      page.html), normalize(source.quote, page.html), loose) : { ratio: 0,
+      passage: '' }"
+  - path: packages/testing/smoke/verify.test.ts
+    excerpt: "  if (req.url === '/plain') {"
+files:
+  - path: packages/verifiers/src/citations.ts
+    why: looseMatch becomes async and yields to the event loop every fixed number of
+      cells, with the same result; its one caller awaits it
+  - path: packages/verifiers/tests/verifiers.test.ts
+    why: pins the same ratio and passage as before on generated inputs, and that a
+      timer ticks while a long match runs
+  - path: packages/testing/smoke/verify.test.ts
+    why: a route serving the long common-word page, and the Work through a real Host
+tests:
+  - path: packages/testing/smoke/verify.test.ts
+    name: "citestall-2: through a real Host, a citation check that matches a
+      300-word quote against a long common-word page keeps the Host answering
+      and ends fail under citations-v5"
+    redFirst: true
+  - path: packages/verifiers/tests/verifiers.test.ts
+    name: a long quote matched against a long page lets a timer tick and gives the
+      same ratio and passage as before
+    redFirst: true
+entry: packages/testing/smoke/verify.test.ts
+doneWhen:
+  - text: While a research Work matches a 300-word quote against a page of tens of
+      thousands of common words, `system host status` answers (the Host is not
+      blocked), and the Work ends with the citations-v5 verdict `fail`
+    test:
+      path: packages/testing/smoke/verify.test.ts
+      name: "citestall-2: through a real Host, a citation check that matches a
+        300-word quote against a long common-word page keeps the Host answering
+        and ends fail under citations-v5"
+  - text: "`looseMatch` returns the ratio and passage it returned before, and a
+      timer ticks during a long match"
+    test:
+      path: packages/verifiers/tests/verifiers.test.ts
+      name: a long quote matched against a long page lets a timer tick and gives the
+        same ratio and passage as before
+after:
+  - i-105
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - "The ratio and the passage of every input are unchanged: no new criteria
+    version, no change to what citations-v2 to v5 judge"
+  - "No total-time limit and no cap on the quote is added (AGENTS.md: a wait
+    goes on while there is progress)"
+  - No new key in criteria or evidence
+outOfScope:
+  - A maximum quote length (it would change what existing versions judge; it
+    needs a new criteria version, an operator decision)
+  - Running the verifier in a worker thread or child process
+  - The tag regexes of normalize (Item i-105)
+id: i-109

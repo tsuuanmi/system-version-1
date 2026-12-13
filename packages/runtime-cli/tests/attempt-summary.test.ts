@@ -89,3 +89,17 @@ test('a stream with no tools has no tool seconds per second', () => {
   assert.equal(s.toolSeconds, 'unknown')
   assert.equal(s.toolShare, 0)
 })
+
+test('heartbeats of Claude Code 2.1.346 (heartbeat: true, an ID of their own) count once toward the call their parent names', () => {
+  const heartbeat = (n: number, seconds: number) =>
+    line({ type: 'tool_progress', tool_use_id: `c-heartbeat-${n}`, parent_tool_use_id: 'c', tool_name: 'Bash', elapsed_time_seconds: seconds, heartbeat: true })
+  const s = summarizeAttempt(
+    'claude-code',
+    [use('c', 'Bash', { command: 'sleep 90' }), heartbeat(1, 30), heartbeat(2, 60), heartbeat(3, 90), line({ type: 'result', duration_ms: 100_000 })].join(
+      '\n',
+    ),
+  )
+  assert.equal(s.toolSeconds, 90)
+  assert.deepEqual(s.longest, [{ tool: 'Bash', seconds: 90, command: 'sleep 90' }])
+  assert.equal(s.toolShare, 0.9)
+})

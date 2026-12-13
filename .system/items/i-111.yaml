@@ -1,0 +1,75 @@
+title: A Pass skips an Item whose Work a newer release wrote instead of ending
+  every Pass
+goal: "Found by second-pass review on dev. An Item whose only Work was written
+  by a newer release is `doing` in `status.items` with a `workId` and no `since`
+  (packages/work/src/status.ts: `...(state === 'doing' && !active.length &&
+  frozen.length ? { workId: frozen[0]!.id } : {})`), so `parseStatusItems` makes
+  it an `active` candidate. That Work is not in `work.list` (this release
+  neither reads nor changes it), so in the re-entry loop `recordsFor` is empty
+  and `if (!active && item.workId) active = await showWork(item.workId)` calls
+  `work.show`, which throws `no Work <id>` (packages/host-protocol/src/lookup.ts
+  `known`). The read is outside the per-Item `try`, so the throw reaches the
+  outer catch: the Pass sets `fatalCause`, never starts any Item of any
+  repository, drops the results of Works in flight, and does the same on every
+  run until a newer release runs that Work. The same happens when `work.show`
+  for a Work of any Item, or `git ls-files` in `pathsOf`, throws a non-Host-down
+  error. Wanted: (1) an `active` Item whose `status.items` row has a `workId`
+  that `work.list` does not list is skipped with the reason `<workId> needs a
+  newer release`, without a `work.show`, and the Pass goes on; (2) a
+  non-Host-down error while reading one Item's Works or tracked files makes that
+  Item a `failed` record with the one-line reason (added to the Pass errors,
+  exit 1) and the Pass goes on with the other Items; a Host-down error ends the
+  Pass as today. Cases by name: newer-release Item next to a Ready Item (the
+  Ready one is carried, exit 0, the skip in the report); read failure for one
+  Item of two (the other carried, the first failed). Two Passes at once:
+  unchanged (the lock). The release before aborted the Pass on both."
+anchors:
+  - path: packages/schedule/src/pass.ts
+    excerpt: "              if (!active && item.workId) active = await
+      showWork(item.workId)"
+  - path: packages/schedule/src/pass.ts
+    excerpt: "              const loaded = await Promise.all(matching.map((w) =>
+      showWork(w.id)))"
+  - path: packages/schedule/src/pass.ts
+    excerpt: "      for (const pending of inFlight.values()) void pending.catch(()
+      => {})"
+  - path: packages/work/src/status.ts
+    excerpt: "      ...(state === 'doing' && !active.length && frozen.length ? {
+      workId: frozen[0]!.id } : {}),"
+files:
+  - path: packages/schedule/src/pass.ts
+    why: skip a Work that work.list does not list; per-Item handling of the reads
+      before submit
+  - path: packages/testing/smoke/newer-release.test.ts
+    why: a Pass over a repository whose Item has a Work a newer release wrote still
+      carries the next Ready Item
+tests:
+  - path: packages/testing/smoke/newer-release.test.ts
+    name: a Pass skips an Item whose Work a newer release wrote and carries the next
+      Ready Item
+    redFirst: true
+entry: system items carry --schedule <file> against a real Host
+  (packages/testing/smoke/newer-release.test.ts reuses its newer-release Work,
+  written with a key this release does not know), with a second Ready Item in
+  the same repository
+doneWhen:
+  - text: the Pass exits 0, reports the newer-release Item as skipped with `needs a
+      newer release`, and carries the Ready Item
+    test:
+      path: packages/testing/smoke/newer-release.test.ts
+      name: a Pass skips an Item whose Work a newer release wrote and carries the next
+        Ready Item
+after:
+  - i-98
+  - i-97
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - A Host that is down still ends the Pass with hostDown
+  - No new key in the report
+  - A Work a newer release wrote is never read or changed by this release
+outOfScope:
+  - Releasing Claims after a failed submit (i-98)
+  - Failures of follow and resubmit (i-97)
+  - The Account capacity count
+id: i-111

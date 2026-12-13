@@ -132,8 +132,9 @@ if (
 )
   fail(`the System app is not built: run \`corepack pnpm build\` in ${repo}`)
 
-/** Every command but `init`, `update`, `host` and `doctor` goes to the Host; a leading flag is for DSH. */
-const thin = (args: string[]): boolean => args.length > 0 && !args[0]!.startsWith('-') && !['host', 'doctor'].includes(args[0]!)
+/** Every command but `init`, `update`, `host` and `doctor` goes to the Host; `--help` and `-h` are System's, any other leading flag is for DSH. */
+const thin = (args: string[]): boolean =>
+  args.length > 0 && (!args[0]!.startsWith('-') || ['--help', '-h'].includes(args[0]!)) && !['host', 'doctor'].includes(args[0]!)
 
 function dsh(args: string[]): Promise<number> {
   // `dsh plugin` runs pnpm from PATH: use the workspace's pinned copy.

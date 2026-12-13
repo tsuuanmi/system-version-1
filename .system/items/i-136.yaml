@@ -1,0 +1,84 @@
+title: The upgrade rehearsal takes its release branch, integration branch and
+  remote from repository.yaml
+goal: "ON THE UPDATE PATH: `packages/install/bin/upgrade-rehearsal.mjs` is the
+  `upgrade` check that rehearses `system update`; whoever changes it MUST
+  rehearse it by hand before the merge (`node
+  packages/install/bin/upgrade-rehearsal.mjs` on the branch, Node 24, and the
+  `--add-check-key` run that has to fail), and the Work's result says so. Found
+  by reading the file on dev: `releaseRef` loops over the literals
+  `['origin/main', 'main']`, the error text names them, and the scratch origin
+  is filled with `refs/heads/main` and `refs/heads/dev` literals
+  (`${old}:refs/heads/main`, then `${next}:refs/heads/main`,
+  `${next}:refs/heads/dev`). AGENTS.md (No petty failures) forbids hardcoded
+  branch and remote names: they come from `.system/repository.yaml`
+  (`releaseBranch`, `integrationBranch`, `remote`; defaults main, dev, origin),
+  whose one reader is `repositoryConfig` in `packages/work/src/repository.ts`
+  (read from HEAD; absent file or key gives the defaults; the schema is strict).
+  A repository whose release branch is `stable` or whose remote is `upstream`
+  cannot be rehearsed today: it fails with 'no origin/main or main'. Wanted
+  behaviour: the last release is the first of the remote-tracking ref and the
+  local ref of the configured release branch (the order `branchRef` uses) that
+  names a commit; the scratch origin gets the last release on the configured
+  release branch, and the commit under check on the release branch and on the
+  integration branch (the afterInstall checks fetch the integration branch); the
+  error names the configured refs. System's own file has none of these keys, so
+  its rehearsal is byte for byte what it is now. `--release <ref>` still wins. A
+  file the schema refuses stops the rehearsal with the schema's message and
+  starts no build. Constraint to think through first: the script is plain JS
+  that runs before any build, so the built `@system/work` may not exist yet; the
+  Worker must keep ONE reader of the file (no second copy of the keys, defaults
+  or branch-name rule) or say in the Item's result why that is impossible. The
+  rehearsal's own scratch `origin` URL stays a stand-in. Two rehearsals at once
+  keep separate scratch directories as today."
+anchors:
+  - path: packages/install/bin/upgrade-rehearsal.mjs
+    excerpt: "  for (const ref of wanted ? [wanted] : ['origin/main', 'main']) {"
+  - path: packages/install/bin/upgrade-rehearsal.mjs
+    excerpt: "  git('-c', 'core.hooksPath=/dev/null', 'push', '-q', origin,
+      `${old}:refs/heads/main`)"
+  - path: packages/install/bin/upgrade-rehearsal.mjs
+    excerpt: "    git('-c', 'core.hooksPath=/dev/null', 'push', '-q', '--force',
+      origin, `${next}:refs/heads/main`, `${next}:refs/heads/dev`)"
+  - path: packages/work/src/repository.ts
+    excerpt: "export async function repositoryConfig(path: string):
+      Promise<RepositoryConfig> {"
+files:
+  - path: packages/install/bin/upgrade-rehearsal.mjs
+    why: the release ref, the scratch origin's branches and the error text come from
+      the repository's configuration, not literals
+  - path: packages/install/tests/upgrade-rehearsal.test.ts
+    why: a case that fails fast, before any build, for a repository whose configured
+      release branch does not exist, naming the configured ref
+tests:
+  - path: packages/install/tests/upgrade-rehearsal.test.ts
+    name: a repository whose repository.yaml names another release branch is
+      rehearsed from that branch, and a missing one is refused naming it before
+      any build
+    redFirst: true
+entryNone: the rehearsal is itself a check runner started as a process, not a
+  CLI command, Host operation or MCP tool; the test starts the script as a
+  process, as the `upgrade` check does
+doneWhen:
+  - text: With a repository.yaml naming a release branch that does not exist, the
+      rehearsal stops before any build and its message names that configured
+      ref, not origin/main
+    test:
+      path: packages/install/tests/upgrade-rehearsal.test.ts
+      name: a repository whose repository.yaml names another release branch is
+        rehearsed from that branch, and a missing one is refused naming it
+        before any build
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - Every git call that System makes goes through @system/git where the file can
+    import it; this file's plain-JS git exception stays as its header says
+  - System's own repository (no keys in repository.yaml) rehearses exactly as
+    before
+  - "No second reader of repository.yaml: one place knows the names"
+  - "On the update path: rehearse by hand before merge, old release to new and
+    the revert"
+outOfScope:
+  - Adding a key to repository.yaml (two-release rule)
+  - The scratch origin URL and the ssh stand-in
+  - Changing .system/checks.yaml
+id: i-136

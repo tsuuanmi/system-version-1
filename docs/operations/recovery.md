@@ -13,14 +13,18 @@ Part of the [runbook](runbook.md).
 
 ## Back up and restore
 
-The store is the only place that knows an Item is done. Copy, as one set:
+The store is the only place that knows an Item is done. Stop the Host first
+(`systemctl --user stop system`, see
+[Stop, restart, status](install-and-update.md#stop-restart-status)), then copy,
+as one set, so that all of it is from one moment:
 
-- `$DSH_HOME/system/state.sqlite` with its `-wal` and `-shm` files, or a copy
-  made with the Host stopped;
+- `$DSH_HOME/system/state.sqlite` with its `-wal` and `-shm` files;
 - the attachment store the profile configures (`$DSH_HOME/attachments`);
 - the rest of `$DSH_HOME/system` (Account profiles);
 - the repositories, at the same absolute paths: a git-tree Artifact names its
   repository by absolute path, and the pinned refs live in them.
+
+Start the Host again afterwards (`systemctl --user start system`).
 
 To restore, stop the Host, put those back (same paths), start the Host, and end
 with the check:
@@ -93,13 +97,16 @@ may still be running: run it again or `system work list`. Its exits are in the
 ## A check the base fails too
 
 A required check that fails on a change is run again on its base commit. When
+the base passes every failed check, the change runs them once more (i-43): a pass
+is `pass` with `flaky` (the first run stays in the evidence), a second failure
+is `fail`; never a third run. When
 the base fails it too, the failing checks are run once more on the change and on
 the base (sc-13), because a loaded machine fails checks the change did not
 break: a pass on the change's re-run gives `pass`, a pass on the base's gives
 `fail`. Only when they still fail on both is the `checks` verdict `inconclusive`
 (`<check>: the base fails it too`, evidence of all the runs) and the Work
 **held** before `publish`. `system work report` names the class `base-broken` when all four runs failed the same way
-(same exit code, signal and output signature: a fault of the base, such as a missing module or a read-only cache), else `load`. `system work show <id>` shows the base runs
+(same exit code, signal and output signature: a fault of the base, such as a missing module or a read-only cache), else `load` when a pressure reading (`some avg10`, `/proc/pressure`) at the start of the checks or at decision time is over the Host's `loadPressureMax`, else `unstable`; neither counts toward an Item's two failed Works. `system work show <id>` shows the base runs
 (`--ndjson <id>...` reads many Works in one call);
 `system approve <work> --reason ...` lets it publish and merge, `system deny
 <work> --reason ...` fails it.
@@ -119,9 +126,9 @@ inconclusive verdict (sc-13, [above](#a-check-the-base-fails-too)).
 
 ## A Gate path change is held
 
-A change that touches a Gate path waits for `system approve <work>`. The Approval is of the change's commit, so a
-re-merge of it onto a newer `dev` is not held again; if it is, the commit or the `gates:` list at `dev` changed
-([using System](using-system.md)). `system approve` and `system deny` print what was recorded, then follow the Work.
+A change that touches a Gate path waits for `system approve <work>`. What the Approval covers (a re-merge of the
+same commit is not held again) and what `approve` and `deny` print are in
+[using System](using-system.md#using-system-from-an-agent).
 
 ## Errors
 

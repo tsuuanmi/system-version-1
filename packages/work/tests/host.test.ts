@@ -289,8 +289,37 @@ test('a refusal is remembered: the same retry again gives the same error, a diff
   const args = { caller, reason: 'again', commandId: 'retry-1' }
   const first = await host.retry(id, args).catch((error: Error) => error)
   assert.match((first as Error).message, /only failed, cancelled or held Work is retried/)
-  assert.equal(await host.retry(id, args).catch((error: Error) => error), first)
+  assert.notEqual(await host.retry(id, args).catch((error: Error) => error), first, 'a refusal that began nothing is decided again')
+  await assert.rejects(host.retry(id, { ...args, reason: 'other' }), /only failed, cancelled or held Work is retried/, 'nothing is remembered to differ from')
+  await host.close()
+})
+
+test('a refusal that began nothing is not remembered: the same commandId is decided again, one that had begun keeps its failure', async () => {
+  const f = fixture()
+  const host = await f.startHost(newHome())
+  const { id } = await host.submit(f.admission('brainstorm.yaml'))
+  const args = { caller, reason: 'again', commandId: 'retry-2' }
+  await assert.rejects(host.retry(id, args), /only failed, cancelled or held Work is retried/)
+  assert.equal(((await host.cancel(id, { caller, reason: 'stop' })) as unknown as WorkRecord).state.status, 'cancelled')
+  assert.equal((await host.retry(id, args)).state.status, 'succeeded', 'the cause is gone, so the same commandId runs')
+  assert.equal((await host.retry(id, args)).state.status, 'succeeded', 'a result is remembered')
   await assert.rejects(host.retry(id, { ...args, reason: 'other' }), /different arguments/)
+  await assert.rejects(host.retry(id, { ...args, reason: 'other' }), /different arguments/)
+
+  const once = (host as unknown as { once(c: object, act: (c: unknown, begin: () => void) => Promise<unknown>): Promise<unknown> }).once.bind(host)
+  let tries = 0
+  const began = async (_: unknown, begin: () => void) => {
+    tries++
+    begin()
+    throw new Error('after begin')
+  }
+  const joined = [once({ commandId: 'b-1', op: 'x', args: {} }, began)]
+  joined.push(once({ commandId: 'b-1', op: 'x', args: {} }, began))
+  const [one, two] = await Promise.allSettled(joined)
+  assert.equal((one as PromiseRejectedResult).reason, (two as PromiseRejectedResult).reason, 'a joiner gets the same rejection')
+  await assert.rejects(once({ commandId: 'b-1', op: 'x', args: {} }, began), /after begin/)
+  await assert.rejects(once({ commandId: 'b-1', op: 'x', args: { other: 1 } }, began), /different arguments/)
+  assert.equal(tries, 1, 'a command that had begun keeps its failure')
   await host.close()
 })
 
@@ -358,6 +387,56 @@ test('a Work whose held publish the operator approved while the Host drained is 
   await until(() => second.view.get(id)!.state.status === 'succeeded')
   assert.equal(publishes(), 2, 'the approved publish ran once more, after the reconcile found it absent')
   await second.close()
+})
+
+test('a cancel asked during an apply that comes back held is not applied after decide approves', async () => {
+  const f = fixture()
+  const publisher = f.capabilities.routeEffect('git.publish').selected!
+  const apply = publisher.apply.bind(publisher)
+  const merge = `sha256:${'a'.repeat(64)}`
+  let applies = 0
+  let inside!: () => void
+  const arrived = new Promise<void>((resolve) => (inside = resolve))
+  let leaveApply!: () => void
+  const gate = new Promise<void>((resolve) => (leaveApply = resolve))
+  publisher.apply = async (intent) => {
+    if (intent.approvedMerge) {
+      applies++
+      return apply(intent)
+    }
+    inside()
+    await gate
+    return { state: 'failed', reason: 'inconclusive', held: merge, detail: {} }
+  }
+  const host = await f.startHost(newHome())
+  const { id } = await host.submit(f.admission('develop.yaml'))
+  const running = host.run(id)
+  await arrived
+  assert.equal(await host.cancel(id, { caller, reason: 'stop', commandId: 'cancel-1' }), 'requested')
+  leaveApply()
+  const held = await running
+  assert.equal(held.state.status, 'held')
+  assert.equal(host.view.get(id)!.state.status, 'held')
+  const decided = await host.decide(id, { decision: 'approved', caller, reason: 'reviewed' })
+  assert.equal(decided.state.status, 'succeeded')
+  assert.equal(applies, 1)
+  assert.notEqual((decided.receipts ?? []).find((r) => r.commandId === 'cancel-1')?.result.status, 'cancelled')
+  await host.close()
+})
+
+test('a cancel asked while an attempt is in flight still records cancelled', async () => {
+  const f = fixture()
+  const host = await f.startHost(newHome())
+  const { id } = await host.submit(f.admission('brainstorm.yaml'))
+  f.hold('idea-b')
+  const running = host.run(id)
+  await f.arrived('idea-b')
+  assert.equal(await host.cancel(id, { caller, reason: 'stop', commandId: 'cancel-1' }), 'requested')
+  f.release('idea-b')
+  const done = await running
+  assert.equal(done.state.status, 'cancelled')
+  assert.equal(done.receipts!.find((r) => r.commandId === 'cancel-1')!.result.status, 'cancelled')
+  await host.close()
 })
 
 test('a Work whose held publish was denied is not carried on by the next Host', async () => {
@@ -1026,4 +1105,79 @@ test('i-13: an after-Item done by a merge adds nothing, a given Artifact is not 
   } finally {
     seed.cleanup()
   }
+})
+
+/** A `commands` table in memory, shared by two Hosts to stand for a restart. */
+function memoryCommands() {
+  const rows = new Map<string, { args: string; result: unknown }>()
+  return {
+    rows,
+    table: {
+      get: (key: string) => rows.get(key),
+      put: async (key: string, value: { args: string; result: unknown }) => {
+        rows.set(key, value)
+      },
+    },
+  }
+}
+
+test('command: a repeat returns the first result, different arguments are refused, the result survives a restart', async () => {
+  const f = await fixture()
+  const commands = memoryCommands()
+  const home = newHome()
+  const host = await f.startHost(home, { commands: commands.table })
+  let done = 0
+  const act = async () => ({ n: ++done })
+  const first = await host.command('c-1', 'item.new', { a: 1 }, act)
+  assert.deepEqual(await host.command('c-1', 'item.new', { a: 1 }, act), first)
+  assert.equal(done, 1)
+  await assert.rejects(host.command('c-1', 'item.new', { a: 2 }, act), /commandId c-1 .* different arguments/)
+  assert.equal((await host.command('c-2', 'item.new', { a: 1 }, act)).n, 2, 'two ids with equal content are two commands')
+  // an in-flight repeat joins
+  let release!: () => void
+  const slow = () => new Promise<{ n: number }>((go) => (release = () => go({ n: ++done })))
+  const one = host.command('c-3', 'item.new', {}, slow)
+  const two = host.command('c-3', 'item.new', {}, slow)
+  await turn()
+  release()
+  assert.deepEqual(await two, await one)
+  assert.equal(done, 3)
+  assert.deepEqual([...commands.rows.keys()], ['c-1', 'c-2', 'c-3'])
+  await host.close()
+
+  const restarted = await f.startHost(home, { commands: commands.table })
+  assert.deepEqual(await restarted.command('c-1', 'item.new', { a: 1 }, act), first)
+  assert.equal(done, 3, 'the act did not run again after the restart')
+  await assert.rejects(restarted.command('c-1', 'item.new', { a: 2 }, act), /different arguments/)
+  await assert.rejects(restarted.command('c-1', 'defect.add', { a: 1 }, act), /different arguments/)
+  await restarted.close()
+})
+
+test('command: a failed act is decided again, and a failed table write rejects', async () => {
+  const f = await fixture()
+  const commands = memoryCommands()
+  const host = await f.startHost(newHome(), { commands: commands.table })
+  let tries = 0
+  const fails = async () => {
+    tries++
+    throw new Error('no')
+  }
+  await assert.rejects(host.command('c-1', 'item.new', {}, fails), /no/)
+  await assert.rejects(host.command('c-1', 'item.new', {}, fails), /no/)
+  assert.equal(tries, 2, 'a refusal is not remembered (i-54)')
+  assert.equal(commands.rows.size, 0)
+  const broken = await f.startHost(newHome(), {
+    commands: {
+      get: () => undefined,
+      put: async () => {
+        throw new Error('disk full')
+      },
+    },
+  })
+  await assert.rejects(
+    broken.command('c-2', 'item.new', {}, async () => 1),
+    /disk full/,
+  )
+  await host.close()
+  await broken.close()
 })

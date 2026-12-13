@@ -30,7 +30,8 @@ does (`serveHost`).
 
 `@system/host-protocol/client` (`src/client.ts`) is the Host client: `hostClient` over an `open` of a connection, one `call(method, params)` per row of the table with one
 call policy (reads over the session or a read-only one, writes with a `commandId` sent again once after
-`NotAnswering`), `openCurrent`, `caller`, `explain` and `errorLine`.
+`NotAnswering`, and an `operator` row on its own connection to the operator socket), `openCurrent`, `caller`, `explain`
+and `errorLine`.
 
 ```ts
 const server = await serve(host, { path, methods: operations(services) })  // Unix socket
@@ -82,17 +83,17 @@ await serving.stop()                                // server, then the Host cor
   runs. A request that is not JSON-RPC 2.0 (`jsonrpc`, `id`, a string `method`, `params` an object if given) gets
   `-32600` and the connection stays open; the client checks each reply it reads the same way. Every row declares its
   [Authority](../../GLOSSARY.md#running-and-directing-work)
-  (`operator`, `caller`, or `worker`): an `operator` row refuses any caller
+  (`operator`, `caller`, or `worker`): an `operator` row is served only on the operator socket and refuses any caller
   other than `human` (at a terminal, per [ADR-0011](../../docs/decisions/ADR-0011-human-caller-needs-a-terminal.md))
   and is not exposed as an MCP tool, `caller` rows are open to caller sessions
-  and MCP, and `worker` rows are refused on the caller socket. `approval.decide`
+  and MCP, and a `worker` row is refused to every caller (the table has none today). `approval.decide`
   also checks, in its handler, that the caller is a human, and, for an MCP-channel caller (ADR-0036), the profile's
   `approval` policy, which `system mcp` reads through the `approval.policy` row (not a tool).
   `operations(services)` (`src/operations.ts`) builds the rows of the Work
   operations; `Services` is what they need besides the `Host`: Artifacts,
   credentials and the Workers view; `system host` brings the DSH-backed ones.
-- **Receipts.** `work.submit`, `work.run`, `work.retry`, `work.cancel`,
-  `approval.decide` and `item.claim` take an optional `commandId`, which the Host core turns
+- **Receipts.** `work.submit`, `work.run`, `work.retry` (and `work.verifyAgain`), `work.cancel`,
+  `approval.decide`, `item.claim` and `item.release` take an optional `commandId`, which the Host core turns
   into a receipt: the same call again answers from the record, and the same
   `commandId` with other params is refused. The other mutating rows
   accept a `commandId` too, so a client sends every write the same way, but
@@ -100,7 +101,9 @@ await serving.stop()                                // server, then the Host cor
 - **Long calls.** `work.run`, `work.retry` and `approval.decide` answer as soon
   as the Work is held and being driven (a refusal before that, such as another
   run holding the Work, is the answer), and `work.submit` runs the Work it admits the same way unless `run` is false
-  (the CLI sends false and follows the Work itself). None
+  (the CLI sends false and follows the Work itself). A `workflow` that parses to something other than a mapping (a word, a
+  number, a list, an empty text) is refused with "neither the path of a readable .yaml file nor the contents of a
+  Workflow file", not with a schema error (`WorkflowError.notAMapping`). None
   waits for the Work to end: follow it with `work.events` and its cursor. A
   closed connection never cancels a Work; only `work.cancel` does.
 
@@ -111,14 +114,22 @@ params schema, summary, `authority`, `read` flag and `destructive` flag (the MCP
 `system schema` prints the table). Agents see the `caller`
 rows as the `system mcp` tool descriptions; people see it in `system <command> --help`.
 
+**`item.new` and `item.update`.** Both return `{ path, yaml, id, warnings }`; `item.new` gives the Item `i-<n>` when `id`
+is left out. `warnings` is an array of strings, empty when there is nothing to say: one for each other Item not done that
+names a path this one names and is not ordered with it through `after`. It never refuses and adds no `after`; the caller
+reads it and decides. Neither commits or pushes.
+
 ### Observable outcomes and failures
 
-**Errors.** A failed call carries a JSON-RPC code: the standard ones, `-32000` (`REFUSED`)
-and `-32001` (`NOT_ALLOWED`). `src/index.ts` names each constant and says when
-it is sent.
+**Errors.** A failed call carries a JSON-RPC code: the standard ones, `-32000` (`REFUSED`),
+`-32001` (`NOT_ALLOWED`), `-32002` (`UPGRADING`), `-32003` (`ANCHORS_REQUIRED`) and `-32004` (`ITEM_FINISHED`; both
+refuse a `task.new` for an Item, carry structured `data` and are skipped, not counted failed, by a Pass). `src/index.ts`
+names each constant and says when it is sent.
 
 **Client.** A connection the Host closes (it stopped) rejects the calls in flight and later
-ones with `NotRunning`.
+ones with `NotRunning`. A follower that acts (not a patient read) and finds the Host's unit coming up or stopped
+(`away` of the client's remote) waits while it is coming and throws `HostGone` (a `NotRunning`; the Work is not lost)
+after two looks at "stopped"; `connect`'s `keepTrying` restarts the `retry` clock while the unit is coming.
 
 While a call is pending the client sends `host.alive` (answered before `host.hello`, outside the method table) every
 quarter of the timeout (at most 30 s, `pingMs`); any

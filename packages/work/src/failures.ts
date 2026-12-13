@@ -1,6 +1,6 @@
 /**
  * Failure classification, the one home (GLOSSARY: Outside failure, Process failure, Recurring failure, Flaky check). A Work's
- * failures are read from its events and their `failure@1` fields, never from reason text; a record without fields is `unrecorded`, and `unknown` is a failure whose fields System could not place.
+ * failures are read from its events and their `failure@1` fields, never from reason text; a record without fields is placed from its other typed fields (`derived`) and is `unrecorded` only when none places it, and `unknown` is a failure whose fields System could not place.
  * Callers (`summarize`, the report's measures, the two-failed-Works rule, the controller's holds) read `classify`/`isChangeFailure`
  * and do not place a cause themselves. The fold side (`outsideNext`, the hold's run state) stays in outside.ts, which record.ts reads.
  */
@@ -18,6 +18,8 @@ export interface Failure {
   outside?: OutsideCause
   unknown?: true
   unrecorded?: true
+  /** i-44: the class of a failure of the change whose event carries no fields, placed at read time from the event's other typed fields (`change-<kind>:<what>`); never stored. */
+  derived?: string
 }
 
 /** What a failure is caused by: an Outside cause (`flaky` and `process` included), a failure of the `change`, or `unknown`. */
@@ -37,11 +39,12 @@ export const causeOf = (f: Pick<Failure, 'outside' | 'unknown' | 'unrecorded'>):
  * The class of one failure (not a touch), the unit of a Recurring failure: the cause when Outside (`flaky` adds its check and test),
  * `unknown` or `unrecorded`, else the check and first failing test of a failure of the change, else its kind.
  */
-export function failureClass(f: Pick<Failure, 'kind' | 'failure' | 'outside' | 'unknown' | 'unrecorded'>): string {
+export function failureClass(f: Pick<Failure, 'kind' | 'failure' | 'outside' | 'unknown' | 'unrecorded' | 'derived'>): string {
   if (f.outside === 'flaky') return f.failure?.check === undefined ? 'flaky' : `flaky:${f.failure.check}:${f.failure.test ?? ''}`
   if (f.outside) return f.outside
   if (f.unrecorded) return 'unrecorded'
   if (f.unknown) return 'unknown'
+  if (f.derived) return f.derived
   return f.failure?.check === undefined ? `change-${f.kind}` : `change:${f.failure.check}:${f.failure.test ?? ''}`
 }
 
@@ -82,12 +85,20 @@ export function flaky(record: WorkRecord, index: number, later?: LaterPass): 're
  */
 export function failuresOf(record: WorkRecord, later?: LaterPass): Failure[] {
   const failures: Failure[] = []
-  const add = (index: number, kind: Failure['kind'], reason: string, cause: OutsideCause | 'unknown' | 'unrecorded' | undefined, failure?: FailureFields) => {
+  const add = (
+    index: number,
+    kind: Failure['kind'],
+    reason: string,
+    cause: OutsideCause | 'unknown' | 'unrecorded' | undefined,
+    failure?: FailureFields,
+    derived?: string,
+  ) => {
     failures.push({
       event: `${record.events[index]!.type}#${index}`,
       kind,
       reason,
       ...(failure ? { failure } : {}),
+      ...(derived ? { derived } : {}),
       ...(cause === 'unrecorded' ? { unrecorded: true as const } : cause === 'unknown' ? { unknown: true as const } : cause ? { outside: cause } : {}),
     })
   }
@@ -103,34 +114,71 @@ export function failuresOf(record: WorkRecord, later?: LaterPass): Failure[] {
         !!later?.(kept, undefined, record, index))
     )
   }
+  /** i-44: a failure without fields is placed by the event's typed fields when one says where it recurs; `undefined` leaves it `unrecorded`. */
+  const placed = (failure: FailureFields | undefined, derived: string | undefined) => (failure || !derived ? ofChange(failure) : undefined)
   const causeOfFailure = (f: Failure | undefined) => (f?.unrecorded ? ('unrecorded' as const) : f?.unknown ? ('unknown' as const) : f?.outside)
   const lastCause = () => causeOfFailure(failures.at(-1))
   const lastVerdict = () => failures.findLast((f) => f.kind === 'verdict')
   for (const [index, event] of record.events.entries()) {
-    if (event.type === 'observed' && event.status === 'failed')
+    if (event.type === 'observed' && event.status === 'failed') {
+      const derived = event.failure
+        ? undefined
+        : event.noChange
+          ? 'change-attempt:no-change'
+          : event.finalResult?.status === 'blocked'
+            ? 'change-attempt:worker-blocked'
+            : Object.keys(event.outputs).length === 0
+              ? 'change-attempt:no-output'
+              : undefined
       add(
         index,
         'attempt',
         event.reason ?? '',
-        (event.noChange || event.failure?.kind === 'no-change') && processAfterCorrectChange(index, event.stepId) ? 'process' : attemptCause(event.failure),
+        (event.noChange || event.failure?.kind === 'no-change') && processAfterCorrectChange(index, event.stepId)
+          ? 'process'
+          : derived
+            ? undefined
+            : attemptCause(event.failure),
         event.failure,
+        derived,
       )
+    }
     if (event.type === 'attempt-lost') add(index, 'attempt-lost', event.reason, 'restart', { kind: 'restart' })
-    if (event.type === 'verified' && (event.verdict === 'fail' || event.verdict === 'inconclusive'))
+    if (event.type === 'verified' && (event.verdict === 'fail' || event.verdict === 'inconclusive')) {
+      const verdictClass = event.verifier ? `change-verdict:${event.verifier.ref}` : undefined
       add(
         index,
         'verdict',
         event.reason,
-        flaky(record, index, later) ? 'flaky' : (outsideCause(event.failure, 'verdict') ?? ofChange(event.failure)),
+        flaky(record, index, later) ? 'flaky' : (outsideCause(event.failure, 'verdict') ?? placed(event.failure, verdictClass)),
         event.failure,
+        event.failure ? undefined : verdictClass,
       )
-    if (event.type === 'effect-observed' && event.state === 'failed')
-      add(index, 'publish', event.reason, event.rejected === 'conflict' ? 'conflict' : (outsideCause(event.failure) ?? ofChange(event.failure)), event.failure)
-    if (event.type === 'terminal' && event.outcome === 'held' && event.hold !== 'approval') {
+    }
+    if (event.type === 'effect-observed' && event.state === 'failed') {
+      const publishClass = event.rejected && event.rejected !== 'conflict' ? `change-publish:${event.rejected}` : undefined
+      add(
+        index,
+        'publish',
+        event.reason,
+        event.rejected === 'conflict' ? 'conflict' : (outsideCause(event.failure) ?? placed(event.failure, publishClass)),
+        event.failure,
+        event.failure ? undefined : publishClass,
+      )
+    }
+    // i-44: a hold with no marker that awaits a step after a passing last verdict, with no fields, is an Approval wait.
+    const approvalWait =
+      event.type === 'terminal' &&
+      event.outcome === 'held' &&
+      !event.hold &&
+      !!event.awaiting &&
+      !event.failure &&
+      record.events.slice(0, index).findLast((e) => e.type === 'verified')?.verdict === 'pass'
+    if (event.type === 'terminal' && event.outcome === 'held' && event.hold !== 'approval' && !approvalWait) {
       // A hold that waits for the Operator's Approval (marked `approval`, a Gate path change's included) is a correct stop, not a failure round.
       if (event.hold === 'inconclusive') {
         const held = lastVerdict()
-        add(index, 'hold', event.reason, causeOfFailure(held), held?.failure)
+        add(index, 'hold', event.reason, causeOfFailure(held), held?.failure, held?.derived)
       } else add(index, 'hold', event.reason, outsideCause(event.failure) ?? ofChange(event.failure), event.failure)
     }
     if (event.type === 'terminal' && event.outcome === 'cancelled' && event.caller?.type === 'human') add(index, 'touch', event.reason, undefined)

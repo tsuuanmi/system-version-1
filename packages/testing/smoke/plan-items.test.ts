@@ -167,3 +167,18 @@ test('new plan Works emit YAML only; absent Item directories refuse and tracked 
   assert.notEqual(noBaseRun.status, 0)
   assert.match(`${noBaseRun.stdout}${noBaseRun.stderr}`, /base/)
 })
+
+test('i-142: through a real Host, a plan Work refused for its Task names the reason of its case', async () => {
+  const text = (r: { stdout: string; stderr: string }) => `${r.stdout}${r.stderr}`
+  const noBase = (await system(['task', 'new', '--text', 'FAKE:outputs', '--context', intentId])).stdout.trim().split('\n').at(-1)!
+  const noBaseRun = await system(['work', 'submit', '--workflow', 'plan', '--input', noBase])
+  assert.notEqual(noBaseRun.status, 0)
+  assert.match(text(noBaseRun), /the Task has no base repository/)
+  assert.doesNotMatch(text(noBaseRun), /is missing at/)
+
+  const noDirectory = gitRepo({ 'README.md': 'x\n' })
+  const noDirRun = await system(['work', 'submit', '--workflow', 'plan', '--input', await taskFor('FAKE:outputs', noDirectory)])
+  assert.notEqual(noDirRun.status, 0)
+  assert.match(text(noDirRun), /the directory \.system\/items\/ is missing at/)
+  assert.doesNotMatch(text(noDirRun), /has no base repository/)
+})

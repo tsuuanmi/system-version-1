@@ -16,18 +16,21 @@ import { processSpawner } from '../../testing/support/process.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
 import { captureTree } from '@system/git'
 import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, putVerdict, verdictSchema, gitTreeSchema, snapshot, taskSchema, type GitTreeContent } from '@system/work'
+import { reuseIndex } from '../src/check-reuse.ts'
 import { failureLine } from '../src/reasons.ts'
 import {
   CHECKS_KIND,
   CHECK_RUN_KIND,
+  CHECK_RUN_V2_KIND,
   DEFAULT_NAMED_TEST_TIMEOUT_SECONDS,
   checkEnvSchema,
   checkRunSchema,
+  checkRunV2Schema,
   checksSchema,
   requiredChecks,
   type CheckRun,
 } from '../src/checks.ts'
-import { inDependencyOrder, stopLeftovers } from '../src/check-run.ts'
+import { inDependencyOrder, runCheck, stopLeftovers } from '../src/check-run.ts'
 import { parseChecksFile } from '@system/work/contract'
 import {
   CITATION_CHECK_KIND,
@@ -36,6 +39,7 @@ import {
   type CitationOptions,
   citationCheckSchema,
   citationCriteriaSchema,
+  looseMatch,
   normalize,
 } from '../src/citations.ts'
 
@@ -60,6 +64,15 @@ before(async () => {
       res.end(
         '<p>Its capital, largest city and main cultural and economic centre is <a href="/wiki/Paris">Paris</a>, with a metropolitan population of over 13 million.</p>',
       )
+    } else if (req.url === '/ent') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<p>We don&#8217;t guess the value &mdash; we measure it. Also &#x27;quoted&#x27; caf&eacute; &hellip; done.</p>')
+    } else if (req.url === '/lt') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<p>the check is x &lt; y and z &gt; w in general</p>')
+    } else if (req.url === '/amp-lt') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<p>write &amp;lt; for a less-than sign in html</p>')
     } else if (req.url === '/france') {
       res.writeHead(200, { 'content-type': 'text/html' })
       res.end('<p>Paris is the capital and most populous city of France.</p>')
@@ -67,6 +80,48 @@ before(async () => {
       if (req.url === '/code-bare') res.writeHead(200)
       else res.writeHead(200, { 'content-type': req.url === '/code-plain' ? 'text/plain; charset=utf-8' : 'text/html' })
       res.end('if (a < b) {\n  // Paris is the capital and largest city of France.\n  run()\n} else if (c > d) {}\n')
+    } else if (req.url?.startsWith('/cs-')) {
+      // Charset cases: bytes are latin-1 / windows-1252 (0xE9 is é, 0x92 a curly apostrophe).
+      const meta = (c: string) => `<html><head><meta charset="${c}"></head><body><p>`
+      const pages: Record<string, [string | undefined, Buffer]> = {
+        '/cs-latin1': [
+          'text/html; charset=iso-8859-1',
+          Buffer.from([...Buffer.from('<p>caf'), 0xe9, ...Buffer.from(' soci'), 0xe9, ...Buffer.from('t quote text here</p>')]),
+        ],
+        '/cs-1252': ['text/html; charset=windows-1252', Buffer.from([...Buffer.from('<p>the owner'), 0x92, ...Buffer.from('s society quote text here</p>')])],
+        '/cs-meta': [
+          'text/html',
+          Buffer.from([...Buffer.from(`${meta('iso-8859-1')}caf`), 0xe9, ...Buffer.from(' soci'), 0xe9, ...Buffer.from('t quote text here</p>')]),
+        ],
+        '/cs-conflict': [
+          'text/html; charset=iso-8859-1',
+          Buffer.from([...Buffer.from(`${meta('utf-8')}caf`), 0xe9, ...Buffer.from(' soci'), 0xe9, ...Buffer.from('t quote text here</p>')]),
+        ],
+        '/cs-unknown': ['text/html; charset=no-such-charset', Buffer.from('<p>café sociét quote text here</p>')],
+        '/cs-utf8': ['text/html', Buffer.from('<p>café sociét quote text here</p>')],
+      }
+      const [type, body] = pages[req.url]!
+      res.writeHead(200, type ? { 'content-type': type } : {})
+      res.end(body)
+    } else if (req.url === '/pdf') {
+      res.writeHead(200, { 'content-type': 'application/pdf' })
+      res.end('%PDF-1.4 Paris is the capital and largest city of France.')
+    } else if (req.url?.startsWith('/big-')) {
+      // 2 MiB is the default maxBytes of the criteria the verifier pins itself.
+      const max = 2 * 1024 * 1024
+      const quote = 'Paris is the capital and largest city of France.'
+      const filler = (n: number) => 'zebra '.repeat(Math.ceil(n / 6)).slice(0, n)
+      const bodies: Record<string, string> = {
+        '/big-late': `${filler(max + 100)} ${quote}`,
+        '/big-early': `${quote} ${filler(max + 100)}`,
+        '/big-exact': filler(max),
+        '/big-plus1': filler(max + 1),
+      }
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end(bodies[req.url])
+    } else if (req.url === '/multiple') {
+      res.writeHead(300)
+      res.end()
     } else if (req.url === '/forbidden') {
       res.writeHead(403)
       res.end('no bots')
@@ -332,7 +387,27 @@ test('a check that passes on the base keeps the fail verdict, and the base was r
   const { result } = await verifyChange('checks:\n  - name: value-is-good\n    run: grep -qx good value.txt\n', { 'value.txt': 'bad\n' })
   assert.equal(result.verdict, 'fail')
   assert.match(result.reason, /value-is-good \(exit 1\)/)
-  assert.equal(result.evidence.length, 2)
+  assert.equal(result.evidence.length, 3, 'change, base, and the one re-run of the change')
+})
+
+test('i-43: a check that fails once on the change and passes on the base and on a re-run passes with flaky, three runs in the evidence; failing again it fails', async () => {
+  const { result, runs, commits, base } = await verifyChange(flakyChecks(1), { 'NOTES.md': 'x\n' })
+  assert.equal(result.verdict, 'pass', result.reason)
+  assert.match(result.reason, /re-run/)
+  assert.deepEqual(result.flaky, { checks: ['transient'] })
+  assert.deepEqual(commits, [commits[0], base, commits[0]])
+  assert.deepEqual(
+    runs.map((run) => run.exitCode),
+    [1, 0, 0],
+  )
+  const again = await verifyChange('checks:\n  - name: value-is-good\n    run: grep -qx good value.txt\n', { 'value.txt': 'bad\n' })
+  assert.equal(again.result.verdict, 'fail')
+  assert.equal(again.result.flaky, undefined)
+  assert.deepEqual(
+    again.runs.map((run) => run.exitCode),
+    [1, 0, 1],
+    'change, base, change: no third run of the change',
+  )
 })
 
 test('a failing check that is not a test run puts the last lines of its stderr (else stdout) into the reason', async () => {
@@ -355,6 +430,55 @@ test("a failed check's reason is the tail of its output, unfiltered, bounded and
   assert.ok(long.length <= 'docs: '.length + 300 + 1, String(long.length))
   assert.equal(failureLine('docs', 1, null, '').reason, 'docs (exit 1)')
   assert.equal(failureLine('docs', 1, null, 'token=abc123\n', ['abc123']).reason, 'docs: token=[redacted]')
+})
+
+const JUNIT = (file: string, test: string, message: string, extra = '') =>
+  `<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="${test}" file="${file}"><testcase name="${test}" file="${file}"><failure message="${message}" type="Error"/></testcase>${extra}</testsuite></testsuites>`
+
+test('i-42: a check that writes a JUnit report to SYSTEM_CHECK_REPORT fails with its file, test and first message line, and failure.test is set', async () => {
+  const xml = JUNIT('$PWD/t.test.ts', 'adds up', 'boom&#10;second', '<testcase name="two" file="$PWD/t.test.ts"><failure message="x"/></testcase>')
+  const { result } = await verifyChange(
+    `checks:\n  - name: unit\n    run: ${JSON.stringify(`[ -e NOTES.md ] || exit 0\ncat > "$SYSTEM_CHECK_REPORT" <<EOF\n${xml}\nEOF\nexit 1`)}\n`,
+    { 'NOTES.md': 'x\n' },
+  )
+  assert.equal(result.verdict, 'fail')
+  assert.ok(result.reason.includes('unit: t.test.ts "adds up": boom (and 1 more)'), result.reason)
+  assert.deepEqual(result.failure, { kind: 'check', check: 'unit', test: 't.test.ts "adds up"' })
+})
+
+test('i-42: a missing, empty or malformed report keeps the output tail and no test; a stale report from an earlier run is never read', async () => {
+  const cases: Record<string, string> = {
+    missing: 'echo tail-text; exit 1',
+    empty: ': > "$SYSTEM_CHECK_REPORT"; echo tail-text; exit 1',
+    malformed: 'echo "<testsuites><oops" > "$SYSTEM_CHECK_REPORT"; echo tail-text; exit 1',
+  }
+  for (const [name, run] of Object.entries(cases)) {
+    const { result } = await verifyChange(`checks:\n  - name: unit\n    run: ${JSON.stringify(`[ -e NOTES.md ] || exit 0; ${run}`)}\n`, { 'NOTES.md': 'x\n' })
+    assert.equal(result.verdict, 'fail', name)
+    assert.ok(result.reason.includes('unit: tail-text'), `${name}: ${result.reason}`)
+    assert.doesNotMatch(result.reason, /old failure/, name)
+    assert.deepEqual(result.failure, { kind: 'check', check: 'unit' }, name)
+  }
+  // A file an earlier run left at the report path: removed before the run, so a check that writes nothing never has it read.
+  const home = mkdtempSync(join(root, 'stale-home-'))
+  mkdirSync(join(home, '.system-check-reports'))
+  writeFileSync(join(home, '.system-check-reports', 'unit.xml'), JUNIT('/w/t.test.ts', 'old', 'old failure'))
+  const deps = {
+    spawner: processSpawner,
+    now: () => Date.now(),
+    givenEnv: {},
+    extra: [],
+    checkBase: 'base',
+    path: process.env.PATH ?? '/usr/bin:/bin',
+    scratch: home,
+    node: undefined,
+    pnpmVersion: undefined,
+    stopped: new Set<number>(),
+    keyOf: async () => 'k',
+  }
+  const ran = await runCheck(deps, { name: 'unit', run: 'echo tail-text; exit 1', timeoutSeconds: 60 } as never, home, 'c', home, false)
+  assert.equal(ran.failed, 'unit: tail-text')
+  assert.deepEqual(ran.fields, { kind: 'check', check: 'unit' })
 })
 
 test('a failing check that prints to both stdout and stderr quotes both in the reason', async () => {
@@ -576,6 +700,41 @@ test('internal addresses of every kind are refused, a relative redirect to a pub
   }
 })
 
+test('carrier-grade NAT, benchmarking, multicast, reserved and NAT64 addresses are refused, and the addresses just outside those ranges are not', async () => {
+  for (const address of [
+    '100.64.0.1',
+    '100.100.100.200',
+    '100.127.255.255',
+    '192.0.0.1',
+    '198.18.0.1',
+    '198.19.255.255',
+    '224.0.0.1',
+    '240.0.0.1',
+    '255.255.255.255',
+    'ff02::1',
+    '64:ff9b::7f00:1',
+    '64:ff9b::a00:1',
+    '::ffff:100.64.0.1',
+  ]) {
+    const { results } = await citeWith({ resolve: async () => [address] }, 'http://example.test/x')
+    assert.match(results.results[0]!.error ?? '', /internal address/, address)
+  }
+  assert.equal((await citeWith({ resolve: async () => ['100.64.0.1'], internalHosts: ['100.64.0.1'] }, `${base}/article`)).result.verdict, 'pass')
+  for (const address of [
+    '100.63.255.255',
+    '100.128.0.0',
+    '198.17.255.255',
+    '198.20.0.0',
+    '223.255.255.255',
+    '64:ff9b::5db8:d822',
+    '93.184.216.34',
+    '2606:2800:220:1::1',
+  ]) {
+    const { results } = await citeWith({ resolve: async () => [address] }, 'http://127.0.0.1:1/x')
+    assert.doesNotMatch(results.results[0]!.error ?? '', /internal address/, address)
+  }
+})
+
 test('a quote found at its URL passes, ignoring markup, entities, case and whitespace; evidence keeps the page hash', async () => {
   const { result, evidence } = await cite({
     sources: [{ id: 's1', url: `${base}/article`, quote: 'system verifies CITATIONS exactly & carefully', claims: ['c'] }],
@@ -605,10 +764,10 @@ test('an unknown criteria version, citations-v1 among them, is refused at admiss
   const artifacts = store()
   const verifier = citationCheck(artifacts, LOCAL)
   const subject = await sources(artifacts, { sources: [{ id: 's1', url: `${base}/article`, quote: 'system verifies citations', claims: ['c'] }] })
-  for (const name of ['citations-v1', 'citations-v6', 'v1']) {
+  for (const name of ['citations-v1', 'citations-v7', 'v1']) {
     await assert.rejects(
       verifier.criteria({ capability: 'research.citation-check', name, operatorId: 't' }),
-      /unknown criteria .* known: citations-v2, citations-v3, citations-v4, citations-v5$/,
+      /unknown criteria .* known: citations-v2, citations-v3, citations-v4, citations-v5, citations-v6$/,
       name,
     )
     // Criteria already pinned under that name (a Work admitted before its removal), with or without the loose-match setting.
@@ -679,7 +838,7 @@ async function citeV2(json: unknown, report?: string, name = 'citations-v2') {
         ? (evidence.envelope.content as {
             problems: string[]
             confirmedRatio?: number
-            results: { id: string; found: boolean; readable?: boolean; wordRatio?: number; passage?: string }[]
+            results: { id: string; status?: number | null; found: boolean; readable?: boolean; wordRatio?: number; passage?: string }[]
           })
         : undefined,
   }
@@ -767,6 +926,80 @@ test('v2: when no source is readable the verdict is inconclusive', async () => {
 
 test('normalize folds markup, entities, typographic quotes and whitespace', () => {
   assert.equal(normalize('<p>It’s  &quot;A&quot;\n<b>B</b></p>'), 'it\'s "a" b')
+})
+
+/** The previous release's tag removal, verbatim: the reference the linear form must equal. */
+const oldNormalize = (text: string, html = true): string => {
+  const INLINE = /<\/?(?:a|abbr|b|bdi|bdo|cite|code|data|dfn|em|i|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)(?:\s[^>]*)?>/gi
+  const marked = text.replace(/\[([^\]]*)\]\([^)\s]*\)/g, '$1').replace(/[`*_]/g, '')
+  const tagless = html
+    ? marked
+        .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+        .replace(INLINE, '')
+        .replace(/<[^>]+>/g, ' ')
+    : marked
+  return tagless
+    .replace(/&nbsp;|&#160;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;|&#34;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/[–—]/g, '-')
+    .replace(/[\s|]+/g, ' ')
+    .replace(/ ([,.;:!?)])/g, '$1')
+    .trim()
+    .toLowerCase()
+}
+
+test('normalize gives the same text as the tag regexes on generated inputs and takes linear time on unclosed tags', () => {
+  let seed = 12345
+  const next = (n: number) => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    return (seed >>> 8) % n
+  }
+  const pieces = [
+    '<',
+    '>',
+    '/',
+    ' ',
+    '"',
+    "'",
+    'a',
+    'b',
+    'x',
+    'script',
+    'style',
+    'SCRIPT',
+    'Style',
+    '</script>',
+    '</style>',
+    '<script',
+    '<style',
+    '<a ',
+    '</a>',
+    '<b>',
+    '<span ',
+    '\n',
+    'abbr',
+    'i',
+    's',
+  ]
+  for (let n = 0; n < 6000; n++) {
+    let text = ''
+    for (let k = next(14); k > 0; k--) text += pieces[next(pieces.length)]
+    for (const html of [true, false]) assert.equal(normalize(text, html), oldNormalize(text, html), JSON.stringify(text))
+  }
+  for (const unit of ['<a ', '<script ', '<style ', '<', '</script', '<span x="', '<a>< ']) {
+    const page = unit.repeat(Math.ceil(2_000_000 / unit.length))
+    const started = Date.now()
+    normalize(page)
+    assert.ok(Date.now() - started < 2000, `${JSON.stringify(unit)} took ${Date.now() - started} ms`)
+  }
+  const small = '<a '.repeat(300) + '<script '.repeat(300)
+  assert.equal(normalize(small), oldNormalize(small))
 })
 
 test('normalize drops Markdown code and emphasis marks and keeps link text (real cases from held research Works)', () => {
@@ -1090,6 +1323,22 @@ test('a check with paths runs only when the change touches one of them, and the 
     }),
     /is invalid/,
   )
+})
+
+test('a check with paths runs when the change touches only a file whose name git would quote', async () => {
+  const artifacts = store()
+  const repository = repo('checks:\n  - name: text\n    run: "true"\n    paths: ["*.txt"]\n')
+  const { task, tree } = await taskOn(artifacts, repository)
+  const verifier = requiredChecks({ artifacts, spawner: processSpawner })
+  const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v2', input: task, operatorId: 't' })
+  const verify = (subject: string) =>
+    verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'checks', capability: 'code.required-checks', subject, criteria })
+  for (const name of ['é.txt', 'a b.txt', 'q"uote.txt']) {
+    const result = await verify(await change(artifacts, repository, tree.commit, { [name]: 'x\n' }))
+    assert.equal(result.verdict, 'pass', `${name}: ${result.reason}`)
+    assert.deepEqual(result.skipped, [], name)
+    assert.equal(result.evidence.length, 1, name)
+  }
 })
 
 test("a reopened step's change is checked by the files that differ from the Task's base, not from the previous attempt's change", async () => {
@@ -1517,6 +1766,157 @@ test("citev5-1: citations-v5 fails on a readable source with none of its quote's
   assert.match(partialAnswer.result.reason, /"answered" is "partial"/)
 })
 
+test('i-45: every non-pass citation verdict carries failure kind check, check citations and its cause code; a pass carries none', async () => {
+  const check = (cause: string) => ({ kind: 'check', check: 'citations', cause })
+  const report = 'A [s1] and B [s2].'
+  const one = (quote: string, url = `${base}/france`) => ({ answered: 'full', sources: [{ id: 's1', url, quote, claims: ['c'] }] })
+  const two = (quote2: string) => ({
+    answered: 'full',
+    sources: [
+      { id: 's1', url: `${base}/france`, quote: franceQuote, claims: ['c'] },
+      { id: 's2', url: `${base}/paris`, quote: quote2, claims: ['c'] },
+    ],
+  })
+  const file = await citeV2('not an object', undefined, 'citations-v5')
+  assert.equal(file.result.verdict, 'fail')
+  assert.deepEqual(file.result.failure, check('sources-file'))
+  const empty = await citeV2(two('zebra quartz mango violin'), report, 'citations-v5')
+  assert.equal(empty.result.verdict, 'fail')
+  assert.deepEqual(empty.result.failure, check('no-quote-words'))
+  const unreadable = await citeV2(one(franceQuote, `${base}/forbidden`), 'A [s1].', 'citations-v5')
+  assert.equal(unreadable.result.verdict, 'inconclusive')
+  assert.deepEqual(unreadable.result.failure, check('unreadable'))
+  const below = await citeV2(one('zebra quartz mango violin'), 'A [s1].', 'citations-v4')
+  assert.equal(below.result.verdict, 'inconclusive')
+  assert.deepEqual(below.result.failure, check('below-ratio'))
+  const pass = await citeV2(one(franceQuote), 'A [s1].', 'citations-v5')
+  assert.equal(pass.result.verdict, 'pass', pass.result.reason)
+  assert.equal('failure' in pass.result, false)
+})
+
+test('citations-v6: a PDF body and a 300 without Location are unreadable and not counted, and citations-v5 judges the same pages as before', async () => {
+  const three = (name: string) => ({
+    ...(name === 'citations-v2' ? {} : { answered: 'full' }),
+    sources: [
+      { id: 's1', url: `${base}/france`, quote: franceQuote, claims: ['c'] },
+      { id: 's2', url: `${base}/pdf`, quote: franceQuote, claims: ['c'] },
+      { id: 's3', url: `${base}/multiple`, quote: franceQuote, claims: ['c'] },
+    ],
+  })
+  const report = 'A [s1] B [s2] C [s3].'
+  const v6 = await citeV2(three('citations-v6'), report, 'citations-v6')
+  assert.equal(v6.result.verdict, 'pass', v6.result.reason)
+  assert.match(v6.result.reason, /unreadable, not counted: s2 \(application\/pdf\), s3 \(HTTP 300 without Location\)/)
+  const byId = Object.fromEntries((v6.evidence?.results ?? []).map((r) => [r.id, r]))
+  assert.equal(byId.s1?.readable, true)
+  assert.equal(byId.s2?.readable, false)
+  assert.equal(byId.s2?.status, 200)
+  assert.equal(byId.s3?.readable, false)
+  assert.equal(byId.s3?.status, 300)
+  // The same pages under v5: both are readable with 0 percent of the words, so it fails as before.
+  const v5 = await citeV2(three('citations-v5'), report, 'citations-v5')
+  assert.equal(v5.result.verdict, 'fail')
+  // With every source unreadable the verdict is inconclusive.
+  const none = await citeV2({ answered: 'full', sources: three('x').sources.slice(1) }, 'B [s2] C [s3].', 'citations-v6')
+  assert.equal(none.result.verdict, 'inconclusive')
+})
+
+test('citations-v6: a quote not found on a page cut at maxBytes leaves the source unreadable, one found in the part read is confirmed, and v5 keeps its verdict', async () => {
+  const two = (path: string) => ({
+    answered: 'full',
+    sources: [
+      { id: 's1', url: `${base}/france`, quote: franceQuote, claims: ['c'] },
+      { id: 's2', url: `${base}${path}`, quote: franceQuote, claims: ['c'] },
+    ],
+  })
+  const report = 'A [s1] B [s2].'
+  const byId = (r: Awaited<ReturnType<typeof citeV2>>) => Object.fromEntries((r.evidence?.results ?? []).map((x) => [x.id, x]))
+  // Late quote on a cut page: unreadable, status kept, not counted, so the good source carries a pass.
+  const late = await citeV2(two('/big-late'), report, 'citations-v6')
+  assert.equal(late.result.verdict, 'pass', late.result.reason)
+  assert.match(late.result.reason, /unreadable, not counted: s2 \(.*cut.*2097152/)
+  assert.equal(byId(late).s2?.readable, false)
+  assert.equal(byId(late).s2?.status, 200)
+  assert.equal(byId(late).s2?.found, false)
+  // With only that source nothing is readable.
+  const only = await citeV2({ answered: 'full', sources: [two('/big-late').sources[1]!] }, 'B [s2].', 'citations-v6')
+  assert.equal(only.result.verdict, 'inconclusive')
+  // Early quote on a cut page is confirmed.
+  const early = await citeV2(two('/big-early'), report, 'citations-v6')
+  assert.equal(early.result.verdict, 'pass', early.result.reason)
+  assert.equal(byId(early).s2?.readable, true)
+  assert.equal(byId(early).s2?.found, true)
+  // Exactly maxBytes is not cut (a readable miss); one byte more is.
+  const exact = await citeV2(two('/big-exact'), report, 'citations-v6')
+  assert.equal(byId(exact).s2?.readable, true)
+  assert.equal(byId(exact).s2?.found, false)
+  const plus1 = await citeV2(two('/big-plus1'), report, 'citations-v6')
+  assert.equal(byId(plus1).s2?.readable, false)
+  // v5 keeps its verdict: the late quote is a readable miss with 0 percent.
+  const v5 = await citeV2(two('/big-late'), report, 'citations-v5')
+  assert.equal(byId(v5).s2?.readable, true)
+  assert.equal(v5.result.verdict, 'fail')
+})
+
+test('citations-v6: a page in iso-8859-1 or windows-1252 or with a meta charset is decoded with it, a bad label falls back to utf-8, and v5 keeps its verdict', async () => {
+  const one = (path: string, quote: string) => ({ answered: 'full', sources: [{ id: 's1', url: `${base}${path}`, quote, claims: ['c'] }] })
+  const found = async (path: string, quote: string, name: string) => {
+    const r = await citeV2(one(path, quote), 'A [s1].', name)
+    return { verdict: r.result.verdict, found: r.evidence?.results[0]?.found, readable: r.evidence?.results[0]?.readable }
+  }
+  const cafe = 'café sociét quote text here'
+  for (const path of ['/cs-latin1', '/cs-meta', '/cs-conflict', '/cs-unknown', '/cs-utf8']) {
+    const v6 = await found(path, cafe, 'citations-v6')
+    assert.equal(v6.verdict, 'pass', path)
+    assert.equal(v6.found, true, path)
+  }
+  assert.equal((await found('/cs-1252', 'the owner\u2019s society quote text here', 'citations-v6')).verdict, 'pass')
+  // v5 keeps its verdict: the 0xE9 byte is U+FFFD, so the word splits and the quote is not found.
+  const v5 = await found('/cs-latin1', cafe, 'citations-v5')
+  assert.notEqual(v5.verdict, 'pass')
+  assert.equal(v5.found, false)
+  // The header beats a meta that disagrees: read as utf-8 the 0xE9 would not match.
+  assert.equal((await found('/cs-conflict', cafe, 'citations-v5')).found, false)
+})
+
+test('citations-v6: numeric and named entities decode once, a quote with < and > keeps its words, and v5 keeps its verdict on the same page', async () => {
+  const check = async (path: string, quote: string, name: string) => {
+    const r = await citeV2(
+      {
+        ...(name === 'citations-v5' || name === 'citations-v6' ? { answered: 'full' } : {}),
+        sources: [{ id: 's1', url: `${base}${path}`, quote, claims: ['c'] }],
+      },
+      'A [s1].',
+      name,
+    )
+    return { verdict: r.result.verdict, found: r.evidence?.results[0]?.found, reason: r.result.reason }
+  }
+  const ent = 'We don\u2019t guess the value \u2014 we measure it.'
+  assert.equal((await check('/ent', ent, 'citations-v6')).found, true)
+  assert.equal((await check('/ent', 'Also \u2018quoted\u2019 caf\u00e9 \u2026 done.', 'citations-v6')).found, true)
+  // v5 keeps its decoding: `&#8217;` stays text, so the word splits.
+  assert.equal(normalize('don&#8217;t &mdash; x'), 'don&#8217;t &mdash; x')
+  assert.equal(normalize('don&#8217;t &mdash; x', true, true), "don't - x")
+  const lt = 'the check is x < y and z > w in general'
+  const v6lt = await check('/lt', lt, 'citations-v6')
+  assert.equal(v6lt.verdict, 'pass', v6lt.reason)
+  assert.equal(v6lt.found, true)
+  assert.equal(normalize(lt), 'the check is x w in general')
+  assert.equal(normalize(lt, false, true), lt)
+  // A quote that is a tag counts its characters for the minimum under v6 only.
+  const tag = await check('/lt', '<div class="x">', 'citations-v6')
+  assert.doesNotMatch(tag.reason, /shorter than/)
+  assert.match((await check('/lt', '<div class="x">', 'citations-v5')).reason, /shorter than/)
+  // One pass: &amp;lt; is the text &lt;, not <.
+  assert.equal((await check('/amp-lt', 'write &lt; for a less-than sign in html', 'citations-v6')).found, true)
+  assert.equal(normalize('write &amp;lt; x', false, true), 'write &lt; x')
+  assert.equal(normalize('write &amp;lt; x', false), 'write < x')
+  // An invalid reference stays as written; v2 to v5 normalize is unchanged.
+  assert.equal(normalize('a &#1114112; b &#xD800; c', true, true), 'a &#1114112; b &#xd800; c')
+  assert.equal(normalize('don&#8217;t &amp;lt;'), 'don&#8217;t <')
+  assert.equal(normalize('x <b>y</b>', false, true), 'x <b>y</b>')
+})
+
 test('citetext-1: a quote that stands between a < and a later > is found on a text/plain page and on a page with no Content-Type it is matched as before; the same bytes as text/html lose their tags as before', async () => {
   const one = (path: string, name: string) => ({
     ...(name === 'citations-v5' ? { answered: 'full' } : {}),
@@ -1734,6 +2134,81 @@ test('a changed lockfile or a changed selected file does not reuse', async () =>
     assert.equal(result.verdict, 'pass', result.reason)
     assert.doesNotMatch(result.reason, /reused/, n)
   }
+})
+
+test('a pass is not reused when a checkEnv value, the Sandbox flag or a Sandbox bind changes, and is when none does', async () => {
+  const artifacts = store()
+  const repository = reuseRepo()
+  const { task, tree, treeId } = await taskOn(artifacts, repository)
+  const jdk17 = mkdtempSync(join(root, 'jdk17-'))
+  const jdk21 = mkdtempSync(join(root, 'jdk21-'))
+  const passthrough = () => ({ confine: async (argv: string[]) => ({ argv: [...argv], enforcement: 'full' as const }) })
+  type Options = { checkEnv?: Record<string, string>; checkWritable?: string[]; sandbox?: typeof passthrough }
+  const run = async (options: Options, attempt: string) => {
+    const verifier = requiredChecks({ artifacts, spawner: processSpawner, ...options })
+    const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
+    // A docs-only change of the same tree selects the same files, so only the key decides whether the pass is reused.
+    const subject = attempt === 'k1' ? treeId : await change(artifacts, repository, tree.commit, { [`docs/${attempt}.md`]: `${attempt}\n` })
+    return verified(artifacts, verifier, criteria, subject, attempt, attempt === 'k1' ? {} : { earlier: await failedEarlier(artifacts, ['unit']) })
+  }
+  const base: Options = { checkEnv: { JAVA_HOME: jdk17, SECRET_TOKEN: 'hunter2-secret' } }
+  const first = await run(base, 'k1')
+  assert.equal(first.verdict, 'pass', first.reason)
+  assert.doesNotMatch(first.reason, /reused/)
+  // Nothing changed, the variables in another order: reused.
+  const same = await run({ checkEnv: { SECRET_TOKEN: 'hunter2-secret', JAVA_HOME: jdk17 } }, 'k2')
+  assert.match(same.reason, new RegExp(`unit pass \\(reused ${first.verdictId}\\)`))
+  // A value changed (same names): runs again.
+  const value = await run({ checkEnv: { JAVA_HOME: jdk17, SECRET_TOKEN: 'another-secret' } }, 'k3')
+  assert.doesNotMatch(value.reason, /reused/, 'another checkEnv value')
+  // A Sandbox mounted when the first had none.
+  const sandboxed = await run({ ...base, sandbox: passthrough }, 'k4')
+  assert.doesNotMatch(sandboxed.reason, /reused/, 'a Sandbox mounted')
+  assert.match((await run({ ...base, sandbox: passthrough }, 'k5')).reason, new RegExp(`unit pass \\(reused ${sandboxed.verdictId}\\)`))
+  // Another bind (a path), and a bind made writable.
+  const bind = await run({ checkEnv: { JAVA_HOME: jdk21, SECRET_TOKEN: 'hunter2-secret' }, sandbox: passthrough }, 'k6')
+  assert.doesNotMatch(bind.reason, /reused/, 'another bind path')
+  const writable = await run({ ...base, sandbox: passthrough, checkWritable: ['JAVA_HOME'] }, 'k7')
+  assert.doesNotMatch(writable.reason, /reused/, 'a writable bind')
+  // No record or key holds a value in clear.
+  for (const id of artifacts.idsByKind('check-run')) assert.doesNotMatch(JSON.stringify(artifacts.content(id, 'check-run')), /hunter2-secret|another-secret/)
+})
+
+test('a stored check-run@2 pass is found by the reuse index like the check-run@1 of the same key', async () => {
+  const artifacts = memoryArtifacts(
+    { ...TASK_KIND, content: taskSchema },
+    { ...CHECK_RUN_KIND, content: checkRunSchema },
+    { ...CHECK_RUN_V2_KIND, content: checkRunV2Schema },
+    { ...VERDICT_KIND, content: verdictSchema },
+  ).artifacts
+  const subject = (await artifacts.put({ ...TASK_KIND, content: { instructions: 's' }, classification: 'local-private', producer })).id
+  const body = { name: 'unit', run: 'x', commit: 'a'.repeat(40), exitCode: 0, signal: null, timedOut: false, durationMs: 1, key: 'k1' }
+  const v1 = (
+    await artifacts.put({
+      ...CHECK_RUN_KIND,
+      content: { ...body, key: 'k0', stdoutTail: '', stderrTail: '' },
+      inputs: [subject],
+      classification: 'local-private',
+      producer,
+    })
+  ).id
+  const v2 = (await artifacts.put({ ...CHECK_RUN_V2_KIND, content: body, inputs: [subject], classification: 'local-private', producer })).id
+  await putVerdict(artifacts, {
+    subject,
+    criteria: subject,
+    capability: 'code.required-checks',
+    verifier: { ref: 'code.required-checks', version: '1' },
+    verdict: 'pass',
+    reason: 'ok',
+    evidence: [v1, v2],
+  })
+  const index = reuseIndex(artifacts, '/nowhere', {
+    checks: { name: 'c', source: { repository: 'r', commit: 'c', path: '.system/checks.yaml' }, checks: [], parallel: 1 } as never,
+    extraNames: [],
+    nodeVersion: 'v',
+  })
+  assert.equal((await index.find('k0', 'unit'))?.run, v1)
+  assert.equal((await index.find('k1', 'unit'))?.run, v2)
 })
 
 test('a failed verdict is not reused; a pass is, on the release event too', async () => {
@@ -2210,5 +2685,52 @@ test('items check is selected by YAML/schema/tool changes and not by STATUS.md',
   ])
     assert.ok(selected(items, [touched], 'release'), touched)
   assert.ok(!selected(items, ['STATUS.md'], 'release'))
-  assert.ok(!selected(items, ['packages/work/src/status-parse.ts'], 'release'))
+})
+
+/** `looseMatch` as the previous release ran it, synchronously: the reference. */
+function looseMatchBefore(page: string, quote: string, minWordMatch: number): { ratio: number; passage: string } {
+  const WORD = /[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu
+  const q = [...quote.matchAll(WORD)].map((m) => m[0])
+  const words = [...page.matchAll(WORD)].map((m) => ({ word: m[0], start: m.index!, end: m.index! + m[0].length }))
+  if (!q.length) return { ratio: 0, passage: '' }
+  const size = Math.ceil(q.length * 1.5)
+  const leading = new Set(q.slice(0, q.length - Math.ceil(q.length * minWordMatch) + 1))
+  let best = { matched: 0, from: 0, to: 0 }
+  for (let i = 0; i < words.length && best.matched < q.length; i++) {
+    if (!leading.has(words[i]!.word)) continue
+    const end = Math.min(words.length, i + size)
+    let row = new Array<number>(end - i + 1).fill(0)
+    for (const w of q) {
+      const next = [0]
+      for (let j = 1; j <= end - i; j++) next[j] = words[i + j - 1]!.word === w ? row[j - 1]! + 1 : Math.max(row[j]!, next[j - 1]!)
+      row = next
+    }
+    const matched = row[end - i]!
+    if (matched > best.matched) best = { matched, from: i, to: end }
+  }
+  if (!best.matched) return { ratio: 0, passage: '' }
+  return { ratio: best.matched / q.length, passage: page.slice(words[best.from]!.start, words[best.to - 1]!.end).slice(0, 300) }
+}
+
+test('a long quote matched against a long page lets a timer tick and gives the same ratio and passage as before', async () => {
+  let seed = 777
+  const next = (n: number) => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    return (seed >>> 8) % n
+  }
+  const vocab = ['the', 'of', 'and', 'to', 'a', 'in', 'zebra', 'Straße', 'x1']
+  const text = (n: number) => Array.from({ length: n }, () => vocab[next(vocab.length)]).join(next(2) ? ' ' : ', ')
+  for (let i = 0; i < 40; i++) {
+    const page = text(next(300))
+    const quote = next(3) ? text(1 + next(30)) : ''
+    for (const min of [0.5, 0.8, 1]) assert.deepEqual(await looseMatch(page, quote, min), looseMatchBefore(page, quote, min), `${i} ${min}`)
+  }
+  const page = 'the of and to a in '.repeat(300)
+  const quote = `${'the of and to a in '.repeat(50)}zebra`
+  let ticks = 0
+  const timer = setInterval(() => ticks++, 1)
+  const got = await looseMatch(page, quote, 0.8)
+  clearInterval(timer)
+  assert.ok(ticks > 0, 'the event loop ran during the match')
+  assert.deepEqual(got, looseMatchBefore(page, quote, 0.8))
 })

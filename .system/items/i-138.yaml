@@ -1,0 +1,62 @@
+title: The pre-push hook builds before the unit tests, so a stale lib cannot
+  hang or fool them
+goal: "On 2026-12-13 a push of Item files only hung in the pre-push hook for
+  over 30 minutes: `unit-affected` ran `packages/mcp/tests/mcp.test.ts` and
+  `packages/work/tests/host.test.ts`, which spawn `packages/cli/lib/bin.js mcp`,
+  and the checkout's `packages/mcp/lib` was built from source older than
+  `origin/dev` (lib 12-12 18:22, src changed 12-13 03:04). The children sat at
+  0% CPU with no output; nothing failed. The hook runs `typecheck` (`tsc
+  --noEmit`), which never refreshes `lib`, then the unit tests, which run code
+  from `lib`. A stale `lib` either hangs a test or hides a failure (the memory
+  of three earlier sessions: 'stale outputs hide failures'). Wanted: the hook
+  runs the incremental build (`corepack pnpm build`, `tsc -b`, nearly free when
+  `lib` is fresh) before `unit-affected`, refusing the push naming `build` when
+  it fails, so the unit tests always run the pushed source. Two pushes at once
+  from one checkout already share `lib`; the build's own `.building` marker is
+  unchanged. The previous hook ran no build; a push with fresh `lib` behaves the
+  same apart from the build's few seconds."
+anchors:
+  - path: scripts/hooks/pre-push
+    excerpt: "  check 'corepack pnpm typecheck' \"$bin/corepack\" pnpm typecheck"
+  - path: scripts/hooks/pre-push
+    excerpt: "  check 'unit-affected' \"$bin/node\" \"$here/../unit-affected.ts\"
+      --base origin/dev --head \"$local_sha\" </dev/null"
+  - path: package.json
+    excerpt: '    "build": "touch .building && tsc -b packages/*/tsconfig.build.json
+      && rm -f .building",'
+files:
+  - path: scripts/hooks/pre-push
+    why: run the build between typecheck and unit-affected, refusing the push naming
+      it.
+  - path: scripts/tests/pre-push-hook.test.ts
+    why: the test.
+tests:
+  - path: scripts/tests/pre-push-hook.test.ts
+    name: a push to dev builds before the affected unit tests, and a failing build
+      refuses the push, naming it
+    redFirst: true
+  - path: scripts/tests/pre-push-hook.test.ts
+    name: a push to dev runs the affected unit tests and lint once each, against
+      origin/dev and the pushed commit
+    redFirst: false
+entryNone: the hook is a git hook run by `git push`; its own test drives it
+  through a real `git push` to a stand-in origin, which is the entry; no CLI,
+  Host or MCP call reaches it.
+doneWhen:
+  - text: A push to dev runs the build before `unit-affected`; a failing build
+      refuses the push naming `corepack pnpm build`; a push to another ref
+      builds nothing.
+    test:
+      path: scripts/tests/pre-push-hook.test.ts
+      name: a push to dev builds before the affected unit tests, and a failing build
+        refuses the push, naming it
+intent: 893ca27d3ac8
+tier: economy
+invariants:
+  - A push to another remote, a local path or another ref still runs nothing.
+  - "`--no-verify` still bypasses the hook."
+  - No total-time limit is added.
+outOfScope:
+  - Making a test that spawns `lib/bin.js` fail fast on a stale build.
+  - The checks step of a Work (it builds already).
+id: i-138

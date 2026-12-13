@@ -1,0 +1,85 @@
+title: A Codex run whose stream has an error event but then completes its turn
+  is not failed
+goal: "Found by reading `packages/runtime-cli/src/adapters/codex.ts` (`parse`):
+  any event of type `error` sets `failure`, and `ok` is `turns > 0 && failure
+  === undefined`, so one `error` event anywhere in the stream fails the run even
+  when a `turn.completed` follows it. `codex exec --json` prints an `error`
+  event for a recoverable condition (a dropped stream it reconnects, for
+  example) and goes on to finish the turn; the run's work is then thrown away,
+  the Attempt is recorded failed and the Work is retried, which spends another
+  Attempt on finished work. When the message of such an event contains a quota
+  or sign-in phrase, `vendorFailure` also gives it a `quota` or `signed-out`
+  kind and the Account is taken out of routing for a run that succeeded. Wanted
+  behaviour: a `turn.failed` event always fails the run (as today). An `error`
+  event fails the run only when no `turn.completed` comes after it: an error
+  that ends the stream (the case `failure-fields.test.ts` pins with
+  `usage_limit_exceeded`, with no turn.completed) keeps its failure, its message
+  and its typed `quota`/`signed-out` kind exactly as today. Cases by name: (1)
+  error then turn.completed: run ok, usage counted, no failure fields; (2)
+  turn.completed then error: failed, with the error's message and kind; (3)
+  error, then turn.failed: failed with the turn.failed message (the later event
+  wins, as today); (4) a stream with turns and no error: unchanged. Two Attempts
+  at once: the parse is a pure function of one stream, so there is no shared
+  state. The previous release failed case (1); it is a bug and nothing keeps
+  it."
+anchors:
+  - path: packages/runtime-cli/src/adapters/codex.ts
+    excerpt: "    if (event.type === 'turn.failed' || event.type === 'error') {"
+  - path: packages/runtime-cli/src/adapters/codex.ts
+    excerpt: "    ok: turns > 0 && failure === undefined,"
+  - path: packages/runtime-cli/tests/failure-fields.test.ts
+    excerpt: "    codex.parse(codexEvents({ type: 'error', message: 'x', error: {
+      message: 'x', codex_error_info: 'usage_limit_exceeded' } }), { structured:
+      false }).failure,"
+  - path: packages/testing/smoke/agents.test.ts
+    excerpt: test('a retry naming an unknown Worker is refused', () => {
+files:
+  - path: packages/runtime-cli/src/adapters/codex.ts
+    why: an `error` event that a later `turn.completed` follows does not fail the
+      run
+  - path: packages/runtime-cli/tests/fake-agent.mjs
+    why: "a `FAKE:codex-error-first` marker: a Codex run prints an `error` event
+      before its `turn.completed`"
+  - path: packages/testing/smoke/agents.test.ts
+    why: a Work on codex/1 whose stream has an early error event and completes ends
+      succeeded
+  - path: packages/runtime-cli/tests/failure-fields.test.ts
+    why: keeps pinning the error-without-completion case (read, extended only if a
+      case here is missing)
+tests:
+  - path: packages/testing/smoke/agents.test.ts
+    name: a Codex run with an error event before its completed turn succeeds through
+      the real Host
+    redFirst: true
+  - path: packages/runtime-cli/tests/failure-fields.test.ts
+    name: a codex error after the last turn.completed still fails with its typed kind
+    redFirst: false
+entry: "packages/testing/smoke/agents.test.ts: submit a Work to codex/1 through
+  the real CLI and Host with a brief containing `FAKE:codex-error-first`"
+doneWhen:
+  - text: A Work on a Codex Account whose stream prints an `error` event and then
+      completes the turn ends succeeded
+    test:
+      path: packages/testing/smoke/agents.test.ts
+      name: a Codex run with an error event before its completed turn succeeds through
+        the real Host
+  - text: An `error` event after the last `turn.completed` still fails the run with
+      its message and typed kind
+    test:
+      path: packages/runtime-cli/tests/failure-fields.test.ts
+      name: a codex error after the last turn.completed still fails with its typed
+        kind
+after:
+  - i-82
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - "`turn.failed` always fails the run"
+  - An `error` with no later turn.completed keeps its message and its typed
+    failure kind (the existing failure-fields test)
+  - No regex over the English text of the error; the order of events decides
+outOfScope:
+  - Classifying failures by vendor text (`vendor-text.ts`)
+  - Claude Code and Antigravity parsing
+  - Usage and cost accounting
+id: i-87

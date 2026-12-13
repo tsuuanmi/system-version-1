@@ -1,0 +1,81 @@
+title: A send that fails with a non-ProviderError after the click is unknown and
+  never resent
+goal: "Found by reading `dev` at d593da0a (review of packages/runtime-web/src,
+  2026-12-12). `Procedures.send` in
+  `packages/runtime-web/src/driver/procedures.ts` sets `pressed = true` from the
+  `onPerform` hook of `engine.act` and then catches errors of that act with `if
+  (!(error instanceof ProviderError)) throw error`. Playwright's own errors (a
+  `TargetClosedError` when Chrome or the tab dies at the click, a protocol
+  error) are not ProviderError, so after the click or key was made they are
+  rethrown. They do not reach the `unknown` result (`status: 'unknown'`,
+  `send_unknown`) that `turn.ts` turns into `Failure('send outcome unknown: not
+  resent', 'send_unknown')`; `expected()` rethrows them too, the `send` stage
+  fails with the generic code `failed`, and `failureOf` in `worker.ts` gives `{
+  kind: 'process', cause: 'exception' }`. The prompt may already be in the
+  Site's chat, but the failure says nothing of it, which breaks the invariant
+  that an unknown side effect is never blindly retried. Wanted behaviour: once
+  the click or key was made (`pressed`), whatever the act throws, a
+  ProviderError (other than the existing `aborted` rule) or not, is handled as
+  the ProviderError that was already handled after the press: the page is polled
+  for the new user turn for `sendAckMs`; a new turn gives `accepted`; none (or
+  the page closed meanwhile) gives `unknown` with the same evidence as today
+  (`urlBefore`, `urlAfter`, `composerChars`, mode), so the attempt ends with
+  `send_unknown` and nothing is resent. A non-ProviderError thrown BEFORE the
+  press is not a send: it is still rethrown as today. A ProviderError before the
+  press and the `aborted` case are unchanged. The evidence of a
+  non-ProviderError records no `error` kind (it has none); it must not put the
+  error's message text into the evidence. Two attempts at once: each has its own
+  tab and its own `send()`; nothing is shared. The release before rethrew such
+  an error, so the attempt ended as `process/exception`; a stored result keeps
+  reading as it did."
+anchors:
+  - path: packages/runtime-web/src/driver/procedures.ts
+    excerpt: "        if (!(error instanceof ProviderError)) throw error"
+  - path: packages/runtime-web/src/driver/procedures.ts
+    excerpt: "        await engine.act(map.composer.send, {}, { onPerform: () =>
+      void (pressed = true) })"
+  - path: packages/runtime-web/src/driver/procedures.ts
+    excerpt: "          ...(thrown instanceof ProviderError ? { error: thrown.kind }
+      : {}),"
+  - path: packages/runtime-web/tests/procedures.test.ts
+    excerpt: "test('an unknown send reads the page URLs, composer characters and
+      mode once more without resending', { skip, timeout: 60_000 }, async () =>
+      {"
+files:
+  - path: packages/runtime-web/src/driver/procedures.ts
+    why: in `send`, an error thrown after the press is handled as unknown whatever
+      its class; before the press it is rethrown as today
+  - path: packages/runtime-web/tests/procedures.test.ts
+    why: "pins the case on the fake page: an act that makes the click and then
+      throws a plain Error"
+tests:
+  - path: packages/runtime-web/tests/procedures.test.ts
+    name: a send whose act throws a plain Error after the click is unknown, reads
+      the page once more and is never resent
+    redFirst: true
+entryNone: the smoke suite runs with SYSTEM_NO_BROWSER=1 and the package's tests
+  use a headed Chrome stand-in (skipped without one), so no CLI, Host or MCP
+  call can arrange an error thrown by Playwright between the click and its
+  acknowledgement. The test calls the exported Procedures on the fake page, the
+  same ones the attempt calls
+doneWhen:
+  - text: "`procedures.send()` with an engine whose `act` calls `onPerform` and then
+      throws a plain `Error` returns `status: 'unknown'` with `evidence.outcome`
+      'unknown' and no `error` key, and the fake page saw the click once"
+    test:
+      path: packages/runtime-web/tests/procedures.test.ts
+      name: a send whose act throws a plain Error after the click is unknown, reads
+        the page once more and is never resent
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - "Unknown side effects are never blindly retried: an attempt that may have
+    sent is not resent"
+  - "The existing cases keep their results: a ProviderError before the press is
+    `rejected`, `aborted` is a cancel, an acknowledged send is `accepted`"
+  - No regex over the English text of an error message
+outOfScope:
+  - The mapping of `site` failures in `worker.ts` and what the controller does
+    with them
+  - Errors thrown after `send` returns (the wait and read stages)
+id: i-83

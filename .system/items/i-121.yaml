@@ -1,0 +1,73 @@
+title: tasks/get answers a JSON-RPC error, not a failed task, when the Host does
+  not answer
+goal: "Found by second-pass review of packages/mcp/src on dev. In the Tasks
+  adapter, `tasks/get` calls `forwarded('work.show')`; any error that is not
+  `instanceof RpcError` (a Host that is away during `system update` or a restart
+  for longer than the one reconnect `forwarded` makes, a timeout) becomes a
+  `result` with `resultType: 'complete', status: 'failed'` and a -32603 `error`
+  inside it. A client that follows a task from `work.submit` takes `failed` as
+  the end of the task while the Work goes on and succeeds: the next poll would
+  have said `working`. The same refusal from a Host of newer code whose own
+  RpcError class is not this process's one also fails `instanceof` (`client.ts`
+  matches by `constructor.name` for that reason). Wanted behaviour: a
+  `tasks/get` whose Host read did not get an answer replies with a JSON-RPC
+  error -32603 (as `tasks/cancel` already does for the same case) and never with
+  a terminal `status`; the client polls again. A Host that answered and refused
+  (it knows no such Work) stays -32602 `no task ...`. Both the RpcError of this
+  process and one of another release's class (same name) count as the Host
+  having answered. Two polls at once are independent. Previous release: the
+  failed-task answer. A task's terminal `failed` is kept only for a Work the
+  Host reports as failed."
+anchors:
+  - path: packages/mcp/src/mcp.ts
+    excerpt: "      if (error instanceof RpcError) return refuse(-32602, `no task
+      ${taskId}: ${error.message}`)"
+  - path: packages/mcp/src/mcp.ts
+    excerpt: "      // The Host answered and refused (it knows no such Work): the ID
+      names no task. Anything else is a Host that does not answer."
+  - path: packages/mcp/src/mcp.ts
+    excerpt: "          error: { code: -32603, message: (error as Error).message },"
+files:
+  - path: packages/mcp/src/mcp.ts
+    why: tasks/get answers refuse(-32603, ...) for a Host that did not answer; the
+      RpcError test also accepts another release's class by name
+  - path: packages/mcp/tests/mcp.test.ts
+    why: stub Host that rejects with NotRunning, and one that rejects with a
+      same-named RpcError of another class
+  - path: packages/testing/smoke/mcp-2026.test.ts
+    why: "through a real Host: tasks/get for an unknown Work still answers -32602
+      and for a running Work still answers working"
+tests:
+  - path: packages/mcp/tests/mcp.test.ts
+    name: tasks/get while the Host is not running answers a JSON-RPC error and no
+      task status
+    redFirst: true
+  - path: packages/mcp/tests/mcp.test.ts
+    name: tasks/get takes an RpcError of another class with the same name as the
+      Host's refusal
+entry: "packages/testing/smoke/mcp-2026.test.ts: mcptask-1 and mcptask-2 (real
+  Host; the answers for a working Work and an unknown ID stay as they are)"
+doneWhen:
+  - text: A tasks/get that gets NotRunning from the Host answers error -32603 and
+      has no result.status
+    test:
+      path: packages/mcp/tests/mcp.test.ts
+      name: tasks/get while the Host is not running answers a JSON-RPC error and no
+        task status
+  - text: A refusal from another release's RpcError class is still -32602 no task
+    test:
+      path: packages/mcp/tests/mcp.test.ts
+      name: tasks/get takes an RpcError of another class with the same name as the
+        Host's refusal
+after:
+  - i-120
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - "No pattern over an error's English text: the class is recognised by name or
+    type, not by message"
+  - tasks/cancel and the other tasks answers are unchanged
+outOfScope:
+  - Reading status only instead of the whole work.show record
+  - tasks/cancel racing a Work that ends between its two calls
+id: i-121

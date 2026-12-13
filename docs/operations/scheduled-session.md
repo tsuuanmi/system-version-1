@@ -25,7 +25,8 @@ retries a verify step, releases, or writes Items.
 A pass applies fixed rules:
 
 1. Read the Items of each repository in the order given (`status.items`, each Item's state as data, never the text of
-   `status`) and take Ready Items in `STATUS.md` order.
+   `status`) and take Ready Items in the order `status.items` lists them: by file name in `.system/items/`
+   (`readItemFiles`, `packages/work/src/gate.ts`).
 2. Pick the Workflow (`develop.yaml`, or `<name>.yaml` when the line carries `(workflow: <name>)`; from
    `<repo>/workflows/` when present, else the bundled Workflow of that name, `packages/workflows/`), store the Task
    `Carry out Item <id> of .system/items/: <line>` (plus a line `Keep <doc> in step` for each doc that
@@ -51,6 +52,7 @@ kernel when the process exits), so an overlapping start is not a failure: it exi
 notifier. After a killed pass, the next pass reads the Claims and Works left in `status`, adopts any running Work, and
 submits nothing twice. A pass claims as `scheduled/<schedule name>` (`scheduled/pass` without a Schedule) and adopts
 only Claims with that `who`; an Item claimed by anyone else is skipped, saying so.
+The schedule name is the file name without `.yaml`; one with a character outside letters, digits, `.`, `_` and `-` fails the Schedule (a Pass and `--check`) before any Item is read or Task stored.
 
 ## Schedules
 
@@ -91,7 +93,7 @@ Enable a timer with `systemctl --user enable --now system-schedule-<name>.timer`
 
 ## The check before a pass
 
-`system items carry --schedule <file> --check` starts nothing. It asks `workers.list` once and reports any of:
+`system items carry --schedule <file> --check` starts nothing. It asks `workers.list` once, for each repository of the Schedule once (by canonical path, in the order first named), and reports any of:
 
 - the Host does not answer;
 - a repository's status cannot be read;
@@ -135,24 +137,3 @@ the only place a secret may live):
 The notifier runs for every pass that took an Item or failed, and for a failed `--check`, never for a pass that found
 nothing Ready. A notifier that fails is reported on stderr and does not change the exit code. Without a notifier, the
 report ID and errors still go to the journal.
-
-## Removing the installed `system-night-session` units
-
-The old model-caller launcher (`system-night-session`) has been deleted. If its user units are still installed on the
-machine, remove them after enabling your Schedule timer:
-
-1. Write your Schedule file (for example `~/.system/schedules/daily.yaml`), run `system init`, and enable it with
-   `systemctl --user enable --now system-schedule-daily.timer`.
-2. Stop and disable the old timer:
-
-```sh
-systemctl --user disable --now system-night-session.timer
-```
-
-3. Delete the old unit files (and any drop-in directory) and reload systemd:
-
-```sh
-rm -f ~/.config/systemd/user/system-night-session.service ~/.config/systemd/user/system-night-session.timer
-rm -rf ~/.config/systemd/user/system-night-session.service.d
-systemctl --user daemon-reload
-```

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { itemFileAnchorProblems } from '../src/anchors.ts'
 import { ItemFinishedError, WorkError } from '../src/errors.ts'
 import { ItemGate, readStatus, type ClaimTable } from '../src/gate.ts'
-import type { ItemFile } from '../src/item.ts'
-import type { Item } from '../src/status-parse.ts'
+import type { Item, ItemFile } from '../src/item.ts'
 import type { Claim, WorkRecord } from '../src/record.ts'
 import { addWorktree, captureTree, isAncestor } from '@system/git'
 import { git as sh, makeRepo } from '../../testing/support/repo.ts'
@@ -284,6 +284,108 @@ test('itemid-1: task.new refuses an Item whose earlier Work merged, naming the W
   await gate.checkTask('a-3', REPO)
 })
 
+const itemYaml = (id: string) =>
+  [`id: ${id}`, `title: T ${id}`, `goal: Do ${id}`, 'anchors: []', 'files: []', 'tests: []', 'entryNone: none', 'doneWhen: []', ''].join('\n')
+
+/** How many git processes `readStatus` starts for a repository of `count` Item files, counted from git's own trace2 events (`start`). */
+async function gitProcessesFor(count: number): Promise<number> {
+  const files: Record<string, string> = {}
+  for (let i = 1; i <= count; i++) files[`.system/items/i-${i}.yaml`] = itemYaml(`i-${i}`)
+  const r = makeRepo({ branch: 'dev', files })
+  const bin = mkdtempSync(join(tmpdir(), 'system-trace-'))
+  const trace = join(bin, 'trace.json')
+  const realPath = process.env.PATH
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nPATH='${realPath}' GIT_TRACE2_EVENT='${trace}' exec git "$@"\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  writeFileSync(trace, '')
+  process.env.PATH = `${bin}:${realPath}`
+  try {
+    const st = await readStatus(r.dir)
+    assert.equal(st.items.length, count)
+    return readFileSync(trace, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { event: string })
+      .filter((e) => e.event === 'start').length
+  } finally {
+    process.env.PATH = realPath
+    rmSync(bin, { recursive: true, force: true })
+    rmSync(dirname(r.dir), { recursive: true, force: true })
+  }
+}
+
+test('readStatus starts the same number of git processes for 3 Item files as for 30', async () => {
+  const few = await gitProcessesFor(3)
+  const many = await gitProcessesFor(30)
+  assert.ok(few > 0)
+  assert.equal(many, few)
+})
+
+function countGitFetches(tracePath: string): number {
+  return readFileSync(tracePath, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { event: string; name?: string })
+    .filter((e) => e.event === 'cmd_name' && e.name === 'fetch').length
+}
+
+test('concurrent readStatus calls start one git fetch and a read after a failed fetch starts none', async () => {
+  const bin = mkdtempSync(join(tmpdir(), 'system-fetch-trace-'))
+  const trace = join(bin, 'trace.json')
+  const realPath = process.env.PATH
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nPATH='${realPath}' GIT_TRACE2_EVENT='${trace}' exec git "$@"\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  writeFileSync(trace, '')
+  process.env.PATH = `${bin}:${realPath}`
+
+  const r1 = makeRepo({ branch: 'dev', files: { '.system/items/i-1.yaml': itemYaml('i-1') } })
+  const bare1 = join(r1.root, 'origin.git')
+  const r2 = makeRepo({ branch: 'dev', files: { '.system/items/i-2.yaml': itemYaml('i-2') } })
+  const bare2 = join(r2.root, 'origin.git')
+
+  try {
+    sh(r1.root, 'init', '--bare', '--quiet', '-b', 'dev', bare1)
+    sh(r1.dir, 'remote', 'add', 'origin', bare1)
+    sh(r1.dir, 'push', '--quiet', 'origin', 'dev')
+    sh(r1.dir, 'fetch', '--quiet', 'origin', 'dev')
+
+    writeFileSync(trace, '')
+    const concurrent = await Promise.all([readStatus(r1.dir), readStatus(r1.dir), readStatus(r1.dir)])
+    for (const st of concurrent) {
+      assert.equal(st.items.length, 1)
+      assert.match(st.note, /^read origin\/dev /)
+    }
+    assert.equal(countGitFetches(trace), 1)
+
+    sh(r2.root, 'init', '--bare', '--quiet', '-b', 'dev', bare2)
+    sh(r2.dir, 'remote', 'add', 'origin', bare2)
+    sh(r2.dir, 'push', '--quiet', 'origin', 'dev')
+    sh(r2.dir, 'fetch', '--quiet', 'origin', 'dev')
+    rmSync(bare2, { recursive: true, force: true })
+
+    writeFileSync(trace, '')
+    const first = await readStatus(r2.dir)
+    assert.equal(first.items.length, 1)
+    assert.match(first.note, /fetch failed \(/)
+    assert.equal(countGitFetches(trace), 1)
+
+    const second = await readStatus(r2.dir)
+    assert.equal(second.items.length, 1)
+    assert.match(second.note, /fetch failed \(/)
+    assert.equal(second.note, first.note)
+    assert.equal(countGitFetches(trace), 1)
+
+    const forced = await readStatus(r2.dir, { fetchAfterMs: 0 })
+    assert.match(forced.note, /fetch failed \(/)
+    assert.equal(countGitFetches(trace), 2)
+  } finally {
+    process.env.PATH = realPath
+    rmSync(bin, { recursive: true, force: true })
+    rmSync(r1.root, { recursive: true, force: true })
+    rmSync(r2.root, { recursive: true, force: true })
+  }
+})
+
 test('itemf-2: readStatus reads .system/items/ when present, names bad files by path, keeps markers, and checks itemFileAnchorProblems', async () => {
   const r = makeRepo({
     branch: 'dev',
@@ -397,4 +499,35 @@ test('YAML-only reads refuse an absent .system/items/ once and ignore STATUS.md'
   assert.deepEqual(parsed.items, [])
   assert.equal(parsed.problems.length, 1)
   assert.match(parsed.problems[0]!, /^\.system\/items\/i-1\.yaml:/)
+})
+
+test('an Item with a Work a newer release wrote is busy', async () => {
+  const newer = [{ id: 'work:frozen', kind: 'dropped-keys' as const, details: 'keys this release does not know: x', item: { id: 'a-2', repository: REPO } }]
+  const done = [mergedWork('work:done-a-1', { item: { id: 'a-1', repository: REPO }, at: MERGED_AT })]
+  const gate = new ItemGate({ records: () => done, claims: memoryClaims(), readStatus: async () => reading(SPECS), newer: () => newer })
+  const decide = await gate.deciding({ id: 'a-2', repository: REPO })
+  assert.throws(() => decide!({ id: 'a-2', repository: REPO }), /work:frozen.*needs a newer release/)
+  assert.throws(() => decide!({ id: 'a-2', repository: REPO }), WorkError)
+  // `claim` refuses too, and an Item the frozen Work does not name is free
+  await assert.rejects(gate.claim(REPO, 'a-2', caller('s')), /work:frozen.*needs a newer release/)
+  const other = await gate.deciding({ id: 'a-3', repository: REPO }, true)
+  assert.ok(other!({ id: 'a-3', repository: REPO }))
+  assert.ok(await gate.claim(REPO, 'a-3', caller('s')))
+})
+
+test('force lifts the newer-release freeze in deciding and in claim, and without force both refuse naming force', async () => {
+  const newer = [{ id: 'work:frozen', kind: 'dropped-keys' as const, details: 'keys this release does not know: x', item: { id: 'a-2', repository: REPO } }]
+  const gate = new ItemGate({ records: () => [], claims: memoryClaims(), readStatus: async () => reading(SPECS), newer: () => newer })
+  const refused = await gate.deciding({ id: 'a-2', repository: REPO })
+  assert.throws(() => refused!({ id: 'a-2', repository: REPO }), /work:frozen.*\(--force\)/)
+  await assert.rejects(gate.claim(REPO, 'a-2', caller('s')), /work:frozen.*to claim it on purpose, give force \(--force\)/)
+  const lifted = await gate.deciding({ id: 'a-2', repository: REPO }, true)
+  assert.ok(lifted!({ id: 'a-2', repository: REPO }))
+  const claim = await gate.claim(REPO, 'a-2', caller('s'), true)
+  assert.equal(claim.item, 'a-2')
+  // another caller's claim without force is still refused
+  await assert.rejects(gate.claim(REPO, 'a-2', caller('t')), /to claim it on purpose/)
+  // with force the other checks still run: another caller's claim needs its own force
+  assert.ok(await gate.claim(REPO, 'a-3', caller('s')))
+  await assert.rejects(gate.claim(REPO, 'a-3', caller('t')), /to take it over on purpose/)
 })

@@ -92,11 +92,15 @@ ADR-0038): each does what an operator command does after its terminal confirmati
 - **Listed only where allowed.** A tool is listed when the Operator socket answers, its switch is on (default on), and
   the client's name (`clientInfo`) is in `approval.clients` (default `['claude-code']`); the server reads the policy
   from the Host's `approval.policy`.
-- **Listed again after a restart.** A list left short only because the Host or the Operator socket did not answer is
-  checked again every `CLOCKS.approvalListPollMs` while the connection lasts; once the tools can be listed the server
+- **Listed again after a restart.** A list waits for the Host's answer at most `CLOCKS.connectRetryMs`; past it, it
+  answers the code's own tools without the approval tools, as short. A list left short only because the Host or the
+  Operator socket did not answer (or did not in time) is checked again every `CLOCKS.approvalListPollMs` while the connection lasts; once the tools can be listed the server
   sends `tools/list_changed`, so the client lists again with no `/mcp reconnect`. A refusal by policy sends nothing.
 - **A person confirms each call.** Each tool carries `_meta["anthropic/requiresUserInteraction"]`, so Claude Code asks
   the person at every call, in every permission mode; a client that cannot ask (`claude -p`, `dontAsk`) denies it.
+  With the profile's `approval.confirm: false` (ADR-0045, temporary) `approval.decide`, `work.verifyAgain` and
+  `release.approve` are listed without the key; `workers.recheck` and `workers.loginRemote` keep it. A Host that gives no
+  `confirm` reads as true.
 - **Sent and recorded as a human's.** A call goes over the Operator socket as a `human` caller with channel `mcp`, the
   client's name and version; the record keeps the channel (records written before it read as `terminal`).
 - **The Host decides.** The Host refuses an `mcp`-channel call the policy does not allow, whatever this server listed.
@@ -211,7 +215,9 @@ exits or execs with stdout bytes queued.
 ### Result bounds
 
 A tool result over 32 KiB (`RESULT_BOUND`) is cut at the bound with a marker line giving its full size and the call
-that returns the rest; the Host and the CLI keep everything. `artifact.cat` through MCP reads 24,000 bytes unless
+that returns the rest; the Host and the CLI keep everything. A cut result is an error result (`isError: true`) with the cut text
+and no `structuredContent`, which is whole or absent (the SDK client does not check an error result against the `outputSchema`);
+a result within the bound has `structuredContent` and no `isError`. `artifact.cat` through MCP reads 24,000 bytes unless
 `maxBytes` says otherwise, and its `offset` and `maxBytes` read the rest. A `work.show` result (also as a resource)
 drops its oldest events first and reports `omittedEvents` and a note; `work.events` returns them. The marker for
 `work.events` says to call it again with `after` set to the last `seq` read; for `work.trace`, to read the log or

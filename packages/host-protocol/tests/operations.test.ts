@@ -339,7 +339,14 @@ test('every method of the table round-trips over the socket', async () => {
   assert.deepEqual(await call('artifact.confirm', { subject: `sha256:${'a'.repeat(64)}`, note: 'ok' }), {
     confirmation: `confirmation:sha256:${'a'.repeat(64)}`,
   })
-  assert.deepEqual(await call('approval.policy', {}), { heldWork: true, verifyAgain: true, releaseApprove: true, accounts: true, clients: ['claude-code'] })
+  assert.deepEqual(await call('approval.policy', {}), {
+    heldWork: true,
+    verifyAgain: true,
+    releaseApprove: true,
+    accounts: true,
+    clients: ['claude-code'],
+    confirm: true,
+  })
   assert.deepEqual(await call('release.approve', { commit: 'ABCDEF1' }), { approval: 'approval:abcdef1' })
   assert.deepEqual(await call('defect.add', { subject: 'p-1', foundBy: 'work:x', reason: 'broke', guardrail: 'packages/work/tests/defect.test.ts' }), {
     defect: 'defect:p-1',
@@ -529,6 +536,12 @@ test('work.submit rejects scalar Workflow contents with a clear path-or-contents
     client.call('work.submit', { workflow: 'hello', run: false }),
     /neither the path of a readable \.yaml file nor the contents of a Workflow/,
   )
+})
+
+test('work.submit with a workflow that parses to a list says it is neither a readable file nor a Workflow', async () => {
+  const { open } = await started()
+  const client = await open()
+  await assert.rejects(client.call('work.submit', { workflow: '[a]', run: false }), /neither the path of a readable \.yaml file nor the contents of a Workflow/)
 })
 
 test('the same work.submit with the same commandId gives one Work, and another body is refused', async () => {
@@ -996,4 +1009,29 @@ test('rel-2: release.approve is refused on the caller socket whatever the caller
   assert.deepEqual(await operator.call('release.approve', { commit: 'abcdef1' }), { approval: 'approval:abcdef1' })
   await assert.rejects(operator.call('release.approve', { commit: 'main' }), /-32602|invalid|commit/i)
   await assert.rejects((await open(agent, 'operator')).call('release.approve', { commit: 'abcdef1' }), (error: { code: number }) => error.code === NOT_ALLOWED)
+})
+
+/** Writes that say neither `once` nor `idempotent`, one reason each: after a lost connection the client does not send them again. */
+const NOT_ONCE: Record<string, string> = {
+  'item.claim': 'the claim is held in memory only; a repeat after a restart is another claim (the caller sees the error)',
+  'item.release': 'the release is held in memory only; a repeat after a restart is another release (the caller sees the error)',
+  'task.new': 'takes a commandId but stores a Task Artifact from the tip fetched now; a repeat after `dev` moved is another harmless Task',
+  'milestone.merge': 'takes a commandId but fetches the tip of origin/dev now, so a repeat is another integration Task',
+  'workers.login': 'a sign-in opens a window or imports cookies; it takes no commandId and is not repeated',
+  'workers.loginRemote': 'starts a viewer with a new token; a repeat is a second viewer',
+  'workers.loginWait': 'waits on or cancels a sign-in that is already running; its outcome is not the same twice',
+  'workers.recheck': 'opens the profile headed and checks again; a repeat is another check',
+}
+
+test('every write says how a repeat is handled', () => {
+  const table = tableOf(operations({} as Services)) as Record<string, { read?: boolean; once?: boolean; idempotent?: boolean }>
+  const bad = Object.entries(table)
+    .filter(([name, row]) => row.read !== true && row.once !== true && row.idempotent !== true && !(name in NOT_ONCE))
+    .map(([name]) => name)
+  assert.deepEqual(bad, [], 'a write needs `once`, `idempotent` or an entry of NOT_ONCE')
+  for (const name of Object.keys(NOT_ONCE)) {
+    const row = table[name]
+    assert.ok(row, `NOT_ONCE names ${name}, which is not an operation`)
+    assert.ok(row.read !== true && row.once !== true && row.idempotent !== true, `${name} says how a repeat is handled and is in NOT_ONCE`)
+  }
 })

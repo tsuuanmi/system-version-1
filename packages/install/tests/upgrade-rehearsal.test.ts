@@ -4,8 +4,8 @@
  * it builds two releases, so only the `upgrade` check of .system/checks.yaml runs it.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -45,6 +45,12 @@ test('revertstore-1: after the revert the previous release shows the Work the ne
   const ran = await good
   assert.equal(ran.status, 0, ran.output)
   assert.match(ran.output, /the previous release read work:\S+ after the revert, with its terminal event/)
+  assert.match(ran.output, /the new release wrote a `commands` row with defect.add/)
+  // Item i-51: refused while a Work has a future key, when the last release can answer; else the step says it is skipped.
+  assert.match(
+    ran.output,
+    /ok: the revert was refused while work:\S+ had a key the last release does not know|skipped: the last release cannot read a newer store yet/,
+  )
 })
 
 test('Escaped defect 7: a checks.yaml key that the last release does not know fails the rehearsal, naming the refusal', { timeout: 850_000 }, async () => {
@@ -62,4 +68,61 @@ test('a second rehearsal with the same cache reuses the built last release and r
   assert.equal(built.length, 1, outputs.join('\n----\n'))
   assert.equal(reused.length, 1, outputs.join('\n----\n'))
   assert.doesNotMatch(reused[0] ?? '', /building the last release in /)
+})
+
+// Item i-136: the release branch, integration branch and remote come from the repository's `.system/repository.yaml` (read by
+// `repositoryConfig` of @system/work, the one reader), not from literals. These cases start the script on a scratch repository
+// (`--repository`) and need no build of any release: the first stops before it, the second is stopped once it names its last release.
+const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+function scratchRepository(config: string, branches: string[]) {
+  const root = mkdtempSync(join(tmpdir(), 'upg-cfg-'))
+  const dir = join(root, 'repo')
+  mkdirSync(join(dir, '.system'), { recursive: true })
+  git(dir, 'init', '-q', '-b', 'trunk')
+  writeFileSync(join(dir, '.system', 'repository.yaml'), config)
+  writeFileSync(join(dir, '.system', 'checks.yaml'), 'checks:\n  - name: unit\n    run: "true"\n')
+  const env = ['-c', 'user.name=t', '-c', 'user.email=t@localhost', '-c', 'commit.gpgsign=false']
+  git(dir, ...env, 'add', '-A')
+  git(dir, ...env, 'commit', '-q', '-m', 'one')
+  for (const branch of branches) git(dir, 'branch', branch)
+  return { root, dir, sha: git(dir, 'rev-parse', 'HEAD') }
+}
+const rehearseIn = (root: string, dir: string, stopAt?: RegExp) =>
+  new Promise<{ status: number | null; output: string }>((done) => {
+    const child = spawn(process.execPath, [join(repo, 'packages', 'install', 'bin', 'upgrade-rehearsal.mjs'), '--repository', dir], {
+      cwd: repo,
+      env: { ...process.env, TMPDIR: root },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let output = ''
+    for (const stream of [child.stdout, child.stderr])
+      stream.on('data', (data) => {
+        output += data
+        if (stopAt?.test(output)) child.kill('SIGKILL')
+      })
+    child.on('exit', (status) => done({ status, output }))
+  })
+
+test('a repository whose repository.yaml names another release branch is rehearsed from that branch, and a missing one is refused naming it before any build', {
+  timeout: 120_000,
+}, async () => {
+  const missing = scratchRepository('releaseBranch: stable\nremote: upstream\n', [])
+  const refused = await rehearseIn(missing.root, missing.dir)
+  assert.notEqual(refused.status, 0, refused.output)
+  assert.match(refused.output, /upgrade rehearsal failed/)
+  assert.match(refused.output, /refs\/remotes\/upstream\/stable/)
+  assert.match(refused.output, /refs\/heads\/stable/)
+  assert.doesNotMatch(refused.output, /origin\/main|building the last release/)
+
+  const invalid = scratchRepository('releaseBranch: stable\nnoSuchKey: 1\n', ['stable'])
+  const schema = await rehearseIn(invalid.root, invalid.dir)
+  assert.notEqual(schema.status, 0, schema.output)
+  assert.match(schema.output, /\.system\/repository\.yaml/)
+  assert.match(schema.output, /noSuchKey/)
+  assert.doesNotMatch(schema.output, /building the last release/)
+
+  const present = scratchRepository('releaseBranch: stable\n', ['stable'])
+  const started = await rehearseIn(present.root, present.dir, /the last release is /)
+  assert.match(started.output, new RegExp(`the last release is refs/heads/stable ${present.sha.slice(0, 12)}`))
+  for (const { root } of [missing, invalid, present]) rmSync(root, { recursive: true, force: true })
 })

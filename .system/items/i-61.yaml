@@ -1,0 +1,109 @@
+title: A check interrupted by its timeout under the Sandbox keeps the output its
+  processes print after it
+goal: "Measured on 2026-12-12. The Works of i-10 ran the `unit` check to its
+  1800 s timeout three times (90 min of machine); each stored `check-run` has
+  `timedOut: true`, `durationMs` about 1805000 and a `stdoutTail` that ends in
+  the middle of the test results, with no `failing tests` summary, so nothing
+  says which test hung. Run by hand outside the Sandbox, the same commit
+  (94464e8e) prints at the interrupt `✖ packages/work/tests/host.test.ts` and `✖
+  packages/work/tests/slots.test.ts` in a `failing tests` summary: Node 24 names
+  the hung files. Cause, reproduced with a hung first test file and 60 files of
+  400 tests behind it, all under `timeout -s INT -k 10 8 /bin/sh -c ...`:
+  outside a pid namespace through a wrapper that uses `spawnSync` (as
+  `scripts/unit-affected.ts` does) the output is 24080 lines with the summary;
+  under `bwrap --unshare-pid` through the same wrapper it is 107 and 121 lines
+  without it (two runs); under `bwrap --unshare-pid` with `node --test` as the
+  shell's own command it is 24080 lines with the summary; under bwrap without
+  `--unshare-pid` through the wrapper, 24080 with it. So: the interrupt reaches
+  the whole group, the wrapper (blocked in `spawnSync`) dies at once, `timeout`
+  returns, the Sandbox's pid namespace ends (the DSH sandbox passes
+  `--unshare-pid`) and the kernel kills the test runner while it is still
+  printing. The comment in `runCheck` states the intent that is not met. Wanted
+  behaviour: when a check is interrupted by its timeout, the processes of the
+  check that are still running keep running, and their output is still read,
+  until they have all exited or the existing clock `checkKillAfterMs` has passed
+  since the interrupt, with the Sandbox on as without it; only then is what is
+  left killed. The stored `stdoutTail` then holds what the runner printed after
+  the interrupt. No new clock and no new key in `check-run@1`. A check that ends
+  by itself (no timeout) is not delayed: nothing waits when no process of the
+  check is left. The case of a process that never exits after the interrupt: it
+  is killed at `checkKillAfterMs`, as `timeout -k` does today, and the verdict
+  is the same timeout failure. The fix is in how `runCheck` runs a check, so it
+  holds for every check and every repository (a `corepack pnpm ...` or `uv run
+  ...` command is a wrapper too), not only in `scripts/unit-affected.ts`."
+anchors:
+  - path: packages/verifiers/src/check-run.ts
+    excerpt: "  // `timeout` interrupts the whole group first, so a test runner says
+      what it was running; the abort is the backstop."
+  - path: packages/verifiers/src/check-run.ts
+    excerpt: "  const argv = ['timeout', '-s', 'INT', '-k',
+      String(CLOCKS.checkKillAfterMs / 1000), String(check.timeoutSeconds),
+      '/bin/sh', '-c', check.run]"
+  - path: packages/work/src/clocks.ts
+    excerpt: "  checkKillAfterMs: { ms: 10_000, kind: 'backstop', why: '`timeout
+      -k`: time after the interrupt before a check still running is killed' },"
+  - path: scripts/unit-affected.ts
+    excerpt: const r = spawnSync(process.execPath, ['--import',
+      './packages/testing/support/clean-git-env.mjs', '--test', ...files], {
+  - path: packages/verifiers/tests/sandbox.test.ts
+    excerpt: test('a required check still writes its worktree and scratch home
+      inside the Sandbox', { skip }, async () => {
+files:
+  - path: packages/verifiers/src/check-run.ts
+    why: how a check is run so that its processes outlive the first one until they
+      exit or checkKillAfterMs passes
+  - path: packages/verifiers/tests/sandbox.test.ts
+    why: "the test under the real Sandbox: a wrapper, a hung test file and a large
+      output"
+  - path: packages/testing/smoke/verify.test.ts
+    why: "through a real Host: the verdict's evidence of a timed-out check holds the
+      runner's summary"
+  - path: packages/verifiers/README.md
+    why: says what is kept of a check that timed out
+tests:
+  - path: packages/verifiers/tests/sandbox.test.ts
+    name: a check that times out in the Sandbox while its test runner is a
+      grandchild of a wrapper keeps the runner's failing tests summary in its
+      stdout tail
+    redFirst: true
+  - path: packages/testing/smoke/verify.test.ts
+    name: through a real Host, the check-run of a check that timed out names the
+      hung test file its runner printed after the interrupt
+    redFirst: true
+entry: packages/testing/smoke/verify.test.ts
+doneWhen:
+  - text: "Under the real Sandbox, a check whose command is a wrapper that starts
+      `node --test` with `spawnSync` over a hung first file and enough later
+      output to take longer than the wrapper's exit, and that reaches its
+      `timeoutSeconds`, has `timedOut: true` and a `stdoutTail` holding `failing
+      tests` and the hung file's path"
+    test:
+      path: packages/verifiers/tests/sandbox.test.ts
+      name: a check that times out in the Sandbox while its test runner is a
+        grandchild of a wrapper keeps the runner's failing tests summary in its
+        stdout tail
+  - text: "Through a real Host with the Sandbox on, the `check-run` Artifact in the
+      evidence of such a timed-out check names the hung test file, and the
+      verdict's failure stays `{ kind: 'check', check, cause: 'timeout' }`"
+    test:
+      path: packages/testing/smoke/verify.test.ts
+      name: through a real Host, the check-run of a check that timed out names the
+        hung test file its runner printed after the interrupt
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - "No new clock, no constant bound and no sleep: the wait after the interrupt
+    is the existing `checkKillAfterMs`"
+  - No key is added to `check-run@1` or to `.system/checks.yaml`
+  - A check never runs outside the Sandbox to get this, and the Sandbox's
+    enforcement is not lowered
+  - A check that does not time out takes no longer than today
+outOfScope:
+  - Ending a check early when it prints nothing for a while (a stall bound read
+    from config); the operator decides it apart
+  - "Putting the hung file into `failure.test` or the verdict's reason: i-42
+    changes how a reason is built, so that follows it"
+  - Why packages/work/tests/host.test.ts and slots.test.ts hang at commit
+    94464e8e (Item i-10's own change)
+  - A change to the DSH sandbox package
+id: i-61

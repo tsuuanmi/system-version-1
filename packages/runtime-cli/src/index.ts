@@ -187,11 +187,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const value = key ? (await credentials.resolve(key).catch(() => undefined))?.value : undefined
     return value === undefined ? undefined : createHash('sha256').update(value).digest('hex')
   }
+  // One home for the rule: a mark whose credential now differs from the one it was set under is removed (the status and both quota answers call this).
+  const dropIfCredentialChanged = async (ref: string): Promise<void> => {
+    const out = signedOut.get(ref)
+    if (out?.digest !== undefined && (await digestOf(ref)) !== out.digest) signedOut.delete(ref)
+  }
   // The Account's view as its Runtime tells it: a refused or registering one included; its version is asked apart (`versions`).
   const statusOf = async (status: AccountStatus): Promise<AccountStatus> => {
     if (locks.has(status.ref)) return { ...status, available: false, reason: LOCKED_REASON }
-    const out = signedOut.get(status.ref)
-    if (out?.digest !== undefined && (await digestOf(status.ref)) !== out.digest) signedOut.delete(status.ref)
+    await dropIfCredentialChanged(status.ref)
     return signedOut.has(status.ref) ? { ...status, available: false, reason: SIGNED_OUT_REASON } : { ...status }
   }
   const quotas = new Map<string, QuotaCache>()
@@ -204,12 +208,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (cache) {
       if (options?.fresh) cache.invalidate()
       const report = await cache.get()
+      await dropIfCredentialChanged(ref)
       if ('unreadable' in report && report.signedOut) signedOut.set(ref, { byAttempt: false, digest: await digestOf(ref) })
       else if (!('unreadable' in report) || !signedOut.get(ref)?.byAttempt) signedOut.delete(ref)
+      // A mark an Attempt set outlives an unreadable read: routing reads this answer, and ranks any other unreadable one as a step it may take.
+      if ('unreadable' in report && signedOut.has(ref)) return { unreadable: SIGNED_OUT_REASON, signedOut: true }
       return report
     }
     const status = statuses.find((s) => s.ref === ref)
     if (!status) return { unreadable: `no quota reader for ${ref}` }
+    // An Account with no quota reader is marked signed out only by an Attempt: routing reads the mark here, as it does a failed read.
+    if ((await statusOf(status)).reason === SIGNED_OUT_REASON) return { unreadable: SIGNED_OUT_REASON, signedOut: true }
     if (status.reason === REGISTERING) return { unreadable: 'still registering' }
     return { unreadable: status.available ? `no quota reader for ${ref}` : `not registered: ${status.reason}` }
   }
@@ -325,7 +334,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           // When the provider still refuses, the next attempt fails `locked` and stores the lock again.
           recheck: async () => {
             const lock = locks.get(account.ref)
-            if (!lock) return { ready: true, state: 'ready', detail: 'not locked' }
+            if (!lock) {
+              // The operator vouches for a signed-out Account too: the mark leaves the set, nothing is sent; the next attempt that fails `signed-out` sets it again.
+              const mark = signedOut.get(account.ref)
+              if (!mark) return { ready: true, state: 'ready', detail: 'not locked' }
+              signedOut.delete(account.ref)
+              // The cached report may be the signed-out read that set the mark: drop it, so the next quota read asks the provider again (nothing is sent now).
+              quotas.get(account.ref)?.invalidate()
+              return { ready: true, state: 'ready', detail: `signed-out mark set by ${mark.byAttempt ? 'an attempt' : 'a quota read'} removed` }
+            }
             await lockTable?.delete(account.ref)
             locks.delete(account.ref)
             return { ready: true, state: 'ready', detail: `lock recorded at ${new Date(lock.at).toISOString()} cleared` }

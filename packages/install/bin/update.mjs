@@ -27,7 +27,16 @@
 // `system update --to <release>` (Item revert-1) is the way back: it switches `current` to a kept release through steps 4-6 only.
 import { createHash } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
-import { installCheckPending, readInstallRecord, removeHold, removeInstallRecord, updateAlive, writeHold, writeInstallRecord } from './records.mjs'
+import {
+  acquireUpdateLock,
+  installCheckPending,
+  readInstallRecord,
+  removeHold,
+  removeInstallRecord,
+  updateAlive,
+  writeHold,
+  writeInstallRecord,
+} from './records.mjs'
 import { launcherText, linkItemSkill, releaseEntry, releaseWorkflow, unitOverlays } from './service.mjs'
 
 /**
@@ -294,7 +303,25 @@ const linkSkill = ({ install, home, readlink, exists, switchLink, mkdir, log }) 
   }
 }
 
+/**
+ * The Work and Artifact IDs the target release's own `doctor --store --json` (read-only, safe beside a running Host) says it cannot read: its
+ * `unreadable` array. A release from before that check, or one that cannot run, says nothing: one log line, and the revert goes on (as it
+ * did before this check), so only a release that ships the check protects a revert to it.
+ */
+async function targetUnreadable({ run, release, read, exists, log }) {
+  try {
+    const entry = releaseEntry(release, exists, read)
+    const answer = JSON.parse((await run(process.execPath, [entry, 'doctor', '--store', '--json'])).stdout)
+    if (Array.isArray(answer?.unreadable)) return answer.unreadable.map(String)
+  } catch {
+    // no answer: said below
+  }
+  log('the release cannot say whether it reads the store; going on')
+  return []
+}
+
 async function revert({
+  lock,
   install,
   home,
   mkdir,
@@ -331,6 +358,13 @@ async function revert({
   }
   const release = join(install, 'releases', commit)
   try {
+    const unreadable = await targetUnreadable({ run, release, read, exists, log })
+    if (unreadable.length > 0) {
+      log(
+        `${commit.slice(0, 12)} cannot read the store: ${unreadable.join(', ')} were written by a newer release; the revert needs a newer release (update forward, or let that Work end on the newer release); current stays ${before ?? 'unset'}`,
+      )
+      return 1
+    }
     const listed = (await run('git', ['-C', repo, 'show', `${commit}:.system/checks.yaml`])).stdout
     const pending = (await hasAfterInstall(listed)) && before !== undefined
     let task
@@ -369,12 +403,25 @@ async function revert({
   }
 }
 
-export async function update({ to, ...deps }) {
-  if (to !== undefined) return revert({ to, ...deps })
-  return upgrade(deps)
+export async function update({ to, acquireLock = acquireUpdateLock, ...deps }) {
+  // Item i-91: one update at a time on an install; a second refuses and changes nothing. The lock ends however the update ends.
+  const lock = acquireLock(deps.install, { commit: to })
+  if (!lock.held) {
+    deps.log(
+      `another system update (pid ${lock.holder.pid}${lock.holder.commit ? `, ${lock.holder.commit.slice(0, 12)}` : ''}) holds this install; nothing was changed`,
+    )
+    return 1
+  }
+  try {
+    if (to !== undefined) return await revert({ to, ...deps, lock })
+    return await upgrade({ ...deps, lock })
+  } finally {
+    lock.release()
+  }
 }
 
 async function upgrade({
+  lock,
   install,
   home,
   mkdir,
@@ -410,13 +457,19 @@ async function upgrade({
     if (!exists(repo)) await must('git clone', run('git', ['clone', '--no-checkout', origin, repo]))
     await must('git fetch', git('fetch', '--quiet', 'origin', 'main'))
     const commit = lastLine(await must('git rev-parse', git('rev-parse', 'FETCH_HEAD')))
+    lock.setCommit(commit)
     const before = readlink(link)
     const { record: stored, invalid } = readInstallRecord({ read }, install)
     if (invalid) log(`${invalid}; it is replaced by a new Install record`)
     if (before === `releases/${commit}`) {
-      const waiting = stored?.commit === commit && installCheckPending(stored)
+      const pending = stored?.commit === commit && installCheckPending(stored)
+      // A pending check whose updater is gone is finished here, as the Host does (Item i-92); a live updater finishes its own.
+      if (pending && !updateAlive(stored)) {
+        log(`${commit.slice(0, 12)} is already current; its install check is pending and its update is gone: finishing it`)
+        return (await finishInstallCheck({ install, run, read, write, remove, exists, switchLink, log, sleep, now, waitMs })) ? 0 : 1
+      }
       log(
-        `${commit.slice(0, 12)} is already current${waiting ? '; its install check is pending, and the Host that runs it finishes it (`system update --finish-pending`)' : ''}`,
+        `${commit.slice(0, 12)} is already current${pending ? '; its install check is pending, and the Host that runs it finishes it (`system update --finish-pending`)' : ''}`,
       )
       return 0
     }
@@ -554,7 +607,12 @@ async function upgrade({
 
     // The afterInstall checks of this commit, run against the installed release (not the checkout). When there are any, the switch
     // leaves a record (Item upd-1): a killed update, or a Host that restarts, still finds the check to complete.
-    const listed = (await git('show', `${commit}:.system/checks.yaml`)).stdout
+    const shown = await git('show', `${commit}:.system/checks.yaml`)
+    if (shown.status !== 0) {
+      log(`the .system/checks.yaml of ${commit.slice(0, 12)} could not be read (git show exited ${shown.status}); current stays ${before ?? 'unset'}`)
+      return 1
+    }
+    const listed = shown.stdout
     const pending = (await hasAfterInstall(listed)) && before !== undefined
     if (pending) {
       write(join(install, 'install-check.yaml'), INSTALL_CHECK_WORKFLOW)

@@ -1,0 +1,77 @@
+title: work.submit recognises a Workflow that is not a mapping by a typed field,
+  not by message text
+goal: "`packages/host-protocol/src/operations.ts` turns one failure of
+  `parseWorkflow` into the message `workflow is neither the path of a readable
+  .yaml file nor the contents of a Workflow file`, and recognises that failure
+  by a sentence of the schema library inside the error's message
+  (`error.message.includes('expected object, received')`). An upgrade of the
+  library that words it differently would silently bring back the raw message,
+  and AGENTS.md allows no pattern over English text in an error message. The
+  fact is known where the error is made: the parsed YAML is not a mapping (a
+  plain word such as a Workflow name that is not bundled, a number, a list, an
+  empty text). Wanted behaviour: `parseWorkflow` decides it from the parsed
+  value itself (not an object, null, or an array) before the schema runs, and
+  its `WorkflowError` carries a typed field saying so (for example `notAMapping:
+  true`), with the problem text it gives today for that case kept as close as
+  the value allows; `work.submit` reads that field. What a caller sees does not
+  change: a `workflow` that is neither a readable file nor a mapping gets the
+  same message as today, through the Host operation and through MCP; a mapping
+  the schema refuses still gets its problems listed; text that is not valid YAML
+  still says `not valid YAML`. No case of two at once: a pure function."
+anchors:
+  - path: packages/host-protocol/src/operations.ts
+    excerpt: "        if (error instanceof WorkflowError &&
+      error.message.includes('expected object, received'))"
+  - path: packages/work/src/workflow.ts
+    excerpt: "    throw new WorkflowError(parsed.error.issues.map((issue) =>
+      `${issue.path.join('.') || '(root)'}: ${issue.message}`))"
+  - path: packages/work/src/workflow.ts
+    excerpt: export class WorkflowError extends Error {
+  - path: packages/host-protocol/tests/operations.test.ts
+    excerpt: "    /neither the path of a readable \\.yaml file nor the contents of a
+      Workflow/,"
+  - path: packages/mcp/tests/mcp.test.ts
+    excerpt: "  assert.match(submitted.error!, /neither the path of a readable
+      \\.yaml file nor the contents of a Workflow/)"
+files:
+  - path: packages/work/src/workflow.ts
+    why: parseWorkflow marks a value that is not a mapping with a typed field
+  - path: packages/host-protocol/src/operations.ts
+    why: work.submit reads the field
+  - path: packages/work/tests/workflow.test.ts
+    why: pins the field for a word, a number, a list and an empty text, and its
+      absence for a refused mapping
+  - path: packages/host-protocol/tests/operations.test.ts
+    why: the existing case keeps passing; one more for a list
+tests:
+  - path: packages/work/tests/workflow.test.ts
+    name: parseWorkflow marks a value that is not a mapping, and not a mapping the
+      schema refuses
+    redFirst: true
+  - path: packages/host-protocol/tests/operations.test.ts
+    name: work.submit with a workflow that parses to a list says it is neither a
+      readable file nor a Workflow
+    redFirst: false
+entryNone: what a caller sees does not change; the existing tests through the
+  Host operation handler (operations.test.ts) and the MCP front (mcp.test.ts)
+  pin the message and must pass unchanged
+doneWhen:
+  - text: "`parseWorkflow` of `develop-x`, `7`, `[a]` and an empty text throws a
+      `WorkflowError` with the typed field; of a mapping with a wrong key it
+      throws one without it"
+    test:
+      path: packages/work/tests/workflow.test.ts
+      name: parseWorkflow marks a value that is not a mapping, and not a mapping the
+        schema refuses
+  - text: "`operations.ts` reads no text of an error message for this; the two
+      existing tests that match the message pass unchanged"
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - The message a caller gets is unchanged
+  - No stored record or public file changes
+  - The Workflow schema is unchanged
+outOfScope:
+  - Other messages of parseWorkflow
+  - Reading a Workflow by path or by bundled name
+id: i-70

@@ -41,14 +41,20 @@ configuration.
   field of the release's
   `packages/cli/package.json`; a release without one is refused, naming it), `installEntry`, the text of the launcher
   `<install>/bin/system`
-  (it runs the same entry as `node <entry>`), `releaseWorkflow`, the supervisor loop (`supervise`, which restarts only on exit 75), the schedule unit texts, and `system update`
-  ([install and update](../../docs/operations/install-and-update.md)).
+  (it runs the same entry as `node <entry>`), `linkItemSkill` (the skill `item-line` in the user's skills, a link
+  through `current`, so it follows every switch and revert), `releaseWorkflow`, the supervisor loop (`supervise`: it
+  restarts on exit 75, the Host stopping to upgrade; after such an upgrade a Host that then exits with another
+  non-zero status is tried again `UPGRADE_RETRIES` (3) times after 2, 4 and 8 s), the schedule unit texts, and
+  `system update` ([install and update](../../docs/operations/install-and-update.md)).
 - [bin/records.mjs](bin/records.mjs), typed by [records.d.mts](bin/records.d.mts) (export `@system/install/records`):
   the two
   records `system update` leaves in the install directory, the hold `upgrade-hold.json` and the Install record
   `pending-install-check.json`: names, shape (an unreadable record is reported, not taken for absent), read, write,
   remove and whether
-  the writer lives. `update.mjs` and the two Host readers below use it.
+  the writer lives (`isAlive`; the hold's `pid`, the Install record's `updatePid`). `update.mjs` and the two Host readers
+  below use it. The Install record keeps its old name and the shape of the previous release (N-1), so a Host of either
+  release reads what the other writes; a new key in it follows the two-release rule of
+  [AGENTS.md](../../AGENTS.md#product-invariants) (No petty failures).
 
 ### Library operations
 
@@ -60,8 +66,11 @@ configuration.
   dependency, because this package is below it.
   The Host of another release is probed by the path of that release's own `lib` on purpose (it reads the other release's
   code).
-- `prepareRelease` ([src/release.ts](src/release.ts)): `system release prepare`, the branch and the report
-  ([releases](../../docs/operations/releases.md)).
+- `prepareRelease` ([src/release.ts](src/release.ts)): `system release prepare [--allow-pending]`, the branch and the
+  report ([releases](../../docs/operations/releases.md)). The release and integration branches and the remote come from
+  `.system/repository.yaml` (`repositoryConfig` of `@system/work/contract`; defaults `main`, `dev`, `origin`), not from
+  names in this file. It refuses a commit that is not on the integration branch's first-parent history, and, unless
+  `--allow-pending`, another `release/*` branch of the remote not yet merged into the release branch.
 - `completePendingInstallCheck` ([src/pending-install-check.ts](src/pending-install-check.ts)): what a Host
   that starts on a release with a pending install check in the Install record runs.
 - `upgradeHoldFollower` ([src/upgrade-hold.ts](src/upgrade-hold.ts)): how the Host follows the hold `system update`
@@ -92,6 +101,47 @@ configuration.
 | [`src/index.ts`](src/index.ts) | The public surface |
 
 The scripts are described in [bin](bin/README.md); [src](src/README.md) holds the TypeScript.
+
+### How `system update` waits and reverts
+
+What it does step by step is the header of [bin/update.mjs](bin/update.mjs); the operator's view is
+[install and update](../../docs/operations/install-and-update.md). What someone who changes it must keep:
+
+- **`--wait <minutes>`** (default 75) is a backstop for no progress, not a total time (AGENTS.md, No petty failures).
+  Waiting for a Work, it restarts whenever the Work records a new event. Waiting for the Host (`waitForHost`), it
+  restarts whenever a Host of another release answers `UPGRADING` (`probeHost` in
+  [src/update-command.ts](src/update-command.ts)): that Host is draining its attempts, and the wait counts from its
+  exit. Any other refusal (`REFUSED`, `NOT_ALLOWED`), or a socket nobody answers, does not restart it; with a
+  systemd unit, a unit that has failed ends the wait at once, with the end of its journal.
+- **Exit status** is 0 when the install ends on the commit (or it is already current) and 1 for every failure, with
+  `current` left where it was or switched back; a bad `--wait` or `--to` is an Error that `bin.ts` of `@system/cli`
+  prints.
+- **The branch** the update fetches is `main` of `origin`, written in `upgrade` of `bin/update.mjs`; unlike
+  `prepareRelease` it does not read `.system/repository.yaml`.
+- **Hold and Install record**: from its first step an update writes the hold and removes it however it ends; each
+  step passed is kept in the Install record, so the same commit resumes. A revert writes no hold.
+- **Build cache**: `build-cache/<commit>-<lockfile hash>` holds the last build only; a failed copy from it builds
+  instead.
+- **Releases kept**: after a successful update, every release but the new one and the one before is removed.
+- **Revert** (`system update --to <release>`) takes a commit, or a unique prefix of at least 7 characters, of a
+  directory in `releases/`; anything else is refused and nothing changes. It runs no fetch, build or release check,
+  but the same switch, drain and `afterInstall` check as an update, and writes the launcher and the skill link first.
+  The previous release is the one that runs afterwards, so it must still read what the newer release stored (the
+  Install record above, and the Works the newer release's `afterInstall` check wrote). A stored record is not under
+  the N-1 rule: its read path is not removed.
+
+### The upgrade rehearsal
+
+[bin/upgrade-rehearsal.mjs](bin/upgrade-rehearsal.mjs), the `upgrade` check, installs the last release (the
+remote-tracking ref of the release branch of `.system/repository.yaml`, else its local ref; default `origin/main`, `main`;
+`--release <ref>`), updates it to the commit under check (`--commit <ref>`, else the working tree) and
+reverts. It passes when the update ends on the new commit with its `afterInstall` Verdict passed, the revert ends on the
+last release, the skill link is there, and the previous release's own `work show` reads the Work the new release's
+`afterInstall` check wrote (a release that cannot read a record fails there, naming the Work). Other options:
+`--add-check-key <name>` (a key the running release refuses), `--keep` (keep the scratch directory). With
+`--release-cache <dir>` the last release is built once per commit: a rehearsal that finds the entry copies the built tree
+and the pnpm store; one that finds another process building it waits while that process lives
+([bin/build-lock.mjs](bin/build-lock.mjs); a lock whose builder is gone is taken over).
 
 ### Tests
 
@@ -127,5 +177,7 @@ Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a
 
 - **Plain scripts keep their own git calls** — the `.mjs` files of `bin` run before anything is built, so they do not go
   through `@system/git` (see its README).
+- **The update fetches `main`** — `system update` does not read the release branch from `.system/repository.yaml`
+  (`prepareRelease` does); a repository whose release branch has another name is not updated from it.
 - **Probe of another release** — the updater probes the Host of another release by the path of that release's own
   `lib`, with an N-1 fallback (`loadHostApi` in `src/update-command.ts`) to `lib/process.js` and the `packages/host` directory for a release laid before the Host reshape; the release after this one removes both.

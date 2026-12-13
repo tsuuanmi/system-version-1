@@ -1,7 +1,7 @@
 ---
 type: architecture
 status: active
-reviewed: 2026-11-05
+reviewed: 2026-12-12
 decided-by: [ADR-0001, ADR-0004]
 covers: [packages/bundle/cordis.patch.yml]
 ---
@@ -67,11 +67,8 @@ separation, additional daemon or independent scheduler.
 | Plugins | required capability contracts, safe admission/drain policy | installation, config layering, service lifecycle, enabled state |
 | Operator | meaningful approval, override and decision records | presentation surfaces / notification transport |
 
-A human gives an Approval at a terminal (`system approve`, `deny`), or, for the decision on held Works,
-through `system mcp` ([ADR-0036](../decisions/ADR-0036-an-approval-may-come-through-system-mcp.md)): the tool `approval.decide` is
-listed only where the Operator socket answers, only when the `work` row's `approval.heldWork` switch is on and only to a client named in
-`approval.clients` (default `claude-code`); it asks the client to confirm each call and is recorded as a human's decision with channel
-`mcp`. The Host refuses an MCP-channel decision the profile does not allow, whatever the server listed.
+A human gives an Approval at a terminal (`system approve`, `deny`) or through `system mcp` under the conditions of
+[ADR-0036](../decisions/ADR-0036-an-approval-may-come-through-system-mcp.md); the Host records the channel.
 
 DSH can supply persistence, approvals, credentials or sandbox plugins.
 System SHOULD reuse them **where proven**; reuse does not transfer the
@@ -117,6 +114,10 @@ rows from the Loader; the Host process is the `system-host` row; the `system` co
    be safely stopped and reconciled before unloading invalidates their work.
 5. Work state, effects and evidence survive plugin disable/reload; re-enable
    is checked for contract/version compatibility.
+
+   *Steps 3 to 5 are not implemented:* the Host drains for an upgrade or an
+   update hold ([Host](host.md#start-stop-and-recovery)), but a plugin unload
+   with Work in flight is deferred ([`@system/work`](../../packages/work/README.md#known-limitations-and-deferred-work)).
 6. A required capability that fails to load makes dependent work unavailable
    and explicitly reported, never silently degraded into unsafe success.
 
@@ -143,10 +144,12 @@ version allowlists, dependency review before activation; see
 - Disable and update are lifecycle events with possible effects on in-flight
   work and persisted outcomes.
 
-**MVP-0 limitation:** Workers run as the operator in per-attempt worktrees
-with a throwaway `HOME` and no push credentials, but without a sandbox or
-egress control; this is configuration, not isolation. Containers and an
-allowlisting proxy are not built; they are deferred
+**Limitation:** Workers run as the operator in per-attempt worktrees with a
+throwaway `HOME` and no push credentials. An attempt and a check run are
+confined by DSH's Sandbox (filesystem policy of
+[`@system/attempt`](../../packages/attempt/README.md#sandbox-policy), where the
+Account enables it), but **the network is kept**: egress control, containers
+and an allowlisting proxy are not built
 ([ADR-0004](../decisions/ADR-0004-mvp-0-operating-decisions.md)).
 
 ## Domain independence
@@ -175,9 +178,10 @@ Beyond the ownership contract above (the crash and recovery invariants are in
 
 1. A decision is attributable to an operator or to the applicable policy
    version.
-2. A usage claim records its origin, scope, completeness and deduplication
-   rule. A resumed session may report cumulative rather than incremental usage,
-   so a report is never summed with the earlier one without that rule.
+2. A usage claim records its origin and outcome (`known`, `partial`,
+   `unavailable`), and unknown usage is never counted as zero
+   (`packages/work/src/usage.ts`). A deduplication rule for cumulative
+   reports of a resumed session is not implemented.
 3. A disabled optional plugin cannot invalidate core state or bypass the
    admission gate; admission observes the **effective** configuration, so a
    higher-priority patch that overrides the intended enablement is seen.

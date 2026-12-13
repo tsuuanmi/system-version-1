@@ -3,7 +3,7 @@
  * writable, the passwd home and `$DSH_HOME/system` are hidden, the network is kept. Real bubblewrap, a real git repository, a real process.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -16,7 +16,7 @@ import { makeRepo } from '../../testing/support/repo.ts'
 import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, gitTreeSchema, putVerdict, snapshot, taskSchema, verdictSchema } from '@system/work'
 import { z } from 'zod'
 import { CHECKS_KIND, CHECK_RUN_KIND, checkRunSchema, checksSchema, requiredChecks } from '../src/checks.ts'
-import { scratchOf } from '../src/check-run.ts'
+import { runCheck, scratchOf } from '../src/check-run.ts'
 import { envBinds } from '../src/confine.ts'
 import { INSTALL_CHECK_V1, installCheck } from '../src/install-check.ts'
 
@@ -87,6 +87,53 @@ test('a required check still writes its worktree and scratch home inside the San
   const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
   const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-w`, stepId: 'checks', capability: 'code.required-checks', subject: treeId, criteria })
   assert.equal(result.verdict, 'pass', result.reason)
+})
+
+test('i-42: a check in the Sandbox writes SYSTEM_CHECK_REPORT and the verifier reads it', { skip }, async () => {
+  const artifacts = store()
+  const xml = '<testsuites><testsuite name="s"><testcase name="adds up" file="$PWD/t.test.ts"><failure message="boom"/></testcase></testsuite></testsuites>'
+  const { task, treeId } = await taskOn(
+    artifacts,
+    repo(`checks:\n  - name: unit\n    run: ${JSON.stringify(`cat > "$SYSTEM_CHECK_REPORT" <<EOF\n${xml}\nEOF\nexit 1`)}\n`),
+  )
+  const verifier = requiredChecks({ artifacts, spawner: processSpawner, sandbox: () => localSandbox() })
+  const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
+  const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-r`, stepId: 'checks', capability: 'code.required-checks', subject: treeId, criteria })
+  assert.equal(result.reason.includes('unit: t.test.ts "adds up": boom'), true, result.reason)
+  assert.deepEqual(result.failure, { kind: 'check', check: 'unit', test: 't.test.ts "adds up"' })
+})
+
+test('three checks run at once in one home under the Sandbox all exit 0, and a fifo left by a killed run does not fail the next run', { skip }, async () => {
+  const dir = repo('checks:\n  - name: x\n    run: "true"\n')
+  const home = mkdtempSync(join(root, 'alongside-home-'))
+  // What a killed run of the old shell left at the name the next run in this namespace (pid 2) would take.
+  writeFileSync(join(home, '.system-check.2'), '')
+  const deps = {
+    spawner: processSpawner,
+    now: () => Date.now(),
+    sandbox: () => localSandbox(),
+    givenEnv: {},
+    extra: [],
+    checkBase: 'base',
+    path: process.env.PATH ?? '/usr/bin:/bin',
+    scratch: home,
+    node: undefined,
+    pnpmVersion: undefined,
+    stopped: new Set<number>(),
+    keyOf: async () => 'k',
+  }
+  const run = (name: string) => runCheck(deps, { name, run: `sleep 2; echo ran-${name}`, timeoutSeconds: 60 } as never, dir, 'c', home, true)
+  const results = await Promise.all(['a', 'b', 'c'].map(run))
+  for (const [i, name] of ['a', 'b', 'c'].entries()) {
+    assert.equal(results[i]!.run.exitCode, 0, results[i]!.run.stderrTail)
+    assert.match(results[i]!.run.stdoutTail, new RegExp(`ran-${name}`))
+  }
+  assert.deepEqual(
+    readdirSync(home).filter((n) => n.startsWith('.system-check.') && n !== '.system-check.2'),
+    [],
+    'a run removes what it made',
+  )
+  assert.ok(existsSync(join(home, '.system-check.2')))
 })
 
 test('a check sees the paths checkEnv names: read-only, writable only by name in checkWritable (Item sbxenv-1)', { skip }, async () => {
@@ -618,4 +665,49 @@ test('writable binds beside, linked from or holding no read-only root still run 
   } finally {
     rmSync(inTmp, { recursive: true, force: true })
   }
+})
+
+/** A hung first test file, many later files that print a lot, and a wrapper that runs `node --test` with `spawnSync`, as `scripts/unit-affected.ts` does. */
+const hungRunnerFiles = (): Record<string, string> => {
+  const files: Record<string, string> = {
+    'wrap.mjs':
+      "import { spawnSync } from 'node:child_process'\nimport { readdirSync } from 'node:fs'\n" +
+      "const files = readdirSync('t').sort().map((f) => `t/${f}`)\n" +
+      "const r = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit' })\nprocess.exit(r.status ?? 1)\n",
+    't/a-hang.test.mjs': "import { test } from 'node:test'\ntest('hangs', () => new Promise(() => setInterval(() => {}, 1000)))\n",
+  }
+  for (let i = 0; i < 40; i++) {
+    let body = "import { test } from 'node:test'\n"
+    for (let j = 0; j < 300; j++) body += `test('file ${i} test ${j}', () => {})\n`
+    files[`t/b-${String(i).padStart(2, '0')}.test.mjs`] = body
+  }
+  return files
+}
+
+test("a check that times out in the Sandbox while its test runner is a grandchild of a wrapper keeps the runner's failing tests summary in its stdout tail", {
+  skip,
+}, async () => {
+  const artifacts = store()
+  const dir = makeRepo({
+    tmp: root,
+    files: { '.system/checks.yaml': 'checks:\n  - name: hung\n    timeoutSeconds: 8\n    run: node wrap.mjs\n', ...hungRunnerFiles() },
+  }).dir
+  const { task, treeId } = await taskOn(artifacts, dir)
+  const verifier = requiredChecks({ artifacts, spawner: processSpawner, sandbox: () => localSandbox() })
+  const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
+  const result = await verifier.verify({
+    workId: 'w',
+    attemptId: `${RUN}-hung`,
+    stepId: 'checks',
+    capability: 'code.required-checks',
+    subject: treeId,
+    criteria,
+  })
+  assert.equal(result.verdict, 'fail', result.reason)
+  const stored = artifacts.get(result.evidence[0]!)
+  assert.ok(stored.state === 'stored')
+  const run = stored.envelope.content as { timedOut: boolean; stdoutTail: string }
+  assert.equal(run.timedOut, true)
+  assert.match(run.stdoutTail, /failing tests/)
+  assert.match(run.stdoutTail, /t\/a-hang\.test\.mjs/)
 })

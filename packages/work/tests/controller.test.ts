@@ -94,7 +94,7 @@ function harness(
   const verdicts: string[] = []
   capabilities.registerWorker({
     ref: 'fake',
-    capabilities: ['repo.write', 'develop.implement', 'research', 'web.search', 'tier.standard', 'tier.economy'],
+    capabilities: ['repo.write', 'develop.implement', 'research', 'web.search', 'tier.standard', 'tier.economy', 'tier.frontier'],
     async run(request) {
       calls.push(request)
       const outputs = Object.fromEntries(
@@ -250,26 +250,20 @@ test('a step declared mayBeEmpty passes an unchanged tree on instead of failing'
   assert.equal(done.state.steps.implement!.state, 'succeeded')
 })
 
-test('a changed tree still passes, and a read-only scout with an unchanged checkout still succeeds', async () => {
-  const changed: Harness = harness({
-    worker: treeWorker(
-      () => changed,
-      () => false,
-    ),
-  })
-  assert.equal((await runFixture(changed, 'develop.yaml')).state.status, 'succeeded')
-  const scouts: Harness = harness({
-    worker: treeWorker(
-      () => scouts,
-      (slot) => slot === 'checkout',
-    ),
-  })
-  const spec = resolve(parseWorkflow(fixture('maintain.yaml')), scouts.capabilities.available(), fixture)
-  const scouting = spec.steps.filter((s) => 'outputs' in s && s.outputs[0] === 'checkout')
-  assert.ok(scouting.length >= 4)
-  const admitted = await scouts.controller.admit({ spec, input: await input(scouts), caller, source: { kind: 'workflow-file', path: 'maintain.yaml' } })
-  const done = await scouts.controller.run(admitted.id)
-  for (const s of scouting) assert.equal(done.state.steps[s.id]!.state, 'succeeded', s.id)
+test('a changed tree still passes, in develop.yaml and in maintain.yaml with one frontier implement step', async () => {
+  for (const file of ['develop.yaml', 'maintain.yaml']) {
+    const changed: Harness = harness({
+      worker: treeWorker(
+        () => changed,
+        () => false,
+      ),
+    })
+    const spec = resolve(parseWorkflow(fixture(file)), changed.capabilities.available(), fixture)
+    assert.equal(spec.steps.filter((s) => 'outputs' in s && s.outputs.includes('checkout')).length, 0, file)
+    const admitted = await changed.controller.admit({ spec, input: await input(changed), caller, source: { kind: 'workflow-file', path: file } })
+    const done = await changed.controller.run(admitted.id)
+    assert.equal(done.state.steps.implement!.state, 'succeeded', file)
+  }
 })
 
 test('plan.yaml run by a read-only Worker produces an items output', async () => {
@@ -1686,8 +1680,22 @@ test("a Worker's failure is recorded with its failed attempt, and only a failed 
   assert.equal(done.id !== '', true)
 })
 
+test('i-46: a Worker that throws is recorded with failure kind adapter, cause worker-threw', async () => {
+  const h = harness({
+    worker: {
+      async run() {
+        throw new Error('boom')
+      },
+    },
+  })
+  const done = await runRetrying(h)
+  const observed = done.events.find((e) => e.type === 'observed')
+  assert.deepEqual(observed?.type === 'observed' ? observed.failure : undefined, { kind: 'adapter', cause: 'worker-threw' })
+})
+
 /** `failing` names the checks to fail once; `producers` maps a check to the step whose sources it must judge to fail: a check wired to another step's answer then passes. */
-function lanesHarness(failing: Set<string>, producers: Record<string, string> = {}) {
+type LaneWorker = [ref: string, provider: string, capabilities: string[]]
+function lanesHarness(failing: Set<string>, producers: Record<string, string> = {}, workers?: LaneWorker[]) {
   const specs = memorySpecs()
   const sourcesOf = new Map<string, Set<string>>()
   const dispatched: { stepId: string; ref: string }[] = []
@@ -1723,9 +1731,12 @@ function lanesHarness(failing: Set<string>, producers: Record<string, string> = 
       return { status: 'succeeded', outputs }
     },
   })
-  h.capabilities.registerWorker(worker('web/chatgpt/1', 'openai', ['research.lane', 'web.search', 'tier.standard']))
-  h.capabilities.registerWorker(worker('web/gemini/1', 'google', ['research.lane', 'web.search', 'tier.standard']))
-  h.capabilities.registerWorker(worker('claude-code/1', 'anthropic', ['research.synthesis', 'tier.frontier']))
+  for (const [ref, provider, capabilities] of workers ?? [
+    ['web/chatgpt/1', 'openai', ['research.lane', 'web.search', 'tier.standard']],
+    ['web/gemini/1', 'google', ['research.lane', 'web.search', 'tier.standard']],
+    ['claude-code/1', 'anthropic', ['research.synthesis', 'tier.frontier']],
+  ])
+    h.capabilities.registerWorker(worker(ref, provider, capabilities))
   const controller = new WorkController(h.table, specs, h.capabilities, undefined, new Slots(h.capabilities))
   return { ...h, controller, dispatched, verified }
 }
@@ -1739,6 +1750,37 @@ test('research-lanes: the lanes run on two Providers and the Work is accepted wi
   assert.deepEqual(new Set([chosen.get('lane-a'), chosen.get('lane-b')]), new Set(['web/chatgpt/1', 'web/gemini/1']))
   assert.equal(chosen.get('synthesis'), 'claude-code/1')
   assert.equal(h.controller.replay(done.id).matches, true)
+})
+
+test('cliweb-1: research-lanes prefers another Provider across CLI and web Accounts and retains same-Provider fallback', async () => {
+  const cli = ['research.lane', 'research.synthesis', 'web.search', 'tier.standard', 'tier.frontier']
+  const chosenIn = async (workers: LaneWorker[]) => {
+    const h = lanesHarness(new Set(), {}, workers)
+    const done = await runFixture(h, 'research-lanes.yaml')
+    assert.equal(done.state.status, 'succeeded')
+    assert.equal(h.controller.replay(done.id).matches, true)
+    return { chosen: new Map(h.dispatched.map((d) => [d.stepId, d.ref])), done }
+  }
+  // A CLI Account and a web Account of another Provider: the lanes use both Providers, and synthesis still needs the frontier grant.
+  const mixed = await chosenIn([
+    ['claude-code/1', 'anthropic', cli],
+    ['web/chatgpt/1', 'openai', ['research.lane', 'web.search', 'tier.standard']],
+  ])
+  assert.deepEqual(new Set([mixed.chosen.get('lane-a'), mixed.chosen.get('lane-b')]), new Set(['claude-code/1', 'web/chatgpt/1']))
+  assert.equal(mixed.chosen.get('synthesis'), 'claude-code/1')
+  // Two Accounts of one Provider are the same Provider: with no other Provider the lanes fall back to the same one, and say why.
+  const same = await chosenIn([
+    ['claude-code/1', 'anthropic', cli],
+    ['claude-code/2', 'anthropic', cli],
+  ])
+  for (const lane of ['lane-a', 'lane-b']) assert.match(same.chosen.get(lane)!, /^claude-code\//, lane)
+  // With the CLI Account granted only synthesis, the lanes run on web alone.
+  const webOnly = await chosenIn([
+    ['claude-code/1', 'anthropic', ['research.synthesis', 'tier.frontier']],
+    ['web/chatgpt/1', 'openai', ['research.lane', 'web.search', 'tier.standard']],
+    ['web/gemini/1', 'google', ['research.lane', 'web.search', 'tier.standard']],
+  ])
+  assert.equal(webOnly.chosen.get('synthesis'), 'claude-code/1')
 })
 
 test('research-lanes: each citation check judges the sources and the report of the step that produced them', async () => {
@@ -1796,15 +1838,14 @@ test('research-lanes: a failing citations reopens synthesis and no other step', 
   assert.equal(reopened.length, 1)
 })
 
-test('review: the four findings run on three Providers and summary is among the Work outputs', async () => {
+test('review: one Worker writes summary, and the Work replays', async () => {
   const h = lanesHarness(new Set())
-  const worker = (ref: string, provider: string, capabilities: string[]): WorkerPort => ({
-    ref,
-    provider,
-    capabilities,
+  h.capabilities.registerWorker({
+    ref: 'claude-code/8',
+    provider: 'anthropic',
+    capabilities: ['critique.synthesis', 'repo.read', 'tier.frontier'],
     async run(request) {
-      h.dispatched.push({ stepId: request.stepId, ref })
-      h.calls.push(request)
+      h.dispatched.push({ stepId: request.stepId, ref: 'claude-code/8' })
       const outputs = Object.fromEntries(
         request.outputs.map((slot) => {
           const out = id(`${request.attemptId}/${slot}`)
@@ -1815,26 +1856,83 @@ test('review: the four findings run on three Providers and summary is among the 
       return { status: 'succeeded', outputs }
     },
   })
-  h.capabilities.registerWorker(worker('claude-code/9', 'anthropic', ['critique.finding', 'repo.read', 'tier.standard']))
-  h.capabilities.registerWorker(worker('codex/9', 'openai', ['critique.finding', 'repo.read', 'tier.standard']))
-  h.capabilities.registerWorker(worker('gemini/9', 'google', ['critique.finding', 'repo.read', 'tier.standard']))
-  h.capabilities.registerWorker(worker('claude-code/8', 'anthropic', ['critique.synthesis', 'repo.read', 'tier.frontier']))
   const done = await runFixture(h, 'review.yaml')
   assert.equal(done.state.status, 'succeeded')
-  const finds = h.dispatched.filter((d) => d.stepId.startsWith('find-'))
-  assert.equal(finds.length, 4)
-  const providers = new Set(finds.map((d) => (d.ref.startsWith('claude') ? 'a' : d.ref.startsWith('codex') ? 'o' : 'g')))
-  assert.equal(providers.size, 3)
-  assert.ok(done.state.steps.synthesis!.outputs.summary)
-  const received = h.calls.find((c) => c.stepId === 'synthesis')?.inputs ?? {}
-  for (const [name, step] of [
-    ['findings-correctness', 'find-correctness'],
-    ['findings-design', 'find-design'],
-    ['findings-tests', 'find-tests'],
-    ['findings-risk', 'find-risk'],
-  ] as const) {
-    assert.equal(received[name], done.state.steps[step]!.outputs.findings, name)
-  }
-  assert.equal(new Set(['findings-correctness', 'findings-design', 'findings-tests', 'findings-risk'].map((n) => received[n])).size, 4)
+  assert.deepEqual(
+    h.dispatched.map((d) => d.stepId),
+    ['review'],
+  )
+  assert.ok(done.state.steps.review!.outputs.summary)
   assert.equal(h.controller.replay(done.id).matches, true)
+})
+
+const SIBLINGS = `schema: system.workflow/v1
+id: siblings
+version: 1
+steps:
+  - id: left
+    capabilities: [repo.write]
+    inputs: { task: $work.input }
+    outputs: [change]
+  - id: right
+    capabilities: [repo.write]
+    inputs: { task: $work.input }
+    outputs: [change]
+`
+
+test("a failed attempt's error is thrown only after the sibling attempts of the Work have settled, and the lock is held until then", async () => {
+  const memory = memoryWorkTable()
+  // The observation of `left` is an internal error of its settle, which no Worker can cause.
+  const table: WorkTable = {
+    ...memory,
+    update: (key, fn) =>
+      memory.update(key, (record) => {
+        const next = fn(record)
+        if (next.events.some((e) => e.type === 'observed' && e.stepId === 'left')) throw new Error('store write failed')
+        return next
+      }),
+  }
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  let heldOnce = false
+  let started!: () => void
+  const rightStarted = new Promise<void>((resolve) => (started = resolve))
+  const h = harness({
+    table,
+    worker: {
+      maxConcurrentAttempts: 2,
+      async run(request) {
+        // Only the first attempt of `right` is held: a second dispatch (the defect) must not hang the test.
+        if (request.stepId === 'right' && !heldOnce) {
+          heldOnce = true
+          started()
+          await held
+        }
+        const out = id(`${request.attemptId}/out`)
+        h.specs.stored.add(out)
+        return { status: 'succeeded', outputs: Object.fromEntries(request.outputs.map((slot) => [slot, out])) }
+      },
+    },
+  })
+  const spec = resolve(parseWorkflow(SIBLINGS), h.capabilities.available())
+  const admitted = await h.controller.admit({ spec, input: await input(h), caller, source: { kind: 'workflow-file', path: 'siblings.yaml' } })
+  let settled = false
+  const running = h.controller.run(admitted.id).finally(() => (settled = true))
+  const outcome = running.then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  await rightStarted
+  // Let `left` fail while `right` is still held open.
+  for (let n = 0; n < 50; n++) await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(settled, false, 'the error is not thrown while a sibling is in flight')
+  await assert.rejects(() => h.controller.run(admitted.id), /is already being run/)
+  await assert.rejects(() => h.controller.retry(admitted.id, { caller, reason: 'again' }), /is already being run/)
+  release()
+  const error = await outcome
+  assert.ok(error instanceof Error && error.message === 'store write failed')
+  assert.ok(
+    memory.rows.get(admitted.id)!.events.some((e) => e.type === 'observed' && e.stepId === 'right'),
+    'the sibling was observed before the throw',
+  )
 })

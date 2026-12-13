@@ -32,6 +32,17 @@
  * has a word share of 0 (none of its words found nearby) fails the check, naming it,
  * whatever the ratio. An unreadable source still counts neither way; a partial match
  * below `minWordMatch` stays unconfirmed.
+ *
+ * `citations-v6` (verifier version 9): as v5, except that a source whose response media type is
+ * present, parsed and not text-like (a PDF), or whose status is 3xx with no `Location`, is
+ * unreadable (not counted, status kept) rather than a readable page with no words. Also a body longer
+ * than `maxBytes` whose quote is not confirmed in the part read is unreadable, with an `error` saying the
+ * page was cut (the quote may stand after the cut); a quote confirmed in the part read stays confirmed.
+ * Entities decode in one pass (numeric and the common named ones), and a quote is normalised as text, never
+ * as markup: its `<...>` is kept, for the minimum length and for matching.
+ * The page text is decoded with the charset the response names: a byte order mark, else the `charset` of
+ * Content-Type, else (HTML) a `<meta>` charset in the first 1024 bytes, else UTF-8; a label the platform
+ * does not know reads as UTF-8. `contentHash` stays the hash of the raw bytes.
  */
 import { createHash } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
@@ -117,25 +128,78 @@ export const citationCheckSchema = z
   .strict()
 type CheckResult = z.infer<typeof citationCheckSchema>['results'][number]
 
-const INLINE_TAG = /<\/?(?:a|abbr|b|bdi|bdo|cite|code|data|dfn|em|i|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)(?:\s[^>]*)?>/gi
+/** A tag name of the inline-tag regex of the previous release, found at the start of a tag only when `>` or whitespace follows (the regex tries the alternatives in turn until that holds). */
+const INLINE_TAG_START = /<\/?(?:a|abbr|b|bdi|bdo|cite|code|data|dfn|em|i|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)(?=[\s>])/gi
+const BLOCK_START = /<(script|style)/gi
+
+/**
+ * The text with its tags removed, in linear time. It gives what these three
+ * regexes in turn gave (a stored Verdict stays what it was), which rescan to
+ * the end of the text from every `<` that no `>` follows, so a page of
+ * unclosed `<` took quadratic time:
+ * `<(script|style)[\s\S]*?<\/\1>` to one space, `<\/?(?:inline names)(?:\s[^>]*)?>`
+ * to nothing, `<[^>]+>` to one space. Each pass remembers that no closer is left.
+ */
+function removeTags(text: string): string {
+  const closed = { script: /<\/script>/gi, style: /<\/style>/gi }
+  const gone = { script: false, style: false }
+  const blocks = replaceMatches(text, BLOCK_START, ' ', (m, from) => {
+    const name = m[1]!.toLowerCase() as 'script' | 'style'
+    if (gone[name]) return -1
+    const closer = closed[name]
+    closer.lastIndex = from
+    const found = closer.exec(text)
+    if (!found) {
+      gone[name] = true
+      return -1
+    }
+    return found.index + found[0].length
+  })
+  let noGt = false
+  const inline = replaceMatches(blocks, INLINE_TAG_START, '', (m, from) => {
+    if (blocks[from] === '>') return from + 1
+    if (noGt) return -1
+    const gt = blocks.indexOf('>', from + 1)
+    if (gt < 0) {
+      noGt = true
+      return -1
+    }
+    return gt + 1
+  })
+  let noClose = false
+  return replaceMatches(inline, /</g, ' ', (_m, from) => {
+    if (noClose) return -1
+    const gt = inline.indexOf('>', from)
+    if (gt < 0) {
+      noClose = true
+      return -1
+    }
+    return gt === from ? -1 : gt + 1
+  })
+}
+
+/** Replaces each span that starts at a match of the global `start` and ends where `end` says (the index after it, or -1 for no span here), left to right, never overlapping. */
+function replaceMatches(text: string, start: RegExp, replacement: string, end: (m: RegExpExecArray, from: number) => number): string {
+  let out = ''
+  let last = 0
+  start.lastIndex = 0
+  for (let m = start.exec(text); m; m = start.exec(text)) {
+    const to = end(m, m.index + m[0].length)
+    if (to < 0) continue
+    out += text.slice(last, m.index) + replacement
+    last = to
+    start.lastIndex = to
+  }
+  start.lastIndex = 0
+  return out + text.slice(last)
+}
 
 /** Text for matching: scripts and styles removed, inline tags (`a`, `span`, `em`...) removed with nothing because they are not word boundaries, every other tag read as a space, Markdown links reduced to their text and code/emphasis marks dropped, common entities decoded, `|` read as whitespace, case and whitespace folded, and no space before `,.;:!?)`. */
-export function normalize(text: string, html = true): string {
+export function normalize(text: string, html = true, v6 = false): string {
   const marked = text.replace(/\[([^\]]*)\]\([^)\s]*\)/g, '$1').replace(/[`*_]/g, '')
   // Tags are markup only in HTML: a page of another media type keeps every `<` and `>` (Item citetext-1).
-  const tagless = html
-    ? marked
-        .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
-        .replace(INLINE_TAG, '')
-        .replace(/<[^>]+>/g, ' ')
-    : marked
-  return tagless
-    .replace(/&nbsp;|&#160;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;|&#34;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
+  const tagless = html ? removeTags(marked) : marked
+  return (v6 ? decodeEntities(tagless) : decodeCommon(tagless))
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
     .replace(/[–—]/g, '-')
@@ -145,10 +209,63 @@ export function normalize(text: string, html = true): string {
     .toLowerCase()
 }
 
-const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5']
+/** `citations-v6`: every numeric reference (a valid code point) and the named ones of `NAMED_ENTITIES`, decoded in one pass so `&amp;lt;` is the text `&lt;`; any other reference stays as written. */
+function decodeEntities(text: string): string {
+  return text.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]{1,8}));/g, (whole, dec?: string, hex?: string, name?: string) => {
+    if (name !== undefined) return NAMED_ENTITIES[name] ?? whole
+    const code = dec !== undefined ? Number(dec) : parseInt(hex!, 16)
+    return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : whole
+  })
+}
+
+const NAMED_ENTITIES: Record<string, string> = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  lsquo: '\u2018',
+  rsquo: '\u2019',
+  ldquo: '\u201c',
+  rdquo: '\u201d',
+  sbquo: '\u201a',
+  bdquo: '\u201e',
+  mdash: '\u2014',
+  ndash: '\u2013',
+  hellip: '\u2026',
+  middot: '\u00b7',
+  bull: '\u2022',
+  trade: '\u2122',
+  euro: '\u20ac',
+  ensp: ' ',
+  emsp: ' ',
+  thinsp: ' ',
+  // Latin-1 (ISO 8859-1) named references: U+00A1 to U+00FF in the HTML order.
+  ...Object.fromEntries(
+    'iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml'
+      .split(' ')
+      .map((n, i) => [n, String.fromCharCode(0xa1 + i)]),
+  ),
+}
+
+/** `citations-v2` to `v5`: the few entities they have always decoded, in their order. */
+function decodeCommon(text: string): string {
+  return text
+    .replace(/&nbsp;|&#160;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;|&#34;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+}
+
+const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5', 'citations-v6']
 const USER_AGENT_V2 = 'System-citation-check/1.0 (+https://github.com/tsuuanmi/System)'
 const MAX_PASSAGE = 300
 
+/** Cells of the matcher's table computed between two turns of the event loop: the Host serves other work while a long match goes on. */
+const YIELD_CELLS = 200_000
 const WORD = /[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu
 
 /**
@@ -162,13 +279,14 @@ const WORD = /[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu
  * can skip no more leading words than that), and the page is capped at
  * `maxBytes`. `passage` is the best window's text, cut to 300 characters.
  */
-function looseMatch(page: string, quote: string, minWordMatch: number): { ratio: number; passage: string } {
+export async function looseMatch(page: string, quote: string, minWordMatch: number): Promise<{ ratio: number; passage: string }> {
   const q = [...quote.matchAll(WORD)].map((m) => m[0])
   const words = [...page.matchAll(WORD)].map((m) => ({ word: m[0], start: m.index!, end: m.index! + m[0].length }))
   if (!q.length) return { ratio: 0, passage: '' }
   const size = Math.ceil(q.length * 1.5)
   const leading = new Set(q.slice(0, q.length - Math.ceil(q.length * minWordMatch) + 1))
   let best = { matched: 0, from: 0, to: 0 }
+  let cells = 0
   for (let i = 0; i < words.length && best.matched < q.length; i++) {
     if (!leading.has(words[i]!.word)) continue
     const end = Math.min(words.length, i + size)
@@ -178,6 +296,11 @@ function looseMatch(page: string, quote: string, minWordMatch: number): { ratio:
       const next = [0]
       for (let j = 1; j <= end - i; j++) next[j] = words[i + j - 1]!.word === w ? row[j - 1]! + 1 : Math.max(row[j]!, next[j - 1]!)
       row = next
+      cells += end - i
+      if (cells >= YIELD_CELLS) {
+        cells = 0
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      }
     }
     const matched = row[end - i]!
     if (matched > best.matched) best = { matched, from: i, to: end }
@@ -237,21 +360,32 @@ function ipv6Bytes(address: string): number[] | undefined {
   return groups.flatMap((g) => [parseInt(g, 16) >> 8, parseInt(g, 16) & 255])
 }
 
-/** Whether `address` is loopback, private, link-local, unique-local or unspecified (IPv4, IPv6 or IPv4-mapped); an address that cannot be read counts as internal. */
+/** Whether `address` is loopback, private, link-local, unique-local, unspecified, carrier-grade NAT, benchmarking, IETF-protocol, multicast or reserved (IPv4, IPv6, IPv4-mapped, or NAT64 by its embedded IPv4); an address that cannot be read counts as internal. */
 function isInternalAddress(address: string): boolean {
   const kind = isIP(address)
   if (kind === 0) return true
-  const v4 = (a: number, b: number) =>
-    a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+  const v4 = (a: number, b: number, c: number) =>
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 192 && b === 0 && c === 0) ||
+    a >= 224
   if (kind === 4) {
-    const [a, b] = address.split('.').map(Number)
-    return v4(a!, b!)
+    const [a, b, c] = address.split('.').map(Number)
+    return v4(a!, b!, c!)
   }
   const bytes = ipv6Bytes(address)
   if (!bytes) return true
-  if (bytes.slice(0, 10).every((b) => b === 0) && bytes[10] === 255 && bytes[11] === 255) return v4(bytes[12]!, bytes[13]!)
+  if (bytes.slice(0, 10).every((b) => b === 0) && bytes[10] === 255 && bytes[11] === 255) return v4(bytes[12]!, bytes[13]!, bytes[14]!)
+  if (bytes[0] === 0 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b && bytes.slice(4, 12).every((b) => b === 0))
+    return v4(bytes[12]!, bytes[13]!, bytes[14]!) // NAT64
   if (bytes.slice(0, 15).every((b) => b === 0) && bytes[15]! <= 1) return true // :: and ::1
-  return (bytes[0] === 0xfe && (bytes[1]! & 0xc0) === 0x80) || (bytes[0]! & 0xfe) === 0xfc
+  return (bytes[0] === 0xfe && (bytes[1]! & 0xc0) === 0x80) || (bytes[0]! & 0xfe) === 0xfc || bytes[0] === 0xff
 }
 
 /** Throws `internal address` unless `url` is http(s) and its host resolves only to public addresses (or is listed in `internalHosts`). */
@@ -277,12 +411,65 @@ function isHtml(contentType: string | null): boolean {
   return essence === 'text/html' || essence === 'application/xhtml+xml'
 }
 
+/** The media type that is present and parsed but not text-like (text/*, application/json, application/xml, application/xhtml+xml, any +xml or +json), else undefined: a missing or unparseable type stays readable, as `isHtml` treats it. */
+function nonTextMediaType(contentType: string | null): string | undefined {
+  if (contentType === null) return undefined
+  let essence: string
+  try {
+    essence = new MIMEType(contentType).essence
+  } catch {
+    return undefined
+  }
+  const textLike =
+    essence.startsWith('text/') ||
+    essence === 'application/json' ||
+    essence === 'application/xml' ||
+    essence === 'application/xhtml+xml' ||
+    essence.endsWith('+xml') ||
+    essence.endsWith('+json')
+  return textLike ? undefined : essence
+}
+
+/** The `charset` of a `<meta charset>` or `<meta http-equiv="Content-Type" content="...; charset=">` in the first 1024 bytes (read as latin-1, which keeps ASCII markup intact). */
+function metaCharset(bytes: Uint8Array): string | undefined {
+  const head = Buffer.from(bytes.subarray(0, 1024)).toString('latin1')
+  for (const tag of head.matchAll(/<meta\s[^>]*>/gi)) {
+    const found = /charset\s*=\s*["']?\s*([^\s"';>/]+)/i.exec(tag[0])
+    if (found) return found[1]
+  }
+  return undefined
+}
+
+/** `citations-v6`: the text decoded with the charset the response names (BOM, else Content-Type, else a meta of an HTML page, else UTF-8); an unknown label reads as UTF-8. */
+function decodeText(bytes: Buffer, contentType: string | null, html: boolean): string {
+  let label: string | undefined
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) label = 'utf-8'
+  else if (bytes[0] === 0xff && bytes[1] === 0xfe) label = 'utf-16le'
+  else if (bytes[0] === 0xfe && bytes[1] === 0xff) label = 'utf-16be'
+  else {
+    if (contentType !== null) {
+      try {
+        label = new MIMEType(contentType).params.get('charset') || undefined
+      } catch {
+        label = undefined
+      }
+    }
+    if (label === undefined && html) label = metaCharset(bytes)
+  }
+  try {
+    return new TextDecoder(label ?? 'utf-8').decode(bytes)
+  } catch {
+    return bytes.toString('utf8')
+  }
+}
+
 /** Follows redirects itself (at most 10), checking every URL before the request. */
 async function fetchText(
   start: string,
   criteria: CitationCriteria,
   options: CitationOptions,
-): Promise<{ status: number; text: string; contentHash: string; html: boolean }> {
+  decodeCharset = false,
+): Promise<{ status: number; text: string; contentHash: string; html: boolean; nonText?: string; noLocation: boolean; truncated: boolean }> {
   const signal = AbortSignal.timeout(criteria.fetchTimeoutMs)
   let url = new URL(start)
   let response: Response
@@ -298,18 +485,23 @@ async function fetchText(
   const reader = response.body?.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
-  while (reader && size < criteria.maxBytes) {
+  // One byte past maxBytes (at most one chunk more) tells whether the body went on.
+  while (reader && size <= criteria.maxBytes) {
     const { done, value } = await reader.read()
     if (done) break
     chunks.push(value)
     size += value.byteLength
   }
   await reader?.cancel().catch(() => undefined)
+  const nonText = nonTextMediaType(response.headers.get('content-type'))
   const bytes = Buffer.concat(chunks).subarray(0, criteria.maxBytes)
   return {
     status: response.status,
-    text: bytes.toString('utf8'),
+    text: decodeCharset ? decodeText(bytes, response.headers.get('content-type'), isHtml(response.headers.get('content-type'))) : bytes.toString('utf8'),
     html: isHtml(response.headers.get('content-type')),
+    ...(nonText === undefined ? {} : { nonText }),
+    truncated: size > criteria.maxBytes,
+    noLocation: response.status >= 300 && response.status < 400 && !response.headers.get('location'),
     contentHash: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
   }
 }
@@ -318,7 +510,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
   const producer = { type: 'verifier' as const, ref: 'research.citation-check' }
   return {
     ref: 'research.citation-check',
-    version: '8',
+    version: '9',
     capabilities: ['research.citation-check'],
     accepts: ['file'],
     async criteria({ name }) {
@@ -342,7 +534,8 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
         }
       const problems: string[] = []
       const results: CheckResult[] = []
-      const isV5 = criteria.name === 'citations-v5'
+      const isV6 = criteria.name === 'citations-v6'
+      const isV5 = criteria.name === 'citations-v5' || isV6
       const isV4 = criteria.name === 'citations-v4' || isV5
       let parsed: z.infer<typeof sourcesSchemaV4> | undefined
       try {
@@ -360,7 +553,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
       if (parsed) {
         if (parsed.sources.length < criteria.minSources) problems.push(`${parsed.sources.length} source(s); at least ${criteria.minSources} required`)
         for (const source of parsed.sources)
-          if (normalize(source.quote).length < criteria.minQuoteChars)
+          if (normalize(source.quote, !isV6, isV6).length < criteria.minQuoteChars)
             problems.push(`source ${source.id}: the quote is shorter than ${criteria.minQuoteChars} characters`)
       }
       const reportId = request.inputs?.report
@@ -377,9 +570,20 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
       if (parsed && !problems.length) {
         for (const source of parsed.sources) {
           try {
-            const page = await fetchText(source.url, criteria, options)
-            const readable = page.status < 400
-            const near = readable ? looseMatch(normalize(page.text, page.html), normalize(source.quote, page.html), loose) : { ratio: 0, passage: '' }
+            const page = await fetchText(source.url, criteria, options, isV6)
+            // v6: a non-text body or a 3xx without Location is unreadable, not a page with no words.
+            const unreadableV6 = isV6 ? (page.nonText ?? (page.noLocation ? `HTTP ${page.status} without Location` : undefined)) : undefined
+            let readable = page.status < 400 && unreadableV6 === undefined
+            let near = readable
+              ? await looseMatch(normalize(page.text, page.html, isV6), isV6 ? normalize(source.quote, false, true) : normalize(source.quote, page.html), loose)
+              : { ratio: 0, passage: '' }
+            // v6: an unconfirmed quote on a page cut at maxBytes may stand after the cut, so the source is unreadable.
+            let cut: string | undefined
+            if (isV6 && readable && page.truncated && near.ratio < loose) {
+              cut = `page cut at ${criteria.maxBytes} bytes`
+              readable = false
+              near = { ratio: 0, passage: '' }
+            }
             results.push({
               id: source.id,
               url: source.url,
@@ -387,6 +591,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
               found: readable && near.ratio >= loose,
               contentHash: page.contentHash,
               readable,
+              ...(unreadableV6 === undefined && cut === undefined ? {} : { error: unreadableV6 ?? cut }),
               ...(readable ? { wordRatio: near.ratio, passage: near.passage } : {}),
             })
           } catch (error) {
@@ -408,14 +613,16 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
           producer,
         })
       ).id
-      const result = (verdict: VerifyResult['verdict'], reason: string): VerifyResult => ({
+      /** A verdict that is not a pass records why as `check: citations` and a cause code, so the report places it as a failure of the change. */
+      const result = (verdict: VerifyResult['verdict'], reason: string, cause?: string): VerifyResult => ({
+        ...(cause ? { failure: { kind: 'check', check: 'citations', cause } } : {}),
         verdict,
         reason,
         subject: request.subject,
         criteria: request.criteria,
         evidence: [evidence],
       })
-      if (problems.length) return result('fail', `the sources file is not acceptable: ${problems.join('; ')}`)
+      if (problems.length) return result('fail', `the sources file is not acceptable: ${problems.join('; ')}`, 'sources-file')
       const percent = (r: CheckResult) => `${Math.round((r.wordRatio ?? 0) * 100)}%`
       const unreadable = results.filter((r) => !r.readable).map((r) => `${r.id} (${r.error ?? `HTTP ${r.status}`})`)
       const wrong = counted.filter((r) => !r.found).map((r) => `${r.id} (HTTP ${r.status}, ${percent(r)} of the quote's words, needs ${loose * 100}%)`)
@@ -426,10 +633,14 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
       if (isV5) {
         const empty = counted.filter((r) => (r.wordRatio ?? 0) === 0)
         if (empty.length)
-          return result('fail', `a readable source holds none of its quote's words: ${empty.map((r) => `${r.id} (HTTP ${r.status}, 0%)`).join(', ')}; ${tally}`)
+          return result(
+            'fail',
+            `a readable source holds none of its quote's words: ${empty.map((r) => `${r.id} (HTTP ${r.status}, 0%)`).join(', ')}; ${tally}`,
+            'no-quote-words',
+          )
       }
-      if (confirmedRatio === undefined) return result('inconclusive', `no source could be read: ${unreadable.join(', ')}`)
-      if (confirmedRatio < minConfirmedRatio) return result('inconclusive', `${tally}; ${note}`)
+      if (confirmedRatio === undefined) return result('inconclusive', `no source could be read: ${unreadable.join(', ')}`, 'unreadable')
+      if (confirmedRatio < minConfirmedRatio) return result('inconclusive', `${tally}; ${note}`, 'below-ratio')
       return result('pass', note ? `${tally}; ${note}` : `all ${counted.length} quote(s) found at their URLs`)
     },
   }

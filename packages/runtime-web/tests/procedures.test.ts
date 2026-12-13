@@ -96,6 +96,7 @@ test('the diagnostics of a page are bounded and keep structure only: no value, q
         '<section data-testid="turn" data-secret-name="SECRET-DATA" title="SECRET-TITLE" id="SECRET-ID" role="log" aria-label="Chat log"><p>SECRET-TEXT me@example.com</p></section>' +
         '<button data-test-id="send" class="send-button primary" aria-pressed="false" _ngcontent-ng-c1="">s</button>' +
         '<a aria-label="Google Account: SECRET-NAME (secret.person@example.com)" role="button">a</a>' +
+        '<div data-composer-attachments><button aria-label="SECRET_TOKEN_12345 start of the prompt…">c</button></div>' +
         '<p>pad</p>'.repeat(5000),
     )
   })
@@ -112,6 +113,8 @@ test('the diagnostics of a page are bounded and keep structure only: no value, q
   assert.doesNotMatch(found.dom, /_ngcontent|<head>/)
   // A label that holds an address is the account's own: what is before its colon stays, the rest is a length.
   assert.match(found.dom, /<a aria-label="Google Account: \[text:\d+\]" role="button">/)
+  // An attachment chip's label is the start of the prompt: only its length stays.
+  assert.match(found.dom, /<button aria-label="\[text:\d+\]">c<\/button>|<button aria-label="\[text:\d+\]">\[text:1\]<\/button>/)
   // The Site checker's snapshot is for repairing a map: class names kept, and room for the whole page.
   const whole = await pageDiagnostics(tab, MAP, { chars: 1_000_000, classes: true })
   assert.equal(whole.truncated, false)
@@ -167,10 +170,13 @@ test("a code block's text never starts with the header label the page also shows
 
 /** A prompt sent on a fake whose answer comes only once `release` is called; the baseline of the wait. */
 async function sentAndHeld(timeouts: Record<string, number> = {}) {
+  return startHeld(MAP, timeouts)
+}
+async function startHeld(map: UiMap, timeouts: Record<string, number> = {}) {
   let release!: () => void
   const gate = new Promise<void>((resolve) => (release = resolve))
   opened.push(async () => release())
-  const made = await start({ held: () => gate }, timeouts)
+  const made = await start({ held: () => gate }, timeouts, map)
   const { procedures } = made
   for (const step of [
     () => procedures.checkAuth(),
@@ -432,4 +438,48 @@ test('an unknown send reads the page URLs, composer characters and mode once mor
   assert.equal(sent.evidence.urlAfter, tab.url())
   assert.equal(sent.evidence.requiredMode, false)
   assert.equal(fake.sent.length, 1, 'never resent')
+})
+
+test('a send whose act throws a plain Error after the click is unknown, reads the page once more and is never resent', { skip, timeout: 60_000 }, async () => {
+  const { fake, page: tab, procedures } = await start({ dropSend: true }, { sendAck: 0.3 })
+  await requireSignedIn(procedures, tab, MAP)
+  await enterChat(procedures, MAP, false)
+  assert.equal((await procedures.insertInstructions('Anything')).status, 'ok')
+  const act = procedures.engine.act.bind(procedures.engine)
+  procedures.engine.act = async (...args: Parameters<typeof act>) => {
+    await act(...args)
+    throw new Error('Target page, context or browser has been closed')
+  }
+  const urlBefore = tab.url()
+  const sent = await procedures.send()
+  assert.equal(sent.status, 'unknown', sent.reason)
+  assert.equal(sent.evidence.outcome, 'unknown')
+  assert.equal('error' in sent.evidence, false)
+  assert.equal(sent.evidence.urlBefore, urlBefore)
+  assert.equal(JSON.stringify(sent.evidence).includes('Target page'), false)
+  assert.equal(fake.sent.length, 1, 'never resent')
+})
+
+test("a hidden assistant turn after the visible one is not the answer: wait and read return the visible turn's text", { skip, timeout: 60_000 }, async () => {
+  // A CSS candidate matches hidden nodes too (a role candidate never does), so the turn element is matched by its class.
+  const byCss: UiMap = {
+    ...MAP,
+    elements: { ...MAP.elements, 'turn.assistant': { ...MAP.elements['turn.assistant']!, candidates: [{ css: '#log h4:has-text("ChatGPT said")' }] } },
+  }
+  const { page: tab, procedures, baseline, release } = await startHeld(byCss)
+  release()
+  const first = await procedures.waitForAnswer(baseline)
+  assert.equal(first.status, 'ok', first.reason)
+  const visible = (await procedures.readAnswer(baseline)).value?.text
+  assert.ok(visible)
+  await tab.evaluate(() => {
+    document
+      .getElementById('log')!
+      .insertAdjacentHTML('beforeend', '<div class="turn"><div style="display:none"><h4 class="sr-only">ChatGPT said:</h4><p>HIDDEN</p></div></div>')
+  })
+  const waited = await procedures.waitForAnswer(baseline)
+  assert.equal(waited.status, 'ok', waited.reason)
+  const read = await procedures.readAnswer(baseline)
+  assert.equal(read.status, 'ok', read.reason)
+  assert.equal(read.value?.text, visible)
 })

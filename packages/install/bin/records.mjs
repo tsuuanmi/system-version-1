@@ -12,11 +12,12 @@
  *
  * `io` is `{ read(path): string | undefined, write(path, text), remove(path) }`, the same functions update.mjs is given.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 export const HOLD = 'upgrade-hold.json'
 export const PENDING = 'pending-install-check.json'
+export const LOCK = 'update.lock'
 
 /** The io of a process that reads the install's files directly (the Host). An absent file reads as undefined; any other failure throws. */
 export const fileIo = {
@@ -101,3 +102,87 @@ export function removeHold(io, install) {
 
 /** Whether the process that wrote the hold still lives. */
 export const holdAlive = (hold, alive = isAlive) => alive(hold.pid)
+
+/**
+ * The update lock `update.lock` (Item i-91): `{ pid, commit? }` of the `system update` (an upgrade or a `--to`) that runs on this install;
+ * one at a time. A file of its own, so no stored record gains a key. Taking it is atomic: the content is written to a private file and
+ * `link`ed to the lock name, which fails when the lock exists. A lock whose pid is gone is stale; taking one over moves it by `rename` to a
+ * private name (one taker finds it, the other finds nothing), checks it is still the stale one that was read, and tries again to create.
+ * A taker that moved a live lock by mistake (the lock was replaced between its read and its rename) links it back.
+ * Result: `{ held: true, setCommit(commit), release() }` or `{ held: false, holder: { pid, commit? } }`.
+ */
+export function acquireUpdateLock(install, { pid = process.pid, commit, alive = isAlive } = {}) {
+  mkdirSync(install, { recursive: true })
+  const lock = join(install, LOCK)
+  const mine = (suffix) => join(install, `${LOCK}.${pid}.${suffix}`)
+  const content = (c) => JSON.stringify(c === undefined ? { pid } : { pid, commit: c })
+  const create = () => {
+    const temp = mine('new')
+    writeFileSync(temp, content(commit))
+    try {
+      linkSync(temp, lock)
+      return true
+    } catch (error) {
+      if (error?.code === 'EEXIST') return false
+      throw error
+    } finally {
+      rmSync(temp, { force: true })
+    }
+  }
+  const read = () => {
+    try {
+      return readFileSync(lock, 'utf8')
+    } catch (error) {
+      if (error?.code === 'ENOENT') return undefined
+      throw error
+    }
+  }
+  const holderOf = (text) => {
+    try {
+      const parsed = JSON.parse(text)
+      return isObject(parsed) && typeof parsed.pid === 'number' ? parsed : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const held = {
+    held: true,
+    setCommit(next) {
+      const temp = mine('set')
+      writeFileSync(temp, content(next))
+      renameSync(temp, lock)
+    },
+    release() {
+      // Only a lock that is still ours: a successor that took over ours after a stop of this process keeps its own.
+      const holder = holderOf(read() ?? '')
+      if (holder?.pid === pid) rmSync(lock, { force: true })
+    },
+  }
+  for (let attempt = 0; attempt < 20; attempt++) {
+    if (create()) return held
+    const text = read()
+    if (text === undefined) continue
+    const holder = holderOf(text)
+    // An unreadable lock cannot be shown dead: it refuses rather than guess.
+    if (!holder || alive(holder.pid)) return { held: false, holder: holder ?? { pid: -1 } }
+    const taken = mine('taken')
+    try {
+      renameSync(lock, taken)
+    } catch (error) {
+      if (error?.code === 'ENOENT') continue
+      throw error
+    }
+    if (readFileSync(taken, 'utf8') === text) {
+      rmSync(taken, { force: true })
+      continue
+    }
+    // Not the lock that was read: someone replaced it in between. Put it back unless another is there already.
+    try {
+      linkSync(taken, lock)
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error
+    }
+    rmSync(taken, { force: true })
+  }
+  return { held: false, holder: holderOf(read() ?? '') ?? { pid: -1 } }
+}

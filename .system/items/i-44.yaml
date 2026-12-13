@@ -25,7 +25,15 @@ goal: "`system work report` counts 136 failures `unrecordedFailures` over the
   attempt is a failure of the change and not `unknown` (bare `check` stays
   `unknown`); that reverses a pinned assertion (outside.test.ts line 28) and is
   in scope only if you confirm with `git log -S` that d890e567 introduced
-  `unknown` by mistake, else leave `attemptCause` alone and say so. GLOSSARY.md,
+  `unknown` by mistake, else leave `attemptCause` alone and say so. Evidence
+  gathered by the calling session on 2026-12-12, for that decision: before
+  d890e567 `attemptCause` read the reason's text and `unknown` meant an attempt
+  reason no pattern knows; d890e567 replaced the text by fields and kept `??
+  'unknown'` for every kind that is not Outside, with no sentence in its message
+  about `no-change` or `check`. One live case since: the failed attempt of
+  work:54ef9de5-1ad9 with fields
+  `{\"kind\":\"no-change\",\"cause\":\"entry-test-unchanged\"}` is the one
+  `unknownFailures` of `system work report --since 2026-12-11`. GLOSSARY.md,
   Outside failure: the sentence \"and a record written before the fields classes
   `unrecorded`, counted apart from `unknown` and never recurring\" is replaced
   by: a record written before the fields is placed at read time from the event's

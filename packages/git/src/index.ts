@@ -118,7 +118,11 @@ export async function git(dir: string, args: string[], env: Record<string, strin
       maxBuffer,
       ...(timeoutMs === undefined ? {} : { timeout: timeoutMs, killSignal: 'SIGKILL' as const }),
     })
-    if (input !== undefined) call.child.stdin?.end(input)
+    if (input !== undefined) {
+      // An error of git's stdin (EPIPE when git exits before it reads) is not the call's result: git's exit is, and a late error changes nothing.
+      call.child.stdin?.on('error', () => {})
+      call.child.stdin?.end(input)
+    }
     return (await call).stdout
   } catch (error) {
     const e = error as { code?: number | string; killed?: boolean }
@@ -126,20 +130,18 @@ export async function git(dir: string, args: string[], env: Record<string, strin
   }
 }
 
-/** `git`, blocking: for the few places that cannot wait (a synchronous interface). The same environment, errors and options (but `input`). */
-export function gitSync(dir: string, args: string[], env: Record<string, string> = {}, options: Omit<GitOptions, 'input'> = {}): string {
-  const { timeoutMs, maxBuffer = 16 * 1024 * 1024 } = options
+/** `git`, blocking: for the few places that cannot wait (a synchronous interface). The same environment and errors, with no options. */
+export function gitSync(dir: string, args: string[], env: Record<string, string> = {}): string {
   try {
     return execFileSync('git', ['-C', dir, ...SAFE, ...args], {
       env: environment(env),
-      maxBuffer,
+      maxBuffer: 16 * 1024 * 1024,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      ...(timeoutMs === undefined ? {} : { timeout: timeoutMs, killSignal: 'SIGKILL' as const }),
     })
   } catch (error) {
-    const e = error as { status?: number | null; code?: string; signal?: string }
-    throw failure({ error, args, dir, timeoutMs, exitCode: e.code ?? e.status ?? undefined, killed: e.signal === 'SIGKILL' })
+    const e = error as { status?: number | null; code?: string }
+    throw failure({ error, args, dir, timeoutMs: undefined, exitCode: e.code ?? e.status ?? undefined, killed: undefined })
   }
 }
 
@@ -208,11 +210,51 @@ export async function readAt(repo: string, rev: string, path: string): Promise<s
   return (await git(repo, ['cat-file', '-t', oid])).trim() === 'blob' ? git(repo, ['cat-file', 'blob', oid]) : undefined
 }
 
+/**
+ * `readAt` for many paths at one revision with one git process (`cat-file --batch`, fed `<rev>:<path>` lines). The output is
+ * git's specified format: `<oid> <type> <size>\n`, the bytes and a newline, or `<name> missing\n`. Each result is the text of a
+ * blob, or undefined for a path that is missing, is not a blob (a directory) or lies on a missing revision; a real failure
+ * (not a repository) is a `GitError`. A path holding a newline cannot be asked of the batch protocol: it is read with `readAt`.
+ */
+export async function readManyAt(repo: string, rev: string, paths: string[]): Promise<(string | undefined)[]> {
+  const out: (string | undefined)[] = paths.map(() => undefined)
+  const batched: { path: string; i: number }[] = []
+  for (const [i, path] of paths.entries()) {
+    if (path.includes('\n') || rev.includes('\n')) out[i] = await readAt(repo, rev, path)
+    else batched.push({ path, i })
+  }
+  if (batched.length === 0) return out
+  const args = ['-C', repo, ...SAFE, 'cat-file', '--batch']
+  let stdout: Buffer
+  try {
+    const call = run('git', args, { env: environment({}), maxBuffer: 256 * 1024 * 1024, encoding: 'buffer' })
+    // An error of git's stdin (EPIPE when git exits before it reads) is not the call's result: git's exit is, and a late error changes nothing.
+    call.child.stdin?.on('error', () => {})
+    call.child.stdin?.end(batched.map(({ path }) => `${rev}:${path}\n`).join(''))
+    stdout = (await call).stdout
+  } catch (error) {
+    const e = error as { code?: number | string; killed?: boolean }
+    throw failure({ error, args: ['cat-file', '--batch'], dir: repo, timeoutMs: undefined, exitCode: e.code, killed: e.killed })
+  }
+  let at = 0
+  for (const { i } of batched) {
+    const eol = stdout.indexOf(0x0a, at)
+    if (eol < 0) throw new GitError(`git cat-file in ${repo} failed: the batch output ended early`, undefined, '', '')
+    const fields = stdout.subarray(at, eol).toString('utf8').split(' ')
+    at = eol + 1
+    if (fields.length < 3 || fields[fields.length - 1] === 'missing') continue
+    const size = Number(fields[fields.length - 1])
+    if (!Number.isInteger(size)) throw new GitError(`git cat-file in ${repo} failed: unreadable batch header`, undefined, '', '')
+    if (fields[fields.length - 2] === 'blob') out[i] = stdout.subarray(at, at + size).toString('utf8')
+    at += size + 1
+  }
+  return out
+}
+
 /** `readAt`, blocking: for a synchronous interface. Like `readAt`, a path that is not a file (a directory) is undefined, not an error. */
 export function readAtSync(repo: string, rev: string, path: string): string | undefined {
   const oid = verifySync(repo, `${rev}:${path}`)
   if (oid === undefined) return undefined
-  // As a read of the working tree: a path that is not a file there (a directory, `cat-file -t` is `tree`) is absent.
   return gitSync(repo, ['cat-file', '-t', oid]).trim() === 'blob' ? gitSync(repo, ['cat-file', 'blob', oid]) : undefined
 }
 

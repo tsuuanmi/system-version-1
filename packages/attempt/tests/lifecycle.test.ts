@@ -190,6 +190,16 @@ test('a declared output the turn did not write fails the attempt, naming it; one
   assert.equal(web.result.retryable, true)
 })
 
+test('i-46: a missing or empty output result and a thrown Worker carry failure kind adapter with cause no-output or worker-threw', async () => {
+  const missing = await run(request(['a']), async () => ({ captured: { outputs: {}, missing: ['a'] } }), { outputNoun: 'block', files: false })
+  assert.deepEqual(missing.result.failure, { kind: 'adapter', cause: 'no-output' })
+  const empty = await run(request(['a']), async () => ({ captured: { outputs: {}, missing: [], empty: ['a'] } }), { outputNoun: 'block', files: false })
+  assert.equal(empty.result.status, 'failed')
+  assert.deepEqual(empty.result.failure, { kind: 'adapter', cause: 'no-output' })
+  const own = await run(request([]), async () => ({ failure: 'x', fields: { kind: 'site' } }))
+  assert.deepEqual(own.result.failure, { kind: 'site' })
+})
+
 test("the turn's own failure fails the attempt with the usage and summary it reported", async () => {
   const { result } = await run(request([]), async () => ({ failure: 'x/y exit 1: boom', usage: { inputTokens: 1 } as never, summary: { tools: 0 } as never }))
   assert.equal(result.status, 'failed')

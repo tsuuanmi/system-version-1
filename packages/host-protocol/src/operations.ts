@@ -69,14 +69,14 @@ export interface Services {
   }
   workers(): Promise<{ registered: string[]; accounts: { ref: string; quota?: QuotaReading }[] }>
   /** The profile's policy for Approvals through `system mcp` (ADR-0036); the defaults without it. */
-  approvalPolicy?(): { heldWork: boolean; verifyAgain: boolean; releaseApprove: boolean; accounts: boolean; clients: string[] }
+  approvalPolicy?(): { heldWork: boolean; verifyAgain: boolean; releaseApprove: boolean; accounts: boolean; clients: string[]; confirm: boolean }
   /** Whether `commit` is in the running release of `repository`: false when it is not, undefined when unknown. */
   releaseHolds?(repository: string, commit: string): Promise<boolean | undefined>
 }
 
 /** The policy of `services`, or the defaults of ADR-0036 decision 3 when it gives none. */
 const approvalPolicy = (services: Services) =>
-  services.approvalPolicy?.() ?? { heldWork: true, verifyAgain: true, releaseApprove: true, accounts: true, clients: ['claude-code'] }
+  services.approvalPolicy?.() ?? { heldWork: true, verifyAgain: true, releaseApprove: true, accounts: true, clients: ['claude-code'], confirm: true }
 
 /** The sentence of the summaries that name `dev`, `main`, `m/<name>` and `origin`: written once. */
 const BRANCH_DEFAULTS =
@@ -156,6 +156,7 @@ export function operations(services: Services) {
       releaseHolds,
       filter: { state: p.state, item: p.item },
       live: (workId) => host.view.live(workId),
+      newer: host.view.newer(),
     })
     return { items: status.items, notes: status.notes, ...(status.missing ? { missing: true as const } : {}) }
   }
@@ -166,7 +167,7 @@ export function operations(services: Services) {
       try {
         return parseWorkflow(text)
       } catch (error) {
-        if (error instanceof WorkflowError && error.message.includes('expected object, received'))
+        if (error instanceof WorkflowError && error.notAMapping)
           throw new Error('workflow is neither the path of a readable .yaml file nor the contents of a Workflow file')
         throw error
       }
@@ -198,6 +199,7 @@ export function operations(services: Services) {
   }
   return {
     'work.submit': row({
+      once: true,
       authority: 'caller',
       result: workRecord,
       summary:
@@ -218,6 +220,7 @@ export function operations(services: Services) {
       handler: submit,
     }),
     'work.run': row({
+      once: true,
       authority: 'caller',
       result: workRecord,
       summary: 'Start admitted or interrupted Work and return its record once it is running; follow it with `work.events`.',
@@ -225,6 +228,7 @@ export function operations(services: Services) {
       handler: (host, p) => started(host, p.workId, (go) => host.run(p.workId, { commandId: p.commandId, started: go })),
     }),
     'work.retry': row({
+      once: true,
       authority: 'caller',
       result: workRecord,
       summary:
@@ -244,6 +248,7 @@ export function operations(services: Services) {
         ),
     }),
     'work.verifyAgain': row({
+      once: true,
       authority: 'operator',
       result: workRecord,
       summary:
@@ -257,6 +262,7 @@ export function operations(services: Services) {
       },
     }),
     'work.cancel': row({
+      once: true,
       destructive: true,
       authority: 'caller',
       result: z.union([workRecord, z.literal('requested')]),
@@ -355,6 +361,7 @@ export function operations(services: Services) {
       },
     }),
     'approval.decide': row({
+      once: true,
       authority: 'operator',
       summary:
         "Record a human's decision on what held Work awaits, and continue it. Only a human caller; the CLI sends it after its terminal confirmation, and `system mcp` as the tool `approval.decide` (channel `mcp`) when the profile's `approval.heldWork` is on and the client is in `approval.clients`.",
@@ -376,20 +383,24 @@ export function operations(services: Services) {
         clients: z.array(z.string()),
       }),
       summary:
-        "The profile's policy for Approvals given through `system mcp` (ADR-0036): `{ heldWork, verifyAgain, releaseApprove, accounts, clients }`, the switch of each kind and the names of the clients that see the tools. `system mcp` reads it to decide what it lists; it is not an MCP tool.",
+        "The profile's policy for Approvals given through `system mcp` (ADR-0036): `{ heldWork, verifyAgain, releaseApprove, accounts, clients, confirm }`, the switch of each kind, the names of the clients that see the tools and whether the client asks the person at each call (ADR-0045). `system mcp` reads it to decide what it lists; it is not an MCP tool.",
       params: z.object({}).strict(),
       handler: () => approvalPolicy(services),
     }),
     'release.approve': row({
+      once: true,
       authority: 'operator',
       result: z.looseObject({ approval: z.string() }),
       summary:
         "Store a `release-approval@1` Artifact: the Operator approves the commit of `dev` (7 to 40 hex characters) for release: `{ approval }`, the Artifact ID. A caller session may then release that commit also when it touches what is not delegated; `work.report` does not list it in `releaseViolations`. Only a human caller, on the operator socket; the CLI sends it as `system release approve <commit>` after its terminal confirmation, and `system mcp` as a tool (channel `mcp`) when the profile's `approval.releaseApprove` is on and the client is in `approval.clients`.",
       params: z.object({ commit: z.string().regex(/^[0-9a-fA-F]{7,40}$/), commandId }).strict(),
-      handler(_host, p, caller) {
+      handler(host, { commandId, ...p }, caller) {
         if (caller.type !== 'human') throw new RpcError(NOT_ALLOWED, 'release.approve: needs a human caller')
         mcpAllowed('release.approve', 'releaseApprove', caller)
-        return services.operatorRecords.add('approval', { commit: p.commit.toLowerCase() }, caller)
+        const commit = p.commit.toLowerCase()
+        return host.command(commandId, 'release.approve', { commit, operatorId: caller.operatorId }, () =>
+          services.operatorRecords.add('approval', { commit }, caller),
+        )
       },
     }),
     'task.new': row({
@@ -441,6 +452,7 @@ export function operations(services: Services) {
       },
     }),
     'intent.new': row({
+      idempotent: true,
       authority: 'caller',
       result: artifactResult('intent'),
       summary:
@@ -458,6 +470,7 @@ export function operations(services: Services) {
         services.operatorRecords.add('intent', { ...intent, ...(settledByOperator ? { settledBy: 'operator' as const } : {}) }, caller),
     }),
     'artifact.confirm': row({
+      once: true,
       authority: 'caller',
       result: artifactResult('confirmation'),
       summary:
@@ -473,9 +486,11 @@ export function operations(services: Services) {
           commandId,
         })
         .strict(),
-      handler: (_host, { commandId: _id, ...p }, caller) => services.operatorRecords.add('confirmation', p, caller),
+      handler: (host, { commandId, ...p }, caller) =>
+        host.command(commandId, 'artifact.confirm', { ...p, operatorId: caller.operatorId }, () => services.operatorRecords.add('confirmation', p, caller)),
     }),
     'defect.add': row({
+      once: true,
       authority: 'caller',
       result: artifactResult('defect'),
       summary:
@@ -494,7 +509,8 @@ export function operations(services: Services) {
           commandId,
         })
         .strict(),
-      handler: (_host, { commandId: _id, ...p }, caller) => services.operatorRecords.add('defect', p, caller),
+      handler: (host, { commandId, ...p }, caller) =>
+        host.command(commandId, 'defect.add', { ...p, operatorId: caller.operatorId }, () => services.operatorRecords.add('defect', p, caller)),
     }),
     'defect.list': row({
       read: true,
@@ -506,6 +522,7 @@ export function operations(services: Services) {
       handler: () => ({ defects: services.operatorRecords.all('defect'), withdrawals: services.operatorRecords.all('withdrawal') }),
     }),
     'defect.withdraw': row({
+      once: true,
       authority: 'caller',
       result: artifactResult('withdrawal'),
       summary:
@@ -521,7 +538,8 @@ export function operations(services: Services) {
           commandId,
         })
         .strict(),
-      handler: (_host, { commandId: _id, ...p }, caller) => services.operatorRecords.add('withdrawal', p, caller),
+      handler: (host, { commandId, ...p }, caller) =>
+        host.command(commandId, 'defect.withdraw', { ...p, operatorId: caller.operatorId }, () => services.operatorRecords.add('withdrawal', p, caller)),
     }),
     status: row({
       read: true,
@@ -530,7 +548,7 @@ export function operations(services: Services) {
       summary:
         'The status of a project ' +
         BRANCH_DEFAULTS +
-        ": one line per Item file of the repository's `.system/items/` on its `origin/dev` tip (else `dev`), as `[x] <id> <title> - <state>`. `done`: a Work for the Item was merged into `dev` (read from the Host's store), or marked done by hand for work done outside System (with the last merged Work and its final Artifact, the merged change or the report, when known; `work show` lists every Artifact); `doing`: a Work whose Task names the Item is running or held (its ID, step, Account, since when, and its live progress, or why it is held); `todo`: nobody, or `todo (blocked by <ids>)` / `todo (blocked until released: <ids>)` / `todo (blocked: cycle)` for a Blocked Item (it comes after Items not done, by `(after: id, id)`, or waits for Items not yet in the running release, by `(released: id, id)`, at the end of its line; derived, never stored). An Item with `(intent: <12 hex>)` shows it after its title. A `done` Item whose merge commit is not in the running release says `done, not yet released`. `state` and `item` narrow it; Item files that could not be read follow as `note:` lines, after one that names the ref read, whether `origin dev` was fetched for it (it is fetched when the last fetch is more than 3 minutes old; a failed fetch is named) and how old the ref is. Read the Work by ID for details.",
+        ": one line per Item file of the repository's `.system/items/` on its `origin/dev` tip (else `dev`), as `[x] <id> <title> - <state>`. `done`: a Work for the Item was merged into `dev` (read from the Host's store), or marked done by hand for work done outside System (with the last merged Work and its final Artifact, the merged change or the report, when known; `work show` lists every Artifact); `doing`: a Work whose Task names the Item is running or held (its ID, step, Account, since when, and its live progress, or why it is held); `todo`: nobody, or `todo (blocked by <ids>)` / `todo (blocked until released: <ids>)` / `todo (blocked: cycle)` for a Blocked Item (it comes after Items not done, by `(after: id, id)`, or waits for Items not yet in the running release, by `(released: id, id)`, at the end of its line; derived, never stored). An Item with `(intent: <12 hex>)` shows it after its title. A `done` Item whose merge commit is not in the running release says `done, not yet released`. `state` and `item` narrow it; Item files that could not be read follow as `note:` lines, after one that names the ref read, whether `origin dev` was fetched for it (it is fetched when the last fetch is more than 3 minutes old; a failed fetch is named) and how old the ref is. A `doing` Item whose Work a newer release wrote shows `doing: <work> needs a newer release`, with that Work in `workId` and one `note:` line `<work> needs a newer release` (a Work whose Item cannot be read is only a note); the Host neither drives nor cancels it, and `status` keeps its shape for a reader of the previous release. Read the Work by ID for details.",
       params: z
         .object({ repository: z.string().min(1), state: z.enum(['todo', 'doing', 'done']).optional(), item: z.string().regex(ITEM_ID).optional() })
         .strict(),
@@ -544,7 +562,7 @@ export function operations(services: Services) {
       authority: 'caller',
       result: z.looseObject({ items: z.array(itemRef.extend({ line: z.string() })), notes, missing: z.boolean().optional() }),
       summary:
-        "The data behind `status`: `{ items, notes, missing? }`. `missing` is true when the repository's `dev` has no Item files. `items` is one `{ id, listed, title, state, line, blocked?, claimedBy?, workId?, since?, idleSince? }` per line `status` prints (same params, same order), where `state` is `todo`, `doing` or `done`, `line` is that human line, `blocked` is the reason of a Blocked `todo` Item (absent when it is Ready), `claimedBy` and `since` name a session that claimed an Item with no active Work, and `workId` and `since` the first running or held Work of a `doing` Item. `notes` are the `note:` lines without the prefix. Callers decide from these fields, not from `line`.",
+        "The data behind `status`: `{ items, notes, missing? }`. `missing` is true when the repository's `dev` has no Item files. `items` is one `{ id, listed, title, state, line, blocked?, claimedBy?, workId?, since?, idleSince? }` per line `status` prints (same params, same order), where `state` is `todo`, `doing` or `done`, `line` is that human line, `blocked` is the reason of a Blocked `todo` Item (absent when it is Ready), `claimedBy` and `since` name a session that claimed an Item with no active Work, and `workId` and `since` the first running or held Work of a `doing` Item. `notes` are the `note:` lines without the prefix. Callers decide from these fields, not from `line`. A Work a newer release wrote shows its Item as `doing` with its ID in `workId` and the `line` ending `<work> needs a newer release`, and one note names it: no key and no `state` value is new, so a reader of the previous release reads the same shape.",
       params: z
         .object({ repository: z.string().min(1), state: z.enum(['todo', 'doing', 'done']).optional(), item: z.string().regex(ITEM_ID).optional() })
         .strict(),
@@ -627,14 +645,17 @@ export function operations(services: Services) {
       },
     }),
     'item.new': row({
+      once: true,
       authority: 'caller',
       result: z.looseObject({ path: z.string(), yaml: z.string(), id: z.string(), warnings: z.array(z.string()) }),
       summary:
         "Write a new Item file `.system/items/<id>.yaml` (ADR-0033, ADR-0041) into the repository's checkout: `item` is checked against `item@1` (a refusal names each field) and its Anchors at the tip of the integration branch (fetched now). Leave `id` out: the Host gives the Item `i-<n>`, one more than the highest the repository has had, and never gives one twice. Returns `{ path, yaml, id, warnings }`. `warnings` is an array of strings, empty when there is nothing to say: one for each other Item that is not done, names a path that `item.files` also names, and is not before or after this one through `after`; it names that Item's ID and the shared paths. It never refuses and adds no `after`. An `id` you give is kept; it is refused when it exists (as a file), and a hand-picked `i-<n>` raises the count to at least `n`. It commits and pushes nothing: the caller commits it, and the repository check checks it.",
       params: z.object({ repository: z.string().min(1), item: newItemSchema, commandId }).strict(),
-      handler: (_host, p) => services.writeItem(p.repository, p.item, 'new'),
+      handler: (host, { commandId, ...p }, caller) =>
+        host.command(commandId, 'item.new', { ...p, operatorId: caller.operatorId }, () => services.writeItem(p.repository, p.item, 'new')),
     }),
     'item.update': row({
+      idempotent: true,
       authority: 'caller',
       result: z.looseObject({ path: z.string(), yaml: z.string(), id: z.string(), warnings: z.array(z.string()) }),
       summary:
@@ -643,6 +664,7 @@ export function operations(services: Services) {
       handler: (_host, p) => services.writeItem(p.repository, p.item, 'update'),
     }),
     'artifact.put': row({
+      idempotent: true,
       authority: 'caller',
       result: anObject,
       summary: 'Store bytes (base64, within the frame limit) as a `file@1` Artifact: its envelope.',
@@ -719,7 +741,7 @@ export function operations(services: Services) {
       authority: 'operator',
       result: z.looseObject({ ready: z.boolean(), state: z.string(), detail: z.string() }),
       summary:
-        "Recheck a browser Account that is quarantined or cooling down: its profile opens headed on a private display and the sign-in, Chat mode and temporary chat are checked; nothing is sent. Returns `{ ready, state, detail }`; the Account is `ready` again only when the check passes, and this is the only way out of `needs-sign-in` and `challenged`. For a CLI Account the provider locked (failure kind `locked`) it removes the stored lock, with nothing sent to the provider and no CLI spawned (the detail says when the lock was recorded), and for one not locked it changes nothing: the operator vouches for the account, and if the provider still refuses the next attempt locks it again; it is the only way out of a lock. The CLI sends it as `system workers recheck`, and `system mcp` as a tool (channel `mcp`) when the profile's `approval.accounts` is on and the client is in `approval.clients`.",
+        "Recheck a browser Account that is quarantined or cooling down: its profile opens headed on a private display and the sign-in, Chat mode and temporary chat are checked; nothing is sent. Returns `{ ready, state, detail }`; the Account is `ready` again only when the check passes, and this is the only way out of `needs-sign-in` and `challenged`. For a CLI Account the provider locked (failure kind `locked`) it removes the stored lock, with nothing sent to the provider and no CLI spawned (the detail says when the lock was recorded), and for one not locked it changes nothing: the operator vouches for the account, and if the provider still refuses the next attempt locks it again; it is the only way out of a lock. For a CLI Account in the signed-out set (an Attempt failed `signed-out`) it removes that mark the same way, and the detail says which mark it removed. The CLI sends it as `system workers recheck`, and `system mcp` as a tool (channel `mcp`) when the profile's `approval.accounts` is on and the client is in `approval.clients`.",
       params: z.object({ ref: z.string().min(1) }).strict(),
       handler(_host, p, caller) {
         mcpAllowed('workers.recheck', 'accounts', caller)
@@ -742,6 +764,7 @@ export function operations(services: Services) {
         ),
     }),
     'credentials.set': row({
+      idempotent: true,
       destructive: true,
       authority: 'operator',
       summary: 'Store a value under a name in the DSH credential store. Nothing returns it.',

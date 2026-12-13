@@ -107,6 +107,20 @@ test('work wait --any passes the flag and exits with the code of the first Work 
   assert.equal(result.out, 'work:a  running\nwork:b  held  r\n')
 })
 
+for (const extra of [[], ['--any']]) {
+  test(`work wait ${extra.join(' ')} exits 130 when Ctrl-C detached it, and still prints each Work as it is`, async () => {
+    const result = await wait(['work:a', ...extra], { records: [record('work:a', 'running')], timedOut: false, interrupted: true })
+    assert.equal(result.code, 130)
+    assert.equal(result.out, 'work:a  running\n')
+  })
+}
+
+test('work wait --json after Ctrl-C keeps each Work code (4 while running) and exits 130', async () => {
+  const result = await wait(['work:a', '--json'], { records: [record('work:a', 'running')], timedOut: false, interrupted: true })
+  assert.equal(result.code, 130)
+  assert.equal(JSON.parse(result.out).exitCode, 4)
+})
+
 test('work wait --timeout passes minutes as milliseconds and exits 4 saying it timed out', async () => {
   const result = await wait(['work:a', '--timeout', '2'], { records: [record('work:a', 'running')], timedOut: true })
   assert.equal(result.seen.options.timeoutMs, 120_000)
@@ -115,18 +129,27 @@ test('work wait --timeout passes minutes as milliseconds and exits 4 saying it t
   assert.match(result.err, /timed out after 2 minutes/)
 })
 
-test('work wait exits 6 when the Host stayed unreachable, never 0', async () => {
+test('work wait exits 69 and says exit 69 when the Host stayed unreachable', async () => {
   const waited = { records: [], timedOut: false, unreachable: 'x' }
   const result = await wait(['work:a'], waited)
-  assert.equal(result.code, 6)
+  assert.equal(result.code, 69)
   assert.match(result.err, /did not answer/)
-  assert.match(result.err, /exit 6/)
+  assert.match(result.err, /exit 69/)
 })
 
 test('work wait refuses a timeout that is not a positive number', async () => {
   const bad = await wait(['work:a', '--timeout', 'soon'], { records: [], timedOut: false }).catch((e: Error) => e)
   assert.ok(bad instanceof Error)
   assert.match(bad.message, /--timeout/)
+})
+
+test('work wait refuses a timeout above the largest a timer holds', async () => {
+  const bad = await wait(['work:a', '--timeout', '40000'], { records: [], timedOut: false }).catch((e: Error) => e)
+  assert.ok(bad instanceof Error)
+  assert.match(bad.message, /--timeout/)
+  assert.match(bad.message, /35791/)
+  const edge = await wait(['work:a', '--timeout', '35791'], { records: [record('work:a', 'running')], timedOut: true })
+  assert.equal(edge.seen.options.timeoutMs, 35791 * 60_000)
 })
 
 for (const [status, code] of [
@@ -164,16 +187,16 @@ test('work wait --json prints one NDJSON object per Work across multiple Works a
   ])
 })
 
-test('work wait --json prints one object per Work with outcome unreachable and exits 6 when Host is unreachable', async () => {
+test('work wait --json prints one object per Work with outcome unreachable and exits 69 when Host is unreachable', async () => {
   const result = await wait(['work:a', 'work:b', '--json'], { records: [], timedOut: false, unreachable: 'x' })
-  assert.equal(result.code, 6)
+  assert.equal(result.code, 69)
   const lines = result.out
     .trim()
     .split('\n')
     .map((l) => JSON.parse(l))
   assert.deepEqual(lines, [
-    { id: 'work:a', outcome: 'unreachable', exitCode: 6, reason: 'x' },
-    { id: 'work:b', outcome: 'unreachable', exitCode: 6, reason: 'x' },
+    { id: 'work:a', outcome: 'unreachable', exitCode: 69, reason: 'x' },
+    { id: 'work:b', outcome: 'unreachable', exitCode: 69, reason: 'x' },
   ])
 })
 

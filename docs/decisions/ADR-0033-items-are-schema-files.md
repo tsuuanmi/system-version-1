@@ -61,6 +61,9 @@ STATUS.md is the only Item store that System reads, in this repository and in DN
    (N-1), and the release after that removes the reader. Until the migration is done, the Items of this change are
    written in STATUS.md.
 
+   Implementation note (Item i-30): the STATUS.md reader is removed; the Item data types and dependency helpers live in
+   `packages/work/src/item.ts`. The decision above stays as made.
+
 ## Considered
 
 - **Item records in the Artifact store only:** these lose git history and review in pull requests, and the Anchor

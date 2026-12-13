@@ -1,0 +1,72 @@
+title: The smoke test that stops the Host no longer stops the Host its
+  concurrent siblings share
+goal: "A flaky test, found on `dev` at 4c799daf (2026-12-12): the smoke set
+  failed in 3 of 8 whole runs, each time one or two tests of the `verify` suite
+  (`citetext-1`, `citev5-1`), with `system: invalid params: input: Invalid
+  string`. Cause, read from a log of every socket event of one failing run: the
+  suite runs its tests at once (`concurrency: true`) on one Host, and the test
+  `unchangedEntryTests reads YAML bases and does not read STATUS for stored
+  legacy bases` (added by Item i-27) stops that Host to seed a stored Task and
+  starts it again, about 2 s later. A sibling whose `task new` was sent in that
+  window got its connection closed with no answer (`the System Host is not
+  running`), exit 1 and an empty stdout; the helper `task` does not look at the
+  exit status and returns the empty text as the Task ID, so the failure shows
+  two calls later as an invalid `input`. Wanted behaviour: no test of the
+  concurrent `verify` suite stops or restarts the Host the suite shares; the
+  test that needs a stopped Host to seed a record gets a Host and home of its
+  own, outside the concurrent suite (as the `gate` suite of the same file has),
+  and still proves what it proved: a stored Task whose base holds only a
+  STATUS.md line is carried out with no test named. The helpers that return an
+  ID from `task new` (`task` and `item` in this file) fail at once, showing the
+  command's stderr, when the command did not exit 0. Two at once: after the
+  change the only thing the concurrent tests share is a Host none of them stops.
+  No sleep, no retry and no skip is added (AGENTS.md, Fast, testable feedback)."
+anchors:
+  - path: packages/testing/smoke/verify.test.ts
+    excerpt: "describe('verify', { concurrency: true }, () => {"
+  - path: packages/testing/smoke/verify.test.ts
+    excerpt: "    test('unchangedEntryTests reads YAML bases and does not read
+      STATUS for stored legacy bases', async () => {"
+  - path: packages/testing/smoke/verify.test.ts
+    excerpt: |2-
+            await cli.stop()
+            const old = await seedTask(home, {
+  - path: packages/testing/smoke/verify.test.ts
+    excerpt: "  (await system(['task', 'new', '--text', text, ...(repository ?
+      ['--repo', repository] : [])])).stdout.trim().split('\\n').at(-1)!"
+  - path: packages/testing/smoke/verify.test.ts
+    excerpt: "  const g = createPublishEnv('system-verify-gate')"
+files:
+  - path: packages/testing/smoke/verify.test.ts
+    why: the Host-stopping test moves to a Host of its own; the ID helpers assert
+      the command's exit status
+tests:
+  - path: packages/testing/smoke/verify.test.ts
+    name: unchangedEntryTests reads YAML bases and does not read STATUS for stored
+      legacy bases
+    redFirst: false
+entry: packages/testing/smoke/verify.test.ts
+doneWhen:
+  - text: "Inside `describe('verify', { concurrency: true }` no test calls
+      `cli.stop()` or `cli.start()`; the stored-legacy-base test runs against a
+      Host and home of its own and passes"
+    test:
+      path: packages/testing/smoke/verify.test.ts
+      name: unchangedEntryTests reads YAML bases and does not read STATUS for stored
+        legacy bases
+  - text: The helpers `task` and `item` of the file throw with the command's stderr
+      when `task new` does not exit 0, so a failed command is reported where it
+      failed
+  - text: "`corepack pnpm smoke` passes; the Worker reports in its result how many
+      whole runs it made (at least 5) and that none failed in the `verify`
+      suite"
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - No sleep, retry or skip is added to any test
+  - Every behaviour the `verify` suite pins stays pinned by one test
+  - No source file under `packages/*/src` changes
+outOfScope:
+  - What the CLI prints when the Host closes a connection without answering
+  - Other smoke files
+id: i-73

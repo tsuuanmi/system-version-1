@@ -8,16 +8,16 @@
 import { parse as parseYaml } from 'yaml'
 import { CLOCKS } from './clocks.ts'
 import { ItemFinishedError, WorkError } from './errors.ts'
-import { git, readAt, resolve, toplevel } from '@system/git'
+import { git, readManyAt, resolve, toplevel } from '@system/git'
 import { batchPattern } from './branch-names.ts'
 import { fetchOrigin, snapshot } from './git.ts'
-import { itemSchema, type ItemFile } from './item.ts'
 import { repositoryConfig } from './repository.ts'
-import { dependencyProblems, type Item, type ParsedStatus } from './status-parse.ts'
+import { dependencyProblems, itemSchema, type Item, type ItemFile, type ParsedStatus } from './item.ts'
 import type { Caller, Claim, WorkRecord } from './record.ts'
 import { releaseMap } from './release-map.ts'
 import { factsOf, type ItemRef } from './facts.ts'
 import { activeWork, blockedText, itemBlockedBy, itemNote } from './status.ts'
+import type { NewerWork } from './tolerant.ts'
 
 const ITEMS_DIR = '.system/items/'
 
@@ -27,6 +27,9 @@ export interface ClaimTable {
   put(key: string, value: Claim): Promise<void>
   delete(key: string): Promise<boolean>
   keys(): IterableIterator<string>
+  /** Rows a newer release wrote that this one cannot read (i-132): held, never replaced or deleted. */
+  unreadable?(key: string): boolean
+  unreadableKeys?(): string[]
 }
 
 export interface StatusFile extends ParsedStatus {
@@ -57,8 +60,9 @@ async function refAge(repository: string, ref: string): Promise<string | undefin
   }
 }
 
-/** `status` fetches `origin dev` when the last fetch of the repository (by this process) is older than `CLOCKS.statusFetchMaxAgeMs`. */
-const lastFetch = new Map<string, number>()
+/** `status` fetches `origin dev` when the last fetch of the repository (by this process) is older than `CLOCKS.statusFetchMaxAgeMs`, remembering failures too. */
+const lastFetch = new Map<string, { at: number; error?: string }>()
+const inFlight = new Map<string, Promise<Awaited<ReturnType<typeof fetchOrigin>>>>()
 
 interface ReadStatusOptions {
   /** Fetch again when the last fetch is older than this (default `CLOCKS.statusFetchMaxAgeMs`); 0 always fetches. */
@@ -82,9 +86,14 @@ async function readItemFiles(repository: string, commit: string, batchPrefix: st
   const items: Item[] = []
   const problems: string[] = []
   const itemFiles = new Map<string, ItemFile>()
-  for (const name of names) {
+  const texts = await readManyAt(
+    repository,
+    commit,
+    names.map((name) => `.system/items/${name}`),
+  )
+  for (const [index, name] of names.entries()) {
     const path = `.system/items/${name}`
-    const text = await readAt(repository, commit, path)
+    const text = texts[index]
     let raw: unknown
     try {
       raw = parseYaml(text ?? '')
@@ -138,14 +147,28 @@ export async function readStatus(path: string, options: ReadStatusOptions = {}):
   const { integrationBranch, remote: origin, batchPrefix } = await repositoryConfig(top)
   const was = lastFetch.get(top)
   const maxAge = options.fetchAfterMs ?? CLOCKS.statusFetchMaxAgeMs
-  let fetched = was !== undefined && Date.now() - was < maxAge ? `fetched ${Math.round((Date.now() - was) / 1000)} s ago` : undefined
+  let fetched: string | undefined
   let failed: string | undefined
-  if (!fetched) {
-    const result = await fetchOrigin(top, integrationBranch)
-    if (result.state === 'fetched') {
-      lastFetch.set(top, Date.now())
-      fetched = 'fetched just now'
-    } else if (result.state === 'failed') failed = result.error
+  if (maxAge > 0 && was !== undefined && Date.now() - was.at < maxAge) {
+    if (was.error !== undefined) failed = was.error
+    else fetched = `fetched ${Math.round((Date.now() - was.at) / 1000)} s ago`
+  } else {
+    let pending = inFlight.get(top)
+    if (!pending) {
+      pending = fetchOrigin(top, integrationBranch)
+        .then((result) => {
+          if (result.state === 'fetched') lastFetch.set(top, { at: Date.now() })
+          else if (result.state === 'failed') lastFetch.set(top, { at: Date.now(), error: result.error })
+          return result
+        })
+        .finally(() => {
+          inFlight.delete(top)
+        })
+      inFlight.set(top, pending)
+    }
+    const result = await pending
+    if (result.state === 'fetched') fetched = 'fetched just now'
+    else if (result.state === 'failed') failed = result.error
   }
   const remote = (await resolve(top, `refs/remotes/${origin}/${integrationBranch}`)) !== undefined
   const ref = remote ? `${origin}/${integrationBranch}` : integrationBranch
@@ -214,6 +237,8 @@ export type Decide = (item: ItemRef) => Decision
 export interface GateOptions {
   /** The Works, as they are now. */
   records: () => WorkRecord[]
+  /** The Works a newer release wrote (i-49): an Item one names is busy, whatever its record says. */
+  newer?: () => NewerWork[]
   claims?: ClaimTable
   /** Reads a repository's STATUS.md; default `readStatus` (git). */
   readStatus?: (path: string) => Promise<StatusFile>
@@ -261,6 +286,11 @@ export class ItemGate {
     if (why) throw new WorkError(`Item ${item} is ${blockedText(why)}; ${blockedEnd}`)
   }
 
+  /** A Work a newer release wrote that names `item` (read leniently from its `admitted` event): the Item is doing, never free. */
+  private frozenFor(item: ItemRef): NewerWork | undefined {
+    return this.options.newer?.().find((w) => w.item?.id === item.id && w.item.repository === item.repository)
+  }
+
   private busy(item: ItemRef): WorkRecord | undefined {
     return activeWork(this.options.records(), item)
   }
@@ -274,6 +304,9 @@ export class ItemGate {
     const reading: Reading = item.repository ? await this.reading(item.repository, item.id) : {}
     return (named) => {
       if (!force) {
+        const frozen = this.frozenFor(named)
+        if (frozen)
+          throw new WorkError(`Item ${named.id} already has Work ${frozen.id} (needs a newer release); to run another on purpose, give force (--force)`)
         const busy = this.busy(named)
         if (busy)
           throw new WorkError(
@@ -320,6 +353,7 @@ export class ItemGate {
    */
   async release(repository: string, item: string, caller: Caller, force = false, who?: string): Promise<Claim> {
     const holder = who ?? caller.operatorId
+    this.refuseUnreadable(repository, item)
     const held = this.claimed.get(claimKey(repository, item))
     if (!held) throw new WorkError(`Item ${item} has no Claim to release`)
     if (held.who !== holder && !force)
@@ -330,16 +364,29 @@ export class ItemGate {
 
   /** The claims on Items, by session. */
   claims(): Claim[] {
-    return [...this.claimed.keys()].map((key) => this.claimed.get(key)!)
+    const newer = (this.claimed.unreadableKeys?.() ?? []).map((key): Claim => {
+      const at = key.lastIndexOf('\n')
+      return { repository: key.slice(0, at), item: key.slice(at + 1), who: 'a newer release', at: '' }
+    })
+    return [...[...this.claimed.keys()].map((key) => this.claimed.get(key)!), ...newer]
+  }
+
+  /** i-132: a claim row this release cannot read counts as held, with or without force. */
+  private refuseUnreadable(repository: string, item: string): void {
+    if (this.claimed.unreadable?.(claimKey(repository, item)))
+      throw new WorkError(`Item ${item} is claimed by a newer release (needs a newer release); its claim is not changed`)
   }
 
   /**
    * Claim an Item for `caller` before submitting a Work for it. Refused while a Work for the Item is running or held,
-   * and while another caller holds the claim unless `force`. Call it in the commit lane.
+   * and while another caller holds the claim unless `force`; `force` also lifts the refusal for a Work a newer release wrote. Call it in the commit lane.
    */
   async claim(repository: string, item: string, caller: Caller, force = false, who?: string): Promise<Claim> {
     if (who !== undefined && !SCHEDULED_WHO.test(who)) throw new WorkError(`who must be scheduled/<name>, not ${who}`)
     const holder = who ?? caller.operatorId
+    this.refuseUnreadable(repository, item)
+    const frozen = force ? undefined : this.frozenFor({ id: item, repository })
+    if (frozen) throw new WorkError(`Item ${item} already has Work ${frozen.id} (needs a newer release); to claim it on purpose, give force (--force)`)
     const busy = this.busy({ id: item, repository })
     if (busy) throw new WorkError(`Item ${item} already has Work ${busy.id} (${busy.state.status}, ${factsOf(busy).account ?? 'no Worker yet'})`)
     const held = this.claimed.get(claimKey(repository, item))

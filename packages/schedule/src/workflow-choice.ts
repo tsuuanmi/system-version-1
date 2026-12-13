@@ -11,9 +11,18 @@ export interface WorkersView {
   accounts: { ref: string; available: boolean; reason: string; credentialExpiresAt?: string; capabilities?: string[] }[]
 }
 
+/**
+ * The line is `<id> <title><markers> - <state text>` (packages/work/src/status.ts) and the title may hold ` - ` itself, so the
+ * line is not cut at the first ` - `. status.items carries no structured `workflow`, so the marker is read where status puts it:
+ * the last of the markers before the separator (only a `(branch: ...)` marker may follow it). The first such place wins, so the
+ * state text after the separator is never read.
+ */
+function workflowMarker(itemLine: string): RegExpExecArray | null {
+  return /\(workflow: ([a-z0-9][a-z0-9-]*)\)(?: \(branch: [^)]*\))? - /.exec(itemLine)
+}
+
 export function workflowPathFor(repository: string, itemLine: string): string {
-  const head = itemLine.split(' - ', 1)[0] ?? ''
-  const match = /\(workflow:\s*([a-z0-9][a-z0-9-]*)\)/.exec(head)
+  const match = workflowMarker(itemLine)
   const file = `${match?.[1] ?? 'develop'}.yaml`
   const repoFile = join(repository, 'workflows', file)
   return existsSync(repoFile) ? repoFile : bundledWorkflowPath(match?.[1] ?? 'develop')

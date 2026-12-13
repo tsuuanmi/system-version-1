@@ -1,0 +1,72 @@
+title: A changed credential clears the signed-out mark for the quota answer too,
+  without a status read
+goal: "Measured on 2026-12-12 on `dev` at ec315a29 with the fake agent: a
+  `claude-code` Account with `tokenRef` fails an Attempt `signed-out`; its quota
+  answer is `{\"unreadable\":\"signed out\",\"signedOut\":true}` (i-63). The
+  credential `tokenRef` names is then changed. `quota()` asked next still
+  answers signed out; only after `accounts()` (the status read) is called does
+  `quota()` answer the read's own report. Cause: the rule that a changed
+  credential removes the mark runs in `statusOf` only; the cached path of
+  `quota()` reads the set directly, and i-63's Item (written by the calling
+  session) did not name this rule. Routing reads the quota answer, not the
+  status, so after the operator replaces a token the Account takes no step until
+  something lists the Accounts. Wanted behaviour: the quota answer of an Account
+  with a quota reader applies the same rule as its status before it answers:
+  when the mark carries a digest and the credential `tokenRef` names now
+  differs, the mark is removed and the answer is the read's own report. One home
+  for the rule: the status and both quota paths use the same function, as the
+  path for an Account without a reader already does. An Account with no
+  `tokenRef` (no digest) is unchanged: it leaves on a success or a recheck. Two
+  reads at once: each applies the rule to the set as it is when it returns;
+  removing a mark twice is harmless. What the previous release did: before i-63
+  such an Account was not kept out by the quota answer at all."
+anchors:
+  - path: packages/runtime-cli/src/index.ts
+    excerpt: "    if (out?.digest !== undefined && (await digestOf(status.ref)) !==
+      out.digest) signedOut.delete(status.ref)"
+  - path: packages/runtime-cli/src/index.ts
+    excerpt: "      if ('unreadable' in report && signedOut.has(ref)) return {
+      unreadable: SIGNED_OUT_REASON, signedOut: true }"
+  - path: packages/runtime-cli/src/index.ts
+    excerpt: "    if ((await statusOf(status)).reason === SIGNED_OUT_REASON) return
+      { unreadable: SIGNED_OUT_REASON, signedOut: true }"
+  - path: packages/runtime-cli/tests/signed-out-attempt.test.ts
+    excerpt: test('an Attempt failing signed-out makes the Account unavailable; a
+      changed credential makes it available again', async (t) => {
+files:
+  - path: packages/runtime-cli/src/index.ts
+    why: the cached quota path applies the changed-credential rule before it answers
+  - path: packages/runtime-cli/tests/signed-out-attempt.test.ts
+    why: pins the quota answer after a credential change with no status read between
+tests:
+  - path: packages/runtime-cli/tests/signed-out-attempt.test.ts
+    name: after a signed-out Attempt, a changed credential makes the quota answer
+      the read's own report with no status read between
+    redFirst: true
+entryNone: the rule lives in the runtime-cli plugin's quota answer, and the test
+  mounts the real plugin and calls its registered Worker's quota; a Host smoke
+  test cannot change a credential between two dispatches without listing the
+  Accounts, which is the status read this Item must not depend on
+doneWhen:
+  - text: "With a `claude-code` Account with `tokenRef` on the fake agent: after a
+      signed-out Attempt the quota answer says `signedOut: true`; after the
+      credential changes, the next quota answer (no `accounts()` call between)
+      is the read's own unreadable report, and the Account's status is
+      available"
+    test:
+      path: packages/runtime-cli/tests/signed-out-attempt.test.ts
+      name: after a signed-out Attempt, a changed credential makes the quota answer
+        the read's own report with no status read between
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - "The signed-out set stays in memory: no new stored table and no new key in a
+    stored record"
+  - A lock answers before the signed-out mark
+  - An Account with no `tokenRef` leaves the set only on a success or a recheck
+  - "The credential's value is never logged or stored: only its digest, in
+    memory"
+outOfScope:
+  - Keeping the signed-out mark over a Host restart
+  - A browser Account's sign-in states
+id: i-64

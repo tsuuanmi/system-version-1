@@ -11,7 +11,10 @@
 //   FAKE:sign     with FAKE:outputs, each file names its runtime, repeats the prompt's Context header and quotes every input file listed
 //   FAKE:hang=STEP:FILE  at step STEP, unless FILE exists: create it and wait (until SIGTERM, then exit 143)
 //   FAKE:cite=URL with FAKE:outputs, "sources" cites URL with the quote QUOTE below, and every other output ends with the citation [s1]
+//   FAKE:quote=A_B_C  with FAKE:cite, the quote is "A B C" (underscores are spaces) instead of QUOTE
 //   FAKE:cite2=URL  with FAKE:cite, a second source s2 cites URL with the same quote, and the report cites [s2] too
+//   FAKE:cite3=URL  with FAKE:cite2, a third source s3 cites URL with the same quote, and the report cites [s3] too
+//   FAKE:longquote  with FAKE:cite, the quote is 60 words of `the of and to a in` then 240 words no page has
 //   FAKE:answered=VALUE  with FAKE:outputs, sets "answered" in "sources" (default "full" when FAKE:cite is set; "omit" leaves the field out)
 //   FAKE:sleep    unless PARTIAL.md exists: wait; on SIGTERM write PARTIAL.md and exit 143
 //   FAKE:stubborn ignore SIGTERM (the grace then ends in SIGKILL)
@@ -25,7 +28,7 @@
 //   FAKE:background=FILE  (claude) start a background job (its pid in FILE), unless background tasks are disabled and Monitor is disallowed
 //   FAKE:fail     report an error
 //   FAKE:locked   (agy) report an ERROR result whose error is the provider's lock sentence
-//   FAKE:signedout  (claude) report an error with api_error_status 401, as a revoked token does
+//   FAKE:signedout  (claude) report an error with api_error_status 401, as a revoked token does; (agy) an UNAUTHENTICATED result
 //   FAKE:blocked=REASON  (claude, codex, agy) end with structured result { status: 'blocked', reason: REASON }
 //   FAKE:no-result       (claude, codex, agy) omit the structured final result
 //   FAKE:invalid-result  (claude) end with a structured result that is not {status: done|blocked, reason}
@@ -37,6 +40,8 @@
 //   FAKE:ratelimit=<five_hour|seven_day>:<fraction> (claude, stream-json) emit a quota event before the result
 //   FAKE:unified=<five>,<seven> (claude, stream-json) emit both fractional unified quota windows
 //   (agy: told by `--mode`; prints the init and result events of `--output-format stream-json`, and FAKE:fail prints an ERROR result)
+//   FAKE:result-dir  (codex) make the `-o` result path a directory instead of writing it, so reading it throws
+//   FAKE:codex-error-first  (codex) print an `error` event before the turn completes, as a reconnect does
 //   FAKE:refresh  (codex) rewrite $CODEX_HOME/auth.json, as a token refresh does
 // The model given with --model / -m is written into ENV.json and reported as served.
 import { execFileSync, spawn } from 'node:child_process'
@@ -65,12 +70,20 @@ function finish(ok, message) {
     console.log(JSON.stringify({ event: 'init', init: { model, cwd: process.cwd() } }))
     const usage = { input_tokens: 100, output_tokens: 7, thinking_tokens: 0, cache_read_tokens: 40, total_tokens: 107 }
     console.log(
-      JSON.stringify({ event: 'result', result: ok ? { status: 'SUCCESS', response: payload, num_turns: 1, usage } : { status: 'ERROR', error: message } }),
+      JSON.stringify({
+        event: 'result',
+        result: ok ? { status: 'SUCCESS', response: payload, num_turns: 1, usage } : { status: has('signedout') ? 'UNAUTHENTICATED' : 'ERROR', error: message },
+      }),
     )
   } else if (codex) {
     console.log(JSON.stringify({ type: 'thread.started' }))
+    if (has('codex-error-first')) console.log(JSON.stringify({ type: 'error', message: 'Reconnecting... 1/5' }))
     if (ok) {
-      if (structured && args.includes('-o')) writeFileSync(args[args.indexOf('-o') + 1], payload)
+      if (structured && args.includes('-o')) {
+        const resultPath = args[args.indexOf('-o') + 1]
+        if (has('result-dir')) mkdirSync(resultPath, { recursive: true })
+        else writeFileSync(resultPath, payload)
+      }
       console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: payload } }))
       console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 7 } }))
     } else {
@@ -224,9 +237,16 @@ function signed(slot) {
   const context = at < 0 ? [] : lines.slice(at, at + lines.slice(at).indexOf(''))
   return [`# ${slot} by ${codex ? 'codex' : 'claude'}`, ...context, ...read].join('\n')
 }
-const QUOTE = 'System verifies citations exactly'
+const customQuote = /FAKE:quote=(\S+)/.exec(prompt)?.[1]?.replaceAll('_', ' ')
+const QUOTE =
+  customQuote !== undefined
+    ? customQuote
+    : has('longquote')
+      ? `${Array.from({ length: 300 }, (_, i) => (i < 60 ? ['the', 'of', 'and', 'to', 'a', 'in'][i % 6] : 'zebra')).join(' ')}`
+      : 'System verifies citations exactly'
 const cited = /FAKE:cite=(\S+)/.exec(prompt)?.[1]
 const cited2 = cited ? /FAKE:cite2=(\S+)/.exec(prompt)?.[1] : undefined
+const cited3 = cited2 ? /FAKE:cite3=(\S+)/.exec(prompt)?.[1] : undefined
 const answered = /FAKE:answered=(\S+)/.exec(prompt)?.[1]
 const outputFile = /FAKE:output-file=(\S+)/.exec(prompt)?.[1]
 if (has('outputs')) {
@@ -238,6 +258,7 @@ if (has('outputs')) {
         ? [
             { id: 's1', url: cited, quote: QUOTE, claims: ['System checks quotes'] },
             ...(cited2 ? [{ id: 's2', url: cited2, quote: QUOTE, claims: ['System checks quotes'] }] : []),
+            ...(cited3 ? [{ id: 's3', url: cited3, quote: QUOTE, claims: ['System checks quotes'] }] : []),
           ]
         : [],
     }
@@ -248,8 +269,8 @@ if (has('outputs')) {
         : slot === 'sources'
           ? `${JSON.stringify(sources)}\n`
           : has('sign')
-            ? `${signed(slot)}${cited ? `\n[s1]${cited2 ? ' [s2]' : ''}\n` : ''}`
-            : `# ${slot} [s1]${cited2 ? ' [s2]' : ''}\n`,
+            ? `${signed(slot)}${cited ? `\n[s1]${cited2 ? ' [s2]' : ''}${cited3 ? ' [s3]' : ''}\n` : ''}`
+            : `# ${slot} [s1]${cited2 ? ' [s2]' : ''}${cited3 ? ' [s3]' : ''}\n`,
     )
   }
 }

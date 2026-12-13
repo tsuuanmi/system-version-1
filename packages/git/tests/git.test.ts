@@ -14,6 +14,7 @@ import {
   listRefs,
   listTree,
   readAt,
+  readManyAt,
   readAtSync,
   removeWorktree,
   resolve,
@@ -270,6 +271,33 @@ test('readAt tells an absent path or rev from a failure', async () => {
   }
 })
 
+test('reading many paths at a revision takes one git process and tells text, a missing path, a directory and a missing revision apart', async () => {
+  const { dir } = repo()
+  const outside = mkdtempSync(join(tmpdir(), 'system-notrepo-'))
+  try {
+    mkdirSync(join(dir, 'sub'))
+    writeFileSync(join(dir, 'sub', 'b.txt'), 'two\n')
+    writeFileSync(join(dir, 'empty.txt'), '')
+    writeFileSync(join(dir, 'nonl.txt'), 'no newline')
+    writeFileSync(join(dir, 'odd\nname.txt'), 'odd')
+    writeFileSync(join(dir, 'uni.txt'), 'é→✓\n')
+    sh(dir, 'add', '.')
+    sh(dir, 'commit', '-qm', 'files')
+    const paths = ['a.txt', 'empty.txt', 'nonl.txt', 'nope.txt', 'sub', 'sub/b.txt', 'odd\nname.txt', 'uni.txt']
+    const got = await readManyAt(dir, 'HEAD', paths)
+    assert.deepEqual(got, await Promise.all(paths.map((p) => readAt(dir, 'HEAD', p))))
+    assert.deepEqual(got, ['one\n', '', 'no newline', undefined, undefined, 'two\n', 'odd', 'é→✓\n'])
+    assert.deepEqual(
+      await readManyAt(dir, 'no-such-rev', paths),
+      paths.map(() => undefined),
+    )
+    assert.deepEqual(await readManyAt(dir, 'HEAD', []), [])
+    await assert.rejects(readManyAt(outside, 'HEAD', ['a.txt']), GitError)
+  } finally {
+    rm(dirname(dir), outside)
+  }
+})
+
 test('listTree lists every file of a rev, paths with odd characters intact', async () => {
   const { dir, base } = repo()
   try {
@@ -421,5 +449,42 @@ test('batch-1: a worktree with MERGE_HEAD is captured as a commit whose parents 
     await removeWorktree(dir, wt)
   } finally {
     rmSync(dirname(dir), { recursive: true, force: true })
+  }
+})
+
+test('a batch read of more paths than a pipe holds, in a directory that is not a repository, rejects with GitError and leaves no uncaught error', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'system-notrepo-'))
+  const seen: unknown[] = []
+  const onError = (error: unknown) => seen.push(error)
+  process.on('uncaughtException', onError)
+  process.on('unhandledRejection', onError)
+  try {
+    const paths = Array.from({ length: 5000 }, (_, i) => `directory/file-number-${String(i).padStart(8, '0')}.yaml`)
+    await assert.rejects(readManyAt(outside, 'HEAD', paths), GitError)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.deepEqual(seen, [])
+  } finally {
+    process.off('uncaughtException', onError)
+    process.off('unhandledRejection', onError)
+    rm(outside)
+  }
+})
+
+test('a git call with more input than a pipe holds, in a directory that is not a repository, rejects with GitError and leaves no uncaught error', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'system-notrepo-'))
+  const seen: unknown[] = []
+  const onError = (error: unknown) => seen.push(error)
+  process.on('uncaughtException', onError)
+  process.on('unhandledRejection', onError)
+  try {
+    const input = Array.from({ length: 10000 }, (_, i) => `directory/file-number-${String(i).padStart(8, '0')}.yaml`).join('\0')
+    assert.ok(input.length > 256 * 1024)
+    await assert.rejects(git(outside, ['check-ignore', '--no-index', '-z', '--stdin'], {}, { input }), GitError)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.deepEqual(seen, [])
+  } finally {
+    process.off('uncaughtException', onError)
+    process.off('unhandledRejection', onError)
+    rm(outside)
   }
 })

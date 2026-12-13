@@ -73,11 +73,18 @@ function fakes(script: { base: (Set<string> | undefined)[]; again?: Record<strin
   }
 }
 
-test('decide: the base passes the failed check: go on with `fail` and a note, no re-run', async () => {
-  const f = fakes({ base: [new Set()] })
+test('i-43: decide: the base passes the failed check, so the change runs once more; a pass is flaky and a second failure is `fail`, with no third run', async () => {
+  const f = fakes({ base: [new Set()], again: {} })
   const d = await decide({ failedOnChange: fail('test'), base: 'b1', ...f })
-  assert.deepEqual(d, { kind: 'go-on', failed: ['test (exit 1)'], baseNote: ' (test: the change broke it, the base passes)' })
-  assert.deepEqual(f.calls, ['base test'])
+  assert.ok(d.kind === 'go-on' && d.failed.length === 0 && d.flaky?.checks.join() === 'test' && d.flaky.note.includes('test (exit 1)'), JSON.stringify(d))
+  assert.deepEqual(f.calls, ['base test', 'change test'])
+  const g = fakes({ base: [new Set()], again: { test: 'test (exit 2)' } })
+  assert.deepEqual(await decide({ failedOnChange: fail('test'), base: 'b1', ...g }), {
+    kind: 'go-on',
+    failed: ['test (exit 2)'],
+    baseNote: ' (test: the change broke it, the base passes)',
+  })
+  assert.deepEqual(g.calls, ['base test', 'change test'])
 })
 
 test('decide: the base fails only some: the note names each, no re-run', async () => {
@@ -109,7 +116,7 @@ test('decide: still failing on the change and on the base is inconclusive; the e
   assert.deepEqual(d, {
     kind: 'settled',
     verdict: 'inconclusive',
-    cause: 'load',
+    cause: 'unstable',
     check: 'b',
     reason: 'b: the base fails it too (base b1), also on a re-run once; failed on the change: a (exit 1); b (exit 1); and again: b (exit 2)',
   })
@@ -145,18 +152,18 @@ test('i-38: decide: the same failure on the change, its re-run, the base and its
   assert.equal(d.kind === 'settled' && d.verdict, 'inconclusive')
   assert.equal(d.kind === 'settled' && d.cause, 'base-broken')
   assert.equal(d.kind === 'settled' && d.check, 'a')
-  // Any one run that differs, or that timed out, is not base-broken: it stays `load`.
+  // Any one run that differs, or that timed out, is not base-broken: it is `unstable`.
   for (const odd of [facts({ exitCode: 2 }), facts({ signal: 'SIGSEGV' }), facts({ signature: 'sig-b' }), facts({ timedOut: true })]) {
     for (const at of [0, 1, 2, 3]) {
       const runs = [facts(), facts(), facts(), facts()]
       runs[at] = odd
       const other = await run({ a: runs })
-      assert.equal(other.kind === 'settled' && other.cause, 'load', JSON.stringify([at, odd]))
+      assert.equal(other.kind === 'settled' && other.cause, 'unstable', JSON.stringify([at, odd]))
     }
   }
   // Fewer than four runs (the base could not be checked out again) is `load`.
   const few = await run({ a: [facts(), facts(), facts()] })
-  assert.equal(few.kind === 'settled' && few.cause, 'load')
+  assert.equal(few.kind === 'settled' && few.cause, 'unstable')
   // Every failing check must agree.
   const f2 = fakes({ base: [new Set(['a', 'b']), new Set(['a', 'b'])], again: { a: 'a (exit 1)', b: 'b (exit 1)' } })
   const mixed = await decide({
@@ -165,5 +172,21 @@ test('i-38: decide: the same failure on the change, its re-run, the base and its
     factsOf: (name) => (name === 'a' ? same.a : [facts(), facts(), facts({ signature: 'x' }), facts()]),
     ...f2,
   })
-  assert.equal(mixed.kind === 'settled' && mixed.cause, 'load')
+  assert.equal(mixed.kind === 'settled' && mixed.cause, 'unstable')
+})
+
+test('i-40: decide: runs that differ are unstable without a pressure figure and load only when a reading is over loadPressureMax; a timeout alone is not load', async () => {
+  const run = (over: boolean | undefined, runs: RunFacts[]) => {
+    const f = fakes({ base: [new Set(['a']), new Set(['a'])], again: { a: 'a (exit 1)' } })
+    return decide({ failedOnChange: fail('a'), base: 'b1', factsOf: () => runs, ...(over === undefined ? {} : { overBound: () => over }), ...f })
+  }
+  const differ = [facts(), facts({ exitCode: 2 }), facts(), facts()]
+  const timedOut = [facts({ timedOut: true }), facts(), facts(), facts()]
+  for (const runs of [differ, timedOut]) {
+    assert.equal(((await run(undefined, runs)) as { cause?: string }).cause, 'unstable')
+    assert.equal(((await run(false, runs)) as { cause?: string }).cause, 'unstable')
+    assert.equal(((await run(true, runs)) as { cause?: string }).cause, 'load')
+  }
+  // All four alike stays base-broken, whatever the pressure.
+  assert.equal(((await run(true, [facts(), facts(), facts(), facts()])) as { cause?: string }).cause, 'base-broken')
 })

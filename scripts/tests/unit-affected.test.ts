@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
 import { makeRepo } from '../../packages/testing/support/repo.ts'
@@ -146,4 +146,28 @@ test('the tests it runs are the `unit` set: the `upgrade` file of a selected pac
   const r = spawnSync(process.execPath, [tool], { cwd: dir, encoding: 'utf8', env: { ...env, SYSTEM_CHECK_BASE: 'base' } })
   assert.equal(r.status, 0, `${r.stdout}${r.stderr}`)
   assert.doesNotMatch(r.stdout, /rehearsal/)
+})
+
+test('i-42: with SYSTEM_CHECK_REPORT set, unit-affected writes a JUnit report and still prints spec text; unset, it writes none', () => {
+  change({ 'packages/d/src/x.ts': 'x' })
+  write('packages/d/tests/fails.test.ts', "import { test } from 'node:test'\ntest('names itself', () => { throw new Error('boom') })\n")
+  git('add', '-A')
+  git('commit', '--quiet', '-m', 'failing')
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env
+  const report = join(dir, 'report.xml')
+  const withReport = spawnSync(process.execPath, [tool], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...env, SYSTEM_CHECK_BASE: 'base', SYSTEM_CHECK_REPORT: report },
+  })
+  assert.equal(withReport.status, 1)
+  assert.match(withReport.stdout, /names itself/, 'the spec text stays on stdout')
+  const xml = readFileSync(report, 'utf8')
+  assert.match(xml, /<testsuites/)
+  assert.match(xml, /names itself/)
+  rmSync(report)
+  const without = spawnSync(process.execPath, [tool], { cwd: dir, encoding: 'utf8', env: { ...env, SYSTEM_CHECK_BASE: 'base' } })
+  assert.equal(without.status, 1)
+  assert.match(without.stdout, /names itself/)
+  assert.equal(existsSync(report), false)
 })

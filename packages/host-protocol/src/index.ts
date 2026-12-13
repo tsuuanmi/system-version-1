@@ -209,7 +209,9 @@ export interface Method {
   read?: boolean
   /** A write that destroys or overwrites what it touches (MCP `destructiveHint`); meaningless for a read. */
   destructive?: boolean
-  /** A write that is safe to repeat with the same arguments (MCP `idempotentHint`). A write is not by its `commandId` through MCP: the server makes a fresh one per call. */
+  /** A write whose Host honours the `commandId` (in memory or in the `commands` table): a repeat with the same id gives the first result. A client sends it again after `NotAnswering`. */
+  once?: boolean
+  /** A write whose repeat gives the same result by its content (MCP `idempotentHint`), whatever its `commandId`. A client sends it again after `NotAnswering`. */
   idempotent?: boolean
   /** The tool's title where the one derived from the operation name is not right. */
   title?: string
@@ -667,8 +669,9 @@ function connectOnce(path: string, options: ConnectOptions): Promise<Client> {
         }
         const call = reply.id === undefined ? undefined : pending.get(reply.id as number)
         if (!call) {
-          // An error without an id (an oversize frame) is for whoever waits.
-          if (reply.error) drop(new RpcError(reply.error.code, reply.error.message, reply.error.data))
+          // A reply with an id that is not pending (its call expired or was aborted) is ignored;
+          // an error without an id (an oversize frame) is for whoever waits.
+          if (reply.id === undefined && reply.error) drop(new RpcError(reply.error.code, reply.error.message, reply.error.data))
           continue
         }
         pending.delete(reply.id as number)

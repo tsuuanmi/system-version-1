@@ -56,7 +56,6 @@ function makeRepo(workflows: Record<string, string> = {}) {
   return dir
 }
 
-/** Admitted just now, so the 7-day window of the two-failed-Works rule counts it whenever the tests run. */
 /** The failure fields a Runtime would have written for a reason these fixtures name: classification reads fields, never the words. */
 const fieldsFor = (reason: string) => ({
   failure: reason.includes('credits')
@@ -69,6 +68,7 @@ const fieldsFor = (reason: string) => ({
           ? { kind: 'adapter' }
           : { kind: 'check', check: 'unit' },
 })
+/** Admitted just now, so the 7-day window of the two-failed-Works rule counts it whenever the tests run. */
 const RECENT = new Date(Date.now() - 3_600_000).toISOString()
 const OLD = new Date(Date.now() - 9 * 86_400_000).toISOString()
 
@@ -1881,11 +1881,16 @@ test('tmo-3: scripts/docs.py trace runs in parallel for each path and keeps line
 })
 
 test('relmark-1: a Pass skips an Item whose (released: a-1) is done but not in the running release, and carries it once released', async () => {
-  const { itemLines, parseStatus } = await import('@system/work/contract')
+  const { itemLines } = await import('@system/work/contract')
   const home = mkdtempSync(join(tmpdir(), 'system-relmark-home-'))
   const repo = makeRepo()
   try {
-    const parsed = parseStatus('Aim: relmark\n- [ ] a-1 First\n- [ ] a-2 Second (released: a-1)\n')
+    const parsed = {
+      items: [
+        { id: 'a-1', title: 'First', done: false },
+        { id: 'a-2', title: 'Second', done: false, released: ['a-1'] },
+      ],
+    }
     const mergeCommit = 'c'.repeat(40)
     const mergedA1: any = {
       ...workRecord('work:a1', repo, 'a-1', 'succeeded', { merged: true }),

@@ -1,0 +1,60 @@
+title: Three documents name Workflows, a directory and a test file that were
+  renamed or moved
+goal: "On origin/dev three documents point at names the code no longer has.
+  Sentences to correct: (1) `docs/requirements/stability.md` \"**Workflows
+  qualified:** `develop` (with `checks`, `ship` and `merge`)\":
+  `packages/workflows/src/index.ts:23-31` (`RENAMED`) maps `ship` to `integrate`
+  and `checks` to `verify` and `bundledWorkflowPath` refuses the bare old names;
+  there is no ship.yaml, and `develop.yaml` runs `integrate.yaml`. The frozen
+  release scope must name the Sub-workflows `develop` really uses (read
+  develop.yaml and integrate.yaml for them, e.g. `integrate`, `verify`) and
+  `merge`. (2) `packages/verifiers/README.md` \"the install's current release
+  `packages/app/bin` (else its root `bin`) first on PATH\": `packages/app` does
+  not exist and `packages/verifiers/src/install-check.ts:31` puts
+  `join(installDir(), 'bin')` (the install's `bin`, where the launcher follows
+  `current`) first; say that. (3) `packages/testing/smoke/README.md` line 21
+  links `[smoke-sets.test.ts](../../../scripts/tests/smoke-sets.test.ts)`: that
+  file does not exist; it is `packages/testing/tests/smoke-sets.test.ts`
+  (relative link `../tests/smoke-sets.test.ts`). Wanted: each sentence names
+  what the code has today; links resolve. Do not touch scripts/test-sets.ts (its
+  comment has the same wrong path but is a source file; out of scope)."
+anchors:
+  - path: docs/requirements/stability.md
+    excerpt: "- **Workflows qualified:** `develop` (with `checks`, `ship` and `merge`)"
+  - path: packages/verifiers/README.md
+    excerpt: with the install's current release `packages/app/bin` (else its root
+      `bin`) first
+  - path: packages/verifiers/src/install-check.ts
+    excerpt: "const installedBin = (): string => join(installDir(), 'bin')"
+  - path: packages/workflows/src/index.ts
+    excerpt: "  ship: 'integrate',"
+files:
+  - path: docs/requirements/stability.md
+    why: qualified Workflows named as the code names them
+  - path: packages/verifiers/README.md
+    why: the PATH directory is the install's bin
+  - path: packages/testing/smoke/README.md
+    why: the link to the smoke-sets test resolves
+tests:
+  - path: scripts/tests/docs.test.ts
+    name: a covered path changed without its doc fails, naming DOC-IMP-001 and the
+      changed path
+    redFirst: false
+entryNone: documentation only; no System entry changes and no behaviour has a
+  test to turn red
+doneWhen:
+  - text: The three sentences say what the code does, the smoke link resolves;
+      `python3 scripts/docs.py check`, `python3 scripts/docs.py sync --check`
+      and `corepack pnpm format:check` pass
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - No file outside the named documents and generated documentation indexes
+    changes
+  - "The scope the stability gate freezes is not widened or narrowed: the same
+    Workflows, by their current names"
+outOfScope:
+  - scripts/test-sets.ts
+  - ADR texts
+  - Which Workflows are qualified
+id: i-100

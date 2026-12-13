@@ -22,7 +22,15 @@ const until = async (what: string, ok: () => boolean, ms = 90_000) => {
 
 async function scenario(
   afterInstall: string,
-  check: (s: { base: string; stderr: () => string; c1: string; c2: string; link: () => string | undefined }) => Promise<void>,
+  check: (s: {
+    base: string
+    stderr: () => string
+    c1: string
+    c2: string
+    link: () => string | undefined
+    rerun: () => Promise<number | null>
+  }) => Promise<void>,
+  { hostFirst = false }: { hostFirst?: boolean } = {},
 ) {
   const base = mkdtempSync('/tmp/sm-pic-')
   const home = join(base, 'home')
@@ -83,9 +91,40 @@ async function scenario(
     assert.ok(existsSync(join(base, 'pending-install-check.json')), `no pending record: ${logged}`)
     driver.kill('SIGKILL')
     assert.deepEqual(await oldHost.exited, { code: 75, signal: null }, oldHost.stderr())
+    const recordFile = join(base, 'pending-install-check.json')
+    const setPid = (updatePid: number) => {
+      const record = JSON.parse(readFileSync(recordFile, 'utf8'))
+      writeFileSync(recordFile, JSON.stringify({ ...record, updatePid }))
+    }
+    // With hostFirst the Host starts while an updater is alive (this test), so it leaves the check; the updater then dies.
+    if (hostFirst) setPid(process.pid)
     // Nobody is left to verify: the unit (here, the test) just starts the Host on `current`.
     const host = await cli.start()
+    if (hostFirst) {
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+      assert.ok(existsSync(recordFile), 'the Host ran the check of a live updater')
+      const dead = spawn(process.execPath, ['-e', '0'])
+      await new Promise((resolve) => dead.on('exit', resolve))
+      setPid(dead.pid!)
+    }
+    const rerun = () =>
+      new Promise<number | null>((resolve) => {
+        const again = spawn(
+          process.execPath,
+          [
+            join(repo, 'packages', 'testing', 'support', 'update-driver.mjs'),
+            base,
+            join(base, 'repo'),
+            c2,
+            join(base, 'releases', c1, 'packages', 'cli', 'lib', 'bin.js'),
+            '3000000',
+          ],
+          { env: cli.env, stdio: 'ignore' },
+        )
+        again.on('exit', (code) => resolve(code))
+      })
     await check({
+      rerun,
       base,
       stderr: () => host.stderr(),
       c1,
@@ -140,5 +179,26 @@ describe('pending install check', { concurrency: true }, () => {
       assert.match(stderr(), /install checks of [0-9a-f]{12} failed \(work:[0-9a-f-]+\)/)
       assert.equal(record().previous, undefined)
     })
+  })
+
+  test('a rerun of the update on the current commit finishes the install check that a killed update left pending', { timeout: 300_000 }, async () => {
+    await scenario(
+      'true',
+      async ({ base, c2, link, rerun }) => {
+        assert.equal(await rerun(), 0)
+        assert.ok(!existsSync(join(base, 'pending-install-check.json')))
+        assert.equal(link(), `releases/${c2}`)
+      },
+      { hostFirst: true },
+    )
+    await scenario(
+      'false',
+      async ({ base, c1, link, rerun }) => {
+        assert.equal(await rerun(), 1)
+        assert.equal(link(), `releases/${c1}`)
+        assert.equal(JSON.parse(readFileSync(join(base, 'pending-install-check.json'), 'utf8')).installCheck.verdict, 'failed')
+      },
+      { hostFirst: true },
+    )
   })
 })

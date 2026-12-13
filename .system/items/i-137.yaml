@@ -1,0 +1,129 @@
+title: The Host runs the base's setup checks on the Attempt's worktree before
+  the Worker starts
+goal: "RES-0054 option 1 (Intent 893ca27d3ac8), the second half, after the Item
+  that provides the `attemptSetup` service. Today `prepare` links a prepared
+  pnpm `node_modules` and nothing else (`if (dependencies) ws.dependencies =
+  await linkDependencies(...)`), so a Worker on a repository of another
+  toolchain starts on a bare worktree (two Python Attempts lost 120 minutes
+  each, RES-0054). Wanted behaviour: after the worktree exists and before the
+  Worker's turn starts, `runAttempt` calls `attemptSetup(ws.work, { signal })`
+  when (a) the Attempt has a base worktree, (b) the service is present (the
+  verifiers plugin is loaded), and (c) the Attempt did NOT get a linked pnpm
+  workspace (`ws.dependencies` unset): an Attempt whose `node_modules` came from
+  `dependencies.ts` is already prepared, and the pinned file of this very
+  repository marks `install` and `build` as setup, which would otherwise re-run
+  a pnpm install over a symlink farm into a read-only cache before every Worker
+  (this is a choice of this Item, not of RES-0054: say it in the Item's result
+  so the operator can change it). The setup uses the Attempt's `signal` so a
+  cancel or the attempt's time limit stops it (it counts toward the Attempt's
+  own time limit and stall clock exactly as the Worker's turn would; its output
+  counts as activity). Failure class: when `attemptSetup` returns `{ failed }`,
+  the Worker is never started and the Attempt ends `failed` with `failure: {
+  kind: 'toolchain', check: <setup check name>, cause: 'setup' }` and the reason
+  `setup check <name> failed before the Worker started: <the same reason line a
+  verify gives, with the output tail>`. `toolchain` already means \"the
+  environment the repository asks for is missing\"; it is an Outside cause the
+  operator ends (OPERATOR_CAUSES), is retried on another Account and holds the
+  step after three in a row (`OUTSIDE_HOLD`), is not counted against the Pass's
+  two-failed-Works rule, and uses only keys `failure@1` already has (`check`,
+  `cause`), so no stored-record key is added. The worktree is removed as any
+  failed preparation's is. No Worker usage is recorded for it. A setup that
+  passes: the Worker starts as today and finds the environment in its worktree;
+  it gets no write access to the cache (the Attempt's sandbox binds are
+  unchanged). When no setup check exists in the base's file, or no file, nothing
+  runs and nothing is recorded. Two Attempts at once on one repository each run
+  their own setup in their own worktree; the shared writable cache is the
+  operator's `checkWritable` path, as for verifies. A retry or reopen starts a
+  new worktree and runs setup again (the cache makes it quick). The release
+  before ran no setup; a Host without the service (verifiers not loaded) behaves
+  as that release. Wiring: the service is read lazily at the Attempt, as
+  `sandbox` is (`ctx.get('attemptSetup')` in the runtime-cli plugin's
+  `agentWorker` options), so no `inject` list and no `packages/bundle` entry
+  changes; if the Worker finds that ordering needs one, stop and say so in the
+  result instead of editing `packages/bundle/`."
+anchors:
+  - path: packages/attempt/src/workspace.ts
+    excerpt: "      if (dependencies) ws.dependencies = await
+      linkDependencies(ws.work, dependencies, signal)"
+  - path: packages/attempt/src/lifecycle.ts
+    excerpt: "    ws = await prepare(o.artifacts, request, o.dir, o.dependencies,
+      o.reopen, stopper.signal)"
+  - path: packages/runtime-cli/src/index.ts
+    excerpt: "            agentWorker(resolved, artifacts, spawner, attempts, {
+      sandbox: () => ctx.get('sandbox') as Confiner | undefined, attemptData:
+      config.attemptData }),"
+  - path: packages/work/src/failure.ts
+    excerpt: " * - `toolchain`: the sandbox lacked the toolchain the repository asks
+      for."
+files:
+  - path: packages/attempt/src/lifecycle.ts
+    why: an `AttemptOptions.setup` hook, called after `prepare`, before `o.turn`; a
+      failure returns the failed result without starting the turn and cleans up
+      as other failed preparations
+  - path: packages/attempt/src/workspace.ts
+    why: only if the hook must see `ws.dependencies`; otherwise unchanged
+  - path: packages/runtime-cli/src/agent.ts
+    why: "`AgentWorkerOptions.attemptSetup` passed to `runAttempt` as the hook"
+  - path: packages/runtime-cli/src/index.ts
+    why: "pass `attemptSetup: () => ctx.get('attemptSetup')` like `sandbox`"
+  - path: packages/work/src/failure.ts
+    why: "doc comment of `toolchain`: also a setup check that failed before the
+      Worker started (`cause: 'setup'`); no schema change"
+  - path: packages/attempt/tests/lifecycle.test.ts
+    why: "unit cases: setup runs before the turn, a failure skips the turn, a linked
+      workspace skips setup, no service runs nothing"
+  - path: packages/testing/smoke/attempt-setup.test.ts
+    why: "a real Host: a repository whose checks file has a `setup: true` check that
+      writes a file; the fake agent sees the file; a failing setup ends the Work
+      with the failure fields and no Worker log"
+    new: true
+  - path: docs/operations/accounts-and-workers.md
+    why: "one paragraph: what runs before a Worker, the failure class, the pnpm
+      exception"
+tests:
+  - path: packages/testing/smoke/attempt-setup.test.ts
+    name: a Worker starts in a worktree prepared by the base's setup checks, and a
+      failing setup check ends the Attempt as a toolchain failure with cause
+      setup before the Worker runs
+    redFirst: true
+  - path: packages/attempt/tests/lifecycle.test.ts
+    name: setup runs after prepare and before the turn, is skipped for a linked
+      workspace, and a failure never starts the turn
+    redFirst: true
+entry: packages/testing/smoke/attempt-setup.test.ts
+doneWhen:
+  - text: "through a real Host, a Worker on a repository with a `setup: true` check
+      finds what that check made in its worktree; a failing setup check ends the
+      Work's attempt `failed` with `{kind: 'toolchain', check, cause: 'setup'}`
+      and the Worker never ran"
+    test:
+      path: packages/testing/smoke/attempt-setup.test.ts
+      name: a Worker starts in a worktree prepared by the base's setup checks, and a
+        failing setup check ends the Attempt as a toolchain failure with cause
+        setup before the Worker runs
+  - text: an Attempt with a linked pnpm workspace runs no setup, and a cancel during
+      setup stops it
+    test:
+      path: packages/attempt/tests/lifecycle.test.ts
+      name: setup runs after prepare and before the turn, is skipped for a linked
+        workspace, and a failure never starts the turn
+after:
+  - i-135
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - "The Worker never gets write access to the cache: the Attempt's sandbox
+    binds do not change"
+  - No new key in `failure@1` or any stored record or public file
+  - Setup commands come from the base commit's `.system/checks.yaml`, never from
+    the Worker's change or from engine constants
+  - A Host without the `attemptSetup` service behaves as the release before
+  - "Unknown side effects are not retried blindly: a setup failure is held by
+    the existing Outside hold, not retried in a loop"
+outOfScope:
+  - Replacing `dependencies.ts` by setup checks
+  - A writable entry in `attemptData` (RES-0054 option 2)
+  - Telling the Worker in the Task that the environment is absent (option 3)
+  - What a Worker does when it changes the lock file
+  - Changes to `.system/checks.yaml`, `packages/bundle/` or `packages/install/`
+id: i-137

@@ -1,0 +1,65 @@
+title: A GraphQL answer that carries errors fails the publish call, so a draft
+  is not reported ready
+goal: "Found by reading `dev`: in `packages/effects/src/github.ts` the
+  `markPullRequestReadyForReview` mutation goes through `api()`, which throws
+  only when `response.ok` is false. GitHub answers a refused GraphQL mutation
+  with HTTP 200 and a body `{errors: [...]}`. The caller then returns `{ pull,
+  draft: false }`, so the effect records `draft: false` while the pull request
+  is still a draft; `reconcile` later reads it and says `absent: still a draft`,
+  so apply and reconcile contradict each other and the operator was told it was
+  ready. Wanted behaviour: a response of the `/graphql` path whose body has a
+  non-empty `errors` array is a failure of the call: `api()` throws a
+  `GitHubError` carrying the first error message (cut to 300 characters like the
+  HTTP case), and the apply fails and is not recorded as applied, so a retry
+  marks it again. Cases: HTTP 200 with errors throws; HTTP 200 with data and no
+  errors is unchanged; a REST path is unchanged whatever its body; HTTP 4xx or
+  5xx is unchanged. Two applies at once: each has its own call and its own
+  answer. The release before ignored the errors (same code)."
+anchors:
+  - path: packages/effects/src/github.ts
+    excerpt: "    return (await response.json()) as T"
+  - path: packages/effects/src/github.ts
+    excerpt: "      return { pull, draft: false }"
+  - path: packages/testing/support/fake-github.mjs
+    excerpt: "      return send(200, { data: { markPullRequestReadyForReview: {
+      pullRequest: { isDraft: false } } } })"
+  - path: packages/effects/tests/github.test.ts
+    excerpt: "test('ready: true needs approval, then marks the draft ready; other
+      parameters are refused', async () => {"
+files:
+  - path: packages/effects/src/github.ts
+    why: api() throws when a graphql answer holds errors
+  - path: packages/testing/support/fake-github.mjs
+    why: the fake forge can answer the mutation with HTTP 200 and errors, chosen by
+      the test
+  - path: packages/effects/tests/github.test.ts
+    why: pins that a refused mutation fails the apply and leaves the pull request a
+      draft
+tests:
+  - path: packages/effects/tests/github.test.ts
+    name: "ready: a mutation the forge refuses with HTTP 200 and errors fails the
+      apply and is not reported ready"
+    redFirst: true
+entryNone: the publish effect is reached from a Host only through a configured
+  GitHub forge; the only forge stand-in is the fake in packages/testing/support,
+  started by the effects tests, and no CLI or MCP call can make a real GitHub
+  answer HTTP 200 with errors. The test calls githubPublisher, the same function
+  the Host builds
+doneWhen:
+  - text: With the forge answering the mutation HTTP 200 and errors, apply of a
+      ready intent rejects with a GitHubError naming the error, and the pull
+      request is still a draft
+    test:
+      path: packages/effects/tests/github.test.ts
+      name: "ready: a mutation the forge refuses with HTTP 200 and errors fails the
+        apply and is not reported ready"
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - The ready path that succeeds records draft false as today
+  - "No regex over an error's English text: the failure is the errors field of
+    the JSON body"
+outOfScope:
+  - Reconcile reading closed or merged pull requests
+  - Retrying the mutation
+id: i-84

@@ -6,15 +6,16 @@
 import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
-import type { Spawner } from '@system/attempt'
+import { isAbsolute, join, relative } from 'node:path'
+import { maskValues, type Spawner } from '@system/attempt'
 import { CLOCKS, isSetup } from '@system/work/contract'
 import type { FailureFields } from '@system/work'
 import { confine, type EnvBind, type SandboxGetter } from './confine.ts'
+import { failingTests } from './junit.ts'
 import { failureLine } from './reasons.ts'
-import type { Check, CheckRun } from './checks.ts'
+import type { Check, CheckRunV1 } from './checks.ts'
 import type { RunFacts } from './check-plan.ts'
 
 const TAIL = 16 * 1024
@@ -177,14 +178,19 @@ export const outputTail = (text: string) => {
 }
 
 /**
- * The signature of a run's output (i-38): the SHA-256 of its last 20 lines with the run's own directories removed (literal split and join)
- * and every ASCII digit dropped. It is only compared for equality with another run's, never read, so a difference it wrongly finds only
- * downgrades a verdict from `base-broken` to `load`.
+ * The signature of a run's output (i-38, i-140): the SHA-256 of the last 20 lines of its stdout and the last 20 lines of its stderr, each on its
+ * own (an empty stream adds nothing; a trailing newline costs no line), with the run's own directories removed (literal split and join, longest
+ * first). Digits are kept, so a count (`# fail 3`, `# fail 5`) tells runs apart. It is only compared for equality with another run's, never read,
+ * so a difference it wrongly finds only downgrades a verdict from `base-broken` to `load`.
  */
-export function outputSignature(output: string, dirs: readonly string[]): string {
-  let text = output.split('\n').slice(-20).join('\n')
-  for (const dir of [...dirs].sort((a, b) => b.length - a.length)) if (dir) text = text.split(dir).join('')
-  return createHash('sha256').update(text.replace(/[0-9]/g, '')).digest('hex')
+export function outputSignature(streams: { stdout: string; stderr: string }, dirs: readonly string[]): string {
+  const tail = (text: string): string => {
+    const lines = text.replace(/\n+$/, '').split('\n').slice(-20)
+    return text.length ? lines.join('\n') : ''
+  }
+  let text = JSON.stringify([tail(streams.stdout), tail(streams.stderr)])
+  for (const dir of [...dirs].sort((a, b) => b.length - a.length)) if (dir) text = text.split(JSON.stringify(dir).slice(1, -1)).join('')
+  return createHash('sha256').update(text).digest('hex')
 }
 
 /** What one check run needs from its verify: where it runs, what it sees, and how its reuse key is made. */
@@ -210,6 +216,58 @@ export interface CheckRunDeps {
   keyOf: (check: Check, commit: string) => Promise<string>
 }
 
+/**
+ * How a check runs: `timeout -s INT -k <kill> <limit> /bin/sh -c <run>` (`$1` kill, `$2` limit, `$3` run). `timeout` returns when its own child
+ * dies, but a wrapper (`spawnSync`, `corepack pnpm`, `uv run`) dies at the interrupt while the test runner it started goes on printing its
+ * summary, and under the Sandbox's pid namespace the end of this shell would kill that runner at once. So the check's stdout goes through a
+ * fifo to a `cat`, which sees end of file only when every process holding the check's stdout has exited: after `timeout` returns, the shell
+ * waits for that `cat`, at most `<kill>` seconds (the timer is `timeout` itself, not a sleep), and then kills what is left (the check's
+ * process group). A check that did not time out has its group killed first, as the end of the namespace did, so nothing is waited for.
+ * The shell exits with `timeout`'s status. The fifo lies in a directory `mktemp` made in HOME: every run's shell has the same pid under the
+ * Sandbox's pid namespace and the checks alongside share one HOME, so no name made of the pid is its own. The directory is removed when the shell
+ * ends, also by a signal; a leftover of a killed shell is under a name no later run takes.
+ */
+const SUPERVISE = `t=$(mktemp -d "$HOME/.system-check.XXXXXX") || exit 125
+trap 'rm -rf "$t"' EXIT
+trap 'exit 143' HUP INT TERM
+d="$t/out"
+mkfifo "$d" || exit 125
+exec 3>&1
+cat <"$d" >&3 &
+f=$!
+timeout -s INT -k "$1" "$2" /bin/sh -c "$3" >"$d" 3>&- &
+p=$!
+wait "$p"
+rc=$?
+rm -f "$d"
+if [ "$rc" != 124 ]; then
+  kill -s KILL -- "-$p" 2>/dev/null
+fi
+{
+  timeout "$1" tail -f /dev/null
+  kill -s KILL -- "-$p" 2>/dev/null
+  kill -s KILL "$f" 2>/dev/null
+} >/dev/null 2>&1 3>&- &
+k=$!
+wait "$f"
+kill "$k" 2>/dev/null
+kill -s KILL -- "-$p" 2>/dev/null
+exit "$rc"
+`
+
+/** The first failing test of a check's JUnit report as `<file> "<test>"` (a crashed file: the file), with the count; undefined when there is no usable report. Never throws. */
+function readReport(path: string, cwd: string): { count: number; test: string; message: string } | undefined {
+  try {
+    const failing = failingTests(readFileSync(path, 'utf8'))
+    if (!failing) return undefined
+    const { file, test, message } = failing.first
+    const shown = isAbsolute(file) ? relative(cwd, file) : file
+    return { count: failing.count, test: test === undefined ? shown : `${shown} "${test}"`, message }
+  } catch {
+    return undefined
+  }
+}
+
 /** One check on one commit's worktree: the change and the base run it the same way, so "fails" means the same on both. */
 export async function runCheck(
   deps: CheckRunDeps,
@@ -218,9 +276,15 @@ export async function runCheck(
   commit: string,
   home: string,
   alongside: boolean,
-): Promise<{ run: CheckRun; facts: RunFacts; failed?: string; fields?: FailureFields }> {
+): Promise<{ run: CheckRunV1; facts: RunFacts; failed?: string; fields?: FailureFields }> {
   const { spawner, now, sandbox, givenEnv, extra, binds, checkBase, path, scratch, node, pnpmVersion, stopped } = deps
   const started = now()
+  // Item i-42: where the check may write its JUnit report: inside its own HOME (the one place the Sandbox lets it write), under its own name, emptied
+  // before every run so a re-run never reads the last run's file; the base run has a HOME of its own.
+  const reportDir = join(home, '.system-check-reports')
+  const report = join(reportDir, `${check.name.replace(/[^A-Za-z0-9._-]/g, '_')}.xml`)
+  mkdirSync(reportDir, { recursive: true })
+  rmSync(report, { force: true })
   const key = isSetup(check) ? undefined : await deps.keyOf(check, commit)
   // `timeout` interrupts the whole group first, so a test runner says what it was running; the abort is the backstop.
   const backstop = AbortSignal.timeout(check.timeoutSeconds * 1000 + CLOCKS.checkBackstopMs)
@@ -232,9 +296,10 @@ export async function runCheck(
     LANG: process.env.LANG,
     PATH: path,
     HOME: home,
+    SYSTEM_CHECK_REPORT: report,
     CI: '1',
   }
-  const argv = ['timeout', '-s', 'INT', '-k', String(CLOCKS.checkKillAfterMs / 1000), String(check.timeoutSeconds), '/bin/sh', '-c', check.run]
+  const argv = ['/bin/sh', '-c', SUPERVISE, 'system-check', String(CLOCKS.checkKillAfterMs / 1000), String(check.timeoutSeconds), check.run]
   const spawned = spawner.spawn({
     argv: sandbox ? await confine(sandbox, argv, { scratch, cwd, env, binds }) : argv,
     cwd,
@@ -277,17 +342,24 @@ export async function runCheck(
     )
     failure = line.reason
     fields = { kind: 'check', check: check.name }
+    const named = readReport(report, cwd)
+    if (named) {
+      const secrets = Object.values(givenEnv).filter((v): v is string => typeof v === 'string')
+      const more = named.count > 1 ? ` (and ${named.count - 1} more)` : ''
+      const message = named.message.split('\n')[0]!.replace(/\s+/g, ' ').trim()
+      failure = maskValues(`${check.name}: ${named.test}${message ? `: ${message}` : ''}${more}`, secrets)
+      fields = { kind: 'check', check: check.name, test: maskValues(named.test, secrets) }
+    }
   } else if (leftovers.length) {
     failure = `${check.name} (left running: ${leftovers.join(', ')})`
     fields = { kind: 'check', check: check.name, cause: 'leftovers' }
   }
-  // Kept in memory only (check-run@1 is unchanged): the stdout then the stderr, each without its trailing newline, so the last 20 lines are of both.
-  const output = [spawned.stdout(), spawned.stderr()].map((text) => text.replace(/\n+$/, '')).join('\n')
+  // Kept in memory only (check-run@1 is unchanged).
   const facts = {
     exitCode: run.exitCode,
     signal: run.signal ?? null,
     timedOut: run.timedOut,
-    signature: outputSignature(output, [cwd, home, scratch]),
+    signature: outputSignature({ stdout: spawned.stdout(), stderr: spawned.stderr() }, [cwd, home, scratch]),
   }
   return { run, facts, ...(failure ? { failed: failure, fields } : {}) }
 }

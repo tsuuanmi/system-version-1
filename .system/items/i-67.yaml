@@ -1,0 +1,101 @@
+title: status reads the Item files of a commit with one git process, not three
+  per file
+goal: "Measured on 2026-12-12 (95 Item files, 12 of them `todo`, installed
+  release): `system status` takes 8.9 s to 12.1 s; `git fetch` alone 2.8 s;
+  `status --state done` 5.6 s and `status --state todo` 8.9 s. In a plain
+  process on `dev` at 9b6afa79, `readStatus` with no fetch takes 1707 ms and 95
+  calls of `readAt` for the Item files take 1425 ms; the same 95 blobs through
+  one `git cat-file --batch` take 16 ms. Cause: `readAt` starts three git
+  processes for one path (`rev-parse --verify`, `cat-file -t`, `cat-file blob`),
+  and `readItemFiles` calls it once per Item file, one after the other, so the
+  time of every `status`, `items.query`, `task.new` and `item.new` grows with
+  the number of Item files, done ones included. Wanted behaviour: `@system/git`
+  gets one function that reads many paths at one revision with one git process,
+  `git cat-file --batch` fed `<rev>:<path>` lines, whose output is a format git
+  specifies (`<oid> <type> <size>` then the bytes, or `<name> missing`); it
+  returns for each path its text, or undefined for a path that is missing or is
+  not a blob, exactly as `readAt` does for one path; a revision that does not
+  exist gives undefined for every path; a real failure of git (not a repository)
+  is an error, as now. `readItemFiles` reads all Item files of the commit
+  through it. What `status` prints and what `readStatus` returns do not change,
+  for a valid file, a file that is not YAML and a file the schema refuses. A
+  path holding a newline cannot be asked through the batch protocol: such a path
+  falls back to `readAt` (Item file names never hold one). Two calls at once:
+  each starts its own git process and shares nothing. `readAt` stays for its
+  other callers."
+anchors:
+  - path: packages/git/src/index.ts
+    excerpt: "  return (await git(repo, ['cat-file', '-t', oid])).trim() === 'blob'
+      ? git(repo, ['cat-file', 'blob', oid]) : undefined"
+  - path: packages/work/src/gate.ts
+    excerpt: "    const text = await readAt(repository, commit, path)"
+  - path: packages/work/src/gate.ts
+    excerpt: "  const out = await git(repository, ['ls-tree', '-z',
+      `${commit}:.system/items`])"
+  - path: packages/testing/smoke/items-query.test.ts
+    excerpt: "test('itemf-6: items.query filters by state, and `status` shows the
+      stale flag', async () => {"
+files:
+  - path: packages/git/src/index.ts
+    why: one function that reads many paths at a revision with one process
+  - path: packages/git/tests/git.test.ts
+    why: "pins the batch read: text, missing path, a directory, a missing revision,
+      an empty file, a file with no final newline"
+  - path: packages/work/src/gate.ts
+    why: readItemFiles reads the Item files through the batch read
+  - path: packages/work/tests/gate.test.ts
+    why: pins that reading the status of a repository with many Items starts a
+      number of git processes that does not grow with the Items
+  - path: packages/testing/smoke/items-query.test.ts
+    why: "through a real Host: status over several Item files, one of them not YAML,
+      prints what it printed before"
+  - path: packages/git/README.md
+    why: names the batch read
+tests:
+  - path: packages/git/tests/git.test.ts
+    name: reading many paths at a revision takes one git process and tells text, a
+      missing path, a directory and a missing revision apart
+    redFirst: true
+  - path: packages/work/tests/gate.test.ts
+    name: readStatus starts the same number of git processes for 3 Item files as for
+      30
+    redFirst: true
+  - path: packages/testing/smoke/items-query.test.ts
+    name: through a real Host, status lists every Item file and names the one that
+      is not YAML, read in one batch
+    redFirst: false
+entry: packages/testing/smoke/items-query.test.ts
+doneWhen:
+  - text: "The batch read returns the same value as `readAt` for each of: a text
+      file, an empty file, a file with no final newline, a missing path, a
+      directory, and every path of a missing revision"
+    test:
+      path: packages/git/tests/git.test.ts
+      name: reading many paths at a revision takes one git process and tells text, a
+        missing path, a directory and a missing revision apart
+  - text: "`readStatus` of a repository with 30 Item files starts as many git
+      processes as with 3; the count is read from git's own trace
+      (`GIT_TRACE2_EVENT`, JSON events), not from text"
+    test:
+      path: packages/work/tests/gate.test.ts
+      name: readStatus starts the same number of git processes for 3 Item files as for
+        30
+  - text: Through a real Host, `status` over several Item files, one of them not
+      YAML, lists each Item and names the unreadable file as before
+    test:
+      path: packages/testing/smoke/items-query.test.ts
+      name: through a real Host, status lists every Item file and names the one that
+        is not YAML, read in one batch
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - Every git call goes through `@system/git`
+  - "No pattern over git's English text: the batch output is parsed by its
+    specified header and byte count"
+  - What status, items.query, task.new and item.new return is unchanged
+  - The fetch of status and its age rule are unchanged
+outOfScope:
+  - The Anchor reads of the stale check (Item i-65 bounds them)
+  - Caching parsed Item files between calls
+  - Making `readAt` itself one process
+id: i-67

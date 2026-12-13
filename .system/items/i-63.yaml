@@ -1,0 +1,98 @@
+title: An Account an Attempt marked signed-out takes no step while its quota
+  read is unreadable
+goal: "Measured on 2026-12-12 on `dev` at 12501591 with the fake agent: a
+  `claude-code` Account whose quota read answers `{\"unreadable\":\"its output
+  ended before it answered (exit 0)\"}` runs an Attempt that fails `signed-out`;
+  afterwards `accounts()` shows it `available: false, reason: signed out`, and
+  `quota()` still answers the same unreadable report with no `signedOut`.
+  Routing reads the quota answer only: `headroom.ts` skips a reading that is
+  unreadable with `signedOut` and ranks any other unreadable reading as `quota
+  unreadable`, which may take a step. So an Account with a quota reader that an
+  Attempt marked signed-out keeps being chosen while its quota read fails for
+  another reason (the read timed out, the CLI answered nothing): the case i-60
+  fixed for an Account without a quota reader, left open for one with a reader.
+  Cause: in `quota()`, the cached path keeps the mark set by an Attempt when the
+  read is unreadable, and returns the read's report unchanged. Wanted behaviour:
+  while an Account is in the signed-out set after a quota read (after the rules
+  that clear the mark ran: a readable report removes it, a read that itself says
+  signed out sets it), its quota answer is unreadable with `signedOut: true` and
+  the reason `signed out`, as the Account without a reader answers since i-60. A
+  lock still answers first. A readable report still removes the mark and is
+  returned as it is. `workers.recheck` removing the mark (i-60) makes the next
+  answer the read's own report again. Two quota reads at once, or a read at the
+  same time as the Attempt's failure: each answer reflects the set at the time
+  it returns; no new shared state. What the previous release did: such an
+  Account showed `signed out` in `system workers` and was still given steps."
+anchors:
+  - path: packages/runtime-cli/src/index.ts
+    excerpt: "      else if (!('unreadable' in report) ||
+      !signedOut.get(ref)?.byAttempt) signedOut.delete(ref)"
+  - path: packages/runtime-cli/src/index.ts
+    excerpt: "    if ((await statusOf(status)).reason === SIGNED_OUT_REASON) return
+      { unreadable: SIGNED_OUT_REASON, signedOut: true }"
+  - path: packages/work/src/headroom.ts
+    excerpt: "    if (reading && 'unreadable' in reading && reading.signedOut) {"
+  - path: packages/work/src/headroom.ts
+    excerpt: "      reasons[ref] = !reading ? 'no quota reader' : 'unreadable' in
+      reading ? `quota unreadable: ${reading.unreadable}` : 'quota unreadable:
+      no window reported'"
+  - path: packages/runtime-cli/tests/signed-out-attempt.test.ts
+    excerpt: test('an Attempt of an Account with no tokenRef failing signed-out
+      leaves the set only on a later success', async (t) => {
+  - path: packages/testing/smoke/provider-retry.test.ts
+    excerpt: "  test('through a real Host, a second Work is not dispatched to the
+      Account whose attempt failed signed-out', () => {"
+  - path: packages/runtime-cli/README.md
+    excerpt: an Account with no quota reader answers `signed out` too while marked,
+      so routing gives it no step
+files:
+  - path: packages/runtime-cli/src/index.ts
+    why: the quota answer of an Account with a reader carries the mark an Attempt
+      set
+  - path: packages/runtime-cli/tests/signed-out-attempt.test.ts
+    why: pins the quota answer of a marked Account whose read is unreadable
+  - path: packages/testing/smoke/provider-retry.test.ts
+    why: "through a real Host: two claude-code Accounts with an unreadable quota
+      read, the second Work avoids the marked one"
+  - path: packages/runtime-cli/README.md
+    why: the sentence on a marked Account covers one with a quota reader
+tests:
+  - path: packages/runtime-cli/tests/signed-out-attempt.test.ts
+    name: after an Attempt fails signed-out, the quota answer of an Account whose
+      quota read is unreadable says signedOut until a recheck or a success
+    redFirst: true
+  - path: packages/testing/smoke/provider-retry.test.ts
+    name: through a real Host, a second Work is not dispatched to a claude-code
+      Account whose attempt failed signed-out while its quota read is unreadable
+    redFirst: true
+entry: packages/testing/smoke/provider-retry.test.ts
+doneWhen:
+  - text: "Through a real Host with two `claude-code` Accounts on the fake agent
+      (their quota reads unreadable), after one Work's attempt on the first
+      fails signed-out, a second Work runs its attempt on the other Account
+      only: the log holds one run on the marked Account"
+    test:
+      path: packages/testing/smoke/provider-retry.test.ts
+      name: through a real Host, a second Work is not dispatched to a claude-code
+        Account whose attempt failed signed-out while its quota read is
+        unreadable
+  - text: "The quota answer of such an Account is `{ unreadable: 'signed out',
+      signedOut: true }` after the failed Attempt, and the read's own report
+      again after `recheck` and after a successful Attempt"
+    test:
+      path: packages/runtime-cli/tests/signed-out-attempt.test.ts
+      name: after an Attempt fails signed-out, the quota answer of an Account whose
+        quota read is unreadable says signedOut until a recheck or a success
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - "The signed-out set stays in memory: no new stored table and no new key in a
+    stored record"
+  - A lock answers before the signed-out mark, and its recheck is unchanged
+  - A readable quota report removes the mark and is returned unchanged
+  - "No text of a provider is matched here: the mark comes from the failure kind"
+outOfScope:
+  - Keeping the signed-out mark over a Host restart
+  - Attempts already dispatched to the Account when the first one fails
+  - A browser Account's sign-in states
+id: i-63

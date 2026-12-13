@@ -1,0 +1,93 @@
+title: Under citations-v6 entities decode once and a quote holding <...> keeps
+  its words
+goal: "Found by reading `normalize` and the verify loop in
+  `packages/verifiers/src/citations.ts` on dev. Two false misses for a quote the
+  page does hold. (1) Entities: only nbsp, amp, lt, gt, quot, #34, #39 and apos
+  are decoded. `don&#8217;t`, `&#x27;`, `&rsquo;`, `&ldquo;`, `&mdash;`,
+  `&hellip;`, `&eacute;` stay as text, so `don&#8217;t` splits into the words
+  don, 8217, t while the quote's `don't` is one word; the ratio falls under
+  `minWordMatch` 0.8 (inconclusive), or to 0 for a quote made of such words (a
+  v5 fail that spends the Workflow's single retry). Also `&amp;` is decoded
+  BEFORE `&lt;`, so the text `&amp;lt;` becomes `<` (decoded twice). (2) A quote
+  holding `<...>`: the verify loop calls `normalize(source.quote, page.html)`
+  and the length check `normalize(source.quote)`, both with html = true, so a
+  quote `the check is x < y and z > w in general` loses `< y and z >` as if it
+  were a tag, while the page's `&lt;`/`&gt;` are decoded after stripping and
+  keep those words (ratio about 0.6, inconclusive); a quote `<div class=\"x\">`
+  normalises to empty and fails `minQuoteChars`. A quote is text a Worker
+  copied, never markup. Wanted behaviour, under citations-v6 only (introduced by
+  the first Item of this line, after which this one is ordered; v2 to v5 keep
+  their verdicts): (1) all numeric references (decimal and hex, any valid code
+  point; an invalid one stays as written) and the common named ones (at least
+  rsquo, lsquo, rdquo, ldquo, mdash, ndash, hellip, eacute and the Latin-1
+  letters) are decoded, in ONE pass so that `&amp;lt;` yields the text `&lt;`;
+  (2) the quote is normalised as text (no tag removal, entities decoded) both
+  for `minQuoteChars` and for matching, while the page is still normalised as
+  HTML when it is HTML. Cases by name: `We don&#8217;t guess the value &mdash;
+  we measure it.` on the page against the quote `We don’t guess the value — we
+  measure it.` passes; page `<p>the check is x &lt; y and z &gt; w in
+  general</p>` against the quote holding `< y and z >` passes; a quote `<div
+  class=\"x\">` counts its characters for the minimum; a text/plain page is
+  unchanged. Do not add a new key to any stored record."
+anchors:
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "    .replace(/&amp;/g, '&')"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "          if (normalize(source.quote).length < criteria.minQuoteChars)"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "            let near = readable ? await
+      looseMatch(normalize(page.text, page.html), normalize(source.quote,
+      page.html), loose) : { ratio: 0, passage: '' }"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "export function normalize(text: string, html = true): string {"
+files:
+  - path: packages/verifiers/src/citations.ts
+    why: under v6 a one-pass entity decoder with numeric and common named
+      references, and the quote normalised as text in both places
+  - path: packages/verifiers/tests/verifiers.test.ts
+    why: the named cases against a local server, normalize results for v5 unchanged,
+      and the double-decode case
+  - path: packages/testing/smoke/verify.test.ts
+    why: a route with entities and a route with &lt; and &gt;, and a real-Host test
+      through the v6 copy of research.yaml
+tests:
+  - path: packages/verifiers/tests/verifiers.test.ts
+    name: "citations-v6: numeric and named entities decode once, a quote with < and
+      > keeps its words, and v5 keeps its verdict on the same page"
+    redFirst: true
+  - path: packages/testing/smoke/verify.test.ts
+    name: "cite6-4: through a real Host, a research citation step pinned to
+      citations-v6 passes a quote with a curly apostrophe and dash on a page
+      that writes them as entities, and one holding < and >"
+    redFirst: true
+entry: packages/testing/smoke/verify.test.ts
+doneWhen:
+  - text: Under citations-v6 the entity page and the `x < y and z > w` page confirm
+      their quotes, a `<div class="x">` quote counts its characters, `&amp;lt;`
+      decodes to the text `&lt;`; under citations-v5 the same pages keep their
+      old verdict
+    test:
+      path: packages/verifiers/tests/verifiers.test.ts
+      name: "citations-v6: numeric and named entities decode once, a quote with < and
+        > keeps its words, and v5 keeps its verdict on the same page"
+  - text: Through a real Host with a citation step pinned to citations-v6, both
+      pages pass
+    test:
+      path: packages/testing/smoke/verify.test.ts
+      name: "cite6-4: through a real Host, a research citation step pinned to
+        citations-v6 passes a quote with a curly apostrophe and dash on a page
+        that writes them as entities, and one holding < and >"
+after:
+  - i-131
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - Verdicts under citations-v2 to v5 are unchanged; `normalize` keeps its
+    behaviour for them
+  - The evidence schema gets no new key
+  - The page and the quote are normalised the same way except for tag removal of
+    the quote
+outOfScope:
+  - The full HTML5 named-reference table if a small table covers the listed cases
+  - Tag removal rules for the page
+id: i-134

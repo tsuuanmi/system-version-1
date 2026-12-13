@@ -279,7 +279,7 @@ const held = (reason: string, awaiting?: string): Unnumbered => ({
 
 function failures(
   events: Unnumbered[],
-  expected: { event: string; kind: string; reason: string; failure?: Fields; outside?: string; unknown?: true; unrecorded?: true }[],
+  expected: { event: string; kind: string; reason: string; failure?: Fields; outside?: string; unknown?: true; unrecorded?: true; derived?: string }[],
   outsideFailures: number,
   changeFailures: number,
   unknownFailures = 0,
@@ -296,18 +296,18 @@ function failures(
 const quota: Fields = { kind: 'quota' }
 const unitX: Fields = { kind: 'check', check: 'unit', test: 'a.test.ts "x"' }
 
-test('a failed attempt is classed by its failure fields; one without fields is unrecorded, whatever its reason says', () => {
+test('a failed attempt is classed by its failure fields; one without fields is placed by its other typed fields (here empty outputs), whatever its reason says', () => {
   failures(
     [failedAttempt('anything', quota), failedAttempt('Your workspace is out of credits'), failedAttempt('tests failed: 3 assertions', { kind: 'adapter' })],
     [
       { event: 'observed#0', kind: 'attempt', reason: 'anything', failure: quota, outside: 'quota' },
-      { event: 'observed#1', kind: 'attempt', reason: 'Your workspace is out of credits', unrecorded: true },
+      { event: 'observed#1', kind: 'attempt', reason: 'Your workspace is out of credits', derived: 'change-attempt:no-output' },
       { event: 'observed#2', kind: 'attempt', reason: 'tests failed: 3 assertions', failure: { kind: 'adapter' }, outside: 'adapter' },
     ],
     2,
-    0,
-    0,
     1,
+    0,
+    0,
   )
 })
 
@@ -437,19 +437,19 @@ for (const [reason, failure] of [
   ['Your workspace is out of credits', quota],
   ['tests failed: 3 assertions', undefined],
 ] as const) {
-  const outside = failure ? 'quota' : 'unrecorded'
+  const outside = failure ? 'quota' : 'no-output'
   test(`a human retry inherits the preceding ${outside} failure`, () => {
-    const classification = failure ? { failure, outside: 'quota' as const } : { unrecorded: true as const }
+    const classification = failure ? { failure, outside: 'quota' as const } : { derived: 'change-attempt:no-output' }
     failures(
       [failedAttempt(reason, failure), { type: 'reopened', at, caller: human, stepId: 'task', reason: 'retried by the operator' }],
       [
         { event: 'observed#0', kind: 'attempt', reason, ...classification },
-        { event: 'reopened#1', kind: 'touch', reason: 'retried by the operator', ...(failure ? { outside: 'quota' as const } : { unrecorded: true as const }) },
+        { event: 'reopened#1', kind: 'touch', reason: 'retried by the operator', ...(failure ? { outside: 'quota' as const } : {}) },
       ],
       failure ? 2 : 0,
-      0,
-      0,
       failure ? 0 : 2,
+      0,
+      0,
     )
   })
 }
@@ -481,19 +481,19 @@ test('a clean run has no failures of either class', () => {
   )
 })
 
-test('an old record without fields (a cause, a rateLimited mark, a hold text) classes unrecorded and still summarizes', () => {
+test('an old record without fields (a cause, a rateLimited mark, a hold text) is placed from its other fields, else unrecorded, and still summarizes', () => {
   const old = { ...failedAttempt('the site did not take the paste'), cause: 'attach', rateLimited: true } as Unnumbered
   const approval = held('verification passed; awaiting operator approval', 'accept')
   failures(
     [old, approval],
     [
-      { event: 'observed#0', kind: 'attempt', reason: 'the site did not take the paste', unrecorded: true },
+      { event: 'observed#0', kind: 'attempt', reason: 'the site did not take the paste', derived: 'change-attempt:no-output' },
       { event: 'terminal#1', kind: 'hold', reason: 'verification passed; awaiting operator approval', unrecorded: true },
     ],
     0,
+    1,
     0,
-    0,
-    2,
+    1,
   )
 })
 

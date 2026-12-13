@@ -11,7 +11,8 @@ import type { Artifacts } from './artifacts.ts'
 export { canonicalJson, CONTENT_ID_RE, hashDomain, type ContentId } from './canonical.ts'
 export { CLASSIFICATIONS, contentIdSchema, type ArtifactRecord, type Classification, type Envelope, type Producer } from './envelope.ts'
 export { describeIssues } from './issues.ts'
-export type { Artifacts, ReadResult } from './artifacts.ts'
+export { droppedKeys, isTolerantReader, isUnreadable, readStored, type UnreadableRecord } from './tolerant.ts'
+export type { Artifacts, NewerArtifact, ReadResult } from './artifacts.ts'
 
 /**
  * The service's public surface. A class with private members is nominal, and the repository's one typecheck sees both this

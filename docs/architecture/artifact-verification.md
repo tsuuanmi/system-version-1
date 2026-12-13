@@ -1,168 +1,175 @@
 ---
 type: architecture
 status: active
-reviewed: 2026-11-07
+reviewed: 2026-12-12
 decided-by: [ADR-0003]
 covers: [packages/artifacts/src/envelope.ts, packages/artifacts/src/canonical.ts, packages/work/src/kinds.ts]
 ---
 
 # Artifact-ID handoff and pluggable verification
 
-**Accepted architecture semantics; the contracts are implemented.**
-The fields and examples in this page include future interface concepts.
-The [artifact package](../../packages/artifacts/README.md)
-and [verifier registry](../../packages/work/src/registry.ts)
-define implemented behavior. Brainstorm may succeed with **no verifier**:
-that means Artifact delivery, not independently validated ideas.
-The current Research citation check validates source references/quotes,
-not whether every report claim is supported; stronger verification
-remains separately configurable future work. It passes when the pinned
-criteria's share of confirmed quotes is reached, so a pass can include
-unconfirmed quotes; their list is in the verdict reason and the evidence
-([verifier rules](../../packages/verifiers/README.md)).
+**Accepted architecture semantics; the core contracts are implemented.**
+The [artifact package](../../packages/artifacts/README.md),
+[verifier port](../../packages/work/src/registry.ts) and
+[verifiers package](../../packages/verifiers/README.md) define the implemented
+behavior; concepts from [ADR-0003](../decisions/ADR-0003-artifact-ids-and-verification-contracts.md)
+that are not built yet are marked below.
+
 [ADR-0003](../decisions/ADR-0003-artifact-ids-and-verification-contracts.md)
-establishes immutable Artifact IDs as the durable handoff protocol between
-Workers. Conversation history, transient output paths and model memory are
-not the inter-Worker contract.
+establishes immutable Artifact IDs (`sha256:…`) as the durable handoff
+protocol between Workers, separate from Work IDs (`work:…`) and Attempt IDs
+(`attempt:…`). Output slots in workflow configuration are symbolic selectors
+that `resolveRef` ([`packages/work/src/next-move.ts`](../../packages/work/src/next-move.ts))
+resolves to exact Artifact IDs at execution boundaries.
 
-## Three identities
+## Artifact contract and registered kinds
 
-| Identity | Example notation | Meaning |
-|---|---|---|
-| Work ID | `work:…` | continuing unit of work, with current lifecycle and outcome |
-| Attempt ID | `attempt:…` | concrete Worker execution, retry or reassignment |
-| Artifact ID | `sha256:…` | immutable typed content record or manifest reference |
+The envelope and occurrence schemas live in
+[`packages/artifacts/src/envelope.ts`](../../packages/artifacts/src/envelope.ts);
+storage, deduplication and classification-floor enforcement live in
+[`packages/artifacts/src/artifacts.ts`](../../packages/artifacts/src/artifacts.ts)
+(see [`@system/artifacts`](../../packages/artifacts/README.md) for operations,
+write order and error codes).
 
-An Artifact ID is *content identity*, not a grant to fetch or export data.
-Output slots in workflow configuration are symbolic selectors that are
-resolved and pinned to Artifact IDs at execution boundaries.
+- **Envelope vs. occurrences:** an `ArtifactRecord` holds one immutable
+  `envelope` (`id`, `kind`, `schemaVersion`, inline `content` or `blob` ref,
+  `inputs`, optional `subject`, `lineage.supersedes`, `classification`,
+  `createdAt`) and a non-empty list of `occurrences` (`producer`, optional
+  `workId` and `attemptId`, `at`). Provenance lives on occurrences, not inside
+  the hashed content.
+- **Not implemented:** `lineage.invalidates`, retention policies, garbage
+  collection, per-caller read authorization, and authorized declassification
+  decisions are not implemented (the store enforces the input classification
+  floor and refuses `stricter-on-dedup`; Workers receive only the Artifacts the
+  controller hands to an attempt).
 
-## Artifact contract: conceptual fields
-
-```text
-Artifact:
-  id                  content-addressed identity
-  kind, schemaVersion  meaning and validation schema
-  payload or blobRef   immutable bytes/typed content
-  classification      secrecy/egress floor
-  inputs[]             Artifact IDs used to derive the result
-  provenance          producer attempt, Worker, tool, time, source revision
-  subject             exact external object where applicable
-  lineage             supersedes / invalidates links
-```
-
-The ID computation must use **canonical typed content**, with a documented
-hashing and versioning rule, and must not accidentally depend on creation
-time or producer identity. Provenance can vary between distinct production
-events that yield the same content; record occurrences/lineage separately.
-Do not merge confidentiality or authorization solely because hashes match.
-
-Material from outside System keeps this split. A `conversation@1` manifest
-records only what the operator asserts and a fixed notice that System has not
-verified the bytes, plus its parts as `file@1` inputs, so the same files give
-the same ID; who stored it and when are occurrences. A `task@1`
-may list `context` Artifacts, which are also its inputs, so their
-classification floors the task's. It may also name a milestone `branch` (`m/<name>`, ckt-7),
-which the controller hands to `git.publish` as its `base`.
-
-**Implemented rule, `artifact-id/v1`** ([`@system/artifacts`](../../packages/artifacts/README.md)):
+**Implemented rule, `artifact-id/v1`** ([`artifactId`](../../packages/artifacts/src/envelope.ts)):
 the ID is `sha256` over the domain tag `system.artifact/v1`, a newline, and the
-canonical JSON (sorted keys, RFC 8785 key order) of `kind`, `schemaVersion`,
-inline `content` or `blob.{attachmentId, mediaType}`, the sorted set of
-`inputs`, `subject` and `lineage.supersedes`. Classification, producer, time
-and byte count are outside it. Each record holds the envelope and its list of
-occurrences under one storage key; bytes are written to the DSH attachment
-store before the record. A change to this rule is a new domain tag, never an
-edit of `v1`. Lineage `invalidates`, retention and garbage collection are not
-implemented yet.
+canonical JSON ([`canonicalJson`](../../packages/artifacts/src/canonical.ts):
+keys sorted by UTF-16 code unit per RFC 8785, `undefined` members omitted) of
+`kind`, `schemaVersion`, inline `content` or `blob.{attachmentId, mediaType}`,
+the sorted deduplicated set of `inputs` (`idSet`), `subject`, and
+`lineage.supersedes` (when non-empty). `classification`, `createdAt`,
+`occurrences`, and `blob.bytes` are outside the hash. A change to this rule
+requires a new domain tag, never an edit of `v1`.
 
-A derived artifact cannot have a lower data classification than its most
-restricted input without a separately authorized declassification decision.
-A Worker sees only authorized referenced content, never arbitrary artifacts
-merely because it knows their IDs. *MVP-0:* there is one operator and no
-per-caller read check; Workers receive only the Artifacts the controller hands
-to an attempt (M3).
+Material from outside System keeps this split: `conversation@1`
+([`packages/work/src/conversation.ts`](../../packages/work/src/conversation.ts))
+records only what the operator asserts and a fixed notice that System has not
+verified the bytes, with its parts as `file@1` inputs; `task@1`
+([`packages/work/src/kinds.ts`](../../packages/work/src/kinds.ts),
+[`packages/work/src/index.ts`](../../packages/work/src/index.ts)) records
+`base` and `context` in `inputs` (so their classification floors the task's)
+and may name a milestone `branch` (`m/<name>`) for publish effects.
+
+**Registered Artifact kinds:**
+
+| Package | Kinds | Where defined |
+|---|---|---|
+| `@system/artifacts` | `file@1` (blob bytes) | [`packages/artifacts/src/artifacts.ts`](../../packages/artifacts/src/artifacts.ts) |
+| `@system/work` | `workflow-spec@1`, `task@1`, `item@1`, `git-tree@1`, `verdict@1`, `conversation@1` | [`controller-types.ts`](../../packages/work/src/controller-types.ts), [`kinds.ts`](../../packages/work/src/kinds.ts), [`item.ts`](../../packages/work/src/item.ts), [`conversation.ts`](../../packages/work/src/conversation.ts) |
+| `@system/work` (operator records) | `intent@1`, `escaped-defect@1`, `escaped-defect-withdrawal@1`, `confirmation@1`, `release-approval@1` | [`packages/work/src/operator-records.ts`](../../packages/work/src/operator-records.ts) |
+| `@system/verifiers` | `checks@1`, `check-run@1`, `check-run@2` and `check-output@1` (read only; nothing writes them yet), `citation-criteria@1`, `citation-check@1`, `plan-items-criteria@1`, `plan-items-check@1` | [`checks.ts`](../../packages/verifiers/src/checks.ts), [`citations.ts`](../../packages/verifiers/src/citations.ts), [`plan-items.ts`](../../packages/verifiers/src/plan-items.ts) |
 
 ## Determinism: three separate questions
 
-1. **Content identity:** the same canonical typed content generates the same
-   Artifact ID, regardless of producer session/time.
-2. **Controller determinism:** given a pinned Workflow spec, recorded
-   observations, Worker-routing decisions, input IDs and effect outcomes,
-   reconstructing Work state gives the same state. This is replay of
-   *records*, not re-execution of remote side effects.
-3. **Model/Worker behavior:** LLM output can vary. Treat it as an external,
-   nondeterministic observation with its own immutable artifact and
-   provenance. Do not assume the Worker will answer identically on retry.
+1. **Content identity:** `artifactId` computes the same ID from the same
+   canonical typed content, inputs, subject and `lineage.supersedes`,
+   regardless of producer, classification or time.
+2. **Controller determinism:** `fold`
+   ([`packages/work/src/record.ts`](../../packages/work/src/record.ts))
+   reconstructs Work state deterministically from the persisted event log
+   (`WorkEvent[]`), pinned Workflow spec and Artifact references without
+   re-executing remote side effects.
+3. **Worker and verifier execution:** LLM Workers are nondeterministic
+   observations recorded as immutable Artifacts. Among verifiers:
+   - `code.required-checks` runs checks inside DSH's Sandbox
+     ([`packages/verifiers/src/confine.ts`](../../packages/verifiers/src/confine.ts):
+     hides `/home` and `$DSH_HOME/system`, mounts toolchain read-only, keeps
+     network access, and binds `checkEnv` paths—read-only unless listed in
+     `checkWritable`, which is shared mutable state across checks and Works).
+     It reuses an earlier passing `check-run@1` (held as evidence by a `pass`
+     verdict) when its `key` matches
+     ([`packages/verifiers/src/check-reuse.ts`](../../packages/verifiers/src/check-reuse.ts))
+     and records `verifier.environment()` on `verified` events
+     ([`packages/verifiers/src/environment.ts`](../../packages/verifiers/src/environment.ts)).
+   - `release.install-check` runs outside the Sandbox
+     ([`packages/verifiers/src/install-check.ts`](../../packages/verifiers/src/install-check.ts)).
+   - `research.citation-check` fetches live URLs at verification time
+     ([`packages/verifiers/src/citations.ts`](../../packages/verifiers/src/citations.ts)),
+     so its outcome depends on external web state.
 
-If an input is superseded or its content changes, any verification bound to
-an old exact subject becomes stale. A source file path or branch name by
-itself is not an immutable result identity; capture the exact tree/commit
-and changes being judged.
+If a step is reopened or its subject is replaced, an earlier verdict no longer
+counts (`next-move.ts` marks a mismatched subject as `'stale'`, and `fold`
+clears the step's active verdict and subject on `reopened`). A branch name or
+file path by itself is never a result identity; code changes are captured as
+`git-tree@1` Artifacts.
 
 ## Verification capability contract
 
-```text
-VerifierDescriptor:
-  capabilityId, version
-  acceptedSubjectKinds[], acceptedSchemaVersions[]
-  criteriaSchema, evidenceSchema
-  requiredAuthority and runtime requirements
+The implemented contract is `VerifierPort`, `VerifyRequest` and `VerifyResult`
+in [`packages/work/src/registry.ts`](../../packages/work/src/registry.ts),
+with binding and storage in
+[`packages/work/src/verification.ts`](../../packages/work/src/verification.ts)
+and execution in
+[`packages/work/src/verifier-attempt.ts`](../../packages/work/src/verifier-attempt.ts).
 
-verify(subjectArtifactId, criteriaRef, policySnapshotRef)
-    -> VerdictArtifactId
+- **Admission pinning:** at Work admission
+  ([`packages/work/src/controller.ts`](../../packages/work/src/controller.ts)),
+  each verify step pins the selected verifier's `ref` and `version` and calls
+  `verifier.criteria(...)` to store a criteria Artifact. A missing verifier or
+  failed criteria pin refuses admission.
+- **Controller-stored `verdict@1`:** `verifier.verify(request)` returns a
+  `VerifyResult` (`verdict`, `reason`, `subject`, `criteria`, `evidence`, and
+  optional `failure`, `flaky`, `cause`, `skipped`, `base`). The controller—not
+  the verifier—binds and stores the `verdict@1` Artifact
+  ([`packages/work/src/kinds.ts`](../../packages/work/src/kinds.ts)) via
+  `settleVerdict` and `putVerdict`, with `inputs: [subject, criteria, ...evidence]`
+  and `subject: { type: 'artifact', ref: subject }`. For `code.required-checks`,
+  `evidence` names `check-run@1` Artifacts (plus the merged `git-tree@1` first
+  when `merge: true`).
+- **Fail closed:** `askVerifier` refuses (`error` in the controller, `hold` in
+  the merge queue) if the enabled verifier's `ref` or `version` differs from the
+  admission pin, or `error` if the subject kind is not in `verifier.accepts` or
+  the verifier throws. `bindVerdict` turns into `error` any result naming a
+  different `subject` or `criteria`, referencing unstored `evidence`, or
+  returning `pass` with empty `evidence`. `inconclusive` is distinct from
+  `fail`; on `retry.rerunUnchanged`, `rerunVerdict` marks a second-run `pass`
+  with `flaky` and turns a second `fail` into `inconclusive`.
+- **Not implemented from the conceptual design:** `VerifierDescriptor` fields
+  `acceptedSchemaVersions`, `criteriaSchema`, `evidenceSchema`,
+  `requiredAuthority` and runtime requirements do not exist on `VerifierPort`
+  (`accepts` checks kind names only; schemas are registered per kind on
+  `ctx.artifacts`). `policySnapshotRef` is not implemented on requests,
+  verdicts or events. Model-based verifiers are not implemented (all four
+  verifiers in [`@system/verifiers`](../../packages/verifiers/README.md) are
+  programmatic).
 
-VerdictArtifact:
-  subjectArtifactId
-  criteriaRef / hash
-  verifierCapabilityId / version
-  policySnapshotRef
-  verdict: pass | fail | inconclusive | error
-  evidenceArtifactIds[]
-  provenance (including provider/observations where used)
-```
-
-**Implemented (M4):** the contract is `VerifierPort` in
-[`@system/work`](../../packages/work/src/registry.ts): criteria are pinned
-per Work at admission as an Artifact (a verifier that cannot pin them refuses
-the Work), and the controller stores the `verdict@1` Artifact itself after
-refusing, as `error`, a verdict about another subject or other criteria, a
-`pass` without evidence, unstored evidence, or a subject kind the verifier
-does not accept. A fail or inconclusive verdict carries its `failure` fields (the failed check and
-its first failing test, or `load` when the base fails it too), stored in the verdict and on the
-`verified` event. A verdict whose subject has since been replaced counts as
-`stale`. Asking a verify step again (`work retry --step`, PROP-0006, [retired](../governance/retired.md)) runs it
-on the same subject with the same pinned criteria; the earlier verdict stays
-recorded and no longer counts. The two verifiers are described in
-[`@system/verifiers`](../../packages/verifiers/README.md).
-
-**No single review algorithm is mandatory.** The Work Controller checks
-that the configured required verifier capability is available, its subject
-and criteria types match, and it returned a verdict on the **same exact
-artifact ID and pinned criteria** before accepting the Work.
-
-A verification policy may require multiple capabilities, but must remain
-configured rather than hardcoded into the Work Controller. Some verifiers
-are pure/deterministic programs; others invoke nondeterministic models.
-Both record a typed verdict with replayable input references. A model-based
-review is evidence, not mathematical proof of correctness.
-
-**Fail closed:** missing verifier, wrong subject ID, stale criteria,
-incompatible schema, absent required evidence or an unverified external
-claim is *not* a pass. `inconclusive` is distinct from `fail`.
+The four registered verifiers—`code.required-checks` (criteria
+`repo-checks-v1`, `repo-checks-v2`, `repo-checks-release-v1`,
+`satisfied-tests-v1`), `release.install-check` (`install-check-v1`),
+`research.citation-check` (`citations-v2` through `citations-v5`; `citations-v1`
+was removed), and `plan.items-check` (`plan-items-v1`)—are documented in
+[`@system/verifiers`](../../packages/verifiers/README.md). Brainstorm may
+succeed with no verifier (Artifact delivery only). `research.citation-check`
+checks quote matching, report completeness and `answered: "full"` (per criteria
+version); semantic verification that every report claim is supported by its
+quote is not implemented.
 
 ## Decisions, effects and auditability
 
-Each consequential route, authorization, acceptance, rejection and recovery
-action records a decision tied to exact artifacts, policy and verifier
-versions ([ADR-0003](../decisions/ADR-0003-artifact-ids-and-verification-contracts.md)
-decision 9); side effects also need operation identities and reconciliation,
-because content-addressed records cannot prevent duplicate external operations
-after a crash. Retention, garbage collection, read permissions and
-content-hash existence leakage are part of the audit;
-deleting blob bytes
-while retaining a historical ID must give an explicit `expired` /
-`unavailable` state, not pretend the content exists.
+Verified steps record `verified` events (`subject`, `criteria`, `verdictId`,
+`evidence`, `verifier`, optional `failure`, `flaky`, `skipped`, `base`,
+`environment`) in [`packages/work/src/record.ts`](../../packages/work/src/record.ts).
+Side effects use `EffectIntent.operationId` and `reconcile`
+([`packages/work/src/registry.ts`](../../packages/work/src/registry.ts),
+[`packages/work/src/effects-run.ts`](../../packages/work/src/effects-run.ts))
+so external operations are not blindly retried after a crash.
 
-See [workflow composition](workflow-composition.md),
-and [Product Charter](../requirements/purpose.md#success-means).
+When a blob's bytes are missing from the attachment store while its record
+remains, `readBytes` throws `ArtifactError('unavailable')` and `verify` reports
+the missing bytes ([`packages/artifacts/src/artifacts.ts`](../../packages/artifacts/src/artifacts.ts));
+an `expired` state is not implemented.
+
+See [workflow composition](workflow-composition.md) and
+[Product Charter](../requirements/purpose.md#success-means).

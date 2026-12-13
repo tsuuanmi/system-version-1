@@ -54,7 +54,7 @@ other.
   Runtime for the `research` Workflow only (the Sites ChatGPT and
   Gemini): a defect of it that stops `research` blocks the release.
   Antigravity stays available and is not qualified.
-- **Workflows qualified:** `develop` (with `checks`, `ship` and `merge`)
+- **Workflows qualified:** `develop` (with its Sub-workflows `integrate` and `merge`)
   and `research`. `research-lanes`, `review`, `plan`, `brainstorm` and
   `maintain` stay available and are not qualified.
 - **Unattended execution:** in scope for Software Development, out of

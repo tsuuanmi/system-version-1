@@ -4,8 +4,10 @@
  * fake Workers.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { connectMcp, type McpClient } from '../../testing/support/mcp.ts'
@@ -14,7 +16,8 @@ import { entryOf, repo } from '../../testing/support/cli.ts'
 import { fixture } from '../../testing/support/fixture.ts'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
-import { VERSION, connect, serve, tableOf } from '../../host-protocol/src/index.ts'
+import { NotRunning, VERSION, connect, serve, tableOf } from '../../host-protocol/src/index.ts'
+import { createMcpServer } from '../src/mcp.ts'
 import { operations, type Services } from '../../host-protocol/src/operations.ts'
 
 const entry = entryOf(repo)
@@ -644,7 +647,14 @@ test('alog-2: an MCP tool result over 32 KiB is cut with a marker; artifact.cat 
   assert.deepEqual(Buffer.from((await call(client, 'artifact.cat', { id, offset: bytes.length - 5 })).value.data, 'base64'), bytes.subarray(bytes.length - 5))
 
   // A result over the bound that is not cut by its own tool is cut by the MCP server, with a marker line.
-  const raw = (await client.callTool({ name: 'artifact.cat', arguments: { id, maxBytes: 60_000 } })) as { isError?: boolean; content: { text: string }[] }
+  const raw = (await client.callTool({ name: 'artifact.cat', arguments: { id, maxBytes: 60_000 } })) as {
+    isError?: boolean
+    structuredContent?: unknown
+    content: { text: string }[]
+  }
+  // A cut result is an error result with the cut text and no structuredContent; an uncut one keeps its structuredContent.
+  assert.equal(raw.isError, true)
+  assert.equal(raw.structuredContent, undefined)
   const text = raw.content[0]!.text
   assert.ok(Buffer.byteLength(text) < BOUND + 512, `${Buffer.byteLength(text)} bytes`)
   const marker = text.split('\n').at(-1)!
@@ -661,7 +671,8 @@ test('alog-2: an MCP tool result over 32 KiB is cut with a marker; artifact.cat 
   // The cancel and the retry each record their reason as an event, and the retried Work runs to its end.
   const ok = async (name: string, args: Record<string, unknown>) => {
     const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] }
-    assert.notEqual(r.isError, true, r.content[0]!.text.slice(0, 300))
+    // A reply over the bound is cut, and an error result then; the call itself was made.
+    if (r.isError) assert.match(r.content[0]!.text.split('\n').at(-1)!, /^\[cut: /, r.content[0]!.text.slice(0, 300))
   }
   await ok('work.cancel', { workId, reason })
   await ok('work.retry', { workId, step: 'task', reason })
@@ -686,7 +697,7 @@ test('alog-2: an MCP tool result over 32 KiB is cut with a marker; artifact.cat 
   const fullTrace = await (human1.call('work.trace', { workId }) as Promise<any>)
   assert.ok(JSON.stringify(fullTrace).length > BOUND, 'the fixture trace is over the bound')
   const rawTrace = (await client.callTool({ name: 'work.trace', arguments: { workId } })) as { isError?: boolean; content: { text: string }[] }
-  assert.notEqual(rawTrace.isError, true)
+  assert.equal(rawTrace.isError, true)
   const traceText = rawTrace.content[0]!.text
   assert.ok(Buffer.byteLength(traceText) < BOUND + 512, `${Buffer.byteLength(traceText)} bytes`)
   assert.match(traceText.split('\n').at(-1)!, /\[cut: the result is \d+ bytes/)
@@ -707,5 +718,243 @@ test('credmask-1: the descriptions of workers.recheck and workers.loginRemote sa
     const description = src.slice(at, src.indexOf('inputSchema', at))
     assert.match(description, /sent to the Host as a human caller with channel `mcp`/, name)
     assert.doesNotMatch(description, /recorded/, name)
+  }
+})
+
+test('a list whose Host answers within connectRetryMs is complete in the first answer; one that does not is short, and the complete list is announced exactly once', {
+  timeout: 120_000,
+}, async () => {
+  const dir = mkdtempSync('/tmp/sm-bound-')
+  mkdirSync(join(dir, 'data'))
+  mkdirSync(join(dir, 'system', 'operator'), { recursive: true })
+  const f = fixture()
+  const host = await f.startHost(join(dir, 'data'))
+  const methods = operations({ capabilities: f.capabilities, artifact: (id: string) => artifacts.get(id) } as Services)
+  const paths = { path: join(dir, 'system', 'host.sock'), operatorPath: join(dir, 'system', 'operator', 'host.sock') }
+  // Sockets that accept and never answer.
+  const sockets: Socket[] = []
+  const silent = await Promise.all(
+    [paths.path, paths.operatorPath].map(
+      (path) =>
+        new Promise<ReturnType<typeof createServer>>((resolve) => {
+          const server = createServer((socket) => {
+            sockets.push(socket)
+            socket.on('error', () => {})
+          })
+          server.listen(path, () => resolve(server))
+        }),
+    ),
+  )
+  const heard: unknown[] = []
+  let client!: McpClient
+  let served: Awaited<ReturnType<typeof serve>> | undefined
+  const hasApproval = async () => (await client.listTools()).tools.some((tool) => tool.name === 'approval.decide')
+  try {
+    client = (
+      await connectMcp({
+        args: [entry, 'mcp'],
+        env: { ...process.env, DSH_HOME: dir, SYSTEM_OPERATOR_ID: 'o1' },
+        name: 'claude-code',
+        notifications: { 'notifications/tools/list_changed': (notice) => heard.push(notice) },
+        listen: { toolsListChanged: true },
+      })
+    ).client
+    clients.push(client)
+    assert.ok(!(await hasApproval()), 'short: the Host does not answer')
+    heard.length = 0
+    for (const socket of sockets) socket.destroy()
+    await Promise.all(silent.map((server) => new Promise((resolve) => server.close(resolve))))
+    served = await serve(host, { ...paths, methods })
+    await until('tools/list_changed', async () => heard.length > 0)
+    assert.ok(await hasApproval(), 'the next list holds the approval tools')
+    assert.equal(heard.length, 1, 'announced exactly once')
+    // A Host that answers within the bound: complete at the first answer, nothing announced.
+    heard.length = 0
+    assert.ok(await hasApproval(), 'complete in the first answer')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(heard.length, 0)
+  } finally {
+    await client.close()
+    await served?.close()
+    await host.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+/** A raw `system mcp` over stdio on a Host whose `work.submit` waits for `release()`: the SDK client cannot offer the Tasks extension. */
+async function heldSubmit() {
+  const dir = mkdtempSync('/tmp/sm-held-')
+  mkdirSync(join(dir, 'system'))
+  mkdirSync(join(dir, 'data'))
+  const f = fixture()
+  const host = await f.startHost(join(dir, 'data'))
+  const methods = operations({ capabilities: f.capabilities, artifact: (id: string) => artifacts.get(id) } as Services)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const submit = methods['work.submit']
+  const held = { ...methods, 'work.submit': { ...submit, handler: async (h: any, p: unknown, c: any) => (await gate, submit.handler(h, p, c)) } }
+  const server = await serve(host, { path: join(dir, 'system', 'host.sock'), methods: held as typeof methods })
+  const child = spawn(process.execPath, [entry, 'mcp'], { env: { ...process.env, DSH_HOME: dir, SYSTEM_OPERATOR_ID: 'o1' }, stdio: ['pipe', 'pipe', 'ignore'] })
+  const replies = new Map<number, (reply: any) => void>()
+  const got: any[] = []
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    const reply = JSON.parse(line)
+    got.push(reply)
+    replies.get(reply.id)?.(reply)
+  })
+  const answer = (id: number) =>
+    new Promise<any>((resolve) => (got.find((r) => r.id === id) ? resolve(got.find((r) => r.id === id)) : replies.set(id, resolve)))
+  let next = 0
+  const send = (method: string, params: Record<string, unknown>, tasks: boolean): number => {
+    const meta = {
+      'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+      'io.modelcontextprotocol/clientInfo': { name: 'raw', version: '0' },
+      'io.modelcontextprotocol/clientCapabilities': tasks ? { extensions: { 'io.modelcontextprotocol/tasks': {} } } : {},
+    }
+    next += 1
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: next, method, params: { ...params, _meta: meta } })}\n`)
+    return next
+  }
+  const close = async () => {
+    release()
+    child.kill()
+    await server.close()
+    await host.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+  return { send, answer, release, got, close }
+}
+
+test('a Tasks work.submit that the Host holds does not delay the answer to a later tools/list', { timeout: 120_000 }, async () => {
+  const raw = await heldSubmit()
+  try {
+    const submit = raw.send('tools/call', { name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } }, true)
+    const list = raw.send('tools/list', {}, false)
+    const listed = await raw.answer(list)
+    assert.ok(Array.isArray(listed.result.tools))
+    assert.equal(
+      raw.got.some((r) => r.id === submit),
+      false,
+    )
+    raw.release()
+    const task = await raw.answer(submit)
+    assert.equal(task.result.resultType, 'task')
+    assert.equal(typeof task.result.taskId, 'string')
+  } finally {
+    await raw.close()
+  }
+})
+
+test('two Tasks requests at once each get their own answer', { timeout: 120_000 }, async () => {
+  const raw = await heldSubmit()
+  try {
+    const first = raw.send('tools/call', { name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } }, true)
+    const second = raw.send('tools/call', { name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } }, true)
+    const unknown = raw.send('tasks/get', { taskId: 'no-such-work' }, true)
+    assert.equal((await raw.answer(unknown)).error.code, -32602)
+    raw.release()
+    const [a, b] = await Promise.all([raw.answer(first), raw.answer(second)])
+    assert.equal(a.result.resultType, 'task')
+    assert.equal(b.result.resultType, 'task')
+    assert.notEqual(a.result.taskId, b.result.taskId)
+  } finally {
+    await raw.close()
+  }
+})
+
+const taskGet = (error: Error) => {
+  const stub = { call: async () => Promise.reject(error), close: () => {}, onNotice: () => {} } as never
+  const session = createMcpServer('/nonexistent', async () => stub)
+  const meta = { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/tasks': {} } } }
+  return session.tasks({ id: 1, method: 'tasks/get', params: { taskId: 'w-1', _meta: meta } }).finally(() => session.close())
+}
+
+test('tasks/get while the Host is not running answers a JSON-RPC error and no task status', async () => {
+  const answer = (await taskGet(new NotRunning('Host not running'))) as any
+  assert.equal(answer.error?.code, -32603)
+  assert.equal(answer.result, undefined)
+})
+
+test('tasks/get takes an RpcError of another class with the same name as the Host refusal', async () => {
+  class Other extends Error {
+    code = -32000
+  }
+  Object.defineProperty(Other, 'name', { value: 'RpcError' })
+  const answer = (await taskGet(new Other('no such work'))) as any
+  assert.equal(answer.error?.code, -32602)
+  assert.match(answer.error.message, /^no task w-1/)
+})
+
+/** A `tools/call` through the real createMcpServer, whose Host client is a stub: `lose` says which sends lose their reply. */
+async function stubbed(lose: (method: string, n: number) => boolean) {
+  const sent: { method: string; params: Record<string, unknown> }[] = []
+  const stub = {
+    call: async (method: string, params: Record<string, unknown>) => {
+      sent.push({ method, params })
+      if (lose(method, sent.filter((s) => s.method === method).length)) throw new NotRunning('Host not running')
+      return { defect: `sha256:${'a'.repeat(64)}` }
+    },
+    close: () => {},
+    onNotice: () => {},
+  } as never
+  const session = createMcpServer('/nonexistent', async () => stub)
+  const replies = new Map<number, (reply: any) => void>()
+  const transport = {
+    start: async () => {},
+    close: async () => {},
+    send: async (message: any) => replies.get(message.id)?.(message),
+  } as any
+  await session.server.connect(transport)
+  let next = 0
+  const call = (name: string, args: Record<string, unknown>) =>
+    new Promise<any>((resolve) => {
+      next += 1
+      replies.set(next, resolve)
+      const meta = {
+        'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+        'io.modelcontextprotocol/clientInfo': { name: 'stub', version: '0' },
+        'io.modelcontextprotocol/clientCapabilities': {},
+      }
+      transport.onmessage({ jsonrpc: '2.0', id: next, method: 'tools/call', params: { name, arguments: args, _meta: meta } })
+    })
+  return { sent, call, close: () => session.close() }
+}
+
+const THREE: [string, Record<string, unknown>][] = [
+  ['defect.add', { subject: 'i-1', foundBy: 'w', reason: 'r', guardrail: 'none: x' }],
+  ['defect.withdraw', { withdraws: `sha256:${'b'.repeat(64)}`, reason: 'r' }],
+  ['artifact.confirm', { subject: `sha256:${'c'.repeat(64)}` }],
+]
+
+test('a defect.add, defect.withdraw or artifact.confirm repeated after a lost reply carries the date of the first send', async () => {
+  const h = await stubbed((_m, n) => n === 1)
+  try {
+    for (const [name, args] of THREE) {
+      const before = h.sent.length
+      const reply = await h.call(name, args)
+      assert.ok(!reply.error && !reply.result?.isError, `${name}: ${JSON.stringify(reply)}`)
+      const both = h.sent.slice(before)
+      assert.equal(both.length, 2, name)
+      assert.equal(typeof both[0]!.params.date, 'string', name)
+      assert.equal(both[1]!.params.date, both[0]!.params.date, name)
+      assert.equal(both[1]!.params.commandId, both[0]!.params.commandId, name)
+    }
+  } finally {
+    await h.close()
+  }
+})
+
+test('a date given by the caller is kept for those three tools', async () => {
+  const h = await stubbed((_m, n) => n === 1)
+  try {
+    for (const [name, args] of THREE) {
+      const before = h.sent.length
+      await h.call(name, { ...args, date: '2026-01-02' })
+      for (const s of h.sent.slice(before)) assert.equal(s.params.date, '2026-01-02', name)
+    }
+  } finally {
+    await h.close()
   }
 })

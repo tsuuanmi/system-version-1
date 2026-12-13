@@ -1,0 +1,67 @@
+title: An upgrade whose `git show` of the commit's checks.yaml fails stops with
+  current unchanged
+goal: "Found by review of the update path on `dev` at a4850753 (2026-12-12),
+  confirmed by reading `upgrade` in `packages/install/bin/update.mjs`: `const
+  listed = (await git('show', `${commit}:.system/checks.yaml`)).stdout` then
+  `const pending = (await hasAfterInstall(listed)) && before !== undefined`. The
+  exit status is never read, so a failed `git show` (the repository locked, a
+  killed git, no file descriptors) gives empty text, `hasAfterInstall('')` is
+  false, no Install record or install-check workflow is written, `current` is
+  switched and the update returns 0 with its afterInstall checks silently
+  dropped. The lockfile read a few lines earlier (`locked.status === 0`) and
+  `must(...)` for the other git calls do read the status. By this point the
+  release check Work has passed on that commit, so the file exists: a non-zero
+  status here is a failed read, not an absent file. Wanted behaviour: in
+  `upgrade`, when that `git show` ends with a non-zero status, the update logs
+  which commit's checks.yaml could not be read and the status, returns 1, and
+  `current` stays where it was (no switch, no record written); the hold ends as
+  it does for any failed update. A successful read is unchanged. Two updates at
+  once are i-91's concern. The revert (`--to`) keeps its lenient read on
+  purpose: a rollback must not be blocked by an old commit that has no
+  checks.yaml, so it is not changed here. The release before did the same silent
+  skip; there is no earlier refusal to keep."
+anchors:
+  - path: packages/install/bin/update.mjs
+    excerpt: "    const listed = (await git('show',
+      `${commit}:.system/checks.yaml`)).stdout"
+  - path: packages/install/bin/update.mjs
+    excerpt: "      const locked = await git('show', `${commit}:pnpm-lock.yaml`)"
+  - path: packages/install/bin/update.mjs
+    excerpt: "    const must = async (what, ran) => {"
+  - path: packages/install/tests/update.test.ts
+    excerpt: test('the commit already current is nothing to do', async () => {
+files:
+  - path: packages/install/bin/update.mjs
+    why: upgrade reads the status of the checks.yaml `git show` and stops with
+      current unchanged on a non-zero one
+  - path: packages/install/tests/update.test.ts
+    why: a case where the injected run answers that `git show` with status 128
+tests:
+  - path: packages/install/tests/update.test.ts
+    name: "upgrade: a failed read of the commit's checks.yaml stops the update and
+      leaves current and the records alone"
+    redFirst: true
+entryNone: the case needs `git show` of a file that the release check Work has
+  just read from the same commit to fail, a transient failure of git that no
+  CLI, Host or MCP call can arrange; the test injects the status through the
+  `run` dep of the real update()
+doneWhen:
+  - text: With `git show <commit>:.system/checks.yaml` answering status 128, upgrade
+      returns 1, `current` is not switched and no Install record or
+      install-check workflow is written
+    test:
+      path: packages/install/tests/update.test.ts
+      name: "upgrade: a failed read of the commit's checks.yaml stops the update and
+        leaves current and the records alone"
+after:
+  - i-92
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - Every git call stays as it is (update.mjs runs unbuilt)
+  - "No regex over git's error text: the exit status decides"
+  - The revert path is unchanged
+outOfScope:
+  - The revert's read of checks.yaml
+  - Telling an absent file from a failed read
+id: i-93

@@ -405,3 +405,37 @@ test('citationSupport tells how many sources a research verdict confirmed, did n
   // A verdict with no citation-check evidence has none.
   assert.deepEqual(citationSupport(recordOf(events), storeOf({})), [])
 })
+
+test('a failed check-run@2 shows its stdout and stderr tails from the check-output blobs, and an unavailable blob shows a marker', async () => {
+  const out = 'sha256:' + 'a'.repeat(64)
+  const err = 'sha256:' + 'b'.repeat(64)
+  const gone = 'sha256:' + 'c'.repeat(64)
+  const runId = 'sha256:' + 'd'.repeat(64)
+  const run2Id = 'sha256:' + 'e'.repeat(64)
+  const base = { name: 'unit', run: 'pnpm test', commit: 'abc', exitCode: 1, signal: null, timedOut: false, durationMs: 100 }
+  const inner = storeOf({
+    [out]: { kind: 'check-output', bytes: 'fail line é\n' },
+    [err]: { kind: 'check-output', bytes: 'err line\n' },
+    [runId]: { kind: 'check-run', content: { ...base, stdout: out, stderr: err } },
+    [run2Id]: { kind: 'check-run', content: { ...base, name: 'lint', stdout: gone } },
+  })
+  const store = {
+    artifact: inner.artifact,
+    async readBytes(id: string) {
+      if (id === gone) throw Object.assign(new Error('no longer stored'), { name: 'ArtifactError', code: 'unavailable' })
+      return inner.readBytes(id)
+    },
+  }
+  const events = [
+    { type: 'admitted', seq: 1, at: '2026-11-28T00:00:00.000Z', caller: { type: 'agent', operatorId: 'op' }, specId: HASH_A, source: { kind: 'direct-task' } },
+    { type: 'verified', seq: 2, at: '2026-11-28T00:00:01.000Z', stepId: 'checks', verdict: 'fail', reason: 'x', evidence: [runId, run2Id] },
+  ] as unknown as WorkEvent[]
+  const trace = await traceWork(recordOf(events), store)
+  const v = trace.timeline.find((e) => e.kind === 'verdict')!
+  assert.equal(v.kind, 'verdict')
+  if (v.kind !== 'verdict') return
+  assert.equal(v.failedChecks[0]!.stdoutTail, 'fail line é\n')
+  assert.equal(v.failedChecks[0]!.stderrTail, 'err line\n')
+  assert.equal(v.failedChecks[1]!.stdoutTail, `(the output ${gone} is no longer stored)`)
+  assert.equal(v.failedChecks[1]!.stderrTail, '')
+})

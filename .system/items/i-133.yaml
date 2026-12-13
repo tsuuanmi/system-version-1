@@ -1,0 +1,115 @@
+title: A check run stores its output tails as check-output blobs named by its
+  check-run@2
+goal: "RES-0055 option 1 (Intent 893ca27d3ac8), the WRITE half, after the Item
+  that registers `check-run@2` and `check-output@1` and reads both. Today
+  `runCheck` builds the record with `stdoutTail: outputTail(spawned.stdout())`
+  and `stderrTail: outputTail(spawned.stderr())` (16 KiB each, passed or failed)
+  and `requiredChecks` stores it with `artifacts.put({ ...CHECK_RUN_KIND,
+  content: run, ...})`, so every check run keeps up to 32 KiB inline in a row
+  the Host holds in memory (3.2 to 9.4 MiB of JSON a day; a child process of the
+  Host costs 33 ms against 3.7 ms at 800 MiB, RES-0055). Wanted behaviour: a
+  check run is stored as a `check-run@2` whose `stdout` and `stderr` name
+  `check-output@1` Artifacts made with `putBytes` (the same `outputTail` text as
+  UTF-8 bytes, `mediaType` text/plain, same `inputs`, `classification`
+  local-private and `producer` as the run); an output whose tail is empty has no
+  blob and no key. The blobs are stored before the record (the store's own
+  order: a crash leaves at most an unreferenced blob). Identical outputs are one
+  Artifact (content addressed), which is fine. Every other field of the record
+  is as today, so the reuse key, the failed-before rule and the reuse index are
+  unchanged. Every reader of the tails still shows them: `work trace`, `work
+  show`, `work report`, the MCP tools of the same operations, the reopen failure
+  file (all through the Item before), and `artifact cat <check-run id>` still
+  prints the record, which now holds the two IDs, and `artifact cat <stdout id>`
+  prints the text. Two check runs at once (the `parallel` of the checks file,
+  two verifies) each store their own blobs; a blob save that fails fails that
+  check's run with the store's error as any put does. `install-check.ts` (the
+  afterInstall checks of `system update`) keeps writing `check-run@1`. Release
+  compatibility: the previous release reads `check-run@1` only, and its reuse
+  index and `failedBefore` call `artifacts.content` over every `check-run`
+  Artifact, which throws `unknown-kind` on a `@2` record; so after this release
+  writes `@2` a revert to the previous release makes `code.required-checks`
+  throw until the `@2` records are gone. The operator settled on one release for
+  a new Artifact kind (RES-0055; AGENTS.md: a new Artifact kind needs one
+  release); state this one-way step in `docs/operations` where releases and
+  reverts are described, as a note beside the release notes of this change, and
+  in the Item's result. The records already stored (`check-run@1`, 100 MiB) stay
+  as they are; shrinking them needs a retention rule (out of scope). Measure and
+  report in the result: the JSON bytes of the Artifact rows a failing and a
+  passing check add before and after, in a test run."
+anchors:
+  - path: packages/verifiers/src/check-run.ts
+    excerpt: "    stdoutTail: outputTail(spawned.stdout()),"
+  - path: packages/verifiers/src/check-run.ts
+    excerpt: "    stderrTail: outputTail(spawned.stderr()),"
+  - path: packages/verifiers/src/checks.ts
+    excerpt: "            await artifacts.put({ ...CHECK_RUN_KIND, content: run,
+      inputs: [request.subject, request.criteria], classification:
+      'local-private', producer })"
+  - path: packages/testing/smoke/verify.test.ts
+    excerpt: "    assert.match(String(run.envelope.content.stdoutTail), /failing
+      tests/)"
+files:
+  - path: packages/verifiers/src/check-run.ts
+    why: "`runCheck` returns the tails as text beside the `run` fields instead of
+      inside them"
+  - path: packages/verifiers/src/checks.ts
+    why: "`runChecks` stores the two `check-output@1` blobs, then the `check-run@2`
+      naming them; `CHECK_RUN_KIND` for the write is the `@2` kind;
+      `satisfied-tests.ts` and the reuse index read either form"
+  - path: packages/verifiers/src/satisfied-tests.ts
+    why: reads the check-run it stored through `runOne`; check whether it reads a
+      tail and adapt (a read of the run's exit code needs no change)
+  - path: packages/verifiers/tests/verifiers.test.ts
+    why: assertions on `stdoutTail` of a stored run (about lines 205, 1451, 1469,
+      1482) read the blob through the store instead
+  - path: packages/testing/smoke/verify.test.ts
+    why: the hung-check test reads the stdout blob named by `stdout`
+  - path: packages/verifiers/README.md
+    why: the `check-run` description (one home for the fact)
+  - path: docs/architecture/artifact-verification.md
+    why: "the `check-run` description: version 2 and the blobs"
+  - path: docs/operations/accounts-and-workers.md
+    why: update if it describes the tails inline in the record
+tests:
+  - path: packages/testing/smoke/verify.test.ts
+    name: a hung check's output tails are check-output blobs named by its
+      check-run@2, and work trace shows them
+    redFirst: true
+  - path: packages/verifiers/tests/verifiers.test.ts
+    name: a passing check stores a check-run@2 whose stdout blob holds the tail and
+      whose empty stderr has no blob
+    redFirst: true
+entry: packages/testing/smoke/verify.test.ts
+doneWhen:
+  - text: through a real Host, a failing check's stored record is `check-run@2` with
+      `stdout` naming a `check-output@1` whose bytes hold the output tail, no
+      `stdoutTail` key, and `work trace` still prints the tail
+    test:
+      path: packages/testing/smoke/verify.test.ts
+      name: a hung check's output tails are check-output blobs named by its
+        check-run@2, and work trace shows them
+  - text: a passing check's record has a `stdout` blob and no `stderr` key when
+      stderr was empty, and the reuse index still reuses it
+    test:
+      path: packages/verifiers/tests/verifiers.test.ts
+      name: a passing check stores a check-run@2 whose stdout blob holds the tail and
+        whose empty stderr has no blob
+after:
+  - i-130
+released:
+  - i-130
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - Stored `check-run@1` records stay readable and shown
+  - The reuse key, `outputSignature` and the failure lines of a check are
+    unchanged
+  - "`install-check.ts` keeps writing `check-run@1`"
+  - Every Verifier verdict still cites check-run Artifact IDs as its evidence
+  - No regex over English text; the blob is found by the ID in the record
+outOfScope:
+  - A retention rule or archive for stored check-run records (RES-0055 option 2)
+  - Upstream table loading (RES-0055 option 3)
+  - The reuse index's cost per verify
+  - Changing `check-run@1`
+id: i-133

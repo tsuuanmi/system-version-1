@@ -16,7 +16,9 @@ a *stable release* is a product question, answered by the
 
 ## Upgrading
 
-`system update [--wait <minutes>] [--to <release>]` moves the install to the newest commit of
+`system update [--wait <minutes>] [--to <release>]` runs one at a time on an install (the file
+`~/.system/update.lock`: the pid and commit of the update that runs): another one that finds it alive
+exits 1 naming the holder and changes nothing. It moves the install to the newest commit of
 `main`, and only to code that passed its own checks on this machine:
 
 - it fetches `main` (the commit already current is nothing to do); for a new
@@ -77,7 +79,8 @@ a *stable release* is a product question, answered by the
 - if no Host answers for `--wait` (default 75 minutes, more than one attempt's
   time limit; each look at which the old Host answers `UPGRADING`, draining, starts
   the count again, so `--wait` bounds the time from the old Host's exit to the
-  new Host's first answer; `system update` says so once, at the first such look), it switches `current` back, and the
+  new Host's first answer; `system update` says so once, at the first such look; a refusal that does not drain,
+  `REFUSED` or `NOT_ALLOWED`, does not restart it), it switches `current` back, and the
   unit's next start runs the code before. While it waits it reads the unit
   (`systemctl --user is-failed system`): once the unit has failed it does not
   wait on, but switches `current` back at once, runs `reset-failed` and `start`
@@ -87,7 +90,8 @@ a *stable release* is a product question, answered by the
   Work of the verifier `release.install-check`, with the installed `system` on
   PATH, and prints the Work ID (a Verdict bound to the commit). When one fails
   it switches `current` back to the release before, asks the Host to run it, and
-  names the failed check. Releases other than the current one and the one
+  names the failed check. A `git show` of that file that ends non-zero stops the
+  update with status 1 and `current` unchanged. Releases other than the current one and the one
   before are removed;
 - `~/.system/pending-install-check.json` is the Install record
   ([GLOSSARY](../../GLOSSARY.md)): from the first step it names the commit and
@@ -108,7 +112,8 @@ a *stable release* is a product question, answered by the
   finds the pending check for its own commit and runs
   `system update --finish-pending` itself: the same check and the same switch
   back, with no session. A live `system update` completes its own check, and
-  one run again on the commit already current leaves the check to the Host.
+  one run again on the commit already current leaves the check to a live
+  updater, and finishes it itself when that updater is gone.
 
 While it upgrades the Host starts no new attempt and lets the running ones
 finish; Works can still be submitted and wait. The log lines, exit status,
@@ -162,6 +167,15 @@ builds and checks nothing: a kept release passed that when it was installed. A r
 refused and nothing changes; the release already current is nothing to do. `packages/install/bin/upgrade-rehearsal.mjs`
 rehearses a revert to the previous release and, through that release's CLI, reads back a Work the new release wrote, and fails
 naming the Work when it cannot. A revert never touches the store.
+
+Before it switches, a revert runs the target release's own `doctor --store --json` (read-only, safe beside the
+running Host) and refuses when its `unreadable` array names a Work or Artifact a newer release wrote: it logs the
+IDs and "needs a newer release", leaves `current` and the Host as they were, and exits 1. Update forward, or wait
+for that Work to end on the newer release. Only `unreadable` decides; a damaged blob never blocks a revert. A target
+that prints no `unreadable` field (or cannot run) logs "the release cannot say whether it reads the store; going
+on" and the revert proceeds, so this protects only a revert to a release after the one that shipped the check:
+reverting to that release, or earlier, is unprotected. The rehearsal injects a future key and expects the refusal
+when the last release can answer, and skips the step when it has no `packages/work/src/tolerant.ts`.
 
 ```
 system update --to <commit>

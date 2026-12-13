@@ -1,6 +1,6 @@
 /**
  * The branch names of one repository, from its optional `.system/repository.yaml`:
- * `integrationBranch` (default `dev`: where Works merge and STATUS.md is read), `releaseBranch` (default `main`: where the
+ * `integrationBranch` (default `dev`: where Works merge and `.system/items/` is read), `releaseBranch` (default `main`: where the
  * operator releases), `batchPrefix` (default `m/`: a Batch branch is `<prefix><name>`) and `remote` (default `origin`) `entryTests` (directories of entry tests; default none) and `claimIdleDays` (default 7).
  * The one place that knows these names; absent file, absent key: the defaults, which are what System used before the file.
  *

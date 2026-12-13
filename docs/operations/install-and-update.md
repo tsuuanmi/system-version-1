@@ -40,6 +40,7 @@ place), apart from any checkout you develop in:
   build-cache/<commit>-<lock>/   the last build (`node_modules`, `packages`), copied into a new release of that commit
   pending-install-check.json     the Install record: the steps the commit being installed has passed
   upgrade-hold.json              while `system update` runs: the Host starts no new Worker attempt
+  update.lock                    while `system update` runs (upgrade or `--to`): a second one logs the pid and commit that hold it, exits 1 and changes nothing; a lock whose pid is gone is taken over
   bin/system                     the install's entry: a Node launcher that `system init` and `system update` write; it runs, as `node <entry>`,
                                  the entry `current` declares (the `bin` field of its packages/cli/package.json; a release without one is refused, naming it); a release is run through one function, `releaseEntry` in service.mjs, and its bundled Workflow is read through `releaseWorkflow` (`packages/workflows/<name>`)
   current -> releases/<commit>   the code the Host runs; `system init` and `system update` link `$HOME/.claude/skills/item-line` to its `.agents/skills/item-line` (only over nothing or a link into the install; anything else is kept and any link error is logged on one stderr line without failing init or update)
@@ -50,9 +51,6 @@ The store and the secrets stay in `$DSH_HOME/system` (`~/.dsh`, DSH's).
 `system update` installs the newest commit of `main` ([Upgrading](releases.md#upgrading));
 `system update --to <release>` switches back to a kept earlier release ([Rollback](releases.md#rollback)).
 `system init --help` and `system update --help` (or `-h`) print usage and run nothing.
-`--wait <minutes>` bounds the time from the old Host's exit to the new Host's first answer: while the old Host still
-answers `UPGRADING` (it finishes its attempts first) the count starts again at each look; a Host that refuses
-without draining (`REFUSED`, `NOT_ALLOWED`) or no answer does not restart it.
 `system --version` (or `-V`) prints the installed release: the version and, for a release of the install, its commit.
 The entry of a release is the `bin` field of its `packages/cli/package.json` (`lib/bin.js`, built from
 `packages/cli/src/bin.ts`), which `node` runs: the launcher, the unit, `system update`, the Host's pending install
@@ -83,7 +81,7 @@ To use System from a Claude Code session in any repository, register its MCP
 server once for your user ([agents](using-system.md#using-system-from-an-agent)):
 
 ```
-claude mcp add --scope user system -- ~/.local/bin/system mcp
+claude mcp add --scope user system -- ~/.system/bin/system mcp
 ```
 
 ## Install gitleaks

@@ -11,9 +11,9 @@ import { fakeAgent } from '../support/cli.ts'
 import { publishHarness } from '../support/publish.ts'
 import { gitIn, makeRepo } from '../support/repo.ts'
 
-const { system, restart, github, home, show } = publishHarness('system-milestone-merge')
+const { cli, system, restart, github, home, show } = publishHarness('system-milestone-merge')
 
-test('a milestone branch whose change passes lands on dev; one whose checks fail leaves dev unchanged and names its Items', async () => {
+test('a milestone branch whose commit quotes an Item line in its body names only the trailer Items', async () => {
   const bare = makeRepo({ tmp: home, bare: true, branch: 'dev' }).dir
   const made = makeRepo({ tmp: home, branch: 'dev', files: { '.system/checks.yaml': 'checks:\n  - name: no-bad\n    run: test ! -f BAD.md\n' } })
   const work = made.dir
@@ -23,15 +23,15 @@ test('a milestone branch whose change passes lands on dev; one whose checks fail
   git('remote', 'add', 'origin', `file://${bare}`)
   git('push', '--quiet', 'origin', 'dev')
   /** A milestone branch cut from dev with one commit adding `file`, carrying the Items as trailers, pushed to the origin. */
-  const milestone = (branch: string, file: string, items: string[]) => {
+  const milestone = (branch: string, file: string, items: string[], body = '') => {
     git('checkout', '--quiet', '-b', branch, 'dev')
     writeFileSync(join(work, file), `${file}\n`)
     git('add', '.')
-    git('commit', '--quiet', '-m', `${file}\n\n${items.map((i) => `Item: ${i}`).join('\n')}\nWork: work:x`)
+    git('commit', '--quiet', '-m', `${file}\n\n${body}${items.map((i) => `Item: ${i}`).join('\n')}\nWork: work:x`)
     git('push', '--quiet', 'origin', branch)
     git('checkout', '--quiet', 'dev')
   }
-  milestone('m/bad', 'BAD.md', ['b-1', 'b-2'])
+  milestone('m/bad', 'BAD.md', ['b-1', 'b-2'], 'A quoted line follows.\nItem: quoted-9\n\n')
   milestone('m/ok', 'NOTE.md', ['a-1'])
 
   const gh = await github('--bare', bare)
@@ -88,4 +88,71 @@ test('a milestone branch whose change passes lands on dev; one whose checks fail
   const absent = system(['milestone', 'merge', 'm/none', '--repo', work])
   assert.notEqual(absent.status, 0)
   assert.match(absent.stdout + absent.stderr, /m\/none does not exist on origin/)
+})
+
+/** A fresh origin and project whose `dev` has `checks`, a milestone branch m/x adding `file`, and a Host on the profile for them. */
+async function milestoneProject(checks: string, file: string) {
+  const bare = makeRepo({ tmp: home, bare: true, branch: 'dev' }).dir
+  const made = makeRepo({ tmp: home, branch: 'dev', files: { '.system/checks.yaml': checks } })
+  const git = made.git
+  git('remote', 'add', 'origin', `file://${bare}`)
+  git('push', '--quiet', 'origin', 'dev')
+  git('checkout', '--quiet', '-b', 'm/x', 'dev')
+  writeFileSync(join(made.dir, file), `${file}\n`)
+  git('add', '.')
+  git('commit', '--quiet', '-m', `${file}\n\nItem: x-1\nWork: work:x`)
+  git('push', '--quiet', 'origin', 'm/x')
+  git('checkout', '--quiet', 'dev')
+  const gh = await github('--bare', bare)
+  writeFileSync(
+    join(home, 'profiles', 'system', 'cordis.patch.yml'),
+    `- id: runtime-cli
+  config:
+    $patch: replace
+    accounts:
+      - ref: claude-code/1
+        runtime: claude-code
+        capabilities: [repo.write, develop.implement, tier.standard]
+        command: ${fakeAgent}
+        tokenRef: CLAUDE_CODE_OAUTH_TOKEN
+- id: effects
+  config:
+    remote: origin
+    base: dev
+    mergeInto: [dev]
+    apiUrl: ${gh.url}
+    repository: tester/scratch
+    tokenRef: GITHUB_TOKEN
+`,
+  )
+  await restart()
+  return made.dir
+}
+
+test('a milestone merge killed after it printed the Work ID leaves a Work the Host runs to its end', { timeout: 180_000 }, async () => {
+  const work = await milestoneProject('checks:\n  - name: ok\n    run: "true"\n', 'NOTE.md')
+  const run = cli.runAsync(['milestone', 'merge', 'm/x', '--repo', work])
+  for (let i = 0; !run.stdout().includes('\n'); i++) {
+    assert.ok(i < 6000, 'the Work ID')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  run.child.kill('SIGKILL')
+  await run.done
+  const workId = run.stdout().split('\n')[0]!
+  let status = ''
+  for (let i = 0; i < 1800; i++) {
+    status = show(workId).state.status
+    if (['succeeded', 'failed', 'cancelled', 'held'].includes(status)) break
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  assert.equal(status, 'succeeded')
+  assert.ok(show(workId).events.some((e) => e.type === 'dispatched'))
+})
+
+test('a milestone merge whose Work is held exits 3 and does not say the branch was not merged', { timeout: 180_000 }, async () => {
+  const work = await milestoneProject('gates:\n  - GATED.md\nchecks:\n  - name: ok\n    run: "true"\n', 'GATED.md')
+  const held = system(['milestone', 'merge', 'm/x', '--repo', work])
+  assert.equal(held.status, 3, held.stdout + held.stderr)
+  assert.doesNotMatch(held.stderr, /was not merged/)
+  assert.equal(show(held.stdout.trim().split('\n')[0]!).state.status, 'held')
 })

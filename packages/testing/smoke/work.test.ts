@@ -518,3 +518,27 @@ test('a stored STATUS-derived Task and Work replay after Host restart and work s
     repoDir.cleanup()
   }
 })
+
+test('work cancel --wait of a running Work says it was cancelled and exits 5', async () => {
+  const hold = join(home, 'hold-cancel-wait')
+  rmSync(hold, { force: true })
+  await host({ SYSTEM_FAKE_HOLD_AT: 'task', SYSTEM_FAKE_HOLD_FILE: hold })
+  try {
+    const submit = cli.runAsync(['work', 'submit', '--capability', 'repo.write', '--input', input])
+    let workId = ''
+    for (let i = 0; i < 600 && !workId; i++) {
+      workId = submit.stdout().trim().split('\n')[0] ?? ''
+      if (!workId) await new Promise((r) => setTimeout(r, 50))
+    }
+    assert.ok(workId, 'the submit printed its Work ID')
+    const cancel = system(['work', 'cancel', workId, '--wait'])
+    assert.equal(cancel.status, 5, cancel.stderr)
+    assert.match(cancel.stdout, new RegExp(`${workId} cancelled\n$`))
+    assert.doesNotMatch(cancel.stdout, /the running host has stopped/)
+    assert.equal(show(workId).state.status, 'cancelled')
+    await submit.done
+  } finally {
+    writeFileSync(hold, 'x')
+    await host()
+  }
+})

@@ -30,17 +30,21 @@ import { commitLane, type Lane } from './lane.ts'
 import { readCpuPressure, type PressureReader } from './pressure.ts'
 import type { Capabilities } from './registry.ts'
 import { Slots, type LostAttempt } from './slots.ts'
+import type { NewerWork } from './tolerant.ts'
 import { TERMINAL, type Caller, type Claim, type WorkRecord } from './record.ts'
 
 export interface HostOptions {
   /** `DSH_HOME`: the Host lock is named after its canonical path. */
   home: string
-  table: WorkTable
+  /** The Works; `newer` (the guarded table of the row) names those a newer release wrote, which this Host neither drives nor cancels. */
+  table: WorkTable & { newer?(): NewerWork[] }
   /** Session claims on Items; in memory when not given. */
   claims?: ClaimTable
-  /** Reads a repository's STATUS.md for the Item gate; default git (a test replaces it). */
+  /** The first successful result of `Host.command`, kept across restarts; in memory only when not given. */
+  commands?: CommandsTable
+  /** Reads a repository's Items (`.system/items/`) for the Item gate; default git (a test replaces it). */
   readStatus?: GateOptions['readStatus']
-  /** Whether a merge commit is in the running release of a repository, for `(released: ...)` in STATUS.md. */
+  /** Whether a merge commit is in the running release of a repository, for an Item's `released` list. */
   releaseHolds?: GateOptions['releaseHolds']
   specs: SpecStore
   capabilities: Capabilities
@@ -53,6 +57,12 @@ export interface HostOptions {
   logger?: { error(line: string): void; warn?(line: string): void }
   /** How long a commit lane section may run before the Host logs its name; default `CLOCKS.laneQuietMs`. A warning only. */
   laneQuietMs?: number
+}
+
+/** The `commands` table (i-52): the first successful result of a command, by `commandId`; `args` is the hash of the command's arguments. */
+export interface CommandsTable {
+  get(key: string): { args: string; result: unknown } | undefined
+  put(key: string, value: { args: string; result: unknown }): Promise<void>
 }
 
 /** An option every command takes: with it, a repeat is answered, not done again. */
@@ -77,6 +87,8 @@ export class Host {
   /** Reads, `drain`, `holdWorkers` and `held`: not `run`, `cancel` or `decide`, which only the commit lane and `commandId` may reach. */
   readonly view: Pick<WorkController, 'get' | 'list' | 'live' | 'replay' | 'drain' | 'holdWorkers' | 'held'> & {
     claims(): Claim[]
+    /** The Works a newer release wrote (i-49). */
+    newer(): NewerWork[]
     /** The commit lane section that runs now and since when (epoch ms); absent when idle. Read-only: it answers while the lane is held. */
     lane(): { section: string; since: number } | undefined
   }
@@ -93,6 +105,7 @@ export class Host {
    */
   readonly slots: Slots
   private readonly commands = new Map<string, Seen>()
+  private readonly commandRows: CommandsTable | undefined
   private closed = false
   /** The Works that had an attempt marked lost when this Host started: `resume` leaves them alone; the settled ones are run by `recover`. */
   private readonly lostAtStart = new Set<string>()
@@ -101,6 +114,7 @@ export class Host {
 
   private constructor(lock: HostLock, options: HostOptions) {
     this.lock = lock
+    this.commandRows = options.commands
     this.logger = options.logger
     const sequence = commitLane()
     // A closed Host writes nothing more, even for an attempt that was still running.
@@ -134,6 +148,7 @@ export class Host {
     const c = this.controller
     this.gate = new ItemGate({
       records: () => c.list(),
+      newer: () => options.table.newer?.() ?? [],
       claims: options.claims,
       readStatus: options.readStatus,
       commitOf: options.specs.commitOf?.bind(options.specs),
@@ -148,6 +163,7 @@ export class Host {
       holdWorkers: c.holdWorkers.bind(c),
       held: c.held.bind(c),
       claims: () => this.gate.claims(),
+      newer: () => options.table.newer?.() ?? [],
       lane: () => (this.running ? { ...this.running } : undefined),
     }
   }
@@ -270,7 +286,7 @@ export class Host {
   /** Admit a Work. With a `commandId` its ID derives from it, and the same submit again returns that Work. */
   submit(admission: Admission, options: Idempotent = {}): Promise<WorkRecord> {
     const workId = options.commandId ? workIdOf(options.commandId) : undefined
-    // STATUS.md is read before the lane (git); the decision that touches the record stays in it, so "busy" is race-free.
+    // The Items are read before the lane (git); the decision that touches the record stays in it, so "busy" is race-free.
     return this.once({ commandId: options.commandId, op: 'submit', args: admission }, async (command) => {
       const decide = await this.gate.deciding(this.controller.itemOf(admission), admission.force)
       return this.lane(`submit ${workId ?? 'new Work'}`, () => this.controller.admit(admission, { workId, command, decide }))
@@ -323,6 +339,45 @@ export class Host {
   }
 
   /**
+   * i-52: do `act` once per `commandId`, for an operation that writes outside the Work record (`item.new`, `defect.add`, `defect.withdraw`,
+   * `artifact.confirm`, `release.approve`). It checks and joins as `once` does; besides the memory, the first successful result is written to the
+   * `commands` table and read again after a restart. A refusal is not remembered (i-54). When the write of the row fails after `act` succeeded, the
+   * result rejects (the act is done, but a repeat after a restart does it again).
+   */
+  command<T>(commandId: string | undefined, op: string, args: unknown, act: () => Promise<T>): Promise<T> {
+    if (!commandId) return act()
+    const hash = hashDomain('system.command/v1', { op, args })
+    const seen = this.commands.get(commandId)
+    if (seen) return this.sameCommand(commandId, seen.args, hash) ?? (seen.result() as Promise<T>)
+    const row = this.commandRows?.get(commandId)
+    let acted = false
+    const result: Promise<T> = row
+      ? (this.sameCommand(commandId, row.args, hash) ?? Promise.resolve(row.result as T))
+      : act().then(async (value) => {
+          acted = true
+          await this.commandRows?.put(commandId, { args: hash, result: value })
+          return value
+        })
+    const entry: Seen = { args: hash, result: () => result, begun: Promise.resolve() }
+    this.commands.set(commandId, entry)
+    this.forgetRefusal(commandId, entry, result, () => acted)
+    return result
+  }
+
+  /** i-54: a refusal of a command that began nothing is not remembered: drop `entry` when `result` rejects (the joiners already hold the rejection), so a repeat is decided again. */
+  private forgetRefusal(commandId: string, entry: Seen, result: Promise<unknown>, began: () => boolean = () => false): void {
+    result.catch(() => {
+      if (!began() && this.commands.get(commandId) === entry) this.commands.delete(commandId)
+    })
+  }
+
+  /** A rejection when `commandId` was used with arguments other than the ones hashed to `hash`. */
+  private sameCommand(commandId: string, was: string, hash: string): Promise<never> | undefined {
+    if (was === hash) return undefined
+    return Promise.reject(new WorkError(`commandId ${commandId} was used with different arguments; use a new commandId for a different command`))
+  }
+
+  /**
    * Do `act` once per `commandId`: a repeat joins or replays it, and different
    * arguments are refused. `started` is called when `act` says it has begun
    * driving its Work, and for a repeat when the first call had.
@@ -336,18 +391,24 @@ export class Host {
     const hash = hashDomain('system.command/v1', { op, args })
     const seen = this.commands.get(commandId)
     if (seen) {
-      if (seen.args !== hash)
-        return Promise.reject(new WorkError(`commandId ${commandId} was used with different arguments; use a new commandId for a different command`))
+      const refused = this.sameCommand(commandId, seen.args, hash)
+      if (refused) return refused
       if (started) void seen.begun.then(started)
       return seen.result() as Promise<T>
     }
     let begin!: () => void
+    let began = false
     const begun = new Promise<void>((resolve) => {
-      begin = resolve
+      begin = () => {
+        began = true
+        resolve()
+      }
     })
     if (started) void begun.then(started)
     const result = act({ id: commandId, args: hash }, begin)
-    this.commands.set(commandId, { args: hash, result: () => result, begun })
+    const entry: Seen = { args: hash, result: () => result, begun }
+    this.commands.set(commandId, entry)
+    this.forgetRefusal(commandId, entry, result, () => began)
     return result
   }
 }

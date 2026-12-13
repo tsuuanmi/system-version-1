@@ -1,0 +1,81 @@
+title: Under citations-v6 a quote missing from a page cut at maxBytes leaves
+  that source unreadable
+goal: "Found by reading `packages/verifiers/src/citations.ts` on dev.
+  `fetchText` stops reading at `criteria.maxBytes` (2 MiB, counted in raw bytes,
+  scripts and CSS included) and takes `subarray(0, maxBytes)`; nothing records
+  that the page went on. A quote that stands after the cut is then 'not found',
+  and under v5 a quote that shares no word with the cut part is a readable 0
+  percent that fails the whole report and spends the Workflow's single retry on
+  a page the Worker read correctly. Wanted behaviour, under citations-v6 only
+  (introduced by the Item named in `after`; v2 to v5 keep their verdicts): when
+  the body was longer than `maxBytes` and the quote is NOT confirmed in the part
+  read, the source is `readable: false` with an `error` saying the page was cut
+  at maxBytes (status kept, named under \"unreadable, not counted\", so it
+  counts neither way); when the quote IS confirmed in the part read the source
+  stays readable and confirmed. Cases by name: a body of exactly `maxBytes`
+  bytes is not cut; a body one byte longer is; a cut page whose quote is early
+  is confirmed; a cut page whose quote is late is unreadable and, with a second
+  good source, the verdict is `pass`; with only that source the verdict is
+  `inconclusive` (as for any report with no readable source). No new key in the
+  stored evidence (`error` and `readable` exist; `contentHash` stays the hash of
+  the bytes read). Two verifies at once do not interact. Do not prescribe a
+  mechanism beyond: the reader has to learn whether more bytes follow without
+  holding more than a bounded extra chunk in memory."
+anchors:
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "  while (reader && size < criteria.maxBytes) {"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "  const bytes = Buffer.concat(chunks).subarray(0, criteria.maxBytes)"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "  maxBytes: 2 * 1024 * 1024,"
+files:
+  - path: packages/verifiers/src/citations.ts
+    why: fetchText says whether the body was cut; under v6 an unconfirmed quote on a
+      cut page makes the source unreadable
+  - path: packages/verifiers/tests/verifiers.test.ts
+    why: unit cases for exactly maxBytes, one byte more, early quote, late quote,
+      and v5 unchanged
+  - path: packages/testing/smoke/verify.test.ts
+    why: a route serving 3 MB of script filler before the quote, and a real-Host
+      test through the v6 copy of research.yaml
+tests:
+  - path: packages/verifiers/tests/verifiers.test.ts
+    name: "citations-v6: a quote not found on a page cut at maxBytes leaves the
+      source unreadable, one found in the part read is confirmed, and v5 keeps
+      its verdict"
+    redFirst: true
+  - path: packages/testing/smoke/verify.test.ts
+    name: "cite6-2: through a real Host, a research citation step pinned to
+      citations-v6 passes one good source beside a 3 MB page whose quote is
+      after the cut, listed as unreadable"
+    redFirst: true
+entry: packages/testing/smoke/verify.test.ts
+doneWhen:
+  - text: Under citations-v6 a late quote on a page longer than maxBytes is
+      unreadable and not counted, an early quote on it is confirmed, a page of
+      exactly maxBytes is not cut; under citations-v5 the late quote is still a
+      readable miss
+    test:
+      path: packages/verifiers/tests/verifiers.test.ts
+      name: "citations-v6: a quote not found on a page cut at maxBytes leaves the
+        source unreadable, one found in the part read is confirmed, and v5 keeps
+        its verdict"
+  - text: Through a real Host with a citation step pinned to citations-v6, a good
+      source beside a 3 MB page with its quote after the cut gives pass
+    test:
+      path: packages/testing/smoke/verify.test.ts
+      name: "cite6-2: through a real Host, a research citation step pinned to
+        citations-v6 passes one good source beside a 3 MB page whose quote is
+        after the cut, listed as unreadable"
+after:
+  - i-126
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - Verdicts under citations-v2 to v5 are unchanged
+  - The evidence schema gets no new key
+  - The page read stays bounded by maxBytes plus at most one chunk
+outOfScope:
+  - Raising maxBytes or counting it in text instead of bytes
+  - Recording a `truncated` key (two-release rule)
+id: i-129

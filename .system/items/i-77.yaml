@@ -1,0 +1,56 @@
+title: docs/architecture/artifact-verification.md agrees with the Artifact store
+  and the verifiers as built
+goal: "`docs/architecture/artifact-verification.md` was last edited on
+  2026-12-02, the oldest architecture document, and `packages/artifacts/src` and
+  `packages/verifiers/src` changed many times since (check runs and their reuse
+  key, the sandbox of checks, citation criteria versions, the `escaped-defect`
+  and `item` Artifact kinds, verdicts whose evidence names check runs). Bring it
+  into agreement with the code at the tip. For every statement about an
+  Artifact's fields, how its ID is computed, the kinds that exist, what a
+  Verdict binds (the exact Artifact ID, criteria, version), what is
+  deterministic and what is not, read the code it describes
+  (`packages/artifacts/src`, `packages/verifiers/src`, `packages/work/src` where
+  Verdicts are recorded) and correct what is no longer true; mark as not
+  implemented anything the document describes that the code does not do; delete
+  a paragraph that restates an accepted ADR or a package README and link to it
+  instead (AGENTS.md, Documentation change rules: one home per fact). The
+  document stays architecture: it names contracts and where they live, not every
+  field the schema already states. Keep the front matter's typed edges.
+  Documentation only."
+anchors:
+  - path: docs/architecture/artifact-verification.md
+    excerpt: "# Artifact-ID handoff and pluggable verification"
+  - path: docs/architecture/artifact-verification.md
+    excerpt: "## Verification capability contract"
+  - path: docs/architecture/artifact-verification.md
+    excerpt: "## Determinism: three separate questions"
+files:
+  - path: docs/architecture/artifact-verification.md
+    why: corrected against the code at the tip
+tests:
+  - path: scripts/tests/docs.test.ts
+    name: a covered path changed without its doc fails, naming DOC-IMP-001 and the
+      changed path
+    redFirst: false
+entryNone: documentation only; no System entry changes and no behaviour has a
+  test to turn red
+doneWhen:
+  - text: Every field, kind, verifier ref and criteria name the document names
+      exists in the code at the tip, or the sentence says it is not implemented
+      (the Worker lists in its result each sentence it corrected, marked or
+      deleted, with the code path that decided it)
+  - text: "`python3 scripts/docs.py check`, `python3 scripts/docs.py sync --check`
+      and `python3 scripts/docs.py trace
+      docs/architecture/artifact-verification.md` pass, and `corepack pnpm
+      format:check` passes"
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - No file outside the document and generated documentation indexes changes
+  - No accepted ADR is contradicted or restated
+  - Nothing is claimed as tested or reliable without naming the test
+outOfScope:
+  - ADRs
+  - package READMEs
+  - Any change of behaviour
+id: i-77

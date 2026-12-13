@@ -20,10 +20,12 @@ import {
 } from './envelope.ts'
 import type { ZodType } from 'zod'
 import { describeIssues } from './issues.ts'
+import { droppedKeys, isUnreadable, type UnreadableRecord } from './tolerant.ts'
 
 /** The subset of a DSH `KvTable` the store uses. */
 export interface RecordTable {
-  get(key: string): ArtifactRecord | undefined
+  /** A record read with `readStored` (i-50): an `UnreadableRecord` when a newer release wrote what this one cannot read. */
+  get(key: string): ArtifactRecord | UnreadableRecord | undefined
   keys(): IterableIterator<string>
   put(key: string, value: ArtifactRecord): Promise<void>
   update(key: string, fn: (current: ArtifactRecord) => ArtifactRecord): Promise<ArtifactRecord>
@@ -63,10 +65,23 @@ interface PutBytes extends CommonInput {
   mediaType: string
 }
 
-export type ReadResult = { state: 'stored'; envelope: Envelope; occurrences: Occurrence[] } | { state: 'missing' }
+export type ReadResult =
+  | { state: 'stored'; envelope: Envelope; occurrences: Occurrence[] }
+  | { state: 'missing' }
+  /** A newer release wrote this envelope and this one cannot read it (i-50): it fails that one use, never the Host. */
+  | { state: 'unreadable'; id: string; message: string }
+
+/** An Artifact a newer release wrote: `dropped-keys` reads without the keys (and is frozen), `unreadable` does not read at all. */
+export interface NewerArtifact {
+  id: string
+  kind: 'dropped-keys' | 'unreadable'
+  details: string
+}
+
+const needsNewer = (id: string, paths: string[]): string => `Artifact ${id} needs a newer release (does not read at ${paths.join(', ')})`
 
 export class ArtifactError extends Error {
-  readonly code: 'unknown-kind' | 'invalid-content' | 'unknown-input' | 'too-large' | 'stricter-on-dedup' | 'invalid-id' | 'unavailable'
+  readonly code: 'unknown-kind' | 'invalid-content' | 'unknown-input' | 'too-large' | 'stricter-on-dedup' | 'invalid-id' | 'unavailable' | 'newer-release'
 
   constructor(code: ArtifactError['code'], message: string) {
     super(message)
@@ -126,6 +141,7 @@ export class Artifacts {
   get(id: string): ReadResult {
     if (!CONTENT_ID_RE.test(id)) throw new ArtifactError('invalid-id', `not an Artifact ID: ${id}`)
     const record = this.records.get(id)
+    if (isUnreadable(record)) return { state: 'unreadable', id, message: needsNewer(id, record.paths) }
     // Copies: a caller can never change the stored record through what it reads.
     return record ? { state: 'stored', ...structuredClone(record) } : { state: 'missing' }
   }
@@ -136,6 +152,7 @@ export class Artifacts {
    */
   content<T = unknown>(id: string, kind: string): T | undefined {
     const read = this.get(id)
+    if (read.state === 'unreadable') throw new ArtifactError('newer-release', read.message)
     if (read.state === 'missing' || read.envelope.kind !== kind || read.envelope.blob) return undefined
     const { schemaVersion } = read.envelope
     const spec = this.kinds.get(`${kind}@${schemaVersion}`)
@@ -156,7 +173,7 @@ export class Artifacts {
   idsByPrefix(kind: string, prefix: string): string[] {
     const found: string[] = []
     for (const key of this.records.keys()) {
-      if (key.startsWith(`sha256:${prefix}`) && this.records.get(key)?.envelope.kind === kind) found.push(key)
+      if (key.startsWith(`sha256:${prefix}`) && this.kindOf(key) === kind) found.push(key)
     }
     return found
   }
@@ -164,13 +181,32 @@ export class Artifacts {
   /** The IDs of the stored Artifacts of `kind`, found by reading every record (no copies). */
   idsByKind(kind: string): string[] {
     const found: string[] = []
-    for (const key of this.records.keys()) if (this.records.get(key)?.envelope.kind === kind) found.push(key)
+    for (const key of this.records.keys()) if (this.kindOf(key) === kind) found.push(key)
     return found
   }
 
   /** Every stored Artifact ID, for the operator's store walk (`system doctor --store`); not for hot paths. */
   ids(): string[] {
-    return [...this.records.keys()]
+    return [...this.records.keys()].filter((key) => !isUnreadable(this.records.get(key)))
+  }
+
+  /** The Artifacts a newer release wrote (an envelope key this release does not know, or one it cannot read), by ID; for `system doctor --store`. */
+  newer(): NewerArtifact[] {
+    const found: NewerArtifact[] = []
+    for (const id of this.records.keys()) {
+      const value = this.records.get(id)
+      if (isUnreadable(value)) found.push({ id, kind: 'unreadable', details: `does not read at ${value.paths.join(', ')}` })
+      else {
+        const dropped = droppedKeys(value)
+        if (dropped) found.push({ id, kind: 'dropped-keys', details: `keys this release does not know: ${dropped.join(', ')}` })
+      }
+    }
+    return found
+  }
+
+  private kindOf(id: string): string | undefined {
+    const record = this.records.get(id)
+    return isUnreadable(record) ? undefined : record?.envelope.kind
   }
 
   /**
@@ -181,6 +217,7 @@ export class Artifacts {
   async verify(id: string): Promise<{ problem: string } | { bytes: number; blob: boolean }> {
     const record = this.records.get(id)
     if (!record) return { problem: 'not stored' }
+    if (isUnreadable(record)) return { problem: needsNewer(id, record.paths) }
     const { envelope } = record
     if (artifactId(envelope) !== id || envelope.id !== id) return { problem: 'its ID is not the hash of its content' }
     if (!envelope.blob) return { bytes: 0, blob: false }
@@ -197,6 +234,7 @@ export class Artifacts {
   /** The bytes of a blob Artifact; `unavailable` when the record outlived them. */
   async readBytes(id: string): Promise<Uint8Array> {
     const read = this.get(id)
+    if (read.state === 'unreadable') throw new ArtifactError('newer-release', read.message)
     if (read.state === 'missing') throw new ArtifactError('unknown-input', `no Artifact ${id}`)
     const blob = read.envelope.blob
     if (!blob) throw new ArtifactError('invalid-content', `Artifact ${id} has inline content, not bytes`)
@@ -217,6 +255,7 @@ export class Artifacts {
     for (const ref of [...(input.inputs ?? []), ...(input.supersedes ?? [])]) {
       const record = CONTENT_ID_RE.test(ref) ? this.records.get(ref) : undefined
       if (!record) throw new ArtifactError('unknown-input', `input ${ref} is not a stored Artifact`)
+      if (isUnreadable(record)) throw new ArtifactError('newer-release', needsNewer(ref, record.paths))
       floor = stricter(floor, record.envelope.classification)
     }
     return floor
@@ -239,6 +278,14 @@ export class Artifacts {
     return this.locked(id, async () => {
       const existing = this.records.get(id)
       if (existing) {
+        if (isUnreadable(existing)) throw new ArtifactError('newer-release', needsNewer(id, existing.paths))
+        // A record read with a key this release dropped is never rewritten: adding an occurrence would write it back without that key.
+        const dropped = droppedKeys(existing)
+        if (dropped)
+          throw new ArtifactError(
+            'newer-release',
+            `Artifact ${id} was written by a newer release (keys this release does not know: ${dropped.join(', ')}); an occurrence is not added`,
+          )
         // Deduplication never relabels stored content: a stricter request is refused, a laxer one keeps the stored label.
         if (stricter(classification, existing.envelope.classification) !== existing.envelope.classification) {
           throw new ArtifactError(

@@ -4,14 +4,15 @@
  * release-holds map once per read and derives the Items and the Ready count from one shared context (`statusContext`). Per request:
  * nothing is kept between reads except the process's answers of `releaseHolds` (`releaseMap`).
  */
-import { readAt } from '@system/git'
+import { readManyAt } from '@system/git'
 import { checkAnchors } from './anchors.ts'
 import { readStatus, type StatusFile } from './gate.ts'
 import { DEFAULT_CLAIM_IDLE_DAYS, repositoryConfig } from './repository.ts'
 import type { LiveAttempt } from './live.ts'
 import type { Claim, WorkRecord } from './record.ts'
-import type { Item } from './status-parse.ts'
+import type { Item } from './item.ts'
 import { releaseMap, type ReleaseHolds } from './release-map.ts'
+import type { NewerWork } from './tolerant.ts'
 import { itemStates, readyCount, statusContext, type ItemState } from './status.ts'
 
 export interface ProjectStatusOptions {
@@ -23,6 +24,8 @@ export interface ProjectStatusOptions {
   live?: (workId: string) => LiveAttempt[]
   /** Reads the Item files; default `readStatus` (git). A test replaces it. */
   read?: (path: string) => Promise<StatusFile>
+  /** The Works a newer release wrote (`WorkService.newer`): their Items are `doing` and each Work is one note. */
+  newer?: NewerWork[]
   /** The Items that come after themselves; default `cyclic`. A test counts the calls. */
   cyclic?: (items: Item[]) => Set<string>
 }
@@ -44,20 +47,30 @@ async function flagged(status: StatusFile, items: ItemState[], now: number): Pro
   } catch {
     // an unreadable config keeps the default
   }
+  const listedById = new Map(status.items.map((i) => [i.id, i]))
+  const anchorsById = new Map<string, ReturnType<typeof anchorsOf>>()
+  for (const item of items) {
+    const listed = item.state === 'todo' ? listedById.get(item.id) : undefined
+    if (listed) anchorsById.set(item.id, anchorsOf(status, listed))
+  }
+  // every distinct Anchor path of every todo Item, read together at the one tip; a tip git cannot read flags nothing
+  const paths = [...new Set([...anchorsById.values()].flatMap((anchors) => anchors.map((a) => a.path)))]
+  let texts: Map<string, string | undefined> | undefined
+  if (paths.length) {
+    try {
+      const read = await readManyAt(status.repository, status.commit, paths)
+      texts = new Map(paths.map((path, i) => [path, read[i]]))
+    } catch {
+      // a tip git cannot read: no Item is flagged
+    }
+  }
   const out: ItemState[] = []
   for (const item of items) {
-    const listed = status.items.find((i) => i.id === item.id)
     let next = item
-    if (item.state === 'todo' && listed) {
-      const anchors = anchorsOf(status, listed)
-      const texts = new Map<string, string | undefined>()
-      try {
-        for (const { path } of anchors) texts.set(path, await readAt(status.repository, status.commit, path))
-        const problems = anchors.length ? checkAnchors(anchors, (path) => texts.get(path), '') : []
-        if (problems.length) next = { ...item, line: `${item.line}; stale: ${problems.join('; ')}`, stale: true, staleReason: problems }
-      } catch {
-        // a tip git cannot read: the Item is not flagged
-      }
+    const anchors = anchorsById.get(item.id)
+    if (anchors?.length && texts) {
+      const problems = checkAnchors(anchors, (path) => texts.get(path), '')
+      if (problems.length) next = { ...item, line: `${item.line}; stale: ${problems.join('; ')}`, stale: true, staleReason: problems }
     }
     if (item.claimedBy && item.since !== undefined && now - Date.parse(item.since) > idleMs)
       next = { ...next, line: `${next.line}; claim idle`, idleClaim: true }
@@ -84,16 +97,16 @@ export interface ProjectStatus {
 
 /** Read the Item files of the repository containing `repository` and derive its Items and Ready count from the Works, claims and the running release. */
 export async function projectStatus(repository: string, options: ProjectStatusOptions): Promise<ProjectStatus> {
-  const { records, claims = [], releaseHolds, filter = {}, live, read = readStatus, cyclic } = options
+  const { records, claims = [], releaseHolds, filter = {}, live, read = readStatus, cyclic, newer = [] } = options
   const status = await read(repository)
   const released = await releaseMap(status, records, releaseHolds)
-  const context = statusContext(status, records, cyclic)
+  const context = statusContext(status, records, cyclic, newer)
   const items = await flagged(status, itemStates(status, status.repository, records, live, filter, claims, released, context), Date.now())
   return {
     repository: status.repository,
     items,
     itemList: status.items,
-    notes: [status.note, ...status.problems],
+    notes: [status.note, ...newer.map((w) => `${w.id} needs a newer release`), ...status.problems],
     missing: !!status.missing,
     problems: status.problems,
     readyCount: readyCount(status, status.repository, records, claims, released, context),

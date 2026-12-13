@@ -5,12 +5,14 @@
  * Item inst-1: never the commit ID or the event (`on` selects whether a check runs, not what it computes), so a release reuses the integration Work's passes;
  * except for a check that declares `reads: [base]`, whose result depends on the history between `SYSTEM_CHECK_BASE` and the commit: its key also holds both commit IDs;
  * and a check that declares `reads: [release]` (the upgrade rehearsal's last release): its key also holds that commit.
+ * Item i-125: it also holds whether a Sandbox is mounted, the SHA-256 of each `checkEnv` value and the Sandbox binds, so a pass is not reused in another environment.
  */
 import { createHash } from 'node:crypto'
 import type { Artifacts } from '@system/artifacts/contract'
 import { git, listTree, readAt, resolve } from '@system/git'
 import { branchRef, checkSelected, isSetup, repositoryConfig } from '@system/work/contract'
 import type { Check, CheckRun, Checks } from './checks.ts'
+import type { EnvBind } from './confine.ts'
 
 /** The variable that gives each check its base (the commit its change is compared with). */
 export const BASE_VARIABLE = 'SYSTEM_CHECK_BASE'
@@ -30,13 +32,32 @@ export interface ReuseIndex {
 
 /**
  * The reuse index of one verify. The earlier passes are read once, at the first `find`: one Map of key and check name to the first run with it that passed
- * (evidence of a `code.required-checks` pass verdict, a verdict that ran it over one that itself reused it); `repositoryConfig` is read once, and the
+ * (evidence of a `code.required-checks` pass verdict, one whose subject is in the run's inputs over one that only cites it); `repositoryConfig` is read once, and the
  * file list of a commit is read and indexed by name once.
  */
 export function reuseIndex(
   artifacts: Artifacts,
   repository: string,
-  { checks, extraNames, nodeVersion, writable = [] }: { checks: Checks; extraNames: string[]; nodeVersion: string; writable?: readonly string[] },
+  {
+    checks,
+    extraNames,
+    nodeVersion,
+    writable = [],
+    sandboxed = false,
+    envValues = {},
+    binds = [],
+  }: {
+    checks: Checks
+    extraNames: string[]
+    nodeVersion: string
+    writable?: readonly string[]
+    /** Whether a Sandbox is mounted. */
+    sandboxed?: boolean
+    /** The `checkEnv` values: each is hashed before it enters the key, never kept in clear. */
+    envValues?: Record<string, string>
+    /** The binds the Sandbox gets (`envBinds`). */
+    binds?: readonly EnvBind[]
+  },
 ): ReuseIndex {
   type Entry = { path: string; mode: string; type: string; oid: string }
   const lists = new Map<string, Promise<Entry[]>>()
@@ -96,6 +117,19 @@ export function reuseIndex(
     const ref = await branchRef(repository, releaseBranch, remote)
     return ref ? ((await resolve(repository, ref)) ?? '') : ''
   }
+  const sha = (text: string): string => createHash('sha256').update(text).digest('hex')
+  /** What the environment of every check is made of besides its names, in an order that does not matter; absent when there is none, so keys before it hold. */
+  const environment = {
+    ...(sandboxed ? { sandboxed: true } : {}),
+    ...(Object.keys(envValues).length
+      ? {
+          values: Object.entries(envValues)
+            .map(([name, value]) => `${name}=${sha(value)}`)
+            .sort(),
+        }
+      : {}),
+    ...(binds.length ? { binds: binds.map(({ path, directory, writable: w }) => `${path}\t${directory}\t${w}`).sort() } : {}),
+  }
   const installs = checks.checks.some(isSetup)
   const keyOf = async (check: Check, commit: string, base: string): Promise<string> => {
     const files = (await listOf(commit))
@@ -113,7 +147,9 @@ export function reuseIndex(
       .update(
         JSON.stringify({
           definition: { name, run, timeoutSeconds, paths },
-          env: extraNames,
+          env: [...extraNames].sort(),
+          // Item i-125: a pass is not reused for another value, another Sandbox or other binds; each value enters only as its SHA-256.
+          ...(Object.keys(environment).length ? { environment } : {}),
           // Item sbxenv-2: a pass made while a path was writable is not reused once it is not; absent when none, so keys before this field hold.
           ...(writable.length ? { writable: [...new Set(writable)].sort() } : {}),
           toolchain: await toolchainOf(commit),
@@ -127,22 +163,26 @@ export function reuseIndex(
   let passes: Map<string, { run: string; verdict: string }> | undefined
   const passesOf = (): Map<string, { run: string; verdict: string }> => {
     if (passes) return passes
-    // Evidence ID to the pass verdict that holds it (a verdict that ran it, over one that itself reused it).
-    const held = new Map<string, string>()
+    // Evidence ID to the pass verdicts that hold it, with each one's subject, in the store's order.
+    const held = new Map<string, { id: string; subject: string }[]>()
     for (const id of artifacts.idsByKind('verdict')) {
-      const verdict = artifacts.content<{ verdict: string; reason: string; evidence: string[]; verifier: { ref: string } }>(id, 'verdict')
+      const verdict = artifacts.content<{ verdict: string; subject: string; evidence: string[]; verifier: { ref: string } }>(id, 'verdict')
       if (!verdict) continue
       if (verdict.verdict !== 'pass' || verdict.verifier.ref !== 'code.required-checks') continue
-      for (const evidence of verdict.evidence) if (!held.has(evidence) || !verdict.reason.includes('(reused ')) held.set(evidence, id)
+      for (const evidence of verdict.evidence) held.set(evidence, [...(held.get(evidence) ?? []), { id, subject: verdict.subject }])
     }
     // Each held run that passed cleanly, by key and name; the first in the store's order wins.
     passes = new Map()
     for (const id of artifacts.idsByKind('check-run')) {
-      const verdict = held.get(id)
-      if (!verdict) continue
+      const holders = held.get(id)
+      if (!holders) continue
       const run = artifacts.content<CheckRun>(id, 'check-run')
       if (!run) continue
       if (run.key === undefined || run.exitCode !== 0 || run.timedOut || run.leftovers?.length) continue
+      // A verdict ran the run when the run's inputs hold the verdict's subject; one that only cites it comes after; a run without inputs was run by none.
+      const read = artifacts.get(id)
+      const inputs = read.state === 'stored' ? (read.envelope.inputs ?? []) : []
+      const verdict = (holders.find((holder) => inputs.includes(holder.subject)) ?? holders[0]!).id
       const at = `${run.key}\0${run.name}`
       if (!passes.has(at)) passes.set(at, { run: id, verdict })
     }

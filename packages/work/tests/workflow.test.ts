@@ -613,14 +613,14 @@ test("i-4: canary.yaml resolves to research.yaml's steps under `research` and an
 })
 
 test('maintain.yaml declares the retry with rerunUnchanged on its implement step', () => {
-  const caps = { ...available, workers: new Set([...available.workers, 'tier.economy']) }
+  const caps = { ...available, workers: new Set([...available.workers, 'tier.economy', 'tier.frontier']) }
   const spec = resolve(parseWorkflow(fixture('maintain.yaml')), caps, fixture)
   const implement = spec.steps.find((s) => s.id === 'implement')
   assert.deepEqual(implement && 'retry' in implement && implement.retry, { onFail: ['integrate.checks', 'integrate.publish'], max: 1, rerunUnchanged: true })
 })
 
 test('every shipped Workflow with a repo.write step judged by checks declares the retry on those checks', () => {
-  const caps = { ...available, workers: new Set([...available.workers, 'tier.economy']) }
+  const caps = { ...available, workers: new Set([...available.workers, 'tier.economy', 'tier.frontier']) }
   let judged = 0
   for (const file of readdirSync(join(repo, 'packages', 'workflows')).filter(
     (f) => f !== 'merge.yaml' && f.endsWith('.yaml') && fixture(f).includes('uses: integrate.yaml'),
@@ -658,7 +658,7 @@ test('retry.onFail refuses an effect that does not follow the Worker', () => {
 
 for (const file of ['develop.yaml', 'maintain.yaml']) {
   test(`${file} declares publish in implement retry.onFail and validates`, () => {
-    const caps = { ...available, workers: new Set([...available.workers, 'tier.economy']) }
+    const caps = { ...available, workers: new Set([...available.workers, 'tier.economy', 'tier.frontier']) }
     const spec = resolve(parseWorkflow(fixture(file)), caps, fixture)
     const implement = spec.steps.find((s) => s.id === 'implement')
     assert.ok(implement && 'retry' in implement && implement.retry?.onFail.includes('integrate.publish'))
@@ -761,7 +761,7 @@ test('develop.yaml implement reads the files a context pack names first, widens 
 
 for (const file of ['develop.yaml', 'maintain.yaml']) {
   test(`${file} implement tells the Worker to run the Preflight against its base when the repository marks checks \`preflight: true\``, () => {
-    const caps = { ...available, workers: new Set([...available.workers, 'tier.economy']) }
+    const caps = { ...available, workers: new Set([...available.workers, 'tier.economy', 'tier.frontier']) }
     const spec = resolve(parseWorkflow(fixture(file)), caps, fixture)
     const implement = spec.steps.find((s) => s.id === 'implement') as { instructions?: string }
     const text = (implement.instructions ?? '').replace(/\s+/g, ' ')
@@ -870,31 +870,24 @@ test('research-lanes.yaml compiles: the two lanes name each other and accept req
   assert.deepEqual([...accept.accept.requires].sort(), ['citations', 'citations-a', 'citations-b'])
 })
 
-test('review.yaml compiles: each finding step names the other three and synthesis follows the four on the frontier tier', () => {
+test('review.yaml compiles to one Worker step on the frontier tier that writes summary', () => {
   const roles = {
-    workers: new Set(['critique.finding', 'critique.synthesis', 'repo.read', 'tier.standard', 'tier.frontier']),
+    workers: new Set(['critique.synthesis', 'repo.read', 'tier.frontier']),
     verifiers: new Set<string>(),
     effects: new Set<string>(),
   }
   const spec = resolve(parseWorkflow(fixture('review.yaml')), roles)
-  assert.deepEqual(
-    spec.steps.map((s) => s.id),
-    ['find-correctness', 'find-design', 'find-tests', 'find-risk', 'synthesis'],
-  )
-  const step = (id: string) => {
-    const s = spec.steps.find((s) => s.id === id)
-    assert.ok(s && isWorkerStep(s), id)
-    return s
-  }
-  const finds = ['find-correctness', 'find-design', 'find-tests', 'find-risk']
-  for (const id of finds) assert.deepEqual([...(step(id).preferOtherProvider ?? [])].sort(), finds.filter((f) => f !== id).sort(), id)
-  const synthesis = step('synthesis')
-  assert.deepEqual([...(synthesis.dependsOn ?? [])].sort(), finds.slice().sort())
-  assert.ok(synthesis.capabilities.includes('tier.frontier'))
+  assert.equal(spec.steps.length, 1)
+  const step = spec.steps[0]!
+  assert.ok(isWorkerStep(step))
+  assert.equal(step.id, 'review')
+  assert.deepEqual([...step.capabilities].sort(), ['critique.synthesis', 'repo.read', 'tier.frontier'])
+  assert.deepEqual(step.outputs, ['summary'])
+  assert.equal(step.preferOtherProvider, undefined)
 })
 
 test("i-9: develop, maintain and merge resolve to the same steps with integrate.yaml's accept dropped; alone it accepts on its checks", () => {
-  const caps = { ...available, workers: new Set([...available.workers, 'tier.economy']) }
+  const caps = { ...available, workers: new Set([...available.workers, 'tier.economy', 'tier.frontier']) }
   for (const file of ['develop.yaml', 'maintain.yaml', 'merge.yaml']) {
     const steps = resolve(parseWorkflow(fixture(file)), caps, fixture).steps.map((s) => s.id)
     assert.deepEqual(
@@ -912,4 +905,18 @@ test("i-9: develop, maintain and merge resolve to the same steps with integrate.
   )
   assert.equal(alone[0]!.verify.event, undefined, 'alone, the verifier runs its default event: pull_request')
   assert.deepEqual(alone[2]!.accept.requires, ['checks'])
+})
+
+test('parseWorkflow marks a value that is not a mapping, and not a mapping the schema refuses', () => {
+  for (const text of ['develop-x', '7', '[a]', '']) {
+    assert.throws(
+      () => parseWorkflow(text),
+      (error) => error instanceof WorkflowError && error.notAMapping === true,
+      JSON.stringify(text),
+    )
+  }
+  assert.throws(
+    () => parseWorkflow('wrong: key\n'),
+    (error) => error instanceof WorkflowError && !error.notAMapping && error.problems.length > 0,
+  )
 })

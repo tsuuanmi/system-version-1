@@ -1,7 +1,7 @@
 /** One turn of a drive: the next move of the Work, and the dispatch of each ready step to its Worker, verify or effect path. */
 import { acceptMove, nextMove, retryMove } from './next-move.ts'
 import { TERMINAL, type WorkRecord } from './record.ts'
-import { isEffectStep, isVerifyStep, isWorkerStep } from './workflow.ts'
+import { isEffectStep, isVerifyStep, isWorkerStep, type Step } from './workflow.ts'
 import { runEffect } from './effects-run.ts'
 import { runVerifier } from './verifier-attempt.ts'
 import { dispatchWorker, executeWorker, observeWorker } from './worker-attempt.ts'
@@ -24,8 +24,27 @@ export async function step(core: Core, record: WorkRecord, busy: boolean, readin
     return step(core, record, busy, readings)
   }
   const settles: (() => Promise<WorkRecord>)[] = []
+  try {
+    return await dispatchSteps(core, record, spec, move.steps, busy, readings, settles, epoch)
+  } catch (error) {
+    // Attempts this turn already dispatched are handed back, so they are counted, flown and their slots released; the error follows them.
+    if (!settles.length) throw error
+    return { record: core.require(record.id), settles, epoch, failure: { error } }
+  }
+}
+
+async function dispatchSteps(
+  core: Core,
+  record: WorkRecord,
+  spec: ReturnType<Core['specOf']>,
+  steps: readonly Step[],
+  busy: boolean,
+  readings: ReadonlyMap<string, QuotaReading> | undefined,
+  settles: (() => Promise<WorkRecord>)[],
+  epoch: number,
+): Promise<Turn> {
   let waiting = false
-  for (const next of move.steps) {
+  for (const next of steps) {
     let turn: Turn
     // Draining: an attempt is what an upgrade waits for, so none begins; accepting is no attempt.
     if (core.draining && (isWorkerStep(next) || isVerifyStep(next) || isEffectStep(next))) {

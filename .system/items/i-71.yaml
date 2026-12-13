@@ -1,0 +1,63 @@
+title: The batch read reports a git that exits before reading its input as a GitError
+goal: "Found by a probe on `dev` at eb03395b (2026-12-12): `readManyAt` writes
+  all `<rev>:<path>` lines to git's stdin and puts no error listener on that
+  stream. When git exits before it has read them (the directory is not a
+  repository, or git is killed) and the lines are more than a pipe holds (about
+  64 KiB: 5000 paths of 47 bytes in the probe; about 980 Item files at a
+  40-character commit), the write fails with EPIPE on the stream, outside the
+  awaited call: the caller gets the GitError and the process ALSO gets an
+  uncaughtException `write EPIPE`. In the Host that is a crash caused by a read.
+  With 10 paths the same call only throws the GitError, which is why the
+  existing test passes. Wanted behaviour: whatever happens to git's stdin
+  (EPIPE, a closed stream, any error code) reaches the caller only as the one
+  rejection of `readManyAt`, a `GitError`, and nothing is left uncaught; when
+  git read everything and answered, a later stdin error changes nothing. A call
+  that succeeds is unchanged for every case the existing test names. Two calls
+  at once: each has its own process and its own stream. The release before had
+  no batch read (the function is unreleased), so there is no earlier behaviour
+  to keep."
+anchors:
+  - path: packages/git/src/index.ts
+    excerpt: "    call.child.stdin?.end(batched.map(({ path }) =>
+      `${rev}:${path}\\n`).join(''))"
+  - path: packages/git/tests/git.test.ts
+    excerpt: "    await assert.rejects(readManyAt(outside, 'HEAD', ['a.txt']),
+      GitError)"
+  - path: packages/work/src/gate.ts
+    excerpt: "  const texts = await readManyAt("
+files:
+  - path: packages/git/src/index.ts
+    why: an error of git's stdin becomes the call's GitError and is never uncaught
+  - path: packages/git/tests/git.test.ts
+    why: pins the case with more input than a pipe holds against a directory that is
+      not a repository
+tests:
+  - path: packages/git/tests/git.test.ts
+    name: a batch read of more paths than a pipe holds, in a directory that is not a
+      repository, rejects with GitError and leaves no uncaught error
+    redFirst: true
+entryNone: the failure needs git to exit before it reads its input; a Host run
+  reaches the batch read only after it has resolved the repository, so no CLI,
+  Host or MCP call can arrange it. The test calls the exported function of
+  @system/git, the same one the Host calls
+doneWhen:
+  - text: "`readManyAt` with 5000 paths in a directory that is not a repository
+      rejects with `GitError`, and the test process sees no `uncaughtException`
+      and no unhandled rejection for a short time after (the test listens for
+      both on `process` and removes its listeners)"
+    test:
+      path: packages/git/tests/git.test.ts
+      name: a batch read of more paths than a pipe holds, in a directory that is not a
+        repository, rejects with GitError and leaves no uncaught error
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - Every git call goes through `@system/git`
+  - What a successful batch read returns is unchanged
+  - "No pattern over an error's English text: the stdin failure is recognised by
+    being an error of that stream, not by its message"
+outOfScope:
+  - The 256 MiB output bound of the batch read
+  - Reading the paths in several batches
+  - "`readAt` and the other git calls"
+id: i-71

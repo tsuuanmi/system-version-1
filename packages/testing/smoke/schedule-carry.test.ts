@@ -132,3 +132,49 @@ test('smoke-1: a Pass that only skips exits 0 and sends nothing', async () => {
   assert.deepEqual(lines(sent), [])
   assert.deepEqual(lines(log), [])
 })
+
+test('a Schedule file whose name has a space is refused before any Task is stored, on a Pass and on --check', () => {
+  const repo = repository('spaced', 'sp-1', 'Ready item')
+  const file = schedule('my sched', repo)
+  for (const check of [false, true]) {
+    rmSync(log, { force: true })
+    rmSync(sent, { force: true })
+    const res = system(['items', 'carry', '--schedule', file, ...(check ? ['--check'] : [])])
+    assert.equal(res.status, 1, JSON.stringify(res))
+    assert.match(res.stderr, /my sched\.yaml/)
+    assert.match(res.stderr, /letters, digits/)
+    assert.equal(res.stdout, '')
+    const sentLines = lines(sent)
+    assert.equal(sentLines.length, 1)
+    assert.match(sentLines[0]!, check ? /my sched: check failed: / : /my sched: pass failed, cause: /)
+    assert.deepEqual(lines(log), [])
+    const status = JSON.parse(system(['status', '--repo', repo, '--item', 'sp-1', '--json']).stdout) as { items: { state: string; claimedBy?: string }[] }
+    assert.deepEqual(
+      status.items.map((i) => [i.state, i.claimedBy]),
+      [['todo', undefined]],
+    )
+    const works = JSON.parse(system(['work', 'list', '--json']).stdout) as { item?: string }[]
+    assert.equal(works.filter((w) => w.item === 'sp-1').length, 0)
+  }
+})
+
+test('--check on a Schedule that names a repository twice counts its Ready Items once', async () => {
+  // No Account is free (none is registered), so the check fails and its notifier line says what it counted.
+  writeFileSync(patch, ACCOUNTS.replace('tokenRef: CLAUDE_CODE_OAUTH_TOKEN', 'tokenRef: UNSET_TOKEN'))
+  await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
+  try {
+    const repo = repository('twice', 't-1', 'Ready item')
+    const file = join(home, 'twice.yaml')
+    writeFileSync(file, `kind: items\nrepositories: [${repo}, ${repo}]\nat: daily\n`)
+    rmSync(sent, { force: true })
+    const res = system(['items', 'carry', '--schedule', file, '--check'])
+    assert.equal(res.status, 1, JSON.stringify(res))
+    assert.equal(res.stderr.match(/no free Account/g)?.length, 1, res.stderr)
+    const [line] = lines(sent)
+    assert.match(line!, /ready 1$/)
+    assert.equal(line!.split(repo.split('/').pop()!).length - 1, 1, line)
+  } finally {
+    writeFileSync(patch, FAKES_ON)
+    await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
+  }
+})

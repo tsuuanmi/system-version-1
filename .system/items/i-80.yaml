@@ -1,0 +1,72 @@
+title: A check limited by paths runs when the change touches a file whose name
+  git would quote
+goal: "Found by reading `dev`: `diffNames` in `packages/verifiers/src/checks.ts`
+  lists the files a change touches with `git diff --name-only --no-renames
+  <from> <to>` and splits the answer on newlines. `SAFE` in
+  `packages/git/src/index.ts` does not set `core.quotepath`, so git prints a
+  name with a non-ASCII byte, a tab, a quote or a backslash as a C-quoted string
+  (`\"\\303\\251.txt\"`); no `paths` glob matches that text. The result: a
+  change that touches only `é.txt` selects no check that is limited by `paths:
+  [\"**\"]` or `paths: [\"*.txt\"]`, and the verdict is a pass (or
+  `inconclusive` under repo-checks-v2 when no check at all ran), while the check
+  was never run. `packages/effects/src/github.ts` reads the same data with `-z`
+  (`gatedPaths`), so the two disagree. It also breaks AGENTS.md \"No petty
+  failures\": no parsing of git's text output where `-z` exists. Wanted
+  behaviour: the files of a change are read with `-z` and split on NUL, so every
+  name is the raw path. Cases: a change touching only `é.txt` runs a check with
+  `paths: [\"*.txt\"]`; a name with a space, a quote or a newline is one name;
+  an empty change gives no names; a change touching `a.txt` and `é.txt` gives
+  both. Two verifies at once do not share state (each runs its own git). The
+  release before did the same newline split, so a verdict already stored is
+  unaffected; the reuse key does not hold the names."
+anchors:
+  - path: packages/verifiers/src/checks.ts
+    excerpt: "    from === to ? [] : (await git(repository, ['diff', '--name-only',
+      '--no-renames', from, to])).split('\\n').filter(Boolean)"
+  - path: packages/verifiers/src/checks.ts
+    excerpt: "              ...(await diffNames(tree.repository, from, tree.commit)),"
+  - path: packages/git/src/index.ts
+    excerpt: const SAFE = ['-c', 'core.hooksPath=/dev/null', '-c',
+      'commit.gpgsign=false', '-c', 'core.fsmonitor=false']
+files:
+  - path: packages/verifiers/src/checks.ts
+    why: diffNames reads the names with -z and splits on NUL
+  - path: packages/verifiers/tests/verifiers.test.ts
+    why: pins a change that touches only a non-ASCII file name under a check limited
+      by paths
+  - path: packages/testing/smoke/verify.test.ts
+    why: the same case through a real Host and the Software Engineering Workflow
+tests:
+  - path: packages/testing/smoke/verify.test.ts
+    name: "Software Engineering: a change touching only a non-ASCII file name runs
+      the check limited by paths that selects it"
+    redFirst: true
+  - path: packages/verifiers/tests/verifiers.test.ts
+    name: a check with paths runs when the change touches only a file whose name git
+      would quote
+    redFirst: true
+entry: packages/testing/smoke/verify.test.ts
+doneWhen:
+  - text: 'Through a Host, a Work whose change adds only `é.txt` runs and passes (or
+      fails) a check with `paths: ["*.txt"]`, and the verdict lists it under
+      run, not skipped'
+    test:
+      path: packages/testing/smoke/verify.test.ts
+      name: "Software Engineering: a change touching only a non-ASCII file name runs
+        the check limited by paths that selects it"
+  - text: "`requiredChecks` verify of a change touching only `é.txt` runs the check
+      that selects `*.txt`"
+    test:
+      path: packages/verifiers/tests/verifiers.test.ts
+      name: a check with paths runs when the change touches only a file whose name git
+        would quote
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - Every git call goes through `@system/git`
+  - "No regex over git's English text: names come from `-z` output"
+  - A change with ASCII names selects exactly the checks it selected before
+outOfScope:
+  - "`mergeTree` in `packages/git/src/index.ts` (display only)"
+  - The reuse key and the paths globbing rules
+id: i-80

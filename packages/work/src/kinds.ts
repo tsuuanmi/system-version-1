@@ -8,7 +8,7 @@
 import { contentIdSchema } from '@system/artifacts/contract'
 import { z } from 'zod'
 import { failureSchema, flakySchema } from './failure.ts'
-import { ITEM_ID } from './status-parse.ts'
+import { ITEM_ID } from './item.ts'
 import { BRANCH_NAME } from './repository.ts'
 
 const sha = z.string().regex(/^[0-9a-f]{40}$/)

@@ -42,6 +42,10 @@ and leave the call waiting for an answer that only the session's terminal can gi
 Claude Code's documentation says MCP tasks need 2.1.304 or later and that Anthropic turns them on for each kind of
 session; `anthropic/requiresUserInteraction` is its own extension, and another client may ignore it (ADR-0036).
 
+To have `approval.decide`, `work.verifyAgain` and `release.approve` listed without that prompt, put `approval: { confirm: false }`
+in the `work` plugin's config in the profile and restart the Host (ADR-0045); to turn the prompt back on, remove the key or
+set it to `true` and restart. `workers.recheck` and `workers.loginRemote` keep the prompt either way.
+
 ## Measuring a row
 
 Start [`scripts/mcp-client-probe.mjs`](../../scripts/mcp-client-probe.mjs) from the client under test

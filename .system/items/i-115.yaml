@@ -1,0 +1,62 @@
+title: A failure snapshot shows an attachment chip's aria-label, the prompt's
+  start, only as its length
+goal: "Found by second-pass review of packages/runtime-web on dev:
+  `pageDiagnostics` keeps every `aria-label` as is unless it holds an `@` (`kept
+  = /^(role|aria-label|data-testid|data-test-id)$/`). `ui/chatgpt.ui.yaml`
+  documents that the label of a pasted-text chip in
+  `[data-composer-attachments]` IS the start of the pasted text. `worker.ts`
+  stores the diagnostics as the `snapshot` Artifact on every failure, so any
+  failure after the attach stage (send_unknown, site_error, ui_drift at wait or
+  read) writes the first characters of the prompt into a stored Artifact. This
+  breaks the function's own contract (`no ... text: lengths stand for text`) and
+  the test `the diagnostics of a page are bounded and keep structure only: no
+  value, query, text or attribute value of the page is in them`, which has no
+  chip. Wanted behaviour: the aria-label of an attachment chip (the elements the
+  UI map's `composer.attachment` names) is kept only as its length `[text:N]`;
+  the other labels stay as today (`Chat log`, `Google Account: [text:N]`).
+  Decide it from the map's structure, never by matching English text of the
+  label. Two failures at once snapshot their own pages. The release before kept
+  the label; a snapshot already stored is not rewritten."
+anchors:
+  - path: packages/runtime-web/src/driver/diagnostics.ts
+    excerpt: "      const kept = /^(role|aria-label|data-testid|data-test-id)$/"
+  - path: packages/runtime-web/ui/chatgpt.ui.yaml
+    excerpt: "      - { css: '[data-composer-attachments] button[aria-label$=\"…\"]' }"
+  - path: packages/runtime-web/tests/procedures.test.ts
+    excerpt: '  assert.match(found.dom, /aria-label="Chat log"/)'
+files:
+  - path: packages/runtime-web/src/driver/diagnostics.ts
+    why: the label of an attachment chip becomes its length
+  - path: packages/runtime-web/tests/procedures.test.ts
+    why: adds a chip whose label holds a secret to the page of the diagnostics test
+      and asserts it is absent
+tests:
+  - path: packages/runtime-web/tests/procedures.test.ts
+    name: "the diagnostics of a page are bounded and keep structure only: no value,
+      query, text or attribute value of the page is in them"
+    redFirst: true
+entryNone: the smoke suite runs with SYSTEM_NO_BROWSER=1; the snapshot is taken
+  from a failed attempt's page, which needs the package's fake page. The test
+  calls pageDiagnostics, the function worker.ts calls
+doneWhen:
+  - text: A page with `[data-composer-attachments]
+      button[aria-label="SECRET_TOKEN_12345…"]` gives diagnostics without
+      SECRET_TOKEN_12345 and with `[text:N]` in its place, and the other
+      expected labels still show
+    test:
+      path: packages/runtime-web/tests/procedures.test.ts
+      name: "the diagnostics of a page are bounded and keep structure only: no value,
+        query, text or attribute value of the page is in them"
+after:
+  - i-83
+  - i-112
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - No regex over the English text of a label
+  - "No new key in the UI map or any public file: use what the map already names"
+  - Secret redaction stays as it is
+outOfScope:
+  - Redacting every aria-label
+  - Gemini's maps unless they name a chip too
+id: i-115

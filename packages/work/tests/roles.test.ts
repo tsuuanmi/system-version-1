@@ -9,7 +9,7 @@ import { WorkflowError, parseWorkflow, resolve, type AvailableCapabilities } fro
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const fixture = (name: string) => readFileSync(join(repo, 'packages', 'workflows', name), 'utf8')
 const everything: AvailableCapabilities = {
-  workers: new Set(['repo.read', 'repo.write', 'develop.implement', 'web.search', 'tier.standard', 'tier.economy']),
+  workers: new Set(['repo.read', 'repo.write', 'develop.implement', 'web.search', 'tier.standard', 'tier.economy', 'tier.frontier']),
   verifiers: new Set(['code.required-checks', 'research.citation-check', 'plan.items-check']),
   effects: new Set(['git.publish']),
 }
@@ -22,10 +22,10 @@ function caps(spec: ReturnType<typeof resolve>, id: string): string[] {
 
 const cases = [
   { file: 'develop.yaml', with: ['implement'], without: [] },
-  { file: 'maintain.yaml', with: ['plan', 'implement'], without: ['scout-docs', 'scout-code', 'scout-tree'] },
+  { file: 'maintain.yaml', with: ['implement'], without: [] },
 ]
 
-test('develop.implement is on the plan and implement steps of the code Workflows, and on no other step', () => {
+test('develop.implement is on the implement step of the code Workflows, and on no other step', () => {
   for (const { file, with: yes, without: no } of cases) {
     const spec = resolve(parseWorkflow(fixture(file)), everything, fixture)
     for (const id of yes) assert.ok(caps(spec, id).includes('develop.implement'), `${file}:${id}`)
@@ -36,7 +36,7 @@ test('develop.implement is on the plan and implement steps of the code Workflows
 test('repo.write stays on the steps that write the checkout', () => {
   for (const [file, ids] of [
     ['develop.yaml', ['implement']],
-    ['maintain.yaml', ['plan', 'implement']],
+    ['maintain.yaml', ['implement']],
   ] as const) {
     const spec = resolve(parseWorkflow(fixture(file)), everything, fixture)
     for (const id of ids) assert.ok(caps(spec, id).includes('repo.write'), `${file}:${id}`)

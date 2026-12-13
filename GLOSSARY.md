@@ -32,7 +32,7 @@ The share of a quota window above which an Account takes no new step.
 _Avoid_: limit, threshold
 
 **Outside failure**:
-A failure, hold or operator touch of a Work caused by its surroundings (a base that fails the same check too, the same way on the change, its re-run, the base and its re-run: the cause `base-broken`; any other case of it, or a broken check environment or Sandbox: the cause `load`; an Account's quota, a locked Account, a Host restart, a conflict with other work, a slow Host, a Worker that cannot start on one Account, a web Site that did not show the sent prompt or did not finish its answer), not by its change. A failure whose cause System cannot place is none of the three kinds (an Outside failure, a Process failure, a failure of the change): its cause is unknown. A failure is placed from its fields (`failure@1`: a kind, the check and test, a reset time), which its producer writes; no reader parses the English `reason`, and a record written before the fields classes `unrecorded`, counted apart from `unknown` and never recurring. A failure written after the fields without them is a defect of its producer, not `unrecorded` by right (operator, 2026-12-08).
+A failure, hold or operator touch of a Work caused by its surroundings (a base that fails the same check too, the same way on the change, its re-run, the base and its re-run: the cause `base-broken`; any other case of it with a measured pressure figure over the Host's `loadPressureMax`, or a refused Sandbox: the cause `load`; any other case without one: the cause `unstable`; an Account's quota, a locked Account, a Host restart, a conflict with other work, a slow Host, a Worker that cannot start on one Account, a web Site that did not show the sent prompt or did not finish its answer), not by its change. A failure whose cause System cannot place is none of the three kinds (an Outside failure, a Process failure, a failure of the change): its cause is unknown. A failure is placed from its fields (`failure@1`: a kind, the check and test, a reset time), which its producer writes; no reader parses the English `reason`, and a record written before the fields is placed at read time from the event's other typed fields, and classes `unrecorded` only when none places it. A failure written after the fields without them is a defect of its producer, not `unrecorded` by right (operator, 2026-12-08).
 _Avoid_: infra error, flake (a flake is one kind)
 
 **Base-broken**:
@@ -64,7 +64,7 @@ _Avoid_: model size, level
 
 **Ability**:
 A capability that says what an Account's Runtime can do, such as write to a
-repository checkout or search the web (`web.search`, the web Runtime's alone); declared by the Runtime, not granted
+repository checkout or search the web (`web.search`, Claude Code's and the web Runtime's); declared by the Runtime, not granted
 per Account.
 _Avoid_: permission, feature
 
@@ -289,7 +289,9 @@ CLI and agents act on Work only by asking it.
 _Avoid_: daemon, server, backend
 
 **Machine**:
-A computer the Host can run a step on: its own, or another it reaches over SSH.
+A computer the Host runs a step on. Today that is its own only; running a step
+on another computer over SSH is proposed in
+[ADR-0040](docs/decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md).
 _Avoid_: remote host, node, runner, server
 
 **Release**:

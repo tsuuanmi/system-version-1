@@ -11,7 +11,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import Schema from '@deepseek-ai/schemastery'
 import { defineDomain, domainTable, type DomainFacility } from '@deepseek-ai/dsh-storage-domain'
-import type { Artifacts, Envelope } from '@system/artifacts/contract'
+import { isUnreadable, readStored, type Artifacts, type Envelope } from '@system/artifacts/contract'
+import { guardedWorkTable, type GuardedWorkTable, type NewerWork, type RawWorkTable } from './tolerant.ts'
 import { SPEC_KIND, SPEC_SCHEMA_VERSION, resolvedSpecSchema, type SpecStore, type WorkTable } from './controller.ts'
 import { putVerdict } from './verification.ts'
 import { CONVERSATION_KIND, conversationSchema } from './conversation.ts'
@@ -25,15 +26,14 @@ import { OperatorRecords, recordKind, registerRecordKinds } from './operator-rec
 import { readStatus, type ClaimTable, type GateOptions } from './gate.ts'
 import { AnchorError, WorkError } from './errors.ts'
 import { doneWhenFileTests, itemFileAnchorProblems } from './anchors.ts'
-import { Host, type HostOptions } from './host.ts'
-import { ITEM_KIND, itemSchema, type ItemFile } from './item.ts'
-import type { Item } from './status-parse.ts'
+import { Host, type CommandsTable, type HostOptions } from './host.ts'
+import { ITEM_KIND, itemSchema, type Item, type ItemFile } from './item.ts'
 import { DEFAULT_STALL_MINUTES } from './live.ts'
 import { DEFAULT_MAX_CPU_PRESSURE, type PressureReader } from './pressure.ts'
 import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, gitTreeSchema, taskSchema, verdictSchema, type GitTreeContent, type Task, type Verdict } from './kinds.ts'
 import type { Caller, WorkRecord } from './record.ts'
 import { factsOf } from './facts.ts'
-import { worksIndex } from './status.ts'
+import { isDone, statusContext, worksIndex } from './status.ts'
 import { claimSchema, workRecordSchema } from './record.ts'
 import { Capabilities } from './registry.ts'
 import type { ResolvedSpec } from './workflow.ts'
@@ -57,9 +57,10 @@ async function anchorProblemsAt(top: string, commit: string, file: ItemFile): Pr
 export { type Admission, type SpecStore, type WorkChange, WorkController, type WorkTable, resolvedSpecSchema } from './controller.ts'
 export { CONVERSATION_KIND, type Conversation, NOTICE, addConversation, conversationSchema } from './conversation.ts'
 export { type FailureFields } from './failure.ts'
+export { NewerReleaseError, type NewerWork } from './tolerant.ts'
 export { pin, snapshot } from './git.ts'
 export { type QuotaReading } from './headroom.ts'
-export { Host, type HostOptions } from './host.ts'
+export { Host, type CommandsTable, type HostOptions } from './host.ts'
 export { type LiveAttempt } from './live.ts'
 export { type RangeReport } from './measures.ts'
 export { type OutsideRun } from './outside.ts'
@@ -100,15 +101,52 @@ export const inject = ['storageDomain', 'artifacts']
 
 /** The highest `i-<n>` the Host allocated for a repository (ADR-0041), by repository identity (`repositoryIdentity`). */
 const itemIdsSchema = z.object({ n: z.number().int().nonnegative() }).strict()
-interface ItemIdsTable {
+export interface ItemIdsTable {
   get(key: string): { n: number } | undefined
   put(key: string, value: { n: number }): Promise<void>
+  /** True when the row is there but this release cannot read it: a newer release's, never replaced (i-132). */
+  unreadable(key: string): boolean
 }
-const workDomain = defineDomain({
+/** i-52: the first successful result of a command by its `commandId`; one row per `item.new`, `defect.add`, `defect.withdraw`, `artifact.confirm` and `release.approve` with a `commandId`, never pruned. */
+const commandSchema = z.object({ args: z.string(), result: z.unknown() }).strict()
+export const workDomain = defineDomain({
   name: 'system_work',
   version: 1,
-  tables: { work: domainTable(workRecordSchema), claims: domainTable(claimSchema), item_ids: domainTable(itemIdsSchema) },
+  // Every table reads through `readStored` (Item i-39): a key this release does not know is dropped, anything else is an `UnreadableRecord`, so no stored row stops the open.
+  tables: {
+    work: domainTable(readStored(workRecordSchema)),
+    claims: domainTable(readStored(claimSchema)),
+    item_ids: domainTable(readStored(itemIdsSchema)),
+    commands: domainTable(readStored(commandSchema)),
+  },
 })
+
+/**
+ * A table whose unreadable rows (a newer release's) count as held (i-132): `get` and `keys` skip them, `unreadable` and `unreadableKeys` name them,
+ * `put` refuses to replace one and `delete` leaves it, so its stored bytes never change.
+ */
+export function readable(table: {
+  get(key: string): unknown
+  put(key: string, value: never): Promise<void>
+  delete(key: string): Promise<boolean>
+  keys(): IterableIterator<string>
+}) {
+  const unreadable = (key: string) => isUnreadable(table.get(key))
+  return {
+    get: (key: string) => {
+      const value = table.get(key)
+      return isUnreadable(value) ? undefined : value
+    },
+    put: async (key: string, value: never) => {
+      if (unreadable(key)) throw new WorkError(`row ${JSON.stringify(key)} needs a newer release; it is not replaced`)
+      await table.put(key, value)
+    },
+    delete: async (key: string) => (unreadable(key) ? false : table.delete(key)),
+    keys: () => [...table.keys()].filter((key) => !unreadable(key))[Symbol.iterator](),
+    unreadable,
+    unreadableKeys: () => [...table.keys()].filter(unreadable),
+  }
+}
 
 const AUTO_ID = /^i-([0-9]+)$/
 
@@ -148,8 +186,17 @@ export interface ApprovalPolicy {
   accounts: boolean
   /** The names (`clientInfo`) of the MCP clients that see the tools. */
   clients: string[]
+  /** Whether the client asks the person at every call of `approval.decide`, `work.verifyAgain` and `release.approve` (ADR-0045, temporary). */
+  confirm: boolean
 }
-export const DEFAULT_APPROVAL: ApprovalPolicy = { heldWork: true, verifyAgain: true, releaseApprove: true, accounts: true, clients: ['claude-code'] }
+export const DEFAULT_APPROVAL: ApprovalPolicy = {
+  heldWork: true,
+  verifyAgain: true,
+  releaseApprove: true,
+  accounts: true,
+  clients: ['claude-code'],
+  confirm: true,
+}
 export const Config: Schema<Config> = Schema.object({
   stallMinutes: Schema.number()
     .min(0)
@@ -171,6 +218,9 @@ export const Config: Schema<Config> = Schema.object({
       .default(true)
       .description('Whether an Account may be rechecked or signed in remotely through `system mcp` (`workers.recheck`, `workers.loginRemote`).'),
     clients: Schema.array(Schema.string()).default(['claude-code']).description('Names of the MCP clients (their `clientInfo`) that see the approval tools.'),
+    confirm: Schema.boolean()
+      .default(true)
+      .description('Whether the client asks the person at every call of `approval.decide`, `work.verifyAgain` and `release.approve` (ADR-0045; temporary).'),
   })
     .default(DEFAULT_APPROVAL)
     .description('Approvals through `system mcp` (ADR-0036).'),
@@ -178,9 +228,10 @@ export const Config: Schema<Config> = Schema.object({
 
 /** What the Host core is built over: the row's own table and specs. */
 interface HostStorage {
-  table: WorkTable
+  table: GuardedWorkTable
   claims: ClaimTable
   itemIds: ItemIdsTable
+  commands: CommandsTable
   specs: SpecStore
 }
 
@@ -232,6 +283,11 @@ export class WorkService {
   /** The Work table's keys and records, read-only, for the operator's store walk (`system doctor --store`). */
   records(): Pick<WorkTable, 'keys' | 'get'> {
     return this.storage.table
+  }
+
+  /** The Works a newer release wrote: frozen (read without keys this release does not know) or unreadable. */
+  newer(): NewerWork[] {
+    return this.storage.table.newer()
   }
 
   /**
@@ -295,7 +351,7 @@ export class WorkService {
     await mkdir(dirname(target), { recursive: true })
     await writeFile(target, yaml)
     const n = Number(AUTO_ID.exec(id)?.[1] ?? 0)
-    if (mode === 'new' && n > (this.storage.itemIds.get(key)?.n ?? 0)) await this.storage.itemIds.put(key, { n })
+    if (mode === 'new' && !this.storage.itemIds.unreadable(key) && n > (this.storage.itemIds.get(key)?.n ?? 0)) await this.storage.itemIds.put(key, { n })
     return { path, yaml, id, warnings: await this.overlapWarnings(status, file) }
   }
 
@@ -305,9 +361,12 @@ export class WorkService {
    */
   private overlapWarnings(status: Awaited<ReturnType<typeof readStatus>>, file: ItemFile): string[] {
     const known = new Map<string, ItemFile>(status.itemFiles ?? [])
-    for (const done of status.items) if (done.done) known.delete(done.id)
+    // done as `status` derives it (a merged Work, Satisfied, no change, or the hand mark), from the same function
+    const records = [...this.storage.table.keys()].flatMap((key) => this.storage.table.get(key) ?? [])
+    const works = statusContext(status, records).works
+    const doneIds = new Set(status.items.filter((i) => isDone(i, works({ id: i.id, repository: status.repository }))).map((i) => i.id))
+    for (const id of doneIds) known.delete(id)
     const dir = join(status.repository, '.system', 'items')
-    const doneIds = new Set(status.items.filter((i) => i.done).map((i) => i.id))
     if (existsSync(dir))
       for (const name of readdirSync(dir).filter((f) => f.endsWith('.yaml'))) {
         const id = name.slice(0, -'.yaml'.length)
@@ -349,6 +408,10 @@ export class WorkService {
 
   /** The highest `n` of an `i-<n>` among the tip's Item files, the checkout's files, this repository's Works and earlier allocations. */
   private async highestItemNumber(status: Awaited<ReturnType<typeof readStatus>>, key: string): Promise<number> {
+    if (this.storage.itemIds.unreadable(key))
+      throw new WorkError(
+        'the Item counter of this repository was written by a newer release (needs a newer release); give item.new an id, or use that release',
+      )
     const ids: string[] = [...status.items.map((i) => i.id), ...(status.itemFiles?.keys() ?? [])]
     const dir = join(status.repository, '.system', 'items')
     if (existsSync(dir))
@@ -362,6 +425,8 @@ export class WorkService {
       const item = named?.type === 'admitted' ? named.item : undefined
       if (item && (item.repository === undefined || item.repository === status.repository)) ids.push(item.id)
     }
+    // a Work a newer release wrote still holds its Item's number, so an ID is never reused (i-49)
+    for (const { item } of this.storage.table.newer()) if (item && (item.repository === undefined || item.repository === status.repository)) ids.push(item.id)
     return Math.max(this.storage.itemIds.get(key)?.n ?? 0, ...ids.map((id) => Number(AUTO_ID.exec(id)?.[1] ?? 0)))
   }
 
@@ -385,7 +450,7 @@ export class WorkService {
     await mkdir(dirname(target), { recursive: true })
     await writeFile(target, yaml)
     const n = Number(AUTO_ID.exec(file.id)?.[1] ?? 0)
-    if (mode === 'new' && n > (this.storage.itemIds.get(key)?.n ?? 0)) await this.storage.itemIds.put(key, { n })
+    if (mode === 'new' && !this.storage.itemIds.unreadable(key) && n > (this.storage.itemIds.get(key)?.n ?? 0)) await this.storage.itemIds.put(key, { n })
     void allocated
     return { path, yaml, id: file.id }
   }
@@ -649,9 +714,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     artifacts.registerKind({ ...CONVERSATION_KIND, content: conversationSchema }),
   ]
   const capabilities = new Capabilities()
-  const table = domain.table('work') as unknown as WorkTable
-  const claims = domain.table('claims') as unknown as ClaimTable
-  const itemIds = domain.table('item_ids') as unknown as ItemIdsTable
+  const table = guardedWorkTable(domain.table('work') as unknown as RawWorkTable)
+  const claims = readable(domain.table('claims') as never) as unknown as ClaimTable
+  const itemIds = readable(domain.table('item_ids') as never) as unknown as ItemIdsTable
+  const commands = readable(domain.table('commands') as never) as unknown as CommandsTable
   const specs = specStore(artifacts, dispose)
   ctx.effect(
     () => () => {
@@ -660,5 +726,5 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     'work kinds',
   )
   ctx.provide('capabilities', capabilities)
-  ctx.provide('work', new WorkService(capabilities, artifacts, { table, claims, itemIds, specs }, config))
+  ctx.provide('work', new WorkService(capabilities, artifacts, { table, claims, itemIds, commands, specs }, config))
 }

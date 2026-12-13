@@ -584,9 +584,10 @@ export class Procedures {
       try {
         await engine.act(map.composer.send, {}, { onPerform: () => void (pressed = true) })
       } catch (error) {
-        if (!(error instanceof ProviderError)) throw error
-        // Before the click or the key, nothing was sent, whatever failed; after it, it may have been.
-        if (!pressed && error.kind !== 'aborted') return failed(`rejected before sending: ${error.message}`, { outcome: 'rejected', error: error.kind })
+        // Before the click or the key, a plain error is not a send; after it, whatever failed, the prompt may have been sent.
+        if (!pressed && !(error instanceof ProviderError)) throw error
+        if (!pressed && error instanceof ProviderError && error.kind !== 'aborted')
+          return failed(`rejected before sending: ${error.message}`, { outcome: 'rejected', error: error.kind })
         thrown = error
       }
       const acknowledged = async (): Promise<boolean> => (await engine.count(map.answer.userTurn!).catch(() => 0)) > baseline.userTurns
@@ -738,7 +739,8 @@ export class Procedures {
     const { answer } = this.map
     const found = await this.engine.resolve(answer.turn!, this.map.settings.resolveMs).catch(() => undefined)
     if (!found) return undefined
-    const last = found.locator.last()
+    // The last VISIBLE match, the set `engine.count` counts: a hidden trailing turn is not the newest answer.
+    const last = found.locator.filter({ visible: true }).last()
     return answer.container === 'parent' ? last.locator('xpath=..') : last
   }
 

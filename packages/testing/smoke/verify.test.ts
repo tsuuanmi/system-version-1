@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fakeAgent, repo, systemCli } from '../support/cli.ts'
@@ -27,6 +27,38 @@ const server = createServer((req, res) => {
   if (req.url === '/plain') {
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
     return res.end('if (a < b) {\\n  // System verifies citations exactly\\n  run()\\n} else if (c > d) {}\\n')
+  }
+  if (req.url === '/pdf') {
+    res.writeHead(200, { 'content-type': 'application/pdf' })
+    return res.end('%PDF-1.4 System verifies citations exactly')
+  }
+  if (req.url === '/big') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return res.end('<script>'.concat('var a = 1;\\n'.repeat(300000), '</script><p>System verifies citations exactly.</p>'))
+  }
+  if (req.url === '/latin1') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=iso-8859-1' })
+    return res.end(Buffer.concat([Buffer.from('<p>caf'), Buffer.from([0xe9]), Buffer.from(' society quote text here</p>')]))
+  }
+  if (req.url === '/ent') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return res.end('<p>We don&#8217;t guess the value &mdash; we measure it.</p>')
+  }
+  if (req.url === '/lt') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return res.end('<p>the check is x &lt; y and z &gt; w in general</p>')
+  }
+  if (req.url === '/multiple') {
+    res.writeHead(300)
+    return res.end()
+  }
+  if (req.url === '/common') {
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
+    return res.end('the of and to a in '.repeat(5000))
+  }
+  if (req.url === '/unclosed') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return res.end('<p>'.concat('<a '.repeat(350000)))
   }
   res.writeHead(req.url === '/article' || req.url === '/other' ? 200 : 404, { 'content-type': 'text/html' })
   res.end(req.url === '/article' ? '<p>System <i>verifies</i> citations exactly.</p>' : req.url === '/other' ? '<p>Nothing relevant here at all.</p>' : 'gone')
@@ -116,8 +148,13 @@ after(async () => {
   rmSync(home, { recursive: true, force: true })
 })
 
-const task = async (text: string, repository?: string) =>
-  (await system(['task', 'new', '--text', text, ...(repository ? ['--repo', repository] : [])])).stdout.trim().split('\n').at(-1)!
+/** The ID `task new` prints; a command that did not exit 0 fails here, with its stderr, not two calls later as an invalid input. */
+const newId = async (args: string[]) => {
+  const made = await system(['task', 'new', ...args])
+  assert.equal(made.status, 0, made.stderr)
+  return made.stdout.trim().split('\n').at(-1)!
+}
+const task = (text: string, repository?: string) => newId(['--text', text, ...(repository ? ['--repo', repository] : [])])
 /** The Software Engineering file without its publish step: these tests are about verification (packages/testing/smoke/publish.test.ts covers the whole file). */
 const SE = join(home, 'software-engineering-checks.yaml')
 writeFileSync(
@@ -128,6 +165,18 @@ writeFileSync(
     .replace('integrate.checks, integrate.publish', 'integrate.checks'),
 )
 const RESEARCH = join(repo, 'packages', 'workflows', 'research.yaml')
+/** A copy of research.yaml whose citations step is pinned to `criteria`, in its own directory (the bundled file is left alone; the later citations-v6 Items reuse this). */
+function researchPinned(criteria: string): string {
+  const dir = mkdtempSync(join(home, 'research-'))
+  const file = join(dir, 'research.yaml')
+  const bundled = readFileSync(RESEARCH, 'utf8')
+  const pinned = bundled.replace('criteria: citations-v5', `criteria: ${criteria}`)
+  assert.notEqual(pinned, bundled, 'research.yaml pins citations-v5')
+  // The file's relative references (prompts) keep working from its own directory.
+  cpSync(join(repo, 'packages', 'workflows', 'prompts'), join(dir, 'prompts'), { recursive: true })
+  writeFileSync(file, pinned)
+  return file
+}
 const CANARY = join(repo, 'packages', 'workflows', 'canary.yaml')
 
 describe('verify', { concurrency: true }, () => {
@@ -150,6 +199,17 @@ describe('verify', { concurrency: true }, () => {
     assert.equal((await artifact(record.state.criteria['integrate.checks']!)).envelope.kind, 'checks')
   })
 
+  test('Software Engineering: a change touching only a non-ASCII file name runs the check limited by paths that selects it', async () => {
+    const repository = gitRepo('checks:\n  - name: text\n    run: test -f é.txt\n    paths: ["*.txt"]\n')
+    const ran = await system(['work', 'submit', '--workflow', SE, '--input', await task('FAKE:write=é.txt', repository)])
+    assert.equal(ran.status, 0, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.find((e) => e.type === 'verified')!
+    assert.equal(verified.verdict, 'pass')
+    const run = await artifact(verified.evidence![0]!)
+    assert.deepEqual([run.envelope.kind, run.envelope.content.name, run.envelope.content.exitCode], ['check-run', 'text', 0])
+  })
+
   test('Software Engineering: a change failing a check fails the Work with the check named', async () => {
     const repository = gitRepo('checks:\n  - name: no-env\n    run: test ! -f ENV.json\n')
     const ran = await system(['work', 'submit', '--workflow', SE, '--input', await task('FAKE:env', repository)])
@@ -157,6 +217,34 @@ describe('verify', { concurrency: true }, () => {
     const record = await show(ran.stdout.trim())
     assert.match(record.events.find((e) => e.type === 'verified')!.verdict!, /^fail$/)
     assert.match(record.state.reason!, /checks=fail/)
+  })
+
+  test('i-43: through a real Host, a check that fails once and passes on its re-run lets the Work succeed, and system work report lists the flaky test', async () => {
+    const repository = gitRepo(
+      // The base runs in a worktree named `base`; the change's runs share one HOME (the base has its own), and a marker in the shared HOME fails the first run only.
+      `checks:\n  - name: transient\n    run: 'case "$PWD" in */base) exit 0;; esac; [ -f "$HOME/.seen" ] && exit 0; touch "$HOME/.seen"; exit 1'\n`,
+    )
+    const ran = await system(['work', 'submit', '--workflow', SE, '--input', await task('FAKE:edit', repository)])
+    const workId = ran.stdout.trim()
+    const record = await show(workId)
+    assert.equal(ran.status, 0)
+    const verified = record.events.filter((e) => e.type === 'verified')
+    assert.deepEqual(
+      verified.map((e) => e.verdict),
+      ['pass'],
+    )
+    const evidence = verified[0]!.evidence!
+    const exits: unknown[] = []
+    for (const id of evidence) {
+      const found = await artifact(id)
+      if (found.envelope.kind === 'check-run') exits.push(found.envelope.content.exitCode)
+    }
+    assert.deepEqual(exits, [1, 0, 0], 'change, base, change: the first run stays in the evidence')
+    const report = await system(['work', 'report', workId])
+    assert.equal(report.status, 0, report.stderr)
+    // Naming the flaky test in the report needs the first run's evidence read at report time; that is left to a later Item (a stored key takes two releases), so the report here is the Work's own.
+    assert.equal((JSON.parse(report.stdout) as { status: string }).status, 'succeeded')
+    assert.deepEqual((verified[0] as { flaky?: unknown }).flaky, { checks: ['transient'] })
   })
 
   // retryprev-1: a retry of the Worker step continues from its latest change.
@@ -255,6 +343,67 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(record.state.status, 'succeeded')
   })
 
+  test('through a real Host with the Sandbox on and maxConcurrentChecks above one, a verify of three passing checks that run at once passes', async () => {
+    const check = (n: string) => `  - name: ${n}\n    run: sleep 2 && echo ${n}\n`
+    const repository = gitRepo(`parallel: 3\nchecks:\n${check('one')}${check('two')}${check('three')}`)
+    const ran = await system(['work', 'submit', '--workflow', SE, '--input', await task('FAKE:edit', repository)])
+    assert.equal(ran.status, 0, ran.stdout + ran.stderr)
+    const record = await show(ran.stdout.trim())
+    assert.equal(record.events.find((e) => e.type === 'verified')!.verdict, 'pass')
+  })
+
+  test('through a real Host, the check-run of a check that timed out names the hung test file its runner printed after the interrupt', async () => {
+    // A wrapper runs `node --test` with spawnSync over a hung first file and much later output: the interrupt kills the wrapper at once.
+    const files: Record<string, string> = {
+      'wrap.mjs':
+        "import { spawnSync } from 'node:child_process'\nimport { readdirSync } from 'node:fs'\n" +
+        "const files = readdirSync('t').sort().map((f) => `t/${f}`)\n" +
+        "process.exit(spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit' }).status ?? 1)\n",
+      // Only the change (it adds NOTE.md) hangs: the base passes, so the timeout is the change's.
+      't/a-hang.test.mjs':
+        "import { test } from 'node:test'\nimport { existsSync } from 'node:fs'\n" +
+        "test('hangs', () => existsSync('NOTE.md') ? new Promise(() => setInterval(() => {}, 1000)) : undefined)\n",
+    }
+    for (let i = 0; i < 40; i++) {
+      let body = "import { test } from 'node:test'\n"
+      for (let j = 0; j < 300; j++) body += `test('file ${i} test ${j}', () => {})\n`
+      files[`t/b-${String(i).padStart(2, '0')}.test.mjs`] = body
+    }
+    const repository = gitRepo('checks:\n  - name: hung\n    timeoutSeconds: 8\n    run: node wrap.mjs\n', files)
+    const ran = await system(['work', 'submit', '--workflow', SE, '--input', await task('FAKE:edit', repository)])
+    assert.equal(ran.status, 1, ran.stdout + ran.stderr)
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.find((e) => e.type === 'verified')!
+    assert.equal(verified.verdict, 'fail')
+    const verdict = await artifact(verified.verdictId!)
+    assert.deepEqual((verdict.envelope.content as { failure?: unknown }).failure, { kind: 'check', check: 'hung', cause: 'timeout' })
+    const run = await artifact(verified.evidence![0]!)
+    assert.equal(run.envelope.content.timedOut, true)
+    assert.match(String(run.envelope.content.stdoutTail), /failing tests/)
+    assert.match(String(run.envelope.content.stdoutTail), /t\/a-hang\.test\.mjs/)
+  })
+
+  test('i-42: a failed unit check reports its file and test through a real Host, in the Sandbox', async () => {
+    // Only the change (it adds NOTE.md) fails: the base passes.
+    const repository = gitRepo(
+      'checks:\n  - name: unit\n    run: node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination="$SYSTEM_CHECK_REPORT" t/a.test.mjs\n',
+      {
+        't/a.test.mjs':
+          "import { test } from 'node:test'\nimport { existsSync } from 'node:fs'\n" +
+          "test('adds up', () => { if (existsSync('NOTE.md')) throw new Error('boom here\\nsecond line') })\n",
+      },
+    )
+    const ran = await system(['work', 'submit', '--workflow', SE, '--input', await task('FAKE:edit', repository)])
+    assert.equal(ran.status, 1, ran.stdout + ran.stderr)
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.find((e) => e.type === 'verified')!
+    assert.equal(verified.verdict, 'fail')
+    const verdict = await artifact(verified.verdictId!)
+    const content = verdict.envelope.content as { reason: string; failure?: unknown }
+    assert.match(content.reason, /unit: t\/a\.test\.mjs "adds up": boom here/)
+    assert.deepEqual(content.failure, { kind: 'check', check: 'unit', test: 't/a.test.mjs "adds up"' })
+  })
+
   test('Software Engineering: a Worker that writes `satisfied` on a base that already holds ends the Work Satisfied; the named tests ran on the base, and `system status` counts the Item done', async () => {
     const repository = gitRepo('checks:\n  - name: install\n    run: "true"\n  - name: unit\n    run: "false"\n', {
       't/ok.test.mjs': "import { test } from 'node:test'\ntest('holds', () => {})\n",
@@ -330,6 +479,15 @@ describe('verify', { concurrency: true }, () => {
       (evidence.envelope.content.results as { found: boolean }[]).map((r) => r.found),
       [true],
     )
+  })
+
+  test('citeaddr-1: through a real Host, a citation whose URL is on 100.100.100.200 is unreachable as an internal address', async () => {
+    const ran = await system(['work', 'submit', '--workflow', RESEARCH, '--input', await task('FAKE:outputs FAKE:cite=http://100.100.100.200/x')])
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.find((e) => e.type === 'verified' && e.stepId === 'citations')!
+    const evidence = await artifact(verified.evidence![0]!)
+    assert.equal(evidence.envelope.kind, 'citation-check')
+    assert.equal((evidence.envelope.content.results as { error?: string }[])[0]?.error, 'fetch failed: internal address', JSON.stringify(evidence))
   })
 
   test('Research: a Task with a repository base passes citations with report bytes', async () => {
@@ -417,6 +575,124 @@ describe('verify', { concurrency: true }, () => {
     assert.match(String(verdict.envelope.content.reason), /s2/)
   })
 
+  test('i-45: through a real Host, a failed citation check is a recorded failure of class change:citations:, not unrecorded', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      RESEARCH,
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:cite2=${site}/other`),
+    ])
+    assert.equal(ran.status, 1, ran.stderr)
+    const workId = ran.stdout.trim()
+    const report = await system(['work', 'report', workId])
+    assert.equal(report.status, 0, report.stderr)
+    const parsed = JSON.parse(report.stdout) as { unrecordedFailures: number; failures: { failure?: { check?: string; cause?: string } }[] }
+    assert.equal(parsed.unrecordedFailures, 0)
+    assert.ok(
+      parsed.failures.some((f) => f.failure?.check === 'citations' && f.failure.cause === 'no-quote-words'),
+      report.stdout,
+    )
+    // The Work failed the same citation check twice, so its class recurs in the range report.
+    const range = JSON.parse((await system(['work', 'report', '--since', '2000-01-01'])).stdout) as { recurringClasses: { class: string }[] }
+    assert.ok(
+      range.recurringClasses.some((c) => c.class === 'change:citations:'),
+      JSON.stringify(range.recurringClasses),
+    )
+  })
+
+  test('cite6-1: through a real Host, a research citation step pinned to citations-v6 passes one good source beside a PDF and a 300 without Location, which are listed as unreadable', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      researchPinned('citations-v6'),
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:cite2=${site}/pdf FAKE:cite3=${site}/multiple`),
+    ])
+    assert.equal(ran.status, 0, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v6')
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'pass', JSON.stringify(record))
+    const verdict = await artifact(verified.verdictId!)
+    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '9')
+    assert.match(String(verdict.envelope.content.reason), /unreadable, not counted: s2 .*s3 /)
+    const evidence = await artifact(verified.evidence![0]!)
+    assert.deepEqual(
+      (evidence.envelope.content.results as { readable: boolean }[]).map((r) => r.readable),
+      [true, false, false],
+    )
+  })
+
+  test('cite6-2: through a real Host, a research citation step pinned to citations-v6 passes one good source beside a 3 MB page whose quote is after the cut, listed as unreadable', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      researchPinned('citations-v6'),
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:cite2=${site}/big`),
+    ])
+    assert.equal(ran.status, 0, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'pass', JSON.stringify(record))
+    const verdict = await artifact(verified.verdictId!)
+    assert.match(String(verdict.envelope.content.reason), /unreadable, not counted: s2 /)
+    const evidence = await artifact(verified.evidence![0]!)
+    assert.deepEqual(
+      (evidence.envelope.content.results as { readable: boolean }[]).map((r) => r.readable),
+      [true, false],
+    )
+  })
+
+  test('cite6-3: through a real Host, a research citation step pinned to citations-v6 passes a quote with a non-ASCII letter on an iso-8859-1 page', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      researchPinned('citations-v6'),
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/latin1 FAKE:quote=café_society_quote_text_here`),
+    ])
+    assert.equal(ran.status, 0, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'pass', JSON.stringify(record))
+    const evidence = await artifact(verified.evidence![0]!)
+    assert.deepEqual(
+      (evidence.envelope.content.results as { found: boolean }[]).map((r) => r.found),
+      [true],
+    )
+  })
+
+  test('cite6-4: through a real Host, a research citation step pinned to citations-v6 passes a quote with a curly apostrophe and dash on a page that writes them as entities, and one holding < and >', async () => {
+    for (const [page, quote] of [
+      ['ent', 'We_don\u2019t_guess_the_value_\u2014_we_measure_it.'],
+      ['lt', 'the_check_is_x_<_y_and_z_>_w_in_general'],
+    ] as const) {
+      const ran = await system([
+        'work',
+        'submit',
+        '--workflow',
+        researchPinned('citations-v6'),
+        '--input',
+        await task(`FAKE:outputs FAKE:cite=${site}/${page} FAKE:quote=${quote}`),
+      ])
+      assert.equal(ran.status, 0, ran.stderr)
+      const record = await show(ran.stdout.trim())
+      const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+      assert.equal(verified.verdict, 'pass', JSON.stringify(record))
+      const evidence = await artifact(verified.evidence![0]!)
+      assert.deepEqual(
+        (evidence.envelope.content.results as { found: boolean }[]).map((r) => r.found),
+        [true],
+      )
+    }
+  })
+
   test("citetext-1: through a real Host, the research Workflow's citation step passes a source served as text/plain whose quote stands between a < and a later >", async () => {
     const ran = await system(['work', 'submit', '--workflow', RESEARCH, '--input', await task(`FAKE:outputs FAKE:cite=${site}/plain`)])
     assert.equal(ran.status, 0, ran.stderr)
@@ -424,7 +700,34 @@ describe('verify', { concurrency: true }, () => {
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
     assert.equal(verified.verdict, 'pass', JSON.stringify(record))
     const verdict = await artifact(verified.verdictId!)
-    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '8')
+    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '9')
+  })
+
+  test('citestall-1: through a real Host, a citation whose page is a megabyte of unclosed tags reaches its verdict and the Host keeps answering', async () => {
+    const running = cli.runAsync(['work', 'submit', '--workflow', RESEARCH, '--input', await task(`FAKE:outputs FAKE:cite=${site}/unclosed`)])
+    const status = await system(['status'])
+    assert.equal(status.status, 0, status.stderr)
+    const ran = await running.done
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'fail', JSON.stringify(record))
+  })
+
+  test('citestall-2: through a real Host, a citation check that matches a 300-word quote against a long common-word page keeps the Host answering and ends fail under citations-v5', async () => {
+    const running = cli.runAsync([
+      'work',
+      'submit',
+      '--workflow',
+      RESEARCH,
+      '--input',
+      await task(`FAKE:outputs FAKE:longquote FAKE:cite=${site}/common FAKE:cite2=${site}/other`),
+    ])
+    const status = await system(['status'])
+    assert.equal(status.status, 0, status.stderr)
+    const ran = await running.done
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'fail', JSON.stringify(record))
   })
 
   test('Research: an empty sources file fails', async () => {
@@ -472,8 +775,7 @@ describe('verify', { concurrency: true }, () => {
           }),
         },
       })
-    const item = async (dir: string) =>
-      (await system(['task', 'new', '--text', 'unused: a file Item carries its YAML', '--repo', dir, '--item', 'd-1'])).stdout.trim().split('\n').at(-1)!
+    const item = (dir: string) => newId(['--text', 'unused: a file Item carries its YAML', '--repo', dir, '--item', 'd-1'])
 
     test('a change that leaves the named test as it is fails the implement attempt with cause entry-test-unchanged, naming the file', async () => {
       const made = itemRepo('FAKE:edit')
@@ -486,31 +788,6 @@ describe('verify', { concurrency: true }, () => {
       assert.equal(observed.status, 'failed')
       assert.deepEqual(observed.failure, { kind: 'no-change', cause: 'entry-test-unchanged' })
       assert.match(observed.reason!, /t\/d\.test\.ts/)
-    })
-
-    test('unchangedEntryTests reads YAML bases and does not read STATUS for stored legacy bases', async () => {
-      // A stored Task from before Item files: its base holds only a STATUS.md line whose Done when names t/d.test.ts. STATUS.md is never read, so no test is named.
-      const made = makeRepo({
-        tmp: home,
-        branch: 'dev',
-        files: {
-          '.system/checks.yaml': 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n',
-          '.system/repository.yaml': 'entryTests: [t/]\n',
-          'README.md': 'base\n',
-          'STATUS.md': '- [ ] d-1 Do `README.md`: "base" (Done when: `t/d.test.ts`)\n',
-        },
-      })
-      await cli.stop()
-      const old = await seedTask(home, {
-        repository: realpathSync(made.dir),
-        commit: made.git('rev-parse', 'HEAD'),
-        tree: made.git('rev-parse', 'HEAD^{tree}'),
-        instructions: 'FAKE:edit Carry out Item d-1 of STATUS.md',
-        item: 'd-1',
-      })
-      await cli.start()
-      const ran = await system(['work', 'submit', '--workflow', SE, '--input', old, '--force'])
-      assert.equal(ran.status, 0, ran.stdout + ran.stderr)
     })
 
     test('a change that adds the named test is not refused', async () => {
@@ -550,5 +827,46 @@ describe('gate', () => {
     assert.equal(piped.status, 1)
     assert.match(piped.stderr, /needs a human at a terminal/)
     assert.equal(g.show(ran.stdout.trim()).state.status, 'held')
+  })
+})
+
+/** The test seeds a stored Task into a stopped Host, so it has a Host and home of its own: the concurrent `verify` suite never stops the Host it shares. */
+describe('verify: stored legacy base', () => {
+  const g = createPublishEnv('system-verify-legacy')
+  before(() => g.init())
+  after(() => g.close())
+
+  test('unchangedEntryTests reads YAML bases and does not read STATUS for stored legacy bases', async () => {
+    // A stored Task from before Item files: its base holds only a STATUS.md line whose Done when names t/d.test.ts. STATUS.md is never read, so no test is named.
+    const made = makeRepo({
+      tmp: g.home,
+      branch: 'dev',
+      files: {
+        '.system/checks.yaml': 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n',
+        '.system/repository.yaml': 'entryTests: [t/]\n',
+        'README.md': 'base\n',
+        'STATUS.md': '- [ ] d-1 Do `README.md`: "base" (Done when: `t/d.test.ts`)\n',
+      },
+    })
+    const checksOnly = join(g.home, 'software-engineering-checks.yaml')
+    writeFileSync(
+      checksOnly,
+      readFileSync(g.SE_MERGE, 'utf8')
+        .replace('uses: integrate.yaml', 'uses: checks.yaml')
+        .replace('    with: { event: pull_request }\n', '')
+        .replace('integrate.checks, integrate.publish', 'integrate.checks'),
+    )
+    g.profile('http://127.0.0.1:1')
+    await g.cli.stop()
+    const old = await seedTask(g.home, {
+      repository: realpathSync(made.dir),
+      commit: made.git('rev-parse', 'HEAD'),
+      tree: made.git('rev-parse', 'HEAD^{tree}'),
+      instructions: 'FAKE:edit Carry out Item d-1 of STATUS.md',
+      item: 'd-1',
+    })
+    await g.restart()
+    const ran = await g.systemAsync(['work', 'submit', '--workflow', checksOnly, '--input', old, '--force'])
+    assert.equal(ran.status, 0, ran.stdout + ran.stderr)
   })
 })

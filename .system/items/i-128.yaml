@@ -1,0 +1,87 @@
+title: With --force, a claim on an Item whose Work a newer release wrote is
+  taken, as a Work submit is
+goal: "Found by review of the release 99d7d6e6..d593da0a (2026-12-13), read on
+  origin/dev 2d9349c2. `ItemGate.deciding` in `packages/work/src/gate.ts` lifts
+  the freeze with force (`if (!force) { const frozen = this.frozenFor(named)
+  ...`) and its refusal says `to run another on purpose, give force (--force)`.
+  `ItemGate.claim` in the same file ignores `force` for a frozen Item: `const
+  frozen = this.frozenFor({ id: item, repository }); if (frozen) throw new
+  WorkError(...)`, and its message names no force. So `item.claim` with `force:
+  true` (the MCP tool and `host.claim`, which passes `force` down) is refused
+  for an Item whose only Work a newer release wrote, while `work submit --force`
+  for the same Item is admitted. Neither case is tested:
+  `packages/work/tests/gate.test.ts` ('an Item with a Work a newer release wrote
+  is busy') calls `deciding` with force only for an Item the frozen Work does
+  not name, and `claim` without force. Operator decision (2026-12-13): force
+  lifts the freeze in both. Wanted behaviour: `claim` with `force` true is not
+  refused because of a frozen Work; it goes on to the other checks as `deciding`
+  does, and the claim is made. `claim` without force is refused as today, and
+  its message says `to claim it on purpose, give force (--force)`, the way
+  `deciding`'s does. The frozen Work itself is never changed or run by this (the
+  stored record stays as it is). Only the frozen check is lifted: a running or
+  held Work of the Item (`busy`), and another caller's claim without force, are
+  refused as before. Two claims at once: both run in the commit lane, one after
+  the other, so the second sees the first's claim and is refused unless it gives
+  force. What the previous release did: it did not know a frozen Work (a newer
+  release wrote it), so there is no earlier behaviour to keep."
+anchors:
+  - path: packages/work/src/gate.ts
+    excerpt: "    if (frozen) throw new WorkError(`Item ${item} already has Work
+      ${frozen.id} (needs a newer release)`)"
+  - path: packages/work/src/gate.ts
+    excerpt: "      if (!force) {"
+  - path: packages/work/tests/gate.test.ts
+    excerpt: test('an Item with a Work a newer release wrote is busy', async () => {
+  - path: packages/testing/smoke/newer-release.test.ts
+    excerpt: "  const second = cli.run(['work', 'submit', '--capability',
+      'repo.write', '--input', task, '--no-run'])"
+files:
+  - path: packages/work/src/gate.ts
+    why: "`claim` lifts the frozen refusal with force and its message names force"
+  - path: packages/work/tests/gate.test.ts
+    why: pins `deciding` and `claim` with and without force on a frozen Item
+  - path: packages/testing/smoke/newer-release.test.ts
+    why: through a real Host, `work submit --force` is admitted and `item.claim`
+      with force is made for the frozen Item, and without force both are refused
+tests:
+  - path: packages/work/tests/gate.test.ts
+    name: force lifts the newer-release freeze in deciding and in claim, and without
+      force both refuse naming force
+    redFirst: true
+  - path: packages/testing/smoke/newer-release.test.ts
+    name: through a real Host, force lifts the freeze of an Item whose Work a newer
+      release wrote for a Work submit and for an item claim
+    redFirst: true
+entry: packages/testing/smoke/newer-release.test.ts (a real Host whose Work row
+  for Item p-2 has a key a newer release wrote; `work submit --force` and the
+  MCP `item.claim` with force)
+doneWhen:
+  - text: "On a gate with a frozen Work for the Item: `deciding(item, true)` and
+      `claim(repo, item, caller, true)` both succeed, and without force both
+      throw a WorkError whose message names `(--force)`"
+    test:
+      path: packages/work/tests/gate.test.ts
+      name: force lifts the newer-release freeze in deciding and in claim, and without
+        force both refuse naming force
+  - text: "Through a real Host on a store where a Work of Item p-2 has a key a newer
+      release wrote: `item.claim` without force is refused naming the Work and
+      force; with force the claim is made and `status` shows it; `work submit
+      --force` for the Item is admitted; the frozen Work's stored row is
+      unchanged"
+    test:
+      path: packages/testing/smoke/newer-release.test.ts
+      name: through a real Host, force lifts the freeze of an Item whose Work a newer
+        release wrote for a Work submit and for an item claim
+intent: 893ca27d3ac8
+tier: economy
+invariants:
+  - A frozen Work is never written, run or cancelled by this release
+  - "`claim` still refuses an Item with a running or held Work, and another
+    caller's claim without force"
+  - Without force the refusals of `deciding` and `claim` are unchanged except
+    the added force advice in `claim`
+outOfScope:
+  - Releasing or cancelling a frozen Work
+  - The `claims` and `item_ids` rows a newer release wrote
+  - The `newer` parameter being optional on the gate options
+id: i-128

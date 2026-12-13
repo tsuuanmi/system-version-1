@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Runs git directly, not through @system/git: this file is plain JS that runs before any build, so the built package may not exist.
+// The one thing it does import from the workspace is `repositoryConfig` of @system/work (the one reader of `.system/repository.yaml`), loaded
+// when the rehearsal starts and so needing that package built (`pnpm build`), not the release under rehearsal; no copy of its keys is kept here.
 // The `upgrade` check of .system/checks.yaml (Item rb-1): rehearse a release before it is merged. Escaped defects 3, 7, 8 and the
 // install assumptions of fl-6 showed only on an update from the previous release, so this runs one, with temporary homes only:
-//   1. the last release (`origin/main`, else `main`; `--release <ref>`) is built as the install's first release, with a Host running it;
+//   1. the last release (the remote-tracking ref of the configured release branch, else its local ref; `--release <ref>`) is built as the install's first release, with a Host running it;
 //   2. the commit under check (the working tree of this repository on top of HEAD; `--commit <ref>` uses a commit as it is) becomes
-//      `main` of a local bare `origin`, with `dev` beside it (the afterInstall checks fetch it);
+//      the release branch of a local bare `origin`, with the integration branch beside it (the afterInstall checks fetch it);
 //   3. THAT install's `system update` runs (its Host drains and the supervisor starts the new code, as the user unit would).
 // It passes only when the update ends with `current` on the new release and its afterInstall Verdict passed, and then a revert
 // (`system update --to <last release>`, Item revert-1) ends with `current` back on the last release (its afterInstall Verdict passed).
@@ -14,22 +16,24 @@
 // of `.system/checks.yaml` replaced by `true` (the update's own run of the whole suite, `upgrade` included, would recurse). Every key,
 // every `paths` and the `afterInstall` list are kept, so the old Host still reads the file as it would. `--add-check-key <name>` adds
 // that key to the first check: the shape of Escaped defect 7, a key the running release refuses.
-//   node packages/install/bin/upgrade-rehearsal.mjs [--release <ref>] [--commit <ref>] [--add-check-key <name>] [--release-cache <dir>] [--keep]
+//   node packages/install/bin/upgrade-rehearsal.mjs [--release <ref>] [--commit <ref>] [--repository <dir>] [--add-check-key <name>] [--release-cache <dir>] [--keep]
 //   `--release-cache <dir>` builds the last release once per commit in <dir>; a later rehearsal against the same commit copies the built
 //   tree (and the pnpm store it filled) and runs no `pnpm install` or `pnpm build` for it. Both installs use one pnpm store in the scratch directory.
 import { spawn, spawnSync } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { releaseEntry } from './service.mjs'
 import { parse, stringify } from 'yaml'
 import { PENDING } from './records.mjs'
 import { releaseLock, takeLock } from './build-lock.mjs'
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const argv = process.argv.slice(2)
 const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined)
+// The repository to rehearse: this one, or `--repository <dir>` (the test of the configured branch names uses a scratch repository).
+const repo = resolve(option('--repository') ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..'))
 const keep = argv.includes('--keep')
 const log = (line) => process.stdout.write(`upgrade-rehearsal: ${line}\n`)
 class Failed extends Error {}
@@ -54,12 +58,32 @@ const sh = (command, args, { cwd = repo, env = process.env, input } = {}) => {
 const git = (...args) => sh('git', args)
 const gitIn = (cwd, env, ...args) => sh('git', args, { cwd, env })
 
-function releaseRef() {
+/** The branch names and remote of the repository, from its `.system/repository.yaml` (absent: the defaults); the schema's refusal stops the rehearsal. */
+async function repositoryNames() {
+  let work
+  try {
+    work = await import('@system/work/contract')
+  } catch (error) {
+    throw new Failed(`@system/work is not built, and it holds the one reader of .system/repository.yaml: run \`corepack pnpm build\` first (${error.message})`)
+  }
+  try {
+    return { ...(await work.repositoryConfig(repo)), remoteRef: work.remoteRef, localRef: work.localRef, branchRef: work.branchRef }
+  } catch (error) {
+    throw new Failed(error.message)
+  }
+}
+
+/** The last release: `--release`, else the first of the remote-tracking ref and the local ref of the release branch that names a commit. */
+async function releaseRef(names) {
   const wanted = option('--release')
-  for (const ref of wanted ? [wanted] : ['origin/main', 'main']) {
+  const refs = wanted ? [wanted] : [names.remoteRef(names, names.releaseBranch), names.localRef(names.releaseBranch)]
+  // `branchRef` of @system/work is the order of the refs (remote-tracking first); `--release` is any ref git can name.
+  const found = wanted ? undefined : await names.branchRef(repo, names.releaseBranch, names.remote)
+  if (found) return found
+  for (const ref of wanted ? refs : []) {
     if (spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: repo }).status === 0) return ref
   }
-  throw new Error('no last release to rehearse from: no origin/main or main in this clone (pass --release <ref>)')
+  throw new Failed(`no last release to rehearse from: none of ${refs.join(', ')} names a commit in this clone (pass --release <ref>)`)
 }
 
 /** The commit under check, with each check's `run` replaced (see the header); a commit of the repository's own objects, in a scratch index. */
@@ -111,9 +135,12 @@ function startHost(cli, env) {
 }
 
 async function rehearse(scratch) {
-  const old = git('rev-parse', releaseRef())
+  const names = await repositoryNames()
+  const releaseBranch = names.releaseBranch
+  const ref = await releaseRef(names)
+  const old = git('rev-parse', ref)
   const next = rehearsalCommit(scratch)
-  log(`the last release is ${old.slice(0, 12)}; the commit under check, as rehearsed, ${next.slice(0, 12)}`)
+  log(`the last release is ${ref} ${old.slice(0, 12)}; the commit under check, as rehearsed, ${next.slice(0, 12)}`)
   const origin = join(scratch, 'origin.git')
   const install = join(scratch, 'i')
   const home = join(scratch, 'h')
@@ -121,7 +148,7 @@ async function rehearse(scratch) {
   const ssh = join(scratch, 'ssh.mjs')
   writeFileSync(ssh, SSH_STANDIN(origin))
   const gitEnv = { GIT_SSH_COMMAND: `${process.execPath} ${ssh}`, GIT_SSH_VARIANT: 'simple' }
-  git('-c', 'core.hooksPath=/dev/null', 'push', '-q', origin, `${old}:refs/heads/main`)
+  git('-c', 'core.hooksPath=/dev/null', 'push', '-q', origin, `${old}:${names.localRef(releaseBranch)}`)
   // The install `system update` leaves: source/, releases/<commit>, current.
   mkdirSync(join(install, 'releases'), { recursive: true })
   sh('git', ['clone', '-q', '--no-checkout', ORIGIN_URL, join(install, 'source')], { env: { ...process.env, ...gitEnv } })
@@ -187,8 +214,9 @@ async function rehearse(scratch) {
   const host = startHost(cli, env)
   try {
     await host.listening
-    log("the last release's Host is up; publishing the commit under check as main (and dev) of the local origin")
-    git('-c', 'core.hooksPath=/dev/null', 'push', '-q', '--force', origin, `${next}:refs/heads/main`, `${next}:refs/heads/dev`)
+    log("the last release's Host is up; publishing the commit under check as the release and integration branches of the local origin")
+    const branches = [...new Set([releaseBranch, names.integrationBranch])]
+    git('-c', 'core.hooksPath=/dev/null', 'push', '-q', '--force', origin, ...branches.map((b) => `${next}:${names.localRef(b)}`))
     const updateWith = (extra) =>
       new Promise((done) => {
         const child = spawn(process.execPath, [cliNow(), 'update', ...extra, '--wait', '5'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -230,6 +258,62 @@ async function rehearse(scratch) {
       .map((line) => line.split('passed: ').at(1)?.trim())
       .findLast((id) => id?.startsWith('work:'))
     if (!installWork) throw new Failed('the update passed its afterInstall checks but named no Work for them')
+
+    // Item i-52: the new release writes a row of its `commands` table (a `defect.add` with a commandId, over the operator socket) before the
+    // revert, so the revert goes through a store that holds a table the previous release may not declare; it must still start and read.
+    const protocol = join(install, 'current', 'packages', 'host-protocol', 'lib')
+    const asked = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `const { connectHello, VERSION } = await import(${JSON.stringify(pathToFileURL(join(protocol, 'index.js')).href)})
+const { operatorSocketPath } = await import(${JSON.stringify(pathToFileURL(join(protocol, 'socket.js')).href)})
+const client = await connectHello(operatorSocketPath(process.env.DSH_HOME), { version: VERSION, caller: { type: 'human', operatorId: 'rehearsal' } })
+const params = { subject: 'i-52', foundBy: 'rehearsal', reason: 'a row of the commands table', guardrail: 'none: rehearsal', date: '2026-12-13', commandId: 'rehearsal-i-52' }
+const first = await client.call('defect.add', params)
+const again = await client.call('defect.add', params)
+client.close()
+if (first.defect !== again.defect) throw new Error('the repeat gave another Artifact')
+console.log(first.defect)`,
+      ],
+      { env, encoding: 'utf8' },
+    )
+    if (asked.status !== 0)
+      throw new Failed(
+        `the new release could not run a defect.add with a commandId before the revert:\n${asked.stderr.trim().split('\n').slice(-4).join('\n')}`,
+      )
+    log(`ok: the new release wrote a \`commands\` row with defect.add (${asked.stdout.trim().slice(0, 19)}...) before the revert`)
+
+    // Item i-51: a revert asks the target release whether it reads the store. When the last release has `tolerant.ts` (it answers `unreadable`),
+    // a Work the new release wrote with a key the last release does not know must make `update --to` refuse, `current` unchanged; with the
+    // edit undone the revert below goes through.
+    if (existsSync(join(release, 'packages', 'work', 'src', 'tolerant.ts'))) {
+      const db = new DatabaseSync(join(home, 'system', 'state.sqlite'))
+      db.exec('PRAGMA busy_timeout = 60000')
+      const table = 'u_system_work_work'
+      const row = db.prepare(`SELECT key, value FROM ${table} WHERE key = ?`).get(installWork) ?? db.prepare(`SELECT key, value FROM ${table} LIMIT 1`).get()
+      if (!row) throw new Failed('the new release wrote no Work row to give a future key')
+      const document = JSON.parse(row.value)
+      const admitted = document.events?.find((event) => event.type === 'admitted')
+      if (!admitted) throw new Failed(`${row.key} has no admitted event to give a future key`)
+      admitted.futureKey = true
+      const write = (text) => db.prepare(`UPDATE ${table} SET value = ? WHERE key = ?`).run(text, row.key)
+      write(JSON.stringify(document))
+      let refused
+      try {
+        refused = await updateTo(old)
+      } finally {
+        write(row.value)
+        db.close()
+      }
+      const stayed = readlinkSync(join(install, 'current'))
+      if (refused.code === 0 || stayed !== `releases/${next}`)
+        throw new Failed(
+          `\`system update --to ${old.slice(0, 12)}\` with a future key in ${row.key} exited ${refused.code} with current ${stayed} (wanted a refusal and releases/${next})`,
+        )
+      log(`ok: the revert was refused while ${row.key} had a key the last release does not know, and current stayed ${next.slice(0, 12)}`)
+    } else log('skipped: the last release cannot read a newer store yet')
 
     // Item revert-1: the way back. The new release's `system update --to` (cli follows `current`) switches to the previous release
     // through the same drain and afterInstall check; the supervisor starts the old code again.

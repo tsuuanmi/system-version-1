@@ -1,0 +1,72 @@
+title: A drive that throws a failed attempt's error first waits for the Work's
+  other attempts
+goal: "Found by review of packages/work/src on dev (2026-12-12). `advanceToEnd`
+  in `packages/work/src/drive.ts` keeps an attempt that rejects in `failures`
+  and rethrows `failures[0]` at two places inside the loop (after `for (const
+  settle of turn.settles) fly(settle)`, and after `idle`), while `flying` can
+  still hold unsettled attempts of the same Work (several attempts of one Work
+  may be in flight at once). The only `await Promise.all(flying)` is after the
+  loop. The throw leaves `run`, whose `finally` calls `leave`, which releases
+  the Work's lock (`core.locked.delete`), and `drive` deletes `core.driving`;
+  the other attempts keep running and then observe on a Work that another `run`,
+  `retry` or `decide` may by then have locked and re-dispatched: the same Worker
+  or verifier step can run twice, and the first attempt's observation lands on a
+  record that has moved on. A failed attempt here is an internal error of an
+  attempt's settle (a Worker that fails is recorded as an event, not rejected).
+  Wanted: when the drive is about to throw a failed attempt's error, it first
+  waits until every attempt still in flight has settled (any outcome, none
+  thrown in its place), and only then rethrows the FIRST error recorded; so the
+  lock and `driving` are held until no attempt of the Work is in flight. Cases:
+  one attempt fails while a sibling is pending (the sibling is observed before
+  the throw and the lock is held meanwhile; a `run` or `retry` of the Work asked
+  in that time is refused with `is already being run`); the sibling also fails
+  (the first error is thrown, the second is not lost as an unhandled rejection);
+  no sibling in flight (unchanged); the end-of-loop wait at the terminal event
+  (unchanged). Two calls at once: `lock` still refuses the second with `is
+  already being run`. The release before threw at the same two places, so that
+  is the defect, not behaviour to keep."
+anchors:
+  - path: packages/work/src/drive.ts
+    excerpt: "    for (const settle of turn.settles) fly(settle)"
+  - path: packages/work/src/drive.ts
+    excerpt: "  // A step may fail the Work while others are in flight: they are
+      observed, after the terminal event."
+  - path: packages/work/src/drive.ts
+    excerpt: "export function leave(core: Core, workId: string, release: () =>
+      void): void {"
+files:
+  - path: packages/work/src/drive.ts
+    why: wait for every attempt in flight before a failed attempt's error is thrown,
+      so the lock outlives them
+  - path: packages/work/tests/controller.test.ts
+    why: "a Work with two Worker steps in flight, one whose settle rejects: the lock
+      is held until both are observed"
+tests:
+  - path: packages/work/tests/controller.test.ts
+    name: a failed attempt's error is thrown only after the sibling attempts of the
+      Work have settled, and the lock is held until then
+    redFirst: true
+entryNone: the rejection comes from an internal error of an attempt's settle (a
+  thrown observe or store write), which no CLI, Host or MCP call can make happen
+  on demand; the test drives the controller with a stand-in whose observation
+  rejects and a sibling whose Worker is held open
+doneWhen:
+  - text: With one attempt of a Work failing internally while a sibling attempt is
+      still running, `run` rejects with that error only after the sibling is
+      observed, and a `run` or `retry` asked before that is refused with `is
+      already being run`
+    test:
+      path: packages/work/tests/controller.test.ts
+      name: a failed attempt's error is thrown only after the sibling attempts of the
+        Work have settled, and the lock is held until then
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - The error the caller gets is the first one recorded, unchanged
+  - "No unhandled rejection: every attempt's outcome is consumed"
+  - Every attempt of the Work still counts in `core.attempts` and wakes
+    `core.quiet` as before
+outOfScope:
+  - A stale cancel left in `core.cancels` after the drive
+  - Typed failure kinds for these errors
+id: i-85

@@ -37,6 +37,9 @@ const base64 = (data: Uint8Array): string => Buffer.from(data).toString('base64'
 /** What a human types to confirm: the first eight characters of an ID or digest, without its prefix. */
 const shortCode = (id: string): string => id.replace(/^\w+:/, '').slice(0, 8)
 
+/** The largest delay `setTimeout` holds. */
+const MAX_TIMER_MS = 2 ** 31 - 1
+
 export interface CliIo {
   out(text: string): void
   /** Warnings and notes for the operator, on stderr. */
@@ -112,7 +115,7 @@ interface BusyAttempt {
   uncertain?: true
 }
 
-export interface WorkersView {
+interface WorkersView {
   registered: string[]
   /** How many Accounts could take one more parallel Work: see `workers.list`. */
   room?: { accounts: number; free: number; unknown: string[]; ready: { repository: string; count?: number; error?: string }[] }
@@ -125,8 +128,7 @@ export interface WorkersView {
     note?: string
     providerAccount?: string
     available: boolean
-    reason: string /** ISO time the Runtime says the sign-in ends, when it says. */
-    credentialExpiresAt?: string
+    reason: string
     version?: string
     capabilities?: string[]
     models?: Record<string, string>
@@ -136,6 +138,11 @@ export interface WorkersView {
 
 /** A command the program selected, run after startup. */
 export type Run = () => Promise<number>
+
+/** What `select` is told of a command: `waits` when it waits on a Work or the Host, so a Host that does not answer exits `EXIT_HOST_UNREACHABLE`, not 1. */
+export interface SelectOptions {
+  waits?: boolean
+}
 
 /** The UTC instant a date or timestamp without a zone stands for (the Host compares ISO UTC strings), or undefined when it names a zone. */
 function zonelessUtc(text: string): string | undefined {
@@ -150,13 +157,19 @@ export interface ExtensionContext {
   program: Command
   host: HostClient
   io: CliIo
-  select: (run: Run) => void
+  select: (run: Run, options?: SelectOptions) => void
   home?: string
 }
 export type Extension = (context: ExtensionContext) => void
 
 /** Build the thin client's program: every command but `doctor` and `host`, over the Host's socket. */
-export function buildProgram(host: HostClient, io: CliIo, select: (run: Run) => void, home?: string, extensions: Extension[] = []): Command {
+export function buildProgram(
+  host: HostClient,
+  io: CliIo,
+  select: (run: Run, options?: SelectOptions) => void,
+  home?: string,
+  extensions: Extension[] = [],
+): Command {
   const program = newProgram()
   const artifactId = (id: string): string => {
     if (!CONTENT_ID_RE.test(id)) throw new Error(`not an Artifact ID: ${id}`)
@@ -226,47 +239,50 @@ export function buildProgram(host: HostClient, io: CliIo, select: (run: Run) => 
       })
     })
   const decide = (decision: 'approved' | 'denied') => (workIds: string[], options: { reason: string }) => {
-    select(async () => {
-      const records: WorkRecord[] = []
-      for (const workId of workIds) {
-        const record = await host.call('work.show', { workId })
-        if (!record) throw new Error(`no Work ${workId}`)
-        io.out(`${workId} is ${record.state.status}: ${record.state.reason ?? ''}\n`)
-        io.out(holdDecision(record) ?? '')
-        records.push(record)
-      }
-      const verb = decision === 'approved' ? 'approve' : 'deny'
-      // One Work: its short ID. Several: the verb and their number, typed after reading the list above.
-      const expected = workIds.length === 1 ? shortCode(workIds[0]!) : `${verb} ${workIds.length}`
-      const what = workIds.length === 1 ? `${verb} ${records[0]!.state.awaiting ?? 'it'} of ${workIds[0]}` : `${verb} these ${workIds.length} Works`
-      const typeWhat = workIds.length === 1 ? "the Work's short ID" : 'the verb and their number'
-      // The token is alone and last on its line, so the decision word is never read as the answer.
-      const operatorId = await io.confirmHuman(`To ${what}, type ${typeWhat} and press Enter, exactly: ${expected}\n> `, expected)
-      let code = 0
-      for (const [index, workId] of workIds.entries()) {
-        const held = records[index]!
-        const step = held.state.awaiting
-        const commit = Object.values(held.state.effects ?? {}).find((e) => e.stepId === step && e.held)?.detail?.mergeCommit
-        try {
-          // What the Host recorded is said at once; then the Work is followed, one line per event, and Ctrl-C only detaches.
-          const outcome = exitOf(
-            await host.decide({ workId, decision, reason: options.reason }, operatorId, {
-              recorded: () =>
-                io.out(
-                  `${decision} ${step ?? 'the decision'} of ${workId}${commit ? ` (commit ${commit.slice(0, 12)})` : ''}; following it (Ctrl-C only detaches, the Work goes on in the Host)\n`,
-                ),
-              onEvent: (event) => io.out(`${workId} #${event.seq} ${event.type}${event.stepId ? ` ${event.stepId}` : ''}\n`),
-            }),
-          )
-          code = code || outcome
-        } catch (error) {
-          if (workIds.length === 1) throw error
-          io.err(`system: ${workId}: ${(error as Error).message}\n`)
-          code = code || 1
+    select(
+      async () => {
+        const records: WorkRecord[] = []
+        for (const workId of workIds) {
+          const record = await host.call('work.show', { workId })
+          if (!record) throw new Error(`no Work ${workId}`)
+          io.out(`${workId} is ${record.state.status}: ${record.state.reason ?? ''}\n`)
+          io.out(holdDecision(record) ?? '')
+          records.push(record)
         }
-      }
-      return code
-    })
+        const verb = decision === 'approved' ? 'approve' : 'deny'
+        // One Work: its short ID. Several: the verb and their number, typed after reading the list above.
+        const expected = workIds.length === 1 ? shortCode(workIds[0]!) : `${verb} ${workIds.length}`
+        const what = workIds.length === 1 ? `${verb} ${records[0]!.state.awaiting ?? 'it'} of ${workIds[0]}` : `${verb} these ${workIds.length} Works`
+        const typeWhat = workIds.length === 1 ? "the Work's short ID" : 'the verb and their number'
+        // The token is alone and last on its line, so the decision word is never read as the answer.
+        const operatorId = await io.confirmHuman(`To ${what}, type ${typeWhat} and press Enter, exactly: ${expected}\n> `, expected)
+        let code = 0
+        for (const [index, workId] of workIds.entries()) {
+          const held = records[index]!
+          const step = held.state.awaiting
+          const commit = Object.values(held.state.effects ?? {}).find((e) => e.stepId === step && e.held)?.detail?.mergeCommit
+          try {
+            // What the Host recorded is said at once; then the Work is followed, one line per event, and Ctrl-C only detaches.
+            const outcome = exitOf(
+              await host.decide({ workId, decision, reason: options.reason }, operatorId, {
+                recorded: () =>
+                  io.out(
+                    `${decision} ${step ?? 'the decision'} of ${workId}${commit ? ` (commit ${commit.slice(0, 12)})` : ''}; following it (Ctrl-C only detaches, the Work goes on in the Host)\n`,
+                  ),
+                onEvent: (event) => io.out(`${workId} #${event.seq} ${event.type}${event.stepId ? ` ${event.stepId}` : ''}\n`),
+              }),
+            )
+            code = code || outcome
+          } catch (error) {
+            if (workIds.length === 1) throw error
+            io.err(`system: ${workId}: ${(error as Error).message}\n`)
+            code = code || 1
+          }
+        }
+        return code
+      },
+      { waits: true },
+    )
   }
   program
     .command('approve <workIds...>')
@@ -323,25 +339,30 @@ export function buildProgram(host: HostClient, io: CliIo, select: (run: Run) => 
     .option('--cookies <file>', 'a JSON (browser-extension export) or Netscape cookie file for chatgpt.com; read once, never stored')
     .option('--remote', 'sign in, and clear a Cloudflare challenge by hand, in a viewer you reach through an SSH tunnel; no display needed')
     .action((ref: string, options: { cookies?: string; remote?: boolean }) => {
-      select(async () => {
-        if (options.remote && options.cookies !== undefined) throw new Error('give --cookies or --remote, not both')
-        if (options.remote) {
-          const report = await host.loginRemote(ref, (view) => {
-            io.out(`1. On your own machine, open the tunnel (keep it running):\n     ${view.ssh}\n`)
-            io.out(`2. Open this address in your browser:\n     ${view.url}\n`)
-            io.out(
-              `3. Sign in and clear any check by hand, then press Save. The session ends at ${new Date(view.expiresAt).toLocaleTimeString()}; Ctrl-C here cancels it.\n`,
-            )
-          })
+      select(
+        async () => {
+          if (options.remote && options.cookies !== undefined) throw new Error('give --cookies or --remote, not both')
+          if (options.remote) {
+            const report = await host.loginRemote(ref, (view) => {
+              io.out(`1. On your own machine, open the tunnel (keep it running):\n     ${view.ssh}\n`)
+              io.out(`2. Open this address in your browser:\n     ${view.url}\n`)
+              io.out(
+                `3. Sign in and clear any check by hand, then press Save. The session ends at ${new Date(view.expiresAt).toLocaleTimeString()}; Ctrl-C here cancels it.\n`,
+              )
+            })
+            io.out(`${ref}: ${report.signedIn ? 'signed in' : `not signed in: ${report.detail}`}\n`)
+            // Ctrl-C sent the cancel; the command left the sign-in, it did not finish it.
+            if (report.interrupted) return EXIT_INTERRUPTED
+            return report.signedIn ? 0 : 1
+          }
+          const cookies = options.cookies === undefined ? undefined : readFileSync(options.cookies, 'utf8')
+          const report = (await host.call('workers.login', given({ ref, cookies }))) as LoginView
+          if (report.imported !== undefined) io.out(`imported ${report.imported} cookie(s), skipped ${report.skipped ?? 0} of other sites\n`)
           io.out(`${ref}: ${report.signedIn ? 'signed in' : `not signed in: ${report.detail}`}\n`)
           return report.signedIn ? 0 : 1
-        }
-        const cookies = options.cookies === undefined ? undefined : readFileSync(options.cookies, 'utf8')
-        const report = (await host.call('workers.login', given({ ref, cookies }))) as LoginView
-        if (report.imported !== undefined) io.out(`imported ${report.imported} cookie(s), skipped ${report.skipped ?? 0} of other sites\n`)
-        io.out(`${ref}: ${report.signedIn ? 'signed in' : `not signed in: ${report.detail}`}\n`)
-        return report.signedIn ? 0 : 1
-      })
+        },
+        { waits: options.remote },
+      )
     })
   workers
     .command('recheck <ref>')
@@ -471,21 +492,26 @@ export function buildProgram(host: HostClient, io: CliIo, select: (run: Run) => 
     .option('--no-run', 'admit only')
     .option('--cancel-on-interrupt', 'at Ctrl-C cancel the Work and follow it to its end (without it, Ctrl-C detaches and the Work goes on in the Host)')
     .action((branch: string, options: { repo: string; worker?: string; run: boolean; cancelOnInterrupt?: boolean }) => {
-      select(async () => {
-        const made = await host.call(
-          'milestone.merge',
-          given({ repository: resolve(options.repo), branch, ...readWorkflowFile('merge'), worker: options.worker, run: false }),
-        )
-        io.out(`${made.work.id}\n`)
-        if (!options.run) return 0
-        const followed = await host.run(made.work.id, { cancelOnInterrupt: options.cancelOnInterrupt })
-        const code = exitOf(followed)
-        if (code !== 0 && typeof followed !== 'string')
-          io.err(
-            `${branch} was not merged into dev. Items merged into ${branch} since it was cut: ${made.items.length ? made.items.join(', ') : 'none found'}\n`,
+      select(
+        async () => {
+          const made = await host.call(
+            'milestone.merge',
+            given({ repository: resolve(options.repo), branch, ...readWorkflowFile('merge'), worker: options.worker, run: options.run }),
           )
-        return code
-      })
+          io.out(`${made.work.id}\n`)
+          if (!options.run) return 0
+          // Item i-114: the Host admits and starts in the one call (as `work submit` does); this only follows.
+          const followed = await host.wait(made.work.id, { cancelOnInterrupt: options.cancelOnInterrupt })
+          const code = exitOf(followed)
+          // Held can still merge after `system approve`, and a detached follower says nothing of the outcome.
+          if (typeof followed !== 'string' && ['failed', 'cancelled'].includes(followed.state.status))
+            io.err(
+              `${branch} was not merged into dev. Items merged into ${branch} since it was cut: ${made.items.length ? made.items.join(', ') : 'none found'}\n`,
+            )
+          return code
+        },
+        { waits: options.run },
+      )
     })
   const credentials = program.command('credentials').description('store Worker tokens in the DSH credential store; values are never printed')
   credentials
@@ -527,23 +553,26 @@ export function buildProgram(host: HostClient, io: CliIo, select: (run: Run) => 
     .option('--cancel-on-interrupt', 'at Ctrl-C cancel the Work and follow it to its end (without it, Ctrl-C detaches and the Work goes on in the Host)')
     .action(
       (options: { workflow?: string; capability?: string[]; input?: string; worker?: string; force?: boolean; run: boolean; cancelOnInterrupt?: boolean }) => {
-        select(async () => {
-          if (Boolean(options.workflow) === Boolean(options.capability)) throw new Error('give exactly one of --workflow and --capability')
-          const admitted = await host.call(
-            'work.submit',
-            given({
-              ...(options.workflow ? readWorkflowFile(options.workflow) : { capabilities: options.capability }),
-              input: options.input,
-              worker: options.worker,
-              force: options.force,
-              // Item submitrun-1: the Host admits and starts in this one call, so a caller stopped after it leaves a running Work, never one nobody starts.
-              run: options.run,
-            }),
-          )
-          io.out(`${admitted.id}\n`)
-          if (!options.run) return 0
-          return exitOf(await host.wait(admitted.id, { cancelOnInterrupt: options.cancelOnInterrupt }))
-        })
+        select(
+          async () => {
+            if (Boolean(options.workflow) === Boolean(options.capability)) throw new Error('give exactly one of --workflow and --capability')
+            const admitted = await host.call(
+              'work.submit',
+              given({
+                ...(options.workflow ? readWorkflowFile(options.workflow) : { capabilities: options.capability }),
+                input: options.input,
+                worker: options.worker,
+                force: options.force,
+                // Item submitrun-1: the Host admits and starts in this one call, so a caller stopped after it leaves a running Work, never one nobody starts.
+                run: options.run,
+              }),
+            )
+            io.out(`${admitted.id}\n`)
+            if (!options.run) return 0
+            return exitOf(await host.wait(admitted.id, { cancelOnInterrupt: options.cancelOnInterrupt }))
+          },
+          { waits: options.run },
+        )
       },
     )
   work
@@ -554,17 +583,21 @@ export function buildProgram(host: HostClient, io: CliIo, select: (run: Run) => 
     .option('--reason <text>', 'why', 'cancelled by the operator')
     .option('--wait', 'wait until the running host has recorded the cancellation')
     .action((workId: string, options: { reason: string; wait?: boolean }) => {
-      select(async () => {
-        const outcome = await host.call('work.cancel', { workId, reason: options.reason })
-        if (outcome !== 'requested') {
-          io.out(`${workId} cancelled\n`)
-          return exitCode(outcome.state.status)
-        }
-        io.out(`${workId}: cancellation requested from the running host\n`)
-        if (!options.wait) return 0
-        if ((await host.wait(workId)) !== 'detached') io.out(`${workId}: the running host has stopped; see system work show\n`)
-        return 0
-      })
+      select(
+        async () => {
+          const outcome = await host.call('work.cancel', { workId, reason: options.reason })
+          if (outcome !== 'requested') {
+            io.out(`${workId} cancelled\n`)
+            return exitCode(outcome.state.status)
+          }
+          io.out(`${workId}: cancellation requested from the running host\n`)
+          if (!options.wait) return 0
+          const followed = await host.wait(workId)
+          if (typeof followed !== 'string') io.out(`${workId} ${followed.state.status}\n`)
+          return exitOf(followed)
+        },
+        { waits: options.wait },
+      )
     })
   /** Whether `step` of the Work's pinned spec is a verify step. */
   const isVerifyStep = async (workId: string, step: string): Promise<boolean> => {
@@ -615,31 +648,34 @@ export function buildProgram(host: HostClient, io: CliIo, select: (run: Run) => 
     .option('--cancel-on-interrupt', 'at Ctrl-C cancel the Work and follow it to its end (without it, Ctrl-C detaches)')
     .action(
       (workId: string | undefined, options: { step?: string; worker?: string; reason: string; cancelOnInterrupt?: boolean; held?: boolean; repo?: string }) => {
-        select(async () => {
-          if (options.held) {
-            if (workId) throw new Error('--held takes no Work ID')
-            if (!options.repo) throw new Error('--held needs --repo <path>')
-            if (!options.step) throw new Error('--held needs --step <verify step>')
-            return retryHeld(options.repo, options.step, options.reason)
-          }
-          if (!workId) throw new Error('give a Work ID, or --held with --repo and --step')
-          // Choosing among runs of a check is the operator's (ADR-0011): the same typed confirmation as `system approve`.
-          if (options.step && (await isVerifyStep(workId, options.step))) {
-            if (options.worker) throw new Error(`${options.step} is a verify step; --worker names Workers only`)
-            await io.confirmHuman(
-              `Verifying again is a human's decision. Type exactly ${shortCode(workId)} to run ${options.step} again\n> `,
-              shortCode(workId),
+        select(
+          async () => {
+            if (options.held) {
+              if (workId) throw new Error('--held takes no Work ID')
+              if (!options.repo) throw new Error('--held needs --repo <path>')
+              if (!options.step) throw new Error('--held needs --step <verify step>')
+              return retryHeld(options.repo, options.step, options.reason)
+            }
+            if (!workId) throw new Error('give a Work ID, or --held with --repo and --step')
+            // Choosing among runs of a check is the operator's (ADR-0011): the same typed confirmation as `system approve`.
+            if (options.step && (await isVerifyStep(workId, options.step))) {
+              if (options.worker) throw new Error(`${options.step} is a verify step; --worker names Workers only`)
+              await io.confirmHuman(
+                `Verifying again is a human's decision. Type exactly ${shortCode(workId)} to run ${options.step} again\n> `,
+                shortCode(workId),
+              )
+              // An operator operation: it goes over the operator socket, as the Operator's.
+              await host.call('work.verifyAgain', given({ workId, step: options.step, reason: options.reason }))
+              return exitOf(await host.wait(workId, { cancelOnInterrupt: options.cancelOnInterrupt }))
+            }
+            return exitOf(
+              await host.retry(given({ workId, worker: options.worker, reason: options.reason, step: options.step }), {
+                cancelOnInterrupt: options.cancelOnInterrupt,
+              }),
             )
-            // An operator operation: it goes over the operator socket, as the Operator's.
-            await host.call('work.verifyAgain', given({ workId, step: options.step, reason: options.reason }))
-            return exitOf(await host.wait(workId, { cancelOnInterrupt: options.cancelOnInterrupt }))
-          }
-          return exitOf(
-            await host.retry(given({ workId, worker: options.worker, reason: options.reason, step: options.step }), {
-              cancelOnInterrupt: options.cancelOnInterrupt,
-            }),
-          )
-        })
+          },
+          { waits: !options.held },
+        )
       },
     )
   work
@@ -647,64 +683,73 @@ export function buildProgram(host: HostClient, io: CliIo, select: (run: Run) => 
     .description('advance admitted or interrupted Work until it is terminal')
     .option('--cancel-on-interrupt', 'at Ctrl-C cancel the Work and follow it to its end (without it, Ctrl-C detaches)')
     .action((workId: string, options: { cancelOnInterrupt?: boolean }) => {
-      select(async () => {
-        return exitOf(await host.run(workId, { cancelOnInterrupt: options.cancelOnInterrupt }))
-      })
+      select(
+        async () => {
+          return exitOf(await host.run(workId, { cancelOnInterrupt: options.cancelOnInterrupt }))
+        },
+        { waits: true },
+      )
     })
   work
     .command('wait <workId...>')
     .description(
-      'return when every Work, or with --any the first, has ended, is held or awaits approval; one line per Work (or one JSON object per Work with --json). Exit: with --any the code of the first Work to end; otherwise the worst among the Works (failed, cancelled, held, succeeded; 0 succeeded, 1 failed, 3 held or awaiting the Operator, 5 cancelled), 4 on timeout, 6 when the Host stayed unreachable (the code a follower such as submit also has when the Host unit is stopped)',
+      'return when every Work, or with --any the first, has ended, is held or awaits approval; one line per Work (or one JSON object per Work with --json). Exit: with --any the code of the first Work to end; otherwise the worst among the Works (failed, cancelled, held, succeeded; 0 succeeded, 1 failed, 3 held or awaiting the Operator, 5 cancelled), 4 on timeout, 130 when Ctrl-C detached (the Works go on in the Host), 69 when the Host stayed unreachable (the code a follower such as submit also has when the Host does not answer)',
     )
     .option('--any', 'return at the first Work that ended, not when all have')
     .option(
       '--timeout <minutes>',
-      'give up after this many minutes (exit 4; exit 6 if the Host was unreachable); without it, wait as long as the Host takes to come back',
+      'give up after this many minutes (exit 4; exit 69 if the Host was unreachable); without it, wait as long as the Host takes to come back',
     )
     .option('--json', 'print one JSON object per Work (NDJSON)')
     .action((workIds: string[], options: { any?: boolean; timeout?: string; json?: boolean }) => {
-      select(async () => {
-        let timeoutMs: number | undefined
-        if (options.timeout !== undefined) {
-          const minutes = Number(options.timeout)
-          if (!Number.isFinite(minutes) || minutes <= 0) throw new Error('--timeout takes a positive number of minutes')
-          timeoutMs = minutes * 60_000
-        }
-        const waited = await host.waitFor(workIds, { any: Boolean(options.any), timeoutMs })
-        if (waited.unreachable !== undefined) {
-          if (options.json) {
-            for (const workId of workIds) {
-              io.out(`${JSON.stringify({ id: workId, outcome: 'unreachable', exitCode: EXIT_HOST_UNREACHABLE, reason: waited.unreachable })}\n`)
+      select(
+        async () => {
+          let timeoutMs: number | undefined
+          if (options.timeout !== undefined) {
+            const minutes = Number(options.timeout)
+            if (!Number.isFinite(minutes) || minutes <= 0) throw new Error('--timeout takes a positive number of minutes')
+            timeoutMs = minutes * 60_000
+            // A timer holds at most 2^31-1 ms; a larger one fires after 1 ms.
+            if (timeoutMs > MAX_TIMER_MS) throw new Error(`--timeout takes at most ${Math.floor(MAX_TIMER_MS / 60_000)} minutes`)
+          }
+          const waited = await host.waitFor(workIds, { any: Boolean(options.any), timeoutMs })
+          if (waited.unreachable !== undefined) {
+            if (options.json) {
+              for (const workId of workIds) {
+                io.out(`${JSON.stringify({ id: workId, outcome: 'unreachable', exitCode: EXIT_HOST_UNREACHABLE, reason: waited.unreachable })}\n`)
+              }
+            }
+            io.err(
+              `system: the System Host did not answer${timeoutMs === undefined ? '' : ` within the ${Math.round((timeoutMs / 60_000) * 10) / 10} minutes of --timeout`}; the Works were not read and may still be running (exit ${EXIT_HOST_UNREACHABLE}); see docs/operations/recovery.md, "The Host is not answering"\n`,
+            )
+            return EXIT_HOST_UNREACHABLE
+          }
+          for (const { id, state } of waited.records) {
+            const why = state.reason ?? (state.status === 'held' && state.awaiting ? `awaiting ${state.awaiting}` : undefined)
+            if (options.json) {
+              const isTimeout = waited.timedOut && !TERMINAL.has(state.status)
+              const outcome = isTimeout ? 'timeout' : state.status
+              const code = isTimeout ? 4 : exitCode(state.status)
+              io.out(
+                `${JSON.stringify({ id, status: state.status, outcome, exitCode: code, ...(state.awaiting ? { awaiting: state.awaiting } : {}), ...(why ? { reason: why } : {}) })}\n`,
+              )
+            } else {
+              io.out(`${id}  ${state.status}${why ? `  ${why}` : ''}\n`)
             }
           }
-          io.err(
-            `system: the System Host did not answer${timeoutMs === undefined ? '' : ` within the ${Math.round((timeoutMs / 60_000) * 10) / 10} minutes of --timeout`}; the Works were not read and may still be running (exit ${EXIT_HOST_UNREACHABLE}); see docs/operations/recovery.md, "The Host is not answering"\n`,
-          )
-          return EXIT_HOST_UNREACHABLE
-        }
-        for (const { id, state } of waited.records) {
-          const why = state.reason ?? (state.status === 'held' && state.awaiting ? `awaiting ${state.awaiting}` : undefined)
-          if (options.json) {
-            const isTimeout = waited.timedOut && !TERMINAL.has(state.status)
-            const outcome = isTimeout ? 'timeout' : state.status
-            const code = isTimeout ? 4 : exitCode(state.status)
-            io.out(
-              `${JSON.stringify({ id, status: state.status, outcome, exitCode: code, ...(state.awaiting ? { awaiting: state.awaiting } : {}), ...(why ? { reason: why } : {}) })}\n`,
-            )
-          } else {
-            io.out(`${id}  ${state.status}${why ? `  ${why}` : ''}\n`)
+          if (waited.interrupted) return EXIT_INTERRUPTED
+          if (waited.timedOut) {
+            io.err(`system: timed out after ${options.timeout} minutes; the Works above had not ended (exit 4)\n`)
+            return 4
           }
-        }
-        if (waited.timedOut) {
-          io.err(`system: timed out after ${options.timeout} minutes; the Works above had not ended (exit 4)\n`)
-          return 4
-        }
-        if (options.any) {
-          const decider = waited.records.find((record) => record.id === waited.decided)
-          return decider ? exitCode(decider.state.status) : 0
-        }
-        return exitCode(worst(waited.records.map((record) => record.state.status)))
-      })
+          if (options.any) {
+            const decider = waited.records.find((record) => record.id === waited.decided)
+            return decider ? exitCode(decider.state.status) : 0
+          }
+          return exitCode(worst(waited.records.map((record) => record.state.status)))
+        },
+        { waits: true },
+      )
     })
   work
     .command('show <workId...>')
@@ -769,11 +814,7 @@ export function buildProgram(host: HostClient, io: CliIo, select: (run: Run) => 
         }
         const escaped = options.escaped === undefined ? undefined : Number(options.escaped)
         if (escaped !== undefined && !(Number.isInteger(escaped) && escaped >= 0)) throw new Error('--escaped is a count')
-        const report = await host.call('work.report', {
-          since: options.since!,
-          ...(options.until === undefined ? {} : { until: options.until }),
-          ...(escaped === undefined ? {} : { escaped }),
-        })
+        const report = await host.call('work.report', given({ since: options.since!, until: options.until, escaped }))
         // A date with no zone is read as UTC, not as the caller's local time: say which instant that is.
         const sinceUtc = zonelessUtc(options.since!)
         if (sinceUtc) io.err(`system: --since ${options.since} has no zone and is read as UTC: ${sinceUtc}\n`)
@@ -934,8 +975,8 @@ function formatTrace(trace: WorkTrace): string {
   return lines.join('\n')
 }
 
-/** The exit code of a followed Work; leaving it running in the Host is not a failure. */
-const exitOf = (followed: Followed): number => (typeof followed === 'string' ? 0 : exitCode(followed.state.status))
+/** The exit code of a followed Work; a detach (Ctrl-C) leaves it running in the Host: `EXIT_INTERRUPTED`, so `&& deploy` does not run. */
+const exitOf = (followed: Followed): number => (typeof followed === 'string' ? EXIT_INTERRUPTED : exitCode(followed.state.status))
 
 /** The worst of ended statuses: failed, then cancelled (an operator stopped it), then held, then succeeded; others are ignored. */
 const worst = (statuses: string[]): string => {
@@ -943,10 +984,13 @@ const worst = (statuses: string[]): string => {
   return rank.find((status) => statuses.includes(status)) ?? 'succeeded'
 }
 
-/** Exit code when the Host stayed unreachable (`work wait`'s bound) or its unit stayed stopped under a follower: not a Work's status, never 0. */
-export const EXIT_HOST_UNREACHABLE = 6
+/** Exit code of a wait that Ctrl-C detached (128 + SIGINT): the Work goes on in the Host. Not a Work's status. */
+export const EXIT_INTERRUPTED = 130
 
-/** succeeded 0, failed 1, held for the operator 3, not terminal 4, cancelled 5 (6 is `work wait`'s, not a Work status). */
-export function exitCode(status: string): number {
+/** Exit code when the Host stayed unreachable (`work wait`'s bound), did not answer a waiting command, or its unit stayed stopped under a follower (EX_UNAVAILABLE of sysexits.h): not a Work's status, never 0. */
+export const EXIT_HOST_UNREACHABLE = 69
+
+/** succeeded 0, failed 1, held for the operator 3, not terminal 4, cancelled 5 (69 and 130 are not Work statuses). */
+function exitCode(status: string): number {
   return { succeeded: 0, failed: 1, held: 3, cancelled: 5 }[status] ?? 4
 }

@@ -8,6 +8,7 @@ import { TASK_KIND, taskSchema, type WorkerPort, type WorkerRequest } from '@sys
 import { fakeClaudeHome, tempDir } from '../../testing/support/accounts.ts'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { nodeSubprocess } from '../../testing/support/process.ts'
+import { claudeUsage, fakeQuotaCli } from '../../testing/support/quota.ts'
 import { observed, viewOf } from '../../testing/support/accounts-view.ts'
 import { apply, type AccountConfig } from '../src/index.ts'
 
@@ -191,4 +192,80 @@ test('lockkind-4: recheck removes a stored lock and says when it was recorded; o
   assert.equal((await row.accounts())[0]!.available, true)
   assert.equal((await (await mount(dir, agy(), { value: 'tok' }, { store })).accounts())[0]!.available, true, 'a new row reads no lock')
   assert.equal(spawned <= after, true)
+})
+
+test('after an Attempt fails signed-out, the quota answer of an Account with no quota reader says signedOut, and a recheck removes the mark without spawning a process', async (t) => {
+  const dir = tempDir('signout-')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const home = join(dir, 'agy-home')
+  mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true })
+  writeFileSync(join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), '{}')
+  const agy: AccountConfig = { ref: 'antigravity/1', runtime: 'antigravity', capabilities: ['research'], command: fake, agyHome: home }
+  const stand = nodeSubprocess()
+  const row = await mount(dir, agy, { value: 'tok' }, { subprocess: stand })
+  const noReader = { unreadable: 'no quota reader for antigravity/1' }
+  assert.deepEqual(await row.quota('antigravity/1'), noReader)
+  const result = await row.run('FAKE:signedout')
+  assert.equal(result.failure?.kind, 'signed-out')
+  assert.deepEqual(await row.quota('antigravity/1'), { unreadable: 'signed out', signedOut: true })
+  const spawned = stand.spawned.length
+  const report = await row.recheck()
+  assert.equal(report!.ready, true)
+  assert.match(report!.detail, /signed-out/)
+  assert.equal(stand.spawned.length, spawned, 'recheck spawns nothing')
+  assert.equal((await row.accounts())[0]!.available, true)
+  assert.deepEqual(await row.quota('antigravity/1'), noReader)
+  assert.deepEqual(await row.recheck(), { ready: true, state: 'ready', detail: 'not locked' })
+})
+
+test('after an Attempt fails signed-out, the quota answer of an Account whose quota read is unreadable says signedOut until a recheck or a success', async (t) => {
+  const dir = tempDir('signout-')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const row = await mount(dir, claude(dir), { value: 'tok' })
+  const own = await row.quota('claude-code/1')
+  assert.ok('unreadable' in own && !own.signedOut, JSON.stringify(own))
+  assert.equal((await row.run('FAKE:signedout')).failure?.kind, 'signed-out')
+  assert.deepEqual(await row.quota('claude-code/1'), { unreadable: 'signed out', signedOut: true })
+  await row.recheck()
+  assert.deepEqual(await row.quota('claude-code/1'), own)
+  await row.run('FAKE:signedout')
+  assert.deepEqual(await row.quota('claude-code/1'), { unreadable: 'signed out', signedOut: true })
+  assert.equal((await row.run('hello')).status, 'succeeded')
+  assert.deepEqual(await row.quota('claude-code/1'), own)
+})
+
+test("after a signed-out Attempt, a changed credential makes the quota answer the read's own report with no status read between", async (t) => {
+  const dir = tempDir('signout-')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const credential = { value: 'revoked-token' }
+  const row = await mount(dir, claude(dir, { tokenRef: 'MY_TOKEN' }), credential)
+  const own = await row.quota('claude-code/1')
+  assert.ok('unreadable' in own && !own.signedOut, JSON.stringify(own))
+  assert.equal((await row.run('FAKE:signedout')).failure?.kind, 'signed-out')
+  assert.deepEqual(await row.quota('claude-code/1'), { unreadable: 'signed out', signedOut: true })
+  credential.value = 'new-token'
+  assert.deepEqual(await row.quota('claude-code/1'), own)
+  assert.equal((await row.accounts())[0]!.available, true)
+})
+
+test("a recheck of an Account whose quota read marked it signed out drops the cached read, so the next quota answer is the provider's new one", async (t) => {
+  const dir = tempDir('signout-')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const errorFile = join(dir, 'error.txt')
+  const readable = claudeUsage({ five_hour: { utilization: 42, resets_at: '2099-01-01T00:00:00.000Z' } })
+  const fakeCli = fakeQuotaCli(join(dir, 'cli'), { kind: 'claude', version: '2.1.322', answer: readable, errorFile })
+  const row = await mount(dir, claude(dir, { command: fakeCli.command }), { value: 'tok' })
+  writeFileSync(errorFile, '401 Unauthorized')
+  assert.deepEqual(await row.quota('claude-code/1'), { unreadable: 'signed out', signedOut: true })
+  assert.equal((await row.accounts())[0]!.available, false)
+  // Still signed out: the recheck drops the cache, the next read asks again and marks it again.
+  await row.recheck()
+  assert.deepEqual(await row.quota('claude-code/1'), { unreadable: 'signed out', signedOut: true })
+  assert.equal((await row.accounts())[0]!.available, false)
+  // Repaired login: the recheck drops the cache and the next read is the provider's new answer.
+  rmSync(errorFile)
+  await row.recheck()
+  const report = await row.quota('claude-code/1')
+  assert.ok('windows' in report, JSON.stringify(report))
+  assert.equal((await row.accounts())[0]!.available, true)
 })

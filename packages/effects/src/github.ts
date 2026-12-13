@@ -254,7 +254,16 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       const text = (await response.text()).slice(0, 300)
       throw new GitHubError(`GitHub ${method} ${path}: HTTP ${response.status} ${text}`, response.status, text)
     }
-    return (await response.json()) as T
+    const answer = (await response.json()) as T
+    // GitHub answers a refused GraphQL call HTTP 200 with `errors`: the call failed.
+    if (path === '/graphql') {
+      const errors = (answer as { errors?: { message?: unknown }[] } | null)?.errors
+      if (Array.isArray(errors) && errors.length > 0) {
+        const text = String(errors[0]?.message ?? '').slice(0, 300)
+        throw new GitHubError(`GitHub ${method} ${path}: ${text}`, response.status, text)
+      }
+    }
+    return answer
   }
 
   /** The branch's open pull requests. */
@@ -441,7 +450,12 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       let mergeSubject: string | undefined
       let skippedChecks: string[] | undefined
       // The merge commit an operator approved is pushed as it is while the base is still the tip it was made on; any other is checked.
-      const approved = intent.approvedMerge ? approvedOn(intent.approvedMerge, tip) : undefined
+      const approvedCandidate = intent.approvedMerge ? approvedOn(intent.approvedMerge, tip) : undefined
+      // It is pushed only when it holds the change (as pushChecked); an approval made for another subject is not used, an ancestor error counts as no.
+      const approved =
+        approvedCandidate && (approvedCandidate === change || (await isAncestor(t.tree.repository, change, approvedCandidate).catch(() => false)))
+          ? approvedCandidate
+          : undefined
       // ADR-0027 decision 2: the merge the checks step checked is pushed as it is while the base is still its parent, and runs no check; it must hold the change.
       const checkedCommit = !approved && intent.checkedMerge ? approvedOn(intent.checkedMerge, tip) : undefined
       const pushChecked = checkedCommit && (await isAncestor(t.tree.repository, change, checkedCommit).catch(() => false)) ? checkedCommit : undefined

@@ -47,3 +47,21 @@ for (const flag of ['--version', '-V']) {
     }
   })
 }
+
+/** Item i-113: `--help` and `-h` go to the thin client: System's usage, exit 0, no profile, nothing written. */
+test('system --help and -h with no profile print the usage of the commands and exit 0 and write nothing', () => {
+  for (const flag of ['--help', '-h']) {
+    const home = mkdtempSync(join(tmpdir(), 'system-help-'))
+    try {
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, SYSTEM_NO_SERVICE: '1' }
+      delete env.DSH_HOME
+      delete env.SYSTEM_INSTALL
+      const ran = spawnSync(process.execPath, [entryOf(repo), flag], { env, encoding: 'utf8', timeout: 30_000 })
+      assert.equal(ran.status, 0, `${flag}: ${ran.stderr}`)
+      assert.match(ran.stdout, /^\s+work\b/m)
+      assert.deepEqual(readdirSync(home), [])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
+})

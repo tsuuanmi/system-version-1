@@ -175,3 +175,9 @@ test('i-38: a check failure with cause base-broken on a verdict is the Outside c
   assert.equal(outsideCause({ kind: 'check', check: 'unit' }, 'verdict'), undefined)
   assert.equal(failureClass({ kind: 'verdict', failure, outside: 'base-broken' }), 'base-broken')
 })
+
+test('i-40: a check failure with cause unstable on a verdict is an Outside cause and has its own class', () => {
+  const failure = { kind: 'check', check: 'unit', cause: 'unstable' } as const
+  assert.equal(outsideCause(failure, 'verdict'), 'unstable')
+  assert.equal(failureClass({ kind: 'verdict', failure, outside: 'unstable' }), 'unstable')
+})

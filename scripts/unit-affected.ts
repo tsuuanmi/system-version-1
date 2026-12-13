@@ -9,7 +9,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { affected, changedFiles, flag, packages } from './affected.ts'
-import { unit } from './test-sets.ts'
+import { reporterArgs, unit } from './test-sets.ts'
 
 const ROOT = ['package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'packages/testing/package.json', '.system/**']
 
@@ -24,7 +24,7 @@ console.log(`unit-affected: ${dirs.length ? dirs.join(', ') : 'no package'}${sel
 // The `unit` set's files of these packages: the upgrade rehearsal (two release builds, the `upgrade` check's) never runs here.
 const files = unit(dirs)
 if (files.length === 0) process.exit(0)
-const r = spawnSync(process.execPath, ['--import', './packages/testing/support/clean-git-env.mjs', '--test', ...files], {
+const r = spawnSync(process.execPath, ['--import', './packages/testing/support/clean-git-env.mjs', '--test', ...reporterArgs(), ...files], {
   stdio: 'inherit',
   env: { ...process.env, SYSTEM_NO_BROWSER: '1' },
 })

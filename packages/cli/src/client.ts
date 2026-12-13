@@ -5,9 +5,9 @@
  */
 import type { Caller } from '@system/work'
 import { VERSION, connectHello, type Client } from '@system/host-protocol'
-import { CONNECT_RETRY, errorLine, explain, HostGone, hostClient, openCurrent, type Code } from '@system/host-protocol/client'
+import { CONNECT_RETRY, errorLine, explain, hostClient, hostDidNotAnswer, openCurrent, type Code } from '@system/host-protocol/client'
 import { operatorSocketPath } from '@system/host-protocol/socket'
-import { buildProgram, EXIT_HOST_UNREACHABLE, type Extension, type Run } from './cli.ts'
+import { buildProgram, EXIT_HOST_UNREACHABLE, type Extension, type Run, type SelectOptions } from './cli.ts'
 import { hostAway } from './outlook.ts'
 import { confirmHuman, readSecret } from './io.ts'
 
@@ -65,6 +65,7 @@ export async function main(args: string[], home: string, runMcp?: RunMcp, extens
     )
   }
   let selected: Run | undefined
+  let waits = false
   const io = {
     out,
     err,
@@ -77,8 +78,9 @@ export async function main(args: string[], home: string, runMcp?: RunMcp, extens
   buildProgram(
     hostClient({ open, err, reconnectMs: testMs('SYSTEM_WAIT_RECONNECT_MS'), retryMs: testMs('SYSTEM_WAIT_RETRY_MS'), away: () => hostAway(home) }),
     io,
-    (run) => {
+    (run, options?: SelectOptions) => {
       selected = run
+      waits = options?.waits === true
     },
     home,
     extensions,
@@ -87,7 +89,12 @@ export async function main(args: string[], home: string, runMcp?: RunMcp, extens
   try {
     return await selected()
   } catch (error) {
+    // A waiting command that got no answer from the Host says so in its own code (by error class, never by message).
+    if (waits && hostDidNotAnswer(error)) {
+      err(errorLine(explain(error, home)).replace(/\n$/, ` (exit ${EXIT_HOST_UNREACHABLE})\n`))
+      return EXIT_HOST_UNREACHABLE
+    }
     err(errorLine(explain(error, home)))
-    return error instanceof HostGone ? EXIT_HOST_UNREACHABLE : 1
+    return 1
   }
 }

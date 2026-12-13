@@ -197,11 +197,14 @@ export interface AvailableCapabilities {
 
 export class WorkflowError extends Error {
   readonly problems: string[]
+  /** The parsed YAML is not a mapping (a word, a number, a list, an empty text). */
+  readonly notAMapping: boolean
 
-  constructor(problems: string[]) {
+  constructor(problems: string[], options: { notAMapping?: boolean } = {}) {
     super(`invalid workflow: ${problems.join('; ')}`)
     this.name = 'WorkflowError'
     this.problems = problems
+    this.notAMapping = options.notAMapping === true
   }
 }
 
@@ -213,6 +216,10 @@ export function parseWorkflow(text: string): Workflow {
   } catch (error) {
     throw new WorkflowError([`not valid YAML: ${(error as Error).message}`])
   }
+  if (typeof data !== 'object' || data === null || Array.isArray(data))
+    throw new WorkflowError([`(root): expected object, received ${data === null ? 'null' : Array.isArray(data) ? 'array' : typeof data}`], {
+      notAMapping: true,
+    })
   const parsed = workflowSchema.safeParse(data)
   if (!parsed.success) {
     throw new WorkflowError(parsed.error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`))

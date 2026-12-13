@@ -5,7 +5,7 @@
  * on newer code, with `notifications/tools/list_changed`), with the row's zod params as JSON Schema and
  * its summary as the description; each call is forwarded over the socket. A call
  * that finds the connection closed (the Host restarted) reconnects once and is
- * sent again only if its repeat is idempotent: a read, or a write with a `commandId` (made here when the caller gave none). It
+ * sent again only if its repeat is idempotent: a read, an `idempotent` write, or a `once` write with a `commandId` (made here when the caller gave none). It
  * decides nothing: who may do what is the Host's, from the caller it declares.
  * Each tool declares the `outputSchema` of its row's `result` and returns `structuredContent` beside its text (a result that is
  * not an object is the `result` of one). Each Work is also a resource, `system://work/<id>`, whose reading
@@ -34,11 +34,12 @@ import { readWorkflowFile } from '@system/work/workflow-files'
 import { releaseEntry } from '@system/install/service'
 import { isWorkflowName } from '@system/workflows'
 
-export type { Code }
+/** A code's operation table, for its shapes only (no handler runs here). */
+const tableOfCode = ({ operations, tableOf }: Code): Methods => tableOf(operations({} as Services))
 
-/** The MCP tools of a code's table, for its shapes only (no handler runs here): one per row with `authority: 'caller'`. */
-export const toolsOf = ({ operations, tableOf }: Code) =>
-  Object.entries(tableOf(operations({} as Services)))
+/** The MCP tools of a code's table: one per row with `authority: 'caller'`. */
+export const toolsOf = (code: Code) =>
+  Object.entries(tableOfCode(code))
     .filter(([name, row]) => row.authority === 'caller' && !HOST_ONLY.has(name))
     .map(([name, row]) => ({
       name,
@@ -54,15 +55,9 @@ const HOST_ONLY = new Set(['approval.policy'])
 
 export const tools = toolsOf({ operations, tableOf })
 
-/** The call policy's rows of a code's table (which operations only read, which take a `commandId`), for its shapes only. */
-const rowsOfCode = ({ operations, tableOf }: Code): Map<string, Row> => rowsOf(tableOf(operations({} as Services)))
-/** A code's table, for the shape of each result (`structuredContent`). */
-const methodsOfCode = ({ operations, tableOf }: Code): Methods => tableOf(operations({} as Services))
+/** The table of the code this process runs: the shape of each result (`structuredContent`) and of the rows the approval tools forward. */
+const TABLE = tableOfCode({ operations, tableOf })
 
-/**
- * What a session is told when it connects (the MCP `instructions`), so that
- * it can use System from any repository without reading System's docs.
- */
 /** `work.submit`'s `workflow` as a bundled Workflow's name, or a path: one line ending in .yaml or .yml. The MCP server runs on the Host's machine, so it reads the file as the CLI does; anything else is contents. */
 function withWorkflowFile(method: string, args: Record<string, unknown>): Record<string, unknown> {
   // ckt-8: `milestone.merge` without a `workflow` runs the bundled integration Workflow.
@@ -81,6 +76,10 @@ function withWorkflowFile(method: string, args: Record<string, unknown>): Record
   }
 }
 
+/**
+ * What a session is told when it connects (the MCP `instructions`), so that
+ * it can use System from any repository without reading System's docs.
+ */
 export const INSTRUCTIONS = `System is the durable work control plane on this machine. This session is a
 caller: a Worker (a separate agent, in a clean worktree of the repository)
 makes the change, and results come back as Artifact IDs.
@@ -123,8 +122,8 @@ Steps (the tools may be shown as status, item_claim, task_new, work_submit, with
    Anchor, \`<path>: "<verbatim excerpt>"\`, and task_new refuses a line
    that breaks the Anchor rule (force does not lift it); a Pass skips it as
    "needs Anchors".
-   One Item fits one Worker attempt (about an hour): split a Done when with
-   several independent parts into several Items. Template:
+   An Item is split only where its parts are independent; a good Item is one
+   whose requirement is clear, not one that is small (ADR-0044). Template:
    packages/workflows/README.md of System.
 3. \`work_submit\` with the Workflow name \`develop\` for any change to a repository
    (the Worker writes the tests first, then the code, and runs the checks);
@@ -182,6 +181,13 @@ recommends (\`denied\`, or a verify step asked again) and the weakness in
 prompt decides nothing:
 the caller does not call again for the same Works or Account and asks the
 operator in chat.
+When the profile's \`approval.confirm\` is false (ADR-0045, temporary), \`approval.decide\`,
+\`work.verifyAgain\` and \`release.approve\` are listed without
+\`_meta["anthropic/requiresUserInteraction"]\`: for those the calling session
+decides and gives its reason, and the client shows no prompt, so the caller states
+the decision and the reason in chat as it calls. A tool listed with the marker
+keeps the prompt as above, and \`workers.recheck\` and \`workers.loginRemote\`
+always do.
 - \`approval.decide\`: approve or deny held Works;
 - \`work.verifyAgain\`: ask a verify step of a Work again;
 - \`release.approve\`: approve a commit of the integration branch for release;
@@ -226,8 +232,13 @@ function boundShow(record: unknown): unknown {
 
 /** The text of a tool result: itself when within the bound, else its first bytes and a marker line with the full size and the call that returns the rest. */
 function boundText(text: string, tool: string): string {
+  return cutText(text, tool).text
+}
+
+/** `boundText` and whether it cut. */
+function cutText(text: string, tool: string): { text: string; cut: boolean } {
   const size = Buffer.byteLength(text)
-  if (size <= RESULT_BOUND) return text
+  if (size <= RESULT_BOUND) return { text, cut: false }
   const kept = Buffer.from(text)
     .subarray(0, RESULT_BOUND)
     .toString('utf8')
@@ -242,19 +253,27 @@ function boundText(text: string, tool: string): string {
           : tool === 'work.trace'
             ? 'call `artifact.cat` on the log or check-run IDs, or run `system work trace` in the CLI'
             : `call \`${tool}\` again with narrower arguments for the rest`
-  return `${kept}\n[cut: the result is ${size} bytes, the first ${Buffer.byteLength(kept)} are shown; ${rest}]`
+  return { text: `${kept}\n[cut: the result is ${size} bytes, the first ${Buffer.byteLength(kept)} are shown; ${rest}]`, cut: true }
 }
 
 const DECIDE = 'approval.decide'
 
-/** The table's rows, for the shapes of the approval tools that forward one (`outputSchema`). */
-const ROWS = tableOf(operations({} as Services))
 /** The `outputSchema` of the row an approval tool forwards. */
-const outputOf = (name: string) => outputSchemaOf(ROWS[name]!)
-/** The `title` and `annotations` of an approval tool, derived as a table row's are: a write, not idempotent. */
+const outputOf = (name: string) => outputSchemaOf(TABLE[name]!)
+/**
+ * The `title` and `annotations` of an approval tool, derived as a table row's are (a write, not idempotent), and the `_meta` that has
+ * Claude Code ask the person at every call.
+ */
 const metaOf = (name: string) => {
   const annotations = annotationsOf(name, {})
-  return { title: annotations.title, annotations }
+  return { title: annotations.title, annotations, _meta: { 'anthropic/requiresUserInteraction': true } }
+}
+
+/** The tools whose prompt `approval.confirm: false` takes away (ADR-0045); the two account tools open a browser and keep it. */
+const NO_PROMPT = new Set(['approval.decide', 'work.verifyAgain', 'release.approve'])
+const withoutPrompt = <T extends object>(tool: T): T => {
+  const { _meta: _dropped, ...rest } = tool as T & { _meta?: unknown }
+  return rest as T
 }
 
 /** The client a request names (`clientInfo` in its envelope, MCP 2026-07-28), else the one the SDK holds from the session. */
@@ -283,7 +302,6 @@ const decideTool = {
     required: ['decided'],
   },
   ...metaOf('approval.decide'),
-  _meta: { 'anthropic/requiresUserInteraction': true },
 }
 
 const VERIFY_AGAIN = 'work.verifyAgain'
@@ -306,7 +324,6 @@ const verifyAgainTool = {
   },
   outputSchema: outputOf('work.verifyAgain'),
   ...metaOf('work.verifyAgain'),
-  _meta: { 'anthropic/requiresUserInteraction': true },
 }
 
 /** The tool `release.approve` (ADR-0036 decision 1): a commit of `dev` approved for release. */
@@ -322,27 +339,28 @@ const releaseApproveTool = {
   },
   outputSchema: outputOf('release.approve'),
   ...metaOf('release.approve'),
-  _meta: { 'anthropic/requiresUserInteraction': true },
 }
 
 const RECHECK = 'workers.recheck'
 const LOGIN_REMOTE = 'workers.loginRemote'
 const LOGIN_WAIT = 'workers.loginWait'
 
+/** The input of the two account tools: one browser Account. */
+const ACCOUNT_INPUT = {
+  type: 'object' as const,
+  properties: { ref: { type: 'string', minLength: 1, description: 'The Account, `web/<site>/<name>`.' } },
+  required: ['ref'],
+  additionalProperties: false,
+}
+
 /** The tool `workers.recheck` (ADR-0038 decision 1): a quarantined or cooling-down browser Account rechecked. */
 const recheckTool = {
   name: RECHECK,
   description:
     'Recheck a browser Account that is quarantined or cooling down, like `system workers recheck <ref>`: its profile opens headed on a private display and the sign-in is checked; nothing is sent. Returns `{ ready, state, detail }`. The client asks the person to confirm every call; it is sent to the Host as a human caller with channel `mcp`.',
-  inputSchema: {
-    type: 'object' as const,
-    properties: { ref: { type: 'string', minLength: 1, description: 'The Account, `web/<site>/<name>`.' } },
-    required: ['ref'],
-    additionalProperties: false,
-  },
+  inputSchema: ACCOUNT_INPUT,
   outputSchema: outputOf('workers.recheck'),
   ...metaOf('workers.recheck'),
-  _meta: { 'anthropic/requiresUserInteraction': true },
 }
 
 /** The tool `workers.loginRemote` (ADR-0038 decision 1): a remote sign-in of a browser Account started. */
@@ -350,15 +368,9 @@ const loginRemoteTool = {
   name: LOGIN_REMOTE,
   description:
     'Start a remote sign-in of a browser Account, like `system workers login <ref> --remote`: returns `{ url, port, ssh, expiresAt }`; the operator tunnels to the port over SSH. The client asks the person to confirm every call; it is sent to the Host as a human caller with channel `mcp`.',
-  inputSchema: {
-    type: 'object' as const,
-    properties: { ref: { type: 'string', minLength: 1, description: 'The Account, `web/<site>/<name>`.' } },
-    required: ['ref'],
-    additionalProperties: false,
-  },
+  inputSchema: ACCOUNT_INPUT,
   outputSchema: outputOf('workers.loginRemote'),
   ...metaOf('workers.loginRemote'),
-  _meta: { 'anthropic/requiresUserInteraction': true },
 }
 
 /** The kinds of operator operation `system mcp` may offer, each with its own switch in the profile (`accounts` is one switch for two tools). */
@@ -370,6 +382,9 @@ const APPROVALS: Record<Kind, { tools: { name: string }[]; label: string }> = {
   releaseApprove: { tools: [releaseApproveTool], label: 'approving a commit for release' },
   accounts: { tools: [recheckTool, loginRemoteTool], label: 'rechecking or signing in an Account' },
 }
+/** The operator-record rows whose Host stamps `now` as the `date` when none is given; the Host answers a repeat of their `commandId` from its `commands` table (i-52). */
+const DATED = new Set(['defect.add', 'defect.withdraw', 'artifact.confirm'])
+
 /** The kind a forwarded tool belongs to. */
 const FORWARDED: Record<string, Exclude<Kind, 'heldWork'>> = {
   [VERIFY_AGAIN]: 'verifyAgain',
@@ -424,6 +439,10 @@ interface Request {
 /** What the adapter answers: a result or an error. */
 type Answer = { result: Record<string, unknown> } | { error: { code: number; message: string } }
 
+/** A refusal the Host answered: this process's RpcError, or one of another release's class (same name, as `client.ts` matches it). */
+const answeredRefusal = (error: unknown): boolean =>
+  error instanceof RpcError || (error instanceof Error && error.constructor.name === 'RpcError' && typeof (error as { code?: unknown }).code === 'number')
+
 /** The MCP Tasks extension of 2026-07-28, in `capabilities.extensions` and in a request's `clientCapabilities`. */
 const TASKS = 'io.modelcontextprotocol/tasks'
 const CLIENT_CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities'
@@ -456,26 +475,24 @@ export function createMcpServer(
     announceHanded()
   }
   let current = tools
-  let rows = rowsOfCode({ operations, tableOf })
-  let methods = new Map(Object.entries(methodsOfCode({ operations, tableOf })))
+  /** The call policy's rows (which operations only read, which take a `commandId`) and each row's result shape. */
+  let rows: Map<string, Row> = rowsOf(TABLE)
+  let methods = new Map(Object.entries(TABLE))
   /** The Host runs newer code: list its tools; if its table cannot be read, keep the list. */
   const newCode = (code: Code) => {
     try {
+      const table = tableOfCode(code)
       current = toolsOf(code)
-      rows = rowsOfCode(code)
-      methods = new Map(Object.entries(methodsOfCode(code)))
+      rows = rowsOf(table)
+      methods = new Map(Object.entries(table))
     } catch {
       return
     }
     toolsChanged()
   }
-  const connectHost = async (): Promise<Client> => {
-    const client = await open(who, newCode)
-    return client
-  }
   let session: Promise<Client> | undefined
   const link = () =>
-    (session ??= connectHost().catch((error) => {
+    (session ??= open(who, newCode).catch((error) => {
       session = undefined
       throw error
     }))
@@ -491,12 +508,14 @@ export function createMcpServer(
    * What `system mcp` may offer this client: its name and the profile's switches, or why nothing: the client unnamed or not in the profile's
    * list, the policy unreadable.
    */
-  const allowed = async (meta: unknown): Promise<{ name: string; version: string; on: Record<Kind, boolean> } | { why: string; down?: true }> => {
+  const allowed = async (
+    meta: unknown,
+  ): Promise<{ name: string; version: string; on: Record<Kind, boolean>; confirm: boolean } | { why: string; down?: true }> => {
     const asked = (meta as Record<string, { name?: unknown; version?: unknown } | undefined> | undefined)?.[CLIENT_INFO]
     const held = server.getClientVersion()
     const named = typeof asked?.name === 'string' ? { name: asked.name, version: typeof asked.version === 'string' ? asked.version : '' } : held
     if (!named?.name) return { why: 'the client did not name itself (clientInfo)' }
-    let policy: { heldWork?: boolean; verifyAgain?: boolean; releaseApprove?: boolean; accounts?: boolean; clients?: string[] }
+    let policy: { heldWork?: boolean; verifyAgain?: boolean; releaseApprove?: boolean; accounts?: boolean; clients?: string[]; confirm?: boolean }
     try {
       policy = (await forwarded('approval.policy', {})) as typeof policy
     } catch (error) {
@@ -506,6 +525,8 @@ export function createMcpServer(
     return {
       name: named.name,
       version: named.version || 'unknown',
+      // A Host of the previous release gives no `confirm`: the prompt stays (ADR-0045).
+      confirm: policy.confirm !== false,
       on: {
         heldWork: policy.heldWork === true,
         verifyAgain: policy.verifyAgain === true,
@@ -545,7 +566,22 @@ export function createMcpServer(
     const probe = await asHuman(who)
     if (!('client' in probe)) return { tools: current, short: true }
     probe.client.close()
-    return { tools: [...current, ...kinds.flatMap((kind) => APPROVALS[kind].tools)], short: false }
+    const offered = kinds.flatMap((kind) => APPROVALS[kind].tools).map((tool) => (who.confirm || !NO_PROMPT.has(tool.name) ? tool : withoutPrompt(tool)))
+    return { tools: [...current, ...offered], short: false }
+  }
+  /** One list, waiting for the Host at most `connectRetryMs`: past it the list is the code's own tools, short, and the late answer is dropped. */
+  const bounded = async (meta: unknown): Promise<{ tools: unknown[]; short: boolean }> => {
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<{ tools: unknown[]; short: boolean }>((resolve) => {
+      timer = setTimeout(() => resolve({ tools: current, short: true }), CLOCKS.connectRetryMs).unref()
+    })
+    try {
+      const asked = listing(meta)
+      asked.catch(() => {}) // a refusal after the bound has no one to tell
+      return await Promise.race([asked, late])
+    } finally {
+      clearTimeout(timer)
+    }
   }
   let ended = false
   let checking = false
@@ -557,9 +593,8 @@ export function createMcpServer(
       while (!ended) {
         await new Promise((resolve) => setTimeout(resolve, CLOCKS.approvalListPollMs).unref())
         if (ended) return
-        const again = await listing(meta).catch(() => undefined)
-        if (!again) continue
-        if (again.short) continue
+        const again = await bounded(meta).catch(() => undefined)
+        if (!again || again.short) continue
         // A refusal by policy sends nothing; a complete list is announced.
         if (again.tools.length > current.length) toolsChanged()
         return
@@ -573,7 +608,7 @@ export function createMcpServer(
   }
   server.setRequestHandler('tools/list', async (_request, ctx) => {
     const meta = ctx.mcpReq.envelope
-    const { tools, short } = await listing(meta)
+    const { tools, short } = await bounded(meta)
     if (short) void checkAgain(meta)
     return { tools: tools as never }
   })
@@ -623,7 +658,7 @@ export function createMcpServer(
   /**
    * Run a Host call for a request: a failure is the request's error. A connection that was open and is found closed
    * (the Host restarted, e.g. a `system update`) is opened again, with the version handshake, and the call is sent
-   * once more, but only when its repeat is idempotent: a read, or a write with a `commandId` (made before the first send; the Host answers a
+   * once more, but only when its repeat is idempotent: a read, an `idempotent` write, or a `once` write with a `commandId` (made before the first send; the Host answers a
    * repeat from its receipt). Any other write may have been done before the connection closed, so it reports the
    * error and the next call reconnects.
    */
@@ -650,7 +685,10 @@ export function createMcpServer(
         { once: true },
       )
     }
-    const params = withCommandId(row, given, 'mcp-')
+    // The Host stamps `now` on a record without a `date`: the date is fixed here, at the first send, so the arguments of a repeat
+    // after a lost reply are the same ones as the first's. A date the caller gave is kept.
+    const dated = DATED.has(method) && !('date' in given) ? { ...given, date: new Date().toISOString() } : given
+    const params = withCommandId(row, dated, 'mcp-')
     const again = repeatable(row, params)
     let client: Client
     try {
@@ -691,12 +729,21 @@ export function createMcpServer(
       return { isError: true, content: [{ type: 'text' as const, text: (error as Error).message }] }
     }
   }
-  /** A Host result as the tool result `system mcp` gives: bounded text, and `structuredContent` when the row declares a result. */
-  const shownResult = (name: string, result: unknown) => {
+  /**
+   * A Host result as the tool result `system mcp` gives: bounded text, and `structuredContent` when the row declares a result.
+   * A result whose text is cut is an error result with the cut text and no `structuredContent`: a structured value is whole or absent
+   * (a cut one would break the `outputSchema`), and the SDK client does not check an error result against it.
+   */
+  const shownResult = (
+    name: string,
+    result: unknown,
+  ): { content: { type: 'text'; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean } => {
     const shown = name === 'work.show' ? boundShow(result) : result
     const method = methods.get(name)
+    const { text, cut } = cutText(JSON.stringify(shown) ?? 'null', name)
+    if (cut) return { isError: true, content: [{ type: 'text' as const, text }] }
     return {
-      content: [{ type: 'text' as const, text: boundText(JSON.stringify(shown) ?? 'null', name) }],
+      content: [{ type: 'text' as const, text }],
       ...(method?.result ? { structuredContent: structuredOf(method, shown) } : {}),
     }
   }
@@ -739,19 +786,9 @@ export function createMcpServer(
       record = await forwarded('work.show', { workId: taskId })
     } catch (error) {
       // The Host answered and refused (it knows no such Work): the ID names no task. Anything else is a Host that does not answer.
-      if (error instanceof RpcError) return refuse(-32602, `no task ${taskId}: ${error.message}`)
-      const now = new Date().toISOString()
-      return {
-        result: {
-          resultType: 'complete',
-          taskId,
-          status: 'failed',
-          createdAt: now,
-          lastUpdatedAt: now,
-          ttlMs: null,
-          error: { code: -32603, message: (error as Error).message },
-        },
-      }
+      if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${(error as Error).message}`)
+      // No answer: a JSON-RPC error, never a terminal status, so the client polls again while the Work goes on.
+      return refuse(-32603, (error as Error).message)
     }
     const events = (record as { events?: { at?: string }[] }).events ?? []
     const state = (record as { state?: { status?: string } }).state?.status
@@ -940,7 +977,8 @@ function stdioTransport(
     wrapper.onclose?.()
   }
 
-  const deliver = async (message: JSONRPCMessage): Promise<void> => {
+  /** Delivers a message; resolves once the chain may go on, to the rest of a Tasks request (boxed: an async function would await a bare promise) that is still waiting for the Host. */
+  const deliver = async (message: JSONRPCMessage): Promise<{ detached: Promise<void> } | undefined> => {
     if (isRequest(message)) {
       if (message.params?._meta?.[PROTOCOL_VERSION] === undefined) {
         // basic/index `_meta`: a request missing a required field MUST get -32602 (an unsupported version is -32022, served by the SDK).
@@ -948,19 +986,24 @@ function stdioTransport(
         const error =
           message.method === 'initialize' ? { code: -32022, message: RECONNECT, data: { supported: ['2026-07-28'] } } : { code: -32602, message: RECONNECT }
         await wrapper.send({ jsonrpc: '2.0', id: message.id, error })
-        return
+        return undefined
       }
       if (message.method === 'subscriptions/listen' && (message.params?.notifications as SubscriptionFilter | undefined)?.resourceSubscriptions !== undefined) {
         await wrapper.send({ jsonrpc: '2.0', id: message.id, error: { code: -32602, message: NO_RESOURCE_SUBSCRIPTIONS } })
-        return
+        return undefined
       }
     }
     if (isRequest(message) && (message.method === 'tools/call' || message.method.startsWith('tasks/'))) {
-      const answer = await tasks(message).catch((error): Answer => ({ error: { code: -32603, message: (error as Error).message } }))
-      if (answer) {
-        await wrapper.send({ jsonrpc: '2.0', id: message.id, ...answer } as JSONRPCMessage)
-        return
-      }
+      const answered = tasks(message)
+        .catch((error): Answer => ({ error: { code: -32603, message: (error as Error).message } }))
+        .then(async (answer) => {
+          if (answer) await wrapper.send({ jsonrpc: '2.0', id: message.id, ...answer } as JSONRPCMessage)
+          else wrapper.onmessage?.(message)
+        })
+      // A Tasks request waits for the Host in its own time: only it is taken off the chain, and still counted until its answer is sent.
+      if (message.method.startsWith('tasks/') || (message.params?.name === 'work.submit' && offersTasks(message))) return { detached: answered }
+      await answered
+      return undefined
     }
     wrapper.onmessage?.(message)
   }
@@ -983,12 +1026,19 @@ function stdioTransport(
     }
     unprocessed++
     // In order, so that the answers keep the order of the requests.
+    const finish = () => {
+      unprocessed--
+      attempt()
+    }
     queue = queue
       .then(() => deliver(message))
-      .catch((error) => wrapper.onerror?.(error))
-      .finally(() => {
-        unprocessed--
-        attempt()
+      .then((rest) => {
+        if (!rest) return finish()
+        void rest.detached.catch((error) => wrapper.onerror?.(error)).finally(finish)
+      })
+      .catch((error) => {
+        wrapper.onerror?.(error)
+        finish()
       })
   }
   function onData(chunk: Buffer | string): void {

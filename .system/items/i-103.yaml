@@ -1,0 +1,48 @@
+title: The recovery backup step takes the store with the Host stopped, as one
+  consistent set
+goal: 'On origin/dev `docs/operations/recovery.md` (Back up and restore) lists
+  "`$DSH_HOME/system/state.sqlite` with its `-wal` and `-shm` files, or a copy
+  made with the Host stopped". The first alternative lets an operator copy the
+  database, the WAL and the shm one after another while the Host writes; those
+  copies are not taken at one moment, so the restored store can miss or tear the
+  last Work and Artifact records, and the list does not say the SQLite files and
+  the attachment store must come from the same moment. The page says the store
+  is the only place that knows an Item is done, so a torn copy matters. Wanted
+  text: stop the Host first, then copy the whole set (state.sqlite with its -wal
+  and -shm, the attachment store, the rest of `$DSH_HOME/system`, the
+  repositories) so all of it is from one moment; say the Host is started again
+  afterwards. Keep the rest of the list. Do not add a command that does not
+  exist: name the stop as the way the page already stops the Host (read the
+  runbook for it). If the only safe online copy would need a command System does
+  not provide, omit it.'
+anchors:
+  - path: docs/operations/recovery.md
+    excerpt: "- `$DSH_HOME/system/state.sqlite` with its `-wal` and `-shm` files, or
+      a copy"
+  - path: docs/operations/recovery.md
+    excerpt: "The store is the only place that knows an Item is done. Copy, as one set:"
+files:
+  - path: docs/operations/recovery.md
+    why: the backup step says stop the Host, then copy the set
+tests:
+  - path: scripts/tests/docs.test.ts
+    name: a covered path changed without its doc fails, naming DOC-IMP-001 and the
+      changed path
+    redFirst: false
+entryNone: documentation only; no System entry changes and no behaviour has a
+  test to turn red
+doneWhen:
+  - text: The backup step has one way, with the Host stopped; `python3
+      scripts/docs.py check`, `python3 scripts/docs.py sync --check` and
+      `corepack pnpm format:check` pass
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - No file outside the named documents and generated documentation indexes
+    changes
+  - The restore steps are unchanged
+outOfScope:
+  - The 10 minute call stall sentence (a default quoted from code is a policy
+    question)
+  - Recovery step 4 (naming the other Host needs a code change)
+id: i-103

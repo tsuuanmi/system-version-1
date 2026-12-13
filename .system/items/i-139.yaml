@@ -1,0 +1,209 @@
+title: review and maintain run one Worker of the best tier (ADR-0044 decision 6)
+goal: >-
+  ADR-0044 decision 6: the trial of 2026-12-12 (PLAN.md, the paragraph that
+  begins "The trial of ADR-0044 decision 6") ran `review` and `maintain` with
+  one Worker of the best tier on 20 real Works and found them no worse; the
+  operator agreed on 2026-12-13 to delete the scaffolding. Wanted behaviour:
+
+
+  (1) `packages/workflows/review.yaml` keeps `id: review`, goes to version 2 and
+  has ONE Worker step `review` with capabilities `[critique.synthesis,
+  repo.read, tier.frontier]`, `retry: { onFail: [review], max: 1 }`, input
+  `task: $work.input`, output `summary`, and no Verifier. Its instructions say:
+  the Task names what to assess (the repository at a ref, or a change against a
+  base named in the Task, `git diff <base>...HEAD`); read what is needed, change
+  no file; assess from each of the four angles in turn, each on its own before
+  merging them, the four angle sentences copied word for word from the four
+  `find-*` steps of today's review.yaml (Correctness, Design and simplicity,
+  Tests and evidence, Operational and security risk); check each finding against
+  the checkout before reporting it (read the code or run the command); report
+  what is there, not what is usual; write `summary` as Markdown with five
+  sections: 1. Outcome (two sentences); 2. Findings, one list, most serious
+  first, at most twenty, each with a one-line title, where (path and line), the
+  angles it belongs to, what is wrong and what it costs, the evidence,
+  "confirmed" or "plausible", and the direction of a fix in one sentence; 3.
+  Open questions (where the evidence points two ways, the strongest argument on
+  each side and what would settle it); 4. Not covered (per angle, and what was
+  looked at when an angle found nothing); 5. Next (concrete steps). Keep every
+  path and line.
+
+
+  (2) `packages/workflows/maintain.yaml` keeps `id: maintain`, goes to version 8
+  and has ONE Worker step `implement` with capabilities `[repo.write,
+  develop.implement, tier.frontier]`, input `task: $work.input`, output
+  `change`, and the same `retry` as today's implement step (`onFail:
+  [integrate.checks, integrate.publish], max: 1, rerunUnchanged: true`), then
+  today's `integrate` (uses integrate.yaml, `with: { event: pull_request }`) and
+  `accept` (`requires: [integrate.checks]`) unchanged. Its instructions: a
+  cleanup that keeps behaviour; first look from the three angles of today's
+  scouts (docs, code, tree: the substance of today's scout-docs, scout-code and
+  scout-tree instructions, without the read-only and "write findings" parts),
+  following the Task's scope; check each finding and drop the wrong ones and
+  those whose cost exceeds their gain (today's plan step); then make the most
+  valuable changes, one pull request's worth, and nothing else; behaviour stays
+  the same; update the docs a change makes stale. Then today's implement
+  paragraphs from "If the repository has .system/checks.yaml with Preflight
+  checks" to the end, word for word (the Preflight, the Docs-Unchanged trailer,
+  the reopen on a new tip).
+
+
+  (3) Both files lose their `# Scaffolding (ADR-0044)` line; each header comment
+  says in one line that one Worker of the best tier replaced the several Workers
+  after the trial (ADR-0044 decision 6, PLAN.md). Old Works keep replaying: a
+  pinned spec is stored, nothing reads review.yaml or maintain.yaml for a Work
+  already admitted.
+
+
+  (4) Docs say what the files now do, in the same change: workflows/README.md's
+  maintain.yaml and review.yaml entries and the Roles sentence
+  (`critique.finding` is no longer used by a bundled Workflow);
+  docs/architecture/workflow-composition.md's review sentence;
+  docs/operations/accounts-and-workers.md's "The `review` Workflow needs two
+  Roles" paragraph (it needs `critique.synthesis` on a frontier-tier Account;
+  `critique.finding` stays granted in the bundle and profiles, unused, until a
+  later Item removes it); the MCP INSTRUCTIONS line for review stays true (four
+  angles, one summary) and is not changed; PLAN.md's trial paragraph ends with
+  the decision (operator, 2026-12-13) instead of "waits for the operator". The
+  tests that pin the old shapes are rewritten for the new ones, not deleted
+  without a replacement.
+anchors:
+  - path: packages/workflows/review.yaml
+    excerpt:
+      "# Scaffolding (ADR-0044): one Worker's answer is not trusted alone;
+      removed when one Worker of the best tier is no worse over 20 real Works."
+  - path: packages/workflows/review.yaml
+    excerpt: "- id: find-correctness"
+  - path: packages/workflows/maintain.yaml
+    excerpt: "version: 7"
+  - path: packages/workflows/maintain.yaml
+    excerpt: "retry: { onFail: [integrate.checks, integrate.publish], max: 1,
+      rerunUnchanged: true }"
+  - path: PLAN.md
+    excerpt:
+      Removing the scaffolding changes `packages/workflows/`, a Gate path,
+      and waits for the operator.
+  - path: packages/work/tests/workflow.test.ts
+    excerpt:
+      "test('review.yaml compiles: each finding step names the other three
+      and synthesis follows the four on the frontier tier', () => {"
+  - path: packages/work/tests/controller.test.ts
+    excerpt:
+      "test('review: the four findings run on three Providers and summary is
+      among the Work outputs', async () => {"
+  - path: packages/work/tests/controller.test.ts
+    excerpt: test('a changed tree still passes, and a read-only scout with an
+      unchanged checkout still succeeds', async () => {
+  - path: packages/work/tests/roles.test.ts
+    excerpt: "{ file: 'maintain.yaml', with: ['plan', 'implement'], without:
+      ['scout-docs', 'scout-code', 'scout-tree'] },"
+  - path: packages/workflows/tests/workflows.test.ts
+    excerpt: test('develop.yaml and maintain.yaml tell the Worker to run the
+      Preflight, not the hand-listed docs commands (ADR-0027 decision 4)', async
+      () => {
+  - path: packages/testing/smoke/workflow-names.test.ts
+    excerpt: "test('i-5: `--workflow review` admits review.yaml; `--workflow
+      critique` is refused naming review', async () => {"
+  - path: packages/workflows/README.md
+    excerpt:
+      "- [review.yaml](review.yaml) — four Workers read one repository at a
+      ref, or one change against its base, each from one"
+  - path: packages/workflows/README.md
+    excerpt: "- [maintain.yaml](maintain.yaml) — `scout-docs`, `scout-code` and
+      `scout-tree` (`repo.write`, `tier.economy`, in"
+  - path: docs/architecture/workflow-composition.md
+    excerpt: has four Workers (`critique.finding`) read one repository or change
+  - path: docs/operations/accounts-and-workers.md
+    excerpt:
+      "The `review` Workflow needs two Roles: `critique.finding` (four steps,
+      each preferring another Provider than the others') and
+      `critique.synthesis` on every Claude Code Account."
+  - path: docs/decisions/ADR-0044-build-for-a-smarter-model.md
+    excerpt: "`review` and `maintain` are tried this"
+files:
+  - path: packages/workflows/review.yaml
+    why: one frontier Worker step `review`, version 2
+  - path: packages/workflows/maintain.yaml
+    why: one frontier implement step, then integrate and accept, version 8
+  - path: packages/testing/smoke/workflow-names.test.ts
+    why:
+      "the entry test: through a real Host the two bundled Workflows are admitted
+      with one Worker step each"
+  - path: packages/work/tests/workflow.test.ts
+    why: review.yaml compiles to one frontier step (replaces the four-finding test)
+  - path: packages/work/tests/controller.test.ts
+    why: the review run test and the maintain scout test follow the new shapes
+  - path: packages/work/tests/roles.test.ts
+    why: maintain.yaml's develop.implement and repo.write are on implement only
+  - path: packages/workflows/README.md
+    why: the two entries and the Roles sentence
+  - path: docs/architecture/workflow-composition.md
+    why: the review sentence
+  - path: docs/operations/accounts-and-workers.md
+    why: the Roles review needs
+  - path: PLAN.md
+    why: the trial paragraph records the decision
+tests:
+  - path: packages/testing/smoke/workflow-names.test.ts
+    name:
+      "i-139: through a real Host, `--workflow review` and `--workflow maintain`
+      are admitted with one Worker step each on tier.frontier"
+    redFirst: true
+  - path: packages/work/tests/workflow.test.ts
+    name:
+      review.yaml compiles to one Worker step on the frontier tier that writes
+      summary
+    redFirst: true
+  - path: packages/work/tests/controller.test.ts
+    name: "review: one Worker writes summary, and the Work replays"
+    redFirst: true
+  - path: packages/workflows/tests/workflows.test.ts
+    name:
+      develop.yaml and maintain.yaml tell the Worker to run the Preflight, not
+      the hand-listed docs commands (ADR-0027 decision 4)
+entry:
+  "packages/testing/smoke/workflow-names.test.ts: i-139: through a real Host,
+  `--workflow review` and `--workflow maintain` are admitted with one Worker
+  step each on tier.frontier"
+doneWhen:
+  - text: Through a real Host, `system work submit --workflow review` and
+      `--workflow maintain` admit specs whose only Worker step is `review`
+      (critique.synthesis, repo.read, tier.frontier; output summary) and
+      `implement` (repo.write, develop.implement, tier.frontier; output change,
+      followed by integrate.checks, integrate.publish and accept); the test
+      fails on today's files.
+    test:
+      path: packages/testing/smoke/workflow-names.test.ts
+      name:
+        "i-139: through a real Host, `--workflow review` and `--workflow maintain`
+        are admitted with one Worker step each on tier.frontier"
+  - text:
+      The unit tests of review.yaml and maintain.yaml assert the new shapes; a
+      review Work run by the controller harness succeeds with `review.summary`
+      among its results and replays.
+    test:
+      path: packages/work/tests/controller.test.ts
+      name: "review: one Worker writes summary, and the Work replays"
+  - text:
+      "`git grep -n 'Scaffolding (ADR-0044)' packages/workflows` finds nothing;
+      review.yaml is version 2 and maintain.yaml version 8; the docs named in
+      the goal describe the new shapes and no live doc says review has four
+      Workers or maintain has scouts."
+  - text:
+      The checks of .system/checks.yaml pass, among them format; docs.py check,
+      sync --check and impact against the base.
+intent: 48af0843e439
+tier: standard
+invariants:
+  - The Workflow ids `review` and `maintain`, their admission by name and the
+    refusal of `critique` and `hygiene` stay as they are
+  - integrate.yaml, develop.yaml, research-lanes.yaml and brainstorm.yaml are
+    not changed
+  - No criteria version changes; no Verifier is added to review
+  - ADR-0044 is not edited
+  - Stored Works of the old versions still replay from their pinned specs
+outOfScope:
+  - Removing the Role critique.finding from packages/bundle/cordis.patch.yml or
+    a profile
+  - Changing the MCP INSTRUCTIONS text
+  - The defects the trial's reviews found (their own Items)
+id: i-139

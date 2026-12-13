@@ -66,8 +66,8 @@ that is small (ADR-0044 decision 7).
 ### Capabilities used
 
 A step's `capabilities` are of three kinds, defined in the [GLOSSARY](../../GLOSSARY.md) (Ability, Role, Tier).
-Abilities used here: `repo.read`, `repo.write`, `web.search` (the web Runtime's alone); Roles: `develop.implement`,
-`brainstorm.*`, `research.lane` (the two lanes of `research-lanes.yaml`, on `web` Accounts of two Providers) and `research.synthesis` (its merge, on a Claude Code Account), `critique.finding` (the four angles of `critique.yaml`, on Accounts of several Providers) and `critique.synthesis` (its summary, on a Claude Code Account); Tiers: `tier.economy`, `tier.standard`, `tier.frontier`. `repo.write` is also what makes the working
+Abilities used here: `repo.read`, `repo.write`, `web.search` (a Claude Code or a web Account; [the boundary](../runtime-cli/README.md#abilities-and-grants)); Roles: `develop.implement`,
+`brainstorm.*`, `research.lane` (the two lanes of `research-lanes.yaml`, on any Accounts granted it, CLI or web, of two Providers when the Host has them) and `research.synthesis` (its merge, on a Claude Code Account), `critique.synthesis` (`review.yaml`, on a Claude Code Account; `critique.finding` is granted but no bundled Workflow uses it); Tiers: `tier.economy`, `tier.standard`, `tier.frontier`. `repo.write` is also what makes the working
 tree a step's output. The old names (`code-write`, `web-search`, `research.web`, `code.develop`) are unknown
 capabilities: a step needing one is refused at admission.
 
@@ -97,10 +97,12 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
   working directory is the tip of `dev`) runs `git merge --no-commit --no-ff` of the branch (a real merge: `captureTree` records it with `MERGE_HEAD` as second parent, so the branch's commits, their `Docs-Unchanged:` trailers and their Items' release state reach `dev`) and resolves conflicts, `integrate`
   (`with: { event: merge_group }`: the `on:` event whose checks run) verifies the exact result and merges it into
   `dev` (`merge: true`; `retry` on `integrate.publish`, once), `accept`. A failing `integrate.checks` leaves `dev` unchanged.
-- [maintain.yaml](maintain.yaml) — `scout-docs`, `scout-code` and `scout-tree` (`repo.write`, `tier.economy`, in
-  parallel, read-only) → `plan` (picks what is worth doing) → `implement` (`retry` on `integrate.checks` and
-  `integrate.publish`, sc-7, and `rerunUnchanged`, sc-9; the same docs checks as develop.yaml) → `integrate` → `accept`: one pull request of cleanup for any repository that has
-  `.system/checks.yaml`. It fits a change that keeps behaviour.
+- [maintain.yaml](maintain.yaml) — one `implement` step (`repo.write`, `develop.implement`, `tier.frontier`) looks at the
+  repository from three angles (docs, code, tree), drops the findings that are wrong or cost more than they gain, makes
+  the most valuable changes (`retry` on `integrate.checks` and `integrate.publish`, sc-7, and `rerunUnchanged`, sc-9; the
+  same docs checks as develop.yaml) → `integrate` → `accept`: one pull request of cleanup for any repository that has
+  `.system/checks.yaml`. It fits a change that keeps behaviour. One Worker of the best tier replaced the scouts and the
+  plan after the trial (ADR-0044 decision 6, PLAN.md).
 - [integrate.yaml](integrate.yaml) — the shared tail of develop, maintain and merge: `checks` (`code.required-checks` on the
   input change, `event: $with.event`) → `publish` (`git.publish`, `merge: true`); steps `integrate.checks` and
   `integrate.publish`. The using step passes `with: { event: ... }`. Run on its own it is Land
@@ -123,7 +125,7 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
 - [research.yaml](research.yaml) — `investigate` (`web.search`, `tier.standard`, one `retry` after
   its own failure and one after a failing `citations`;
   outputs `report`, `sources`) → `citations` (`research.citation-check` on `sources`, with the `report` as an input;
-  criteria `citations-v5`) → `accept`. `investigate` needs `web.search`, which only a `web` Account has: a Host with no web Account refuses a `research` Work at admission, naming `web.search`.
+  criteria `citations-v5`) → `accept`. `investigate` needs `web.search`, which a Claude Code Account and a `web` Account have: a Host with neither refuses a `research` Work at admission, naming `web.search`; with `runtime-web` off a Claude Code Account takes it.
 - [canary.yaml](canary.yaml) — `research.yaml` (a step `research` that `uses` it, so `research.investigate` and `research.citations`) with its own `accept` that has `inconclusive: fail`: the web canary's Workflow, whose
   inconclusive citation check fails the Work instead of holding it (an accept without the field holds).
 - [research-lanes.yaml](research-lanes.yaml) — research in two lanes (Scientific Research): `lane-a` and `lane-b`
@@ -133,14 +135,13 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
   (`research.synthesis`, `tier.frontier`; no browsing, each source's `url` and `quote` copied, ends with the section
   "Where the lanes differ"; `retry` once) → `citations` on the merged sources → `accept` requiring the three checks.
   `research.yaml` stays the one-lane form.
-- [review.yaml](review.yaml) — four Workers read one repository at a ref, or one change against its base, each from one
-  angle: `find-correctness`, `find-design` (design and simplicity), `find-tests` (tests and evidence) and `find-risk`
-  (operational and security risk) (`critique.finding`, `repo.read`, `tier.standard`; each names the other three in
-  `preferOtherProvider`; `retry` once after its own failure) write `findings` (at most ten, each with where, the evidence
-  and "confirmed" or "plausible"); `synthesis` (`critique.synthesis`, `repo.read`, `tier.frontier`) checks them against the
-  checkout and writes the only Artifact the caller reads, `summary` (Outcome, Findings, Disagreements, Not covered, Next).
-  No verifier and no `accept`: a finished Work means the five outputs exist, not that they are right. The Workers read a
-  checkout that is not built, so a finding is read from the code and not run unless it says so. An idea with no
+- [review.yaml](review.yaml) — one `review` step (`critique.synthesis`, `repo.read`, `tier.frontier`; `retry` once after
+  its own failure) reads one repository at a ref, or one change against its base, from four angles in turn
+  (correctness, design and simplicity, tests and evidence, operational and security risk), checks each finding against the
+  checkout and writes the only Artifact the caller reads, `summary` (Outcome, Findings, Open questions, Not covered,
+  Next). No verifier and no `accept`: a finished Work means the summary exists, not that it is right. The Worker reads a
+  checkout that is not built, so a finding is read from the code and not run unless it says so. One Worker of the best
+  tier replaced the four Workers and the synthesis after the trial (ADR-0044 decision 6, PLAN.md). An idea with no
   repository goes to `brainstorm`.
 - [brainstorm.yaml](brainstorm.yaml) — `idea-a` and `idea-b` (both `brainstorm.idea`, each preferring another Provider than the
   other's) each write a `proposal` from the brief alone, with a stance each (pragmatist, skeptic); `synthesis` (`brainstorm.synthesis`)

@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { HOLD, PENDING, installCheckPending, readHold, readInstallRecord, updateAlive, writeHold, writeInstallRecord } from '../bin/records.mjs'
+import {
+  HOLD,
+  LOCK,
+  acquireUpdateLock,
+  PENDING,
+  installCheckPending,
+  readHold,
+  readInstallRecord,
+  updateAlive,
+  writeHold,
+  writeInstallRecord,
+} from '../bin/records.mjs'
 
 const memory = (files: Record<string, string>) => ({
   read: (path: string) => files[path],
@@ -52,4 +66,51 @@ test('liveness of the writer and whether the install check waits', () => {
   assert.equal(installCheckPending({ commit: 'c', previous: 'p', installCheck: 'pending' }), true)
   assert.equal(installCheckPending({ commit: 'c', previous: 'p', installCheck: { work: 'w', verdict: 'failed' } }), false)
   assert.equal(installCheckPending({ commit: 'c' }), false)
+})
+
+test('an update lock: a live holder refuses and is named; a stale one is taken over; the lock ends with release', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lock-'))
+  try {
+    const live = new Set([1, 2])
+    const alive = (pid: number) => live.has(pid)
+    const a = acquireUpdateLock(dir, { pid: 1, commit: 'ca', alive })
+    assert.equal(a.held, true)
+    const refused = acquireUpdateLock(dir, { pid: 2, commit: 'cb', alive })
+    assert.deepEqual(refused.held ? undefined : refused.holder, { pid: 1, commit: 'ca' })
+    live.delete(1)
+    const b = acquireUpdateLock(dir, { pid: 2, commit: 'cb', alive })
+    assert.equal(b.held, true)
+    ;(a as { release(): void }).release()
+    assert.ok(existsSync(join(dir, LOCK)), 'a dead update releasing does not remove the lock of its successor')
+    ;(b as { release(): void }).release()
+    assert.equal(existsSync(join(dir, LOCK)), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('two takers of one stale exclusion: exactly one proceeds', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lock-'))
+  try {
+    const DEAD = 9
+    writeFileSync(join(dir, LOCK), JSON.stringify({ pid: DEAD, commit: 'old' }))
+    let started = false
+    let inner: ReturnType<typeof acquireUpdateLock> | undefined
+    // Taker 2 runs completely inside taker 1's look at the stale lock: both read the same stale holder.
+    const alive = (pid: number) => {
+      if (pid === DEAD) {
+        if (!started) {
+          started = true
+          inner = acquireUpdateLock(dir, { pid: 2, commit: 'c2', alive })
+        }
+        return false
+      }
+      return true
+    }
+    const outer = acquireUpdateLock(dir, { pid: 1, commit: 'c1', alive })
+    assert.equal([outer, inner!].filter((taker) => taker.held).length, 1)
+    assert.equal(JSON.parse(readFileSync(join(dir, LOCK), 'utf8')).pid, inner!.held ? 2 : 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

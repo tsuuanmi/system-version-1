@@ -160,6 +160,12 @@ test('mcpdoc-1: through a real system mcp, the instructions name the skill item-
   assert.doesNotMatch(instructions, /~\/\.claude/)
 })
 
+test('i-56: through a real system mcp, the instructions say a good Item is one whose requirement is clear (ADR-0044) and no longer say an Item fits one Worker attempt', async () => {
+  const instructions = (client.getInstructions() ?? '').replace(/\s+/g, ' ')
+  assert.match(instructions, /a good Item is one whose requirement is clear, not one that is small \(ADR-0044\)/)
+  assert.doesNotMatch(instructions, /fits one Worker attempt/)
+})
+
 /** A raw `system mcp` over stdio: the SDK client cannot offer the Tasks extension, so these tests send the 2026-07-28 envelope themselves. */
 function rawMcp() {
   const child = spawn(process.execPath, [entryOf(repo), 'mcp'], { env: cli.env as Record<string, string>, stdio: ['pipe', 'pipe', 'ignore'] })
@@ -438,4 +444,38 @@ test("mcpspec-1: through a real Host, an unknown resource and a request naming n
     list1.result.tools.map((t: { name: string }) => t.name),
     list2.result.tools.map((t: { name: string }) => t.name),
   )
+})
+
+test('i-124: a work.events result over 32 KiB comes back as an error result with the cut text and no structuredContent, and the SDK client does not throw', async () => {
+  const connected = await connectMcp({ args: [entryOf(repo), 'mcp'], env: cli.env as Record<string, string>, name: 'mcp-cut' })
+  try {
+    const sdk = connected.client
+    const submitted = (await sdk.callTool({ name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } })) as {
+      structuredContent?: { id: string }
+    }
+    const workId = submitted.structuredContent!.id
+    const reason = 'r'.repeat(20_000)
+    await sdk.callTool({ name: 'work.cancel', arguments: { workId, reason } })
+    await sdk.callTool({ name: 'work.retry', arguments: { workId, step: 'task', reason } })
+    const cut = (await sdk.callTool({ name: 'work.events', arguments: { workId } })) as {
+      isError?: boolean
+      structuredContent?: unknown
+      content: { text: string }[]
+    }
+    assert.equal(cut.isError, true)
+    assert.equal(cut.structuredContent, undefined)
+    const marker = cut.content[0]!.text.split('\n').at(-1)!
+    assert.match(marker, /^\[cut: /)
+    assert.match(marker, /work\.events/)
+    assert.match(marker, /after/)
+    const status = (await sdk.callTool({ name: 'status', arguments: { repository: project } })) as {
+      isError?: boolean
+      structuredContent?: unknown
+      content: { text: string }[]
+    }
+    assert.notEqual(status.isError, true)
+    assert.ok(status.structuredContent)
+  } finally {
+    await connected.client.close()
+  }
 })

@@ -31,8 +31,6 @@ files:
   why: Delete parser after every executable caller has switched.
 - path: packages/work/src/item.ts
   why: Own unchanged ITEM_ID and neutral Item types as needed.
-- path: packages/work/src/hand-merges.ts
-  why: Retarget Item ID/type/dependency imports; preserve behavior and existing public data shapes.
 - path: packages/work/src/kinds.ts
   why: Retarget Item ID/type/dependency imports; preserve behavior and existing public data shapes.
 - path: packages/work/src/operator-records.ts

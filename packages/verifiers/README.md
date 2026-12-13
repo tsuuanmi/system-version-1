@@ -127,7 +127,10 @@ checks:
   failed, so `install` and `build` run there too.
   When **every** check that failed on the change also fails on the base, the verdict is `inconclusive`, the reason says
   `<check>: the base fails it too (base <commit>)`, and the evidence holds the `check-run@1` of both runs (the change's
-  first). A check that passes on the base keeps `fail`.
+  first). When **every** failed check passes on the base, the change runs those checks once more (i-43: change, base,
+  change): a pass is `pass` with `flaky: { checks }` and the reason's note, the first run's `check-run@1` staying in the
+  `evidence`; a second failure is `fail`. The re-run is one, and a check that fails on the base too keeps the path
+  below. A check that passes on the base while another fails on it keeps `fail`.
 - **One re-run first** (sc-13): before that verdict, the failing checks run once more, on the change and then on the
   base (the base again with its prerequisites), because load, not the change, often fails a check. The change passing
   now gives `pass` (the result carries `flaky: { checks }`, the one encoding the record's readers use; the reason also
@@ -136,7 +139,7 @@ checks:
   base, change, base. When all four runs of every such check have the same exit code and signal, none timed out, and the same
   output signature (i-38: the SHA-256 of the last 20 lines with the run's own directories removed and every digit dropped,
   kept in memory and only compared for equality), the verdict is `base-broken`: `failure: { kind: 'check', check, cause:
-  'base-broken' }`; any other case stays `load`. The bound is one re-run per verdict. A subject that is the base itself is not run twice. A check
+  'base-broken' }`; any other case is `load` only when a pressure reading (`some avg10` of `/proc/pressure/{cpu,io,memory}`, taken when the checks start and when `decide` decides) is over the Host's `loadPressureMax` (verifiers Config, unset means off), recorded as a `check-load@1` Artifact in the verdict's evidence (the bound, both readings, the one-minute load average, which never decides) and `{ kind: 'load', check }`, else `unstable`: `{ kind: 'check', check, cause: 'unstable' }` (also on a machine with no `/proc/pressure`). The bound is one re-run per verdict. A subject that is the base itself is not run twice. A check
   that fails twice on the same change (`retry.rerunUnchanged`, sc-9) is also recorded `inconclusive`, with both runs'
   evidence. An `inconclusive` verdict does not reopen `implement` (retry `onFail` fires on `fail` only): the Work is
   held for an operator Approval before `publish`; approve lets it publish and merge, deny fails it.
@@ -144,11 +147,16 @@ checks:
   gets it too, fl-3): when the commit's `package.json` has `engines.node`, a Node that satisfies it goes first on the
   checks' `PATH`: the Host's own, else the newest under `~/.nvm/versions/node`, as `system` looks; none is an `error`
   verdict. Whatever Node the Host's `PATH` starts with no longer decides.
-- **Reasons** (decision 4): a check that failed under Node's test runner is one line,
-  `<check>: <file> "<test>": <first error line>`, read from the runner's `failing tests` summary. A check runs under
-  `timeout -s INT`, so on its time limit the runner prints what it was running:
-  `<check>: timed out after <n> s while running <file> "<test>"`. Other commands keep `<check> (exit <n>)`. Several
-  failures are joined by `; `.
+- **Reasons** (decision 4): a failed check's reason is the tail of its output, `<check>: <last lines>`, else `<check> (exit <n>)`.
+  A test run that wrote a JUnit report to `$SYSTEM_CHECK_REPORT` (a file in the check's own HOME, removed before each run; the
+  `unit`, `smoke` and `smoke-full` checks do, through the reporter arguments of `scripts/test-sets.ts`) gives
+  `<check>: <file> "<test>": <first message line>` instead, with ` (and <n> more)` when several failed, and the verdict's
+  `failure.test` is `<file> "<test>"`. A missing, malformed or failure-free report keeps the tail. On its time limit a check
+  is `<check> (timed out after <n> s)`. As a result `work report` classes are finer: a Recurring failure needs the same test to fail twice.
+  After the interrupt the processes of the check that still run keep running, and their output is still read, until they
+  have all exited or `checkKillAfterMs` has passed; only then is what is left killed (the wrapper of a runner, such as
+  `corepack pnpm` or `uv run`, dies at the interrupt while the runner prints its summary). A check that ends by itself
+  waits for nothing.
 
 ### Events
 
@@ -218,7 +226,8 @@ that knows it (Escaped defect 7, `criteria-pins.test.ts`).
 
 (Item chk-reuse-1) A check that is not a setup check and whose inputs are byte-identical to an earlier pass is not run
 again. The key (stored as `key` in the `check-run@1`) is the sha256 of the check's definition (name, `run`,
-`timeoutSeconds`, `paths`), the `checkEnv` names, the toolchain (`node --version` on the checks' `PATH` and
+`timeoutSeconds`, `paths`), the `checkEnv` names, the SHA-256 of each `checkEnv` value (never the value), whether a Sandbox
+is mounted, the Sandbox binds (path, directory, writable), the toolchain (`node --version` on the checks' `PATH` and
 `packageManager` of the commit's `package.json`) and the git tree entries of the files its `paths` select (all files
 without `paths`), plus every `package.json`, `pnpm-lock.yaml` and `pnpm-workspace.yaml` when the file has a setup check.
 It holds neither the commit ID nor the event (Item inst-1): `on` selects whether a check runs, not what it computes,
@@ -266,7 +275,7 @@ Operator's Approval ([effects README](../effects/README.md)). The verifier ignor
 ### `release.install-check` (version 1)
 
 Item fl-5. Runs the `afterInstall` list of `.system/checks.yaml` at a release commit (criteria `install-check-v1`,
-pinned from that commit as `checks@1`) with the install's current release `packages/app/bin` (else its root `bin`) first
+pinned from that commit as `checks@1`) with the install's current release `bin` (where the launcher follows `current`) first
 on PATH, in a worktree of the commit. `pass` when every command exits 0, `fail` naming each failed check, `error` when
 the commit cannot be checked out; evidence is one `check-run@1` per command. Used by `system update` (bin/update.mjs),
 which writes the Workflow itself: no file under `workflows/` pins it (Q0). This repository's own list is Item fl-6
@@ -304,11 +313,11 @@ A named path, a credential included, is readable by every check, and checks have
 approved, and they read the install's `current` link and ask the Host on its socket, which the Sandbox hides. Its `HOME`
 is its scratch directory.
 
-### `research.citation-check` (version 8)
+### `research.citation-check` (version 9)
 
 - **Accepts:** `file` (the Worker's `sources` output).
 - **Criteria:** `citation-criteria@1`: at least 1 source, quotes of at least 8 characters, 20 s fetch timeout, 2 MiB per
-  page, and `minConfirmedRatio` (0 to 1, default 0.5), plus `minWordMatch` (0.8) for `citations-v2` to `citations-v5`.
+  page, and `minConfirmedRatio` (0 to 1, default 0.5), plus `minWordMatch` (0.8) for `citations-v2` to `citations-v6`.
   **`citations-v1` (exact match) was removed on 2026-11-16:** asking for it refuses the Work at admission, naming the
   known criteria; criteria already pinned to it (or to any name but v2, v3 and v4, or without `minWordMatch`) give an
   `error` verdict, never a pass, so a Work pinned to v1 cannot be retried. `work replay` reads events only and keeps
@@ -346,8 +355,9 @@ is its scratch directory.
   - **Fetch:** User-Agent `System-citation-check/1.0 (+https://github.com/tsuuanmi/System)`.
   - **Internal addresses** (Item cite-1; no new criteria version, since what passes is unchanged for public pages):
     `fetchText` follows redirects itself (at most 10) and, before each request, refuses a URL whose scheme is not http
-    or https or whose host resolves (`dns.lookup`, every address) to a loopback, private, link-local, unique-local or
-    unspecified address (IPv4, IPv6, IPv4-mapped). That citation is unreachable (`fetch failed: internal address`), not
+    or https or whose host resolves (`dns.lookup`, every address) to a loopback, private, link-local, unique-local,
+    unspecified, carrier-grade NAT (100.64/10), benchmarking (198.18/15), 192.0.0/24, multicast or reserved (224/4, 240/4,
+    ff00::/8) address (IPv4, IPv6, IPv4-mapped; NAT64 `64:ff9b::/96` by its embedded IPv4). That citation is unreachable (`fetch failed: internal address`), not
     counted. The `verifiers` row's Config `citationInternalHosts` (host names or addresses, empty by default, never set
     in the Operator's profile) lists hosts that may be fetched anyway;
     [`packages/testing/smoke/verify.test.ts`](../testing/smoke/verify.test.ts) sets it for its 127.0.0.1 site.
@@ -360,6 +370,11 @@ is its scratch directory.
 - **`citations-v5`** (verifier version 7; v4 is unchanged; the Research Workflows use v5): v4, except that a readable
   source whose quote has a word share of 0 (none of its words found in order nearby) gives `fail`, naming the source,
   whatever the ratio. An unreadable source counts neither way; a partial match below `minWordMatch` stays unconfirmed.
+- **`citations-v6`** (verifier version 9; v2 to v5 are unchanged; no bundled Workflow pins it yet): v5, except that a
+  source is unreadable (`readable: false`, status kept, `error` names the media type or `HTTP 302 without Location`)
+  when its response media type is present, parsed and not text-like (`text/*`, `application/xhtml+xml`,
+  `application/json`, `application/xml`, any `+xml` or `+json`; a PDF is not read), or when its status is 300 to 399
+  and it has no `Location`. A missing or unparseable Content-Type stays readable.
   - HTTP 4xx/5xx or a fetch error makes a source unreadable: neither confirmed nor wrong. The ratio is over the readable
     sources; with none readable the verdict is `inconclusive`.
   - **Verdicts:** `fail` for a malformed file or an incomplete report; `pass` when the confirmed ratio of the readable
@@ -372,15 +387,14 @@ is its scratch directory.
   and the first 12 hex digits of any `intent@1` Artifact in the Task's context. Admission refuses, in one message that
   names `.system/items/`, a missing Task, a Task with no base, or a base that does not track that directory (a tracked
   `.gitkeep` is enough). Version 1 also pinned `status-lines`; those stored criteria and evidence keep their enum value.
-- **Verify:** parses the `items` file as a YAML stream of `itemSchema` documents (`item-files`), or, for a stored
-  `status-lines` criteria only, as proposed Item lines decoded by [`src/pinned-item-lines.ts`](src/pinned-item-lines.ts)
-  (a stored planning output, never a repository `STATUS.md`; readable for as long as the record is stored), refusing syntax errors, schema errors, duplicate IDs, dependency cycles, empty output, or a missing
+- **Verify:** parses the `items` file as a YAML stream of `itemSchema` documents (`item-files`; stored
+  `status-lines` criteria give an `error` verdict naming the format and version 1; the controller refuses their pin first); refusing syntax errors, schema errors, duplicate IDs, dependency cycles, empty output, or a missing
   or mismatched `intent` when one was pinned. Evidence is `plan-items-check@1`.
 
 ### Observable outcomes and failures
 
 A failed or inconclusive Verdict carries `failure` (`@system/work` `failure.ts`): `{ kind: 'check', check, cause? }`
-(`cause` is `timeout` or `leftovers`), `{ kind: 'check', check, cause: 'base-broken' }` when the check fails the same way on the change and on its base, or `{ kind: 'load', check }` for any other check the base fails too. The named tests
+(`cause` is `timeout` or `leftovers`), `{ kind: 'check', check, cause: 'base-broken' }` when the check fails the same way on the change and on its base, `{ kind: 'load', check }` for any other check the base fails too while a pressure reading is over `loadPressureMax`, or `{ kind: 'check', check, cause: 'unstable' }` without one. The named tests
 of `satisfied-tests-v1` run with `--test-reporter=tap` and are named by their check (`<file> "<test>"`). A check's
 free-form output is quoted as its tail (the last lines, unfiltered, secrets masked): no reporter glyph or
 package-manager noise is parsed or filtered, and no reporter is injected into the check's environment (a NODE_OPTIONS
@@ -408,7 +422,6 @@ start). So a check failure has no `test`, and its class is `change:<check>:`.
 | [`src/install-check.ts`](src/install-check.ts) | `release.install-check`. |
 | [`src/citations.ts`](src/citations.ts) | `research.citation-check`: fetch, loose match, completeness, the internal-address refusal. |
 | [`src/plan-items.ts`](src/plan-items.ts) | `plan.items-check`: parse and validate `plan.yaml`'s `items` output (`item@1` YAML stream; stored `status-lines` criteria still verify). |
-| [`src/pinned-item-lines.ts`](src/pinned-item-lines.ts) | The decoder of a stored `status-lines` planning output for criteria pinned before i-28. |
 | [`src/confine.ts`](src/confine.ts) | A check in DSH's Sandbox (`confine`, `SandboxRefused`). |
 | [`src/checkout.ts`](src/checkout.ts) | The scratch directory and worktree of one verification, shared by the two code verifiers. |
 | [`src/reasons.ts`](src/reasons.ts) | The one line saying why a check failed; re-exports `nodeBin` and `satisfies` of `@system/attempt`. |

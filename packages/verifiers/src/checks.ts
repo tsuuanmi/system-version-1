@@ -40,6 +40,7 @@ import type { FailureFields, GitTreeContent, Task, VerifyResult } from '@system/
 import { z } from 'zod'
 import { checkout } from './checkout.ts'
 import { SandboxRefused, envBinds, type SandboxGetter } from './confine.ts'
+import { CHECK_LOAD_KIND, overBound, readLoadAverage, readPressure, type CheckLoad, type PressureReading } from './load-evidence.ts'
 import { decide, planChecks, wantedChecks, type RunFacts } from './check-plan.ts'
 import {
   runCheck,
@@ -83,32 +84,51 @@ export type Checks = z.infer<typeof checksSchema>
 export type Check = Checks['checks'][number]
 
 export const CHECK_RUN_KIND = { kind: 'check-run', schemaVersion: 1 } as const
+/** The fields `check-run@1` and `check-run@2` share (everything but how the output tails are held). */
+const checkRunFields = {
+  name: z.string(),
+  run: z.string(),
+  commit: z.string(),
+  exitCode: z.number().int().nullable(),
+  signal: z.string().nullable(),
+  timedOut: z.boolean(),
+  /** Xvfb and Chrome processes the check started and left running (stopped by the verifier), as `name pid N`. */
+  leftovers: z.array(z.string()).optional(),
+  /** The names (never the values) of the machine-level `checkEnv` variables the check was given. */
+  checkEnv: z.array(z.string()).optional(),
+  /** Item sbxenv-3: read, never written, by this release (the release before reads `check-run@1` strictly, so a record that carries it breaks its reuse after a revert); the release after this one writes it. */
+  checkWritable: z.array(z.string()).optional(),
+  /** Item nodever-1: the Node and pnpm the check ran with, and the Node's path (absent in older records, and pnpm when it could not be run). */
+  nodeVersion: z.string().optional(),
+  nodePath: z.string().optional(),
+  pnpmVersion: z.string().optional(),
+  /** Item chk-reuse-1: the hash of this check's inputs (its definition, the files its `paths` select, the toolchain); a pass with a key can be reused by a later run with the same key. */
+  key: z.string().optional(),
+  durationMs: z.number().int().nonnegative(),
+}
 export const checkRunSchema = z
   .object({
-    name: z.string(),
-    run: z.string(),
-    commit: z.string(),
-    exitCode: z.number().int().nullable(),
-    signal: z.string().nullable(),
-    timedOut: z.boolean(),
-    /** Xvfb and Chrome processes the check started and left running (stopped by the verifier), as `name pid N`. */
-    leftovers: z.array(z.string()).optional(),
-    /** The names (never the values) of the machine-level `checkEnv` variables the check was given. */
-    checkEnv: z.array(z.string()).optional(),
-    /** Item sbxenv-3: read, never written, by this release (the release before reads `check-run@1` strictly, so a record that carries it breaks its reuse after a revert); the release after this one writes it. */
-    checkWritable: z.array(z.string()).optional(),
-    /** Item nodever-1: the Node and pnpm the check ran with, and the Node's path (absent in older records, and pnpm when it could not be run). */
-    nodeVersion: z.string().optional(),
-    nodePath: z.string().optional(),
-    pnpmVersion: z.string().optional(),
-    /** Item chk-reuse-1: the hash of this check's inputs (its definition, the files its `paths` select, the toolchain); a pass with a key can be reused by a later run with the same key. */
-    key: z.string().optional(),
-    durationMs: z.number().int().nonnegative(),
+    ...checkRunFields,
     stdoutTail: z.string(),
     stderrTail: z.string(),
   })
   .strict()
-export type CheckRun = z.infer<typeof checkRunSchema>
+
+/** The bytes of one output of a check run (text/plain): `check-run@2` names them by Artifact ID instead of holding a tail inline. */
+export const CHECK_OUTPUT_KIND = { kind: 'check-output', schemaVersion: 1, blob: true } as const
+export const CHECK_RUN_V2_KIND = { kind: 'check-run', schemaVersion: 2 } as const
+export const checkRunV2Schema = z
+  .object({
+    ...checkRunFields,
+    /** The `check-output@1` Artifact holding the stdout tail; absent when the output was empty. */
+    stdout: z.string().optional(),
+    stderr: z.string().optional(),
+  })
+  .strict()
+/** What both versions of `check-run` have: the readers that need no output (reuse, `failedBefore`) read this. */
+export type CheckRun = z.infer<z.ZodObject<typeof checkRunFields>>
+/** A `check-run@1` record, the one this release writes (with its tails). */
+export type CheckRunV1 = z.infer<typeof checkRunSchema>
 
 /** The verifiers row's `checkEnv`: variables every check is given on top of its minimal environment (Item df-2). */
 export const checkEnvSchema = z
@@ -131,6 +151,10 @@ export interface RequiredChecksDeps {
   sandbox?: SandboxGetter | undefined
   /** The bound of one test of `satisfied-tests-v1` (seconds). */
   namedTestTimeoutSeconds?: number | undefined
+  /** i-40: the pressure (`some avg10`) over which a failure is `load`; unset means off. Read from the Host's config only. */
+  loadPressureMax?: number | undefined
+  /** The `/proc` the pressure is read from (a test's fake root); default `/proc`. */
+  procRoot?: string | undefined
 }
 
 export function requiredChecks({
@@ -142,6 +166,8 @@ export function requiredChecks({
   maxConcurrentChecks,
   sandbox,
   namedTestTimeoutSeconds = DEFAULT_NAMED_TEST_TIMEOUT_SECONDS,
+  loadPressureMax,
+  procRoot,
 }: RequiredChecksDeps): VerifierPort {
   const given = checkEnvSchema.safeParse(checkEnv)
   if (!given.success) throw new Error(`checkEnv is invalid: ${describeIssues(given.error)}`)
@@ -151,7 +177,7 @@ export function requiredChecks({
   if (notEnv.length) throw new Error(`checkWritable names a variable that is not in checkEnv: ${notEnv.join(', ')}`)
   const producer = { type: 'verifier' as const, ref: 'code.required-checks' }
   const diffNames = async (repository: string, from: string, to: string): Promise<string[]> =>
-    from === to ? [] : (await git(repository, ['diff', '--name-only', '--no-renames', from, to])).split('\n').filter(Boolean)
+    from === to ? [] : (await git(repository, ['diff', '--name-only', '-z', '--no-renames', from, to])).split('\0').filter(Boolean)
 
   return {
     ref: 'code.required-checks',
@@ -192,10 +218,10 @@ export function requiredChecks({
       v: VerifyResult['verdict'],
       reason: string,
       evidence: string[],
-      cause?: VerifyResult['cause'] | 'base-broken',
+      cause?: VerifyResult['cause'] | 'base-broken' | 'unstable',
       failedCheck?: string,
     ): VerifyResult => ({
-      ...(cause === 'base-broken' && failedCheck
+      ...((cause === 'base-broken' || cause === 'unstable') && failedCheck
         ? { failure: { kind: 'check' as const, check: failedCheck, cause } }
         : cause === 'load'
           ? { cause, failure: { kind: 'load' as const, ...(failedCheck ? { check: failedCheck } : {}) } }
@@ -239,6 +265,8 @@ export function requiredChecks({
     if ('error' in out) return verdict('error', out.error, [])
     const worktree = out.worktree
     const evidence: string[] = merged.kind === 'merged' ? [merged.id] : []
+    // i-40: a reading when the checks start and one when `decide` decides; `load` only when either is over the bound.
+    const startReading = loadPressureMax === undefined ? undefined : readPressure(procRoot)
     const failed: string[] = []
     /** The checks that failed on the change, in file order: the verdict's failure fields are the first one's. */
     const failedNames: string[] = []
@@ -263,7 +291,15 @@ export function requiredChecks({
       // What a check sees as its base (SYSTEM_CHECK_BASE): the commit the checks were pinned from, unless that is the commit under check (a release,
       // pinned from itself), when it is the parent the tree names (the running release); else unit-affected and the impact check saw no change (2026-11-30).
       const checkBase = merged.kind === 'merged' ? merged.tip : tree.commit === checks.source.commit && tree.parent ? tree.parent : checks.source.commit
-      const reuse = reuseIndex(artifacts, tree.repository, { checks, extraNames: extra, nodeVersion: node?.version ?? '', writable: checkWritable })
+      const reuse = reuseIndex(artifacts, tree.repository, {
+        checks,
+        extraNames: extra,
+        nodeVersion: node?.version ?? '',
+        writable: checkWritable,
+        sandboxed: sandbox?.() !== undefined,
+        envValues: givenEnv,
+        binds: bound?.binds,
+      })
       const runDeps: CheckRunDeps = {
         spawner,
         now,
@@ -441,6 +477,31 @@ export function requiredChecks({
           runBase: failingOnBase,
           rerunChange: rerunOnChange,
           factsOf: (name) => factsByCheck.get(name) ?? [],
+          ...(loadPressureMax === undefined
+            ? {}
+            : {
+                overBound: async () => {
+                  const decisionReading = readPressure(procRoot)
+                  const content: CheckLoad = {
+                    bound: loadPressureMax,
+                    start: startReading ?? null,
+                    decision: decisionReading ?? null,
+                    loadAverage1m: readLoadAverage(procRoot) ?? null,
+                  }
+                  evidence.push(
+                    (
+                      await artifacts.put({
+                        ...CHECK_LOAD_KIND,
+                        content,
+                        inputs: [request.subject, request.criteria],
+                        classification: 'local-private',
+                        producer,
+                      })
+                    ).id,
+                  )
+                  return [startReading, decisionReading].some((r: PressureReading | undefined) => overBound(r, loadPressureMax))
+                },
+              }),
         })
         if (decision.kind === 'settled') return verdict(decision.verdict, decision.reason, evidence, decision.cause, decision.check)
         failed.splice(0, failed.length, ...decision.failed)

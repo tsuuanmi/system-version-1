@@ -1,0 +1,52 @@
+title: packages/host-protocol/README.md says what the protocol and its
+  operations do today
+goal: "`packages/host-protocol/README.md` was last edited on 2026-12-11; since
+  then seven commits changed `packages/host-protocol/src` (i-47, i-48, i-49,
+  i-60, i-70 and two more: `git log --since=2026-12-12 --
+  packages/host-protocol/src`). Bring the README into agreement with the code at
+  the tip. For every statement it makes about an operation (its name,
+  parameters, result, who may call it), an error class or code, a timeout or
+  retry rule, the two sockets and the hello, read the code it describes
+  (`src/index.ts`, `src/client.ts`, `src/operations.ts`) and correct what is no
+  longer true; add, where a reader would look, what those commits changed for a
+  caller (among them: what `item.new` returns and warns of, how `work.submit`
+  recognises a Workflow that is not a mapping); delete a sentence that only
+  restates the operation table in code or another document, and link to the one
+  home of that fact instead (AGENTS.md, Documentation change rules). Keep the
+  headings and their order (the shape of .agents/skills/dsh-doc/SKILL.md) and
+  the front matter's typed edges. Documentation only."
+anchors:
+  - path: packages/host-protocol/README.md
+    excerpt: "# @system/host-protocol"
+  - path: packages/host-protocol/README.md
+    excerpt: "## Known Limitations and Deferred Work"
+  - path: packages/host-protocol/src/operations.ts
+    excerpt: "        if (error instanceof WorkflowError && error.notAMapping)"
+files:
+  - path: packages/host-protocol/README.md
+    why: corrected against the code at the tip
+tests:
+  - path: scripts/tests/docs.test.ts
+    name: a covered path changed without its doc fails, naming DOC-IMP-001 and the
+      changed path
+    redFirst: false
+entryNone: documentation only; no System entry changes and no behaviour has a
+  test to turn red
+doneWhen:
+  - text: Every operation, parameter, error code and file the README names exists in
+      `packages/host-protocol/src` at the tip (the Worker lists in its result
+      each sentence it corrected or deleted, with the code path that decided it)
+  - text: "`python3 scripts/docs.py check` and `python3 scripts/docs.py sync
+      --check` pass, and `corepack pnpm format:check` passes"
+intent: 6cf392f22e29
+tier: standard
+invariants:
+  - No file outside packages/host-protocol/README.md and generated documentation
+    indexes changes
+  - "One home per fact: the README does not copy docs/architecture/host.md or
+    the operation descriptions in code"
+  - Nothing is claimed as tested or reliable without naming the test
+outOfScope:
+  - docs/architecture/host.md
+  - Any change of behaviour
+id: i-75

@@ -1,0 +1,42 @@
+title: The GLOSSARY defines Machine as proposed, not as remote execution that exists
+goal: 'On origin/dev `GLOSSARY.md` defines "**Machine**: A computer the Host can
+  run a step on: its own, or another it reaches over SSH."
+  `docs/decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md` is
+  `status: proposed` and says "Nothing here is implemented" (no Item opens
+  before the stable release). The sentence states as fact a capability the code
+  does not have. Wanted: the entry says that today the Host runs a step on its
+  own computer only, and that running on another over SSH is proposed in
+  ADR-0040, linked; keep the `_Avoid_` line. Do not edit the ADR. Check that no
+  other GLOSSARY entry states the SSH capability as fact (grep `SSH`, `Machine`)
+  and fix only the same kind of sentence.'
+anchors:
+  - path: GLOSSARY.md
+    excerpt: "A computer the Host can run a step on: its own, or another it reaches
+      over SSH."
+  - path: docs/decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md
+    excerpt: "status: proposed"
+files:
+  - path: GLOSSARY.md
+    why: the Machine entry says what exists and links the proposal
+tests:
+  - path: scripts/tests/docs.test.ts
+    name: a covered path changed without its doc fails, naming DOC-IMP-001 and the
+      changed path
+    redFirst: false
+entryNone: documentation only; no System entry changes and no behaviour has a
+  test to turn red
+doneWhen:
+  - text: The Machine entry no longer states SSH execution as existing; `python3
+      scripts/docs.py check`, `python3 scripts/docs.py sync --check` and
+      `corepack pnpm format:check` pass
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - No file outside the named documents and generated documentation indexes
+    changes
+  - "Drafts and proposals are not decisions: nothing proposed is described as
+    implemented"
+outOfScope:
+  - ADR-0040 text
+  - Deciding whether Machine stays a glossary term
+id: i-102

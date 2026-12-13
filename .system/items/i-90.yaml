@@ -1,0 +1,75 @@
+title: status reads the Anchor files of all todo Items with one batch read, not
+  one git per Anchor
+goal: "Found by review of packages/work/src on dev (2026-12-12). `flagged` in
+  `packages/work/src/project-status.ts` runs for every `status` call: for each
+  `todo` Item it awaits `readAt(status.repository, status.commit, path)` once
+  per Anchor path, in series (`for (const { path } of anchors) texts.set(path,
+  await readAt(...))`), so a repository with 40 todo Items of 3 Anchors starts
+  about 120 git processes one after another, and the count grows with every
+  Item; it also does `status.items.find` per Item (quadratic). i-67 moved the
+  Item FILES to one `readManyAt`; the Anchor files are still read one by one.
+  Wanted: the same output, with the Anchor files of all todo Items read together
+  at the one tip with `readManyAt` (one git process, each distinct path read
+  once), and the listed Items found by an index of id. Cases that keep their
+  output: an Anchor whose excerpt no longer holds flags the Item `stale` with
+  the same `staleReason`; a missing file flags it as before; two Items naming
+  one path read it once; a tip git cannot read flags nothing (as the `catch`
+  does today); a claimed idle Item is flagged as before; no todo Item reads
+  nothing. Two calls at once are independent. The release before read per Anchor
+  with the same output, so output is unchanged. This Item changes the same lines
+  as i-65 (the Anchor rule status applies): i-65 comes after it."
+anchors:
+  - path: packages/work/src/project-status.ts
+    excerpt: "        for (const { path } of anchors) texts.set(path, await
+      readAt(status.repository, status.commit, path))"
+  - path: packages/work/src/project-status.ts
+    excerpt: "    const listed = status.items.find((i) => i.id === item.id)"
+  - path: packages/work/src/project-status.ts
+    excerpt: "async function flagged(status: StatusFile, items: ItemState[], now:
+      number): Promise<ItemState[]> {"
+files:
+  - path: packages/work/src/project-status.ts
+    why: read all todo Items' Anchor files with one batch read; index the listed
+      Items by id
+  - path: packages/work/tests/project-status.test.ts
+    why: status of 3 and of 30 todo Items starts the same number of git processes
+      for Anchor reads (counted from git's trace)
+  - path: packages/testing/smoke/items-query.test.ts
+    why: through a real Host, status still flags a stale Anchor and leaves a held
+      one unflagged
+tests:
+  - path: packages/work/tests/project-status.test.ts
+    name: status starts the same number of git processes for the Anchors of 3 todo
+      Items as for 30
+    redFirst: true
+  - path: packages/testing/smoke/items-query.test.ts
+    name: through a real Host, status flags the todo Item whose Anchor no longer
+      holds and no other
+    redFirst: false
+entry: packages/testing/smoke/items-query.test.ts
+doneWhen:
+  - text: "`status` over 30 todo Items with Anchors starts as many git processes as
+      over 3; the count is read from git's trace events (`GIT_TRACE2_EVENT`),
+      not from text"
+    test:
+      path: packages/work/tests/project-status.test.ts
+      name: status starts the same number of git processes for the Anchors of 3 todo
+        Items as for 30
+  - text: Through a real Host, `status` flags the Item whose Anchor excerpt is gone
+      as stale with its reason, and no other Item
+    test:
+      path: packages/testing/smoke/items-query.test.ts
+      name: through a real Host, status flags the todo Item whose Anchor no longer
+        holds and no other
+intent: 6cf392f22e29
+tier: economy
+invariants:
+  - Every git call goes through @system/git
+  - The stale flag, staleReason and line text are unchanged for every case that
+    exists today
+  - A tip git cannot read still flags nothing
+outOfScope:
+  - The Anchor rule of the stale flag (i-65)
+  - The Item files read (i-67)
+  - Gate record scans
+id: i-90
