@@ -38,6 +38,8 @@
  * unreadable (not counted, status kept) rather than a readable page with no words. Also a body longer
  * than `maxBytes` whose quote is not confirmed in the part read is unreadable, with an `error` saying the
  * page was cut (the quote may stand after the cut); a quote confirmed in the part read stays confirmed.
+ * Entities decode in one pass (numeric and the common named ones), and a quote is normalised as text, never
+ * as markup: its `<...>` is kept, for the minimum length and for matching.
  * The page text is decoded with the charset the response names: a byte order mark, else the `charset` of
  * Content-Type, else (HTML) a `<meta>` charset in the first 1024 bytes, else UTF-8; a label the platform
  * does not know reads as UTF-8. `contentHash` stays the hash of the raw bytes.
@@ -193,17 +195,11 @@ function replaceMatches(text: string, start: RegExp, replacement: string, end: (
 }
 
 /** Text for matching: scripts and styles removed, inline tags (`a`, `span`, `em`...) removed with nothing because they are not word boundaries, every other tag read as a space, Markdown links reduced to their text and code/emphasis marks dropped, common entities decoded, `|` read as whitespace, case and whitespace folded, and no space before `,.;:!?)`. */
-export function normalize(text: string, html = true): string {
+export function normalize(text: string, html = true, v6 = false): string {
   const marked = text.replace(/\[([^\]]*)\]\([^)\s]*\)/g, '$1').replace(/[`*_]/g, '')
   // Tags are markup only in HTML: a page of another media type keeps every `<` and `>` (Item citetext-1).
   const tagless = html ? removeTags(marked) : marked
-  return tagless
-    .replace(/&nbsp;|&#160;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;|&#34;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
+  return (v6 ? decodeEntities(tagless) : decodeCommon(tagless))
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
     .replace(/[–—]/g, '-')
@@ -211,6 +207,57 @@ export function normalize(text: string, html = true): string {
     .replace(/ ([,.;:!?)])/g, '$1')
     .trim()
     .toLowerCase()
+}
+
+/** `citations-v6`: every numeric reference (a valid code point) and the named ones of `NAMED_ENTITIES`, decoded in one pass so `&amp;lt;` is the text `&lt;`; any other reference stays as written. */
+function decodeEntities(text: string): string {
+  return text.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]{1,8}));/g, (whole, dec?: string, hex?: string, name?: string) => {
+    if (name !== undefined) return NAMED_ENTITIES[name] ?? whole
+    const code = dec !== undefined ? Number(dec) : parseInt(hex!, 16)
+    return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : whole
+  })
+}
+
+const NAMED_ENTITIES: Record<string, string> = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  lsquo: '\u2018',
+  rsquo: '\u2019',
+  ldquo: '\u201c',
+  rdquo: '\u201d',
+  sbquo: '\u201a',
+  bdquo: '\u201e',
+  mdash: '\u2014',
+  ndash: '\u2013',
+  hellip: '\u2026',
+  middot: '\u00b7',
+  bull: '\u2022',
+  trade: '\u2122',
+  euro: '\u20ac',
+  ensp: ' ',
+  emsp: ' ',
+  thinsp: ' ',
+  // Latin-1 (ISO 8859-1) named references: U+00A1 to U+00FF in the HTML order.
+  ...Object.fromEntries(
+    'iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml'
+      .split(' ')
+      .map((n, i) => [n, String.fromCharCode(0xa1 + i)]),
+  ),
+}
+
+/** `citations-v2` to `v5`: the few entities they have always decoded, in their order. */
+function decodeCommon(text: string): string {
+  return text
+    .replace(/&nbsp;|&#160;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;|&#34;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
 }
 
 const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5', 'citations-v6']
@@ -506,7 +553,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
       if (parsed) {
         if (parsed.sources.length < criteria.minSources) problems.push(`${parsed.sources.length} source(s); at least ${criteria.minSources} required`)
         for (const source of parsed.sources)
-          if (normalize(source.quote).length < criteria.minQuoteChars)
+          if (normalize(source.quote, !isV6, isV6).length < criteria.minQuoteChars)
             problems.push(`source ${source.id}: the quote is shorter than ${criteria.minQuoteChars} characters`)
       }
       const reportId = request.inputs?.report
@@ -527,7 +574,9 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
             // v6: a non-text body or a 3xx without Location is unreadable, not a page with no words.
             const unreadableV6 = isV6 ? (page.nonText ?? (page.noLocation ? `HTTP ${page.status} without Location` : undefined)) : undefined
             let readable = page.status < 400 && unreadableV6 === undefined
-            let near = readable ? await looseMatch(normalize(page.text, page.html), normalize(source.quote, page.html), loose) : { ratio: 0, passage: '' }
+            let near = readable
+              ? await looseMatch(normalize(page.text, page.html, isV6), isV6 ? normalize(source.quote, false, true) : normalize(source.quote, page.html), loose)
+              : { ratio: 0, passage: '' }
             // v6: an unconfirmed quote on a page cut at maxBytes may stand after the cut, so the source is unreadable.
             let cut: string | undefined
             if (isV6 && readable && page.truncated && near.ratio < loose) {

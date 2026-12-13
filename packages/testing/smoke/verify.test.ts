@@ -40,6 +40,14 @@ const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html; charset=iso-8859-1' })
     return res.end(Buffer.concat([Buffer.from('<p>caf'), Buffer.from([0xe9]), Buffer.from(' society quote text here</p>')]))
   }
+  if (req.url === '/ent') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return res.end('<p>We don&#8217;t guess the value &mdash; we measure it.</p>')
+  }
+  if (req.url === '/lt') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return res.end('<p>the check is x &lt; y and z &gt; w in general</p>')
+  }
   if (req.url === '/multiple') {
     res.writeHead(300)
     return res.end()
@@ -603,6 +611,31 @@ describe('verify', { concurrency: true }, () => {
       (evidence.envelope.content.results as { found: boolean }[]).map((r) => r.found),
       [true],
     )
+  })
+
+  test('cite6-4: through a real Host, a research citation step pinned to citations-v6 passes a quote with a curly apostrophe and dash on a page that writes them as entities, and one holding < and >', async () => {
+    for (const [page, quote] of [
+      ['ent', 'We_don\u2019t_guess_the_value_\u2014_we_measure_it.'],
+      ['lt', 'the_check_is_x_<_y_and_z_>_w_in_general'],
+    ] as const) {
+      const ran = await system([
+        'work',
+        'submit',
+        '--workflow',
+        researchPinned('citations-v6'),
+        '--input',
+        await task(`FAKE:outputs FAKE:cite=${site}/${page} FAKE:quote=${quote}`),
+      ])
+      assert.equal(ran.status, 0, ran.stderr)
+      const record = await show(ran.stdout.trim())
+      const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+      assert.equal(verified.verdict, 'pass', JSON.stringify(record))
+      const evidence = await artifact(verified.evidence![0]!)
+      assert.deepEqual(
+        (evidence.envelope.content.results as { found: boolean }[]).map((r) => r.found),
+        [true],
+      )
+    }
   })
 
   test("citetext-1: through a real Host, the research Workflow's citation step passes a source served as text/plain whose quote stands between a < and a later >", async () => {

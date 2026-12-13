@@ -64,6 +64,15 @@ before(async () => {
       res.end(
         '<p>Its capital, largest city and main cultural and economic centre is <a href="/wiki/Paris">Paris</a>, with a metropolitan population of over 13 million.</p>',
       )
+    } else if (req.url === '/ent') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<p>We don&#8217;t guess the value &mdash; we measure it. Also &#x27;quoted&#x27; caf&eacute; &hellip; done.</p>')
+    } else if (req.url === '/lt') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<p>the check is x &lt; y and z &gt; w in general</p>')
+    } else if (req.url === '/amp-lt') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<p>write &amp;lt; for a less-than sign in html</p>')
     } else if (req.url === '/france') {
       res.writeHead(200, { 'content-type': 'text/html' })
       res.end('<p>Paris is the capital and most populous city of France.</p>')
@@ -1820,6 +1829,44 @@ test('citations-v6: a page in iso-8859-1 or windows-1252 or with a meta charset 
   assert.equal(v5.found, false)
   // The header beats a meta that disagrees: read as utf-8 the 0xE9 would not match.
   assert.equal((await found('/cs-conflict', cafe, 'citations-v5')).found, false)
+})
+
+test('citations-v6: numeric and named entities decode once, a quote with < and > keeps its words, and v5 keeps its verdict on the same page', async () => {
+  const check = async (path: string, quote: string, name: string) => {
+    const r = await citeV2(
+      {
+        ...(name === 'citations-v5' || name === 'citations-v6' ? { answered: 'full' } : {}),
+        sources: [{ id: 's1', url: `${base}${path}`, quote, claims: ['c'] }],
+      },
+      'A [s1].',
+      name,
+    )
+    return { verdict: r.result.verdict, found: r.evidence?.results[0]?.found, reason: r.result.reason }
+  }
+  const ent = 'We don\u2019t guess the value \u2014 we measure it.'
+  assert.equal((await check('/ent', ent, 'citations-v6')).found, true)
+  assert.equal((await check('/ent', 'Also \u2018quoted\u2019 caf\u00e9 \u2026 done.', 'citations-v6')).found, true)
+  // v5 keeps its decoding: `&#8217;` stays text, so the word splits.
+  assert.equal(normalize('don&#8217;t &mdash; x'), 'don&#8217;t &mdash; x')
+  assert.equal(normalize('don&#8217;t &mdash; x', true, true), "don't - x")
+  const lt = 'the check is x < y and z > w in general'
+  const v6lt = await check('/lt', lt, 'citations-v6')
+  assert.equal(v6lt.verdict, 'pass', v6lt.reason)
+  assert.equal(v6lt.found, true)
+  assert.equal(normalize(lt), 'the check is x w in general')
+  assert.equal(normalize(lt, false, true), lt)
+  // A quote that is a tag counts its characters for the minimum under v6 only.
+  const tag = await check('/lt', '<div class="x">', 'citations-v6')
+  assert.doesNotMatch(tag.reason, /shorter than/)
+  assert.match((await check('/lt', '<div class="x">', 'citations-v5')).reason, /shorter than/)
+  // One pass: &amp;lt; is the text &lt;, not <.
+  assert.equal((await check('/amp-lt', 'write &lt; for a less-than sign in html', 'citations-v6')).found, true)
+  assert.equal(normalize('write &amp;lt; x', false, true), 'write &lt; x')
+  assert.equal(normalize('write &amp;lt; x', false), 'write < x')
+  // An invalid reference stays as written; v2 to v5 normalize is unchanged.
+  assert.equal(normalize('a &#1114112; b &#xD800; c', true, true), 'a &#1114112; b &#xd800; c')
+  assert.equal(normalize('don&#8217;t &amp;lt;'), 'don&#8217;t <')
+  assert.equal(normalize('x <b>y</b>', false, true), 'x <b>y</b>')
 })
 
 test('citetext-1: a quote that stands between a < and a later > is found on a text/plain page and on a page with no Content-Type it is matched as before; the same bytes as text/html lose their tags as before', async () => {
