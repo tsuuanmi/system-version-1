@@ -479,3 +479,23 @@ test('i-124: a work.events result over 32 KiB comes back as an error result with
     await connected.client.close()
   }
 })
+
+test('a work.retry on a Work whose record is over 32 KiB is not an error result and carries the trimmed record', async () => {
+  const connected = await connectMcp({ args: [entryOf(repo), 'mcp'], env: cli.env as Record<string, string>, name: 'mcp-write-trim' })
+  try {
+    const sdk = connected.client
+    type Reply = { isError?: boolean; structuredContent?: { id: string; omittedEvents?: number; events: unknown[] }; content: { text: string }[] }
+    const submitted = (await sdk.callTool({ name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } })) as Reply
+    const workId = submitted.structuredContent!.id
+    const reason = 'r'.repeat(20_000)
+    const cancelled = (await sdk.callTool({ name: 'work.cancel', arguments: { workId, reason } })) as Reply
+    assert.notEqual(cancelled.isError, true)
+    const r = (await sdk.callTool({ name: 'work.retry', arguments: { workId, step: 'task', reason } })) as Reply
+    assert.notEqual(r.isError, true, r.content[0]!.text.slice(0, 200))
+    assert.equal(r.structuredContent?.id, workId)
+    assert.ok(r.structuredContent!.omittedEvents! > 0)
+    assert.ok(Buffer.byteLength(JSON.stringify(r.structuredContent)) <= 32 * 1024)
+  } finally {
+    await connected.client.close()
+  }
+})
