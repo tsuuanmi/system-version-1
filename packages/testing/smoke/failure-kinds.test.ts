@@ -262,3 +262,45 @@ test('i-40: through a real Host with loadPressureMax set, a failure with pressur
     rmSync(loadHome, { recursive: true, force: true })
   }
 })
+
+test('i-44: through a real Host, work report gives a class to a failed attempt that wrote no failure fields', async () => {
+  const plainCli = systemCli('system-failure-kinds-derived', { SYSTEM_OPERATOR_ID: 'tester' })
+  try {
+    assert.equal(plainCli.run(['init']).status, 0)
+    writeFileSync(
+      join(plainCli.home, 'profiles', 'system', 'cordis.patch.yml'),
+      withFakes({ workers: ['repo.write', 'develop.implement', 'tier.standard'], verifiers: ['code.required-checks'], effects: ['git.publish'] }),
+    )
+    // No SYSTEM_FAKE_FAIL_KIND: the fake Worker fails with empty outputs and no `failure` fields.
+    await plainCli.start({ env: { SYSTEM_FAKE_FAIL: 'implement' } })
+    const repo = mkdtempSync(join(plainCli.home, 'repo-'))
+    const git = (...args: string[]) => gitIn(repo, args)
+    git('init', '--quiet', '-b', 'dev')
+    writeFileSync(join(repo, 'README.md'), 'smoke test\n')
+    mkdirSync(join(repo, '.system', 'items'), { recursive: true })
+    writeFileSync(
+      join(repo, '.system', 'items', 'f-1.yaml'),
+      stringify({
+        id: 'f-1',
+        title: 'Fails without fields',
+        goal: 'Smoke fixture',
+        anchors: [{ path: 'README.md', excerpt: 'smoke test' }],
+        files: [{ path: 'README.md', why: 'already there' }],
+        tests: [],
+        entryNone: 'smoke fixture',
+        doneWhen: [{ text: 'it runs' }],
+      }),
+    )
+    git('add', '.')
+    git('commit', '--quiet', '-m', 'init')
+    plainCli.run(['items', 'carry', 'f-1', '--repo', repo])
+    const report = plainCli.run(['work', 'report', '--since', '2000-01-01'])
+    assert.equal(report.status, 0, report.stderr)
+    const parsed = JSON.parse(report.stdout)
+    assert.equal(parsed.unrecordedFailures, 0, report.stdout)
+    assert.ok(JSON.stringify(parsed).includes('change-attempt:no-output'), report.stdout)
+  } finally {
+    await plainCli.stop()
+    rmSync(plainCli.home, { recursive: true, force: true })
+  }
+})

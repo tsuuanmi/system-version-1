@@ -156,7 +156,7 @@ web row's `timeouts` and a verifier's criteria are left out).
   `load`, `attach`, `no-change`. It rides on the `observed`, `verified`, `effect-observed` and `terminal` events and
   in the Verdict Artifact (`verdict@1`, an additive optional field).
 - **Outside failure causes** ([src/outside.ts](src/outside.ts)): `quota`, `restart`, `conflict`, `load`,
-  `slow-host`, `attach`, `signed-out`, `toolchain`, `adapter`; an event with no `failure` is `unrecorded`. `flaky` and `process` are placed by `summarize`, not by this module.
+  `slow-host`, `attach`, `signed-out`, `toolchain`, `adapter`; an event with no `failure` is placed from its other typed fields (`failures.ts`) and is `unrecorded` only when none places it. `flaky` and `process` are placed by `summarize`, not by this module.
 - **Refusals:** `WorkError` ([src/errors.ts](src/errors.ts)) for admission, run, cancel, retry and decide; the Item
   gate's refusals (Ready, Blocked, busy, claimed) come from [src/gate.ts](src/gate.ts); `profileMigration` refuses a
   profile that still patches the rows `agents` or `web-worker` (`system doctor` calls it).
