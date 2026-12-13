@@ -308,6 +308,34 @@ test('through a real Host, an unreadable claim row holds its Item and an unreada
   check.close()
 })
 
+test('through a real Host, a command whose commandId row a newer release wrote is refused and its act does not run, the row unchanged', {
+  timeout: 180_000,
+}, async () => {
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const { client } = await connectMcp({ args: [entryOf(repo), 'mcp'], env: cli.env as Record<string, string>, name: 'newer' })
+    try {
+      const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] }
+      return { isError: r.isError === true, text: r.content[0]!.text }
+    } finally {
+      await client.close()
+    }
+  }
+  await cli.stop()
+  const open = new DatabaseSync(join(home, 'system', 'state.sqlite'))
+  const rowText = JSON.stringify({ args: 7, result: 'from the future', futureKey: 1 })
+  open.prepare('INSERT OR REPLACE INTO u_system_work_commands (key, value) VALUES (?, ?)').run('c-1', rowText)
+  open.close()
+  await cli.start({ env: held })
+  const defect = { subject: 'ms-1', foundBy: 'operator', reason: 'r', guardrail: 'packages/testing/smoke/newer-release.test.ts', commandId: 'c-1' }
+  const refused = await call('defect.add', defect)
+  assert.equal(refused.isError, true, refused.text)
+  assert.match(refused.text, /needs a newer release/)
+  await cli.stop()
+  const check = new DatabaseSync(join(home, 'system', 'state.sqlite'))
+  assert.equal((check.prepare('SELECT value FROM u_system_work_commands WHERE key = ?').get('c-1') as { value: string }).value, rowText)
+  check.close()
+})
+
 test('a Host starts on a home whose Artifact envelope holds a key it does not know, and doctor --store names the Artifact', { timeout: 180_000 }, async () => {
   await cli.start({ env: held })
   const file = join(home, 'annotated.txt')
