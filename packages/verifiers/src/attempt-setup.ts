@@ -23,12 +23,12 @@ export interface AttemptSetupDeps {
 
 export type AttemptSetupResult = { ran: string[] } | { failed: { check: string; reason: string; fields: FailureFields } }
 
-export type AttemptSetup = (worktree: string, options: { signal?: AbortSignal | undefined }) => Promise<AttemptSetupResult>
+export type AttemptSetup = (worktree: string, options: { signal?: AbortSignal | undefined; activity?: (() => void) | undefined }) => Promise<AttemptSetupResult>
 
 export function attemptSetup({ spawner, now = Date.now, checkEnv = {}, checkWritable = [], sandbox }: AttemptSetupDeps): AttemptSetup {
   const { givenEnv, extra } = checkEnvOf(checkEnv, checkWritable)
   const fail = (check: string, reason: string): AttemptSetupResult => ({ failed: { check, reason, fields: { kind: 'check', check } } })
-  return async (worktree, { signal }) => {
+  return async (worktree, { signal, activity }) => {
     const file = join(worktree, CHECKS_FILE)
     if (!existsSync(file)) return { ran: [] }
     let setup
@@ -65,7 +65,7 @@ export function attemptSetup({ spawner, now = Date.now, checkEnv = {}, checkWrit
       } catch (error) {
         return fail(CHECKS_FILE, (error as Error).message)
       }
-      deps = { ...deps, scratch: root, signal }
+      deps = { ...deps, scratch: root, signal, activity }
       const ran: string[] = []
       for (const check of setup) {
         if (signal?.aborted) return fail(check.name, `${check.name} (stopped)`)

@@ -216,6 +216,8 @@ export interface CheckRunDeps {
   keyOf: (check: Check, commit: string) => Promise<string>
   /** i-147: an abort that stops the check's process as its own backstop does (an Attempt's cancel or limit); it is not a time-out of the check. */
   signal?: AbortSignal | undefined
+  /** i-156: called while the check's stdout or stderr grows (read every `CLOCKS.setupOutputPollMs`): a setup that prints is not a stall. */
+  activity?: (() => void) | undefined
 }
 
 /**
@@ -316,7 +318,15 @@ export async function runCheck(
     graceMs: CLOCKS.checkGraceMs,
     env,
   })
-  const outcome = await spawned.done
+  let seen = 0
+  const watcher = deps.activity
+    ? setInterval(() => {
+        const size = spawned.stdout().length + spawned.stderr().length
+        if (size > seen) deps.activity?.()
+        seen = size
+      }, CLOCKS.setupOutputPollMs)
+    : undefined
+  const outcome = await spawned.done.finally(() => clearInterval(watcher))
   const leftovers = stopLeftovers(home, alongside ? check.name : undefined, stopped)
   const run = {
     name: check.name,

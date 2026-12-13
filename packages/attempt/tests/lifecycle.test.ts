@@ -427,6 +427,31 @@ test('setup runs after prepare and before the turn, is skipped for a linked work
   assert.deepEqual(stopped.order, ['setup'])
 })
 
+test('a setup longer than the stall limit that keeps reporting output is not a stall, a silent one is', async () => {
+  const attempt = await setupAttempt()
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  const printing = await attempt(
+    async (_dir, o) => {
+      for (let i = 0; i < 12; i++) o.activity?.(), await wait(20)
+      return { ran: ['install'] }
+    },
+    { stallMs: 100 },
+  )
+  assert.deepEqual(printing.order, ['setup', 'turn'])
+  assert.notEqual(printing.result.failure?.kind, 'timeout')
+
+  const silent = await attempt(
+    (_dir, o) =>
+      new Promise((resolve) =>
+        o.signal?.addEventListener('abort', () => resolve({ failed: { check: 'install', reason: 'install (stopped)' } }), { once: true }),
+      ),
+    { stallMs: 100 },
+  )
+  assert.deepEqual(silent.order, ['setup'])
+  assert.equal(silent.result.status, 'failed')
+  assert.deepEqual(silent.result.failure, { kind: 'timeout' })
+})
+
 test('a stop during a setup that does not itself react to the signal starts no turn', async () => {
   const attempt = await setupAttempt()
   const late = new AbortController()

@@ -2817,6 +2817,20 @@ test("attemptSetup runs the setup checks of the worktree's checks file in order,
   assert.ok(bad.failed.reason.length > 0)
 })
 
+test('attemptSetup reports activity while a setup check prints and none while it is silent', async () => {
+  const setup = attemptSetup({ spawner: processSpawner })
+  let printing = 0
+  const got = await setup(repo('checks:\n  - name: sync\n    run: for i in 1 2 3 4 5 6; do echo line $i; sleep 0.2; done\n    setup: true\n'), {
+    activity: () => printing++,
+  })
+  assert.deepEqual(got, { ran: ['sync'] })
+  assert.ok(printing >= 2, `called ${printing} times while printing`)
+
+  let silent = 0
+  assert.deepEqual(await setup(repo('checks:\n  - name: sync\n    run: sleep 1.2\n    setup: true\n'), { activity: () => silent++ }), { ran: ['sync'] })
+  assert.equal(silent, 0)
+})
+
 test('attemptSetup gives a setup check the checkEnv and the writable cache, and passes a file with no setup checks', async () => {
   const cache = mkdtempSync(join(root, 'setup-cache-'))
   const passthrough = () => ({ confine: async (argv: string[]) => ({ argv: [...argv], enforcement: 'full' as const }) })
