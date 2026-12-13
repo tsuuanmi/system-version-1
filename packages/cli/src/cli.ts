@@ -10,7 +10,7 @@ import type { WorkRecord } from '@system/work'
 import { readWorkflowFile } from '@system/work/workflow-files'
 import type { QuotaReport } from '@system/runtime-cli/contract'
 import { MAX_FRAME, fitsFrame, schemaOf, tableOf, type WorkTrace } from '@system/host-protocol'
-import type { Followed, HostClient } from '@system/host-protocol/client'
+import { hostDidNotAnswer, type Followed, type HostClient } from '@system/host-protocol/client'
 import { operations, type Services } from '@system/host-protocol/operations'
 import { prepareRelease } from '@system/install'
 import { holdDecision } from './hold.ts'
@@ -261,20 +261,29 @@ export function buildProgram(
           const held = records[index]!
           const step = held.state.awaiting
           const commit = Object.values(held.state.effects ?? {}).find((e) => e.stepId === step && e.held)?.detail?.mergeCommit
+          let recorded = false
           try {
             // What the Host recorded is said at once; then the Work is followed, one line per event, and Ctrl-C only detaches.
             const outcome = exitOf(
               await host.decide({ workId, decision, reason: options.reason }, operatorId, {
-                recorded: () =>
+                recorded: () => {
+                  recorded = true
                   io.out(
                     `${decision} ${step ?? 'the decision'} of ${workId}${commit ? ` (commit ${commit.slice(0, 12)})` : ''}; following it (Ctrl-C only detaches, the Work goes on in the Host)\n`,
-                  ),
+                  )
+                },
                 onEvent: (event) => io.out(`${workId} #${event.seq} ${event.type}${event.stepId ? ` ${event.stepId}` : ''}\n`),
               }),
             )
             code = code || outcome
           } catch (error) {
             if (workIds.length === 1) throw error
+            // A Host that does not answer ends the command (main maps it to exit 69): no further decision is sent to it.
+            if (hostDidNotAnswer(error)) {
+              const undecided = workIds.slice(recorded ? index + 1 : index)
+              if (undecided.length > 0) io.err(`system: not decided: ${undecided.join(' ')}\n`)
+              throw error
+            }
             io.err(`system: ${workId}: ${(error as Error).message}\n`)
             code = code || 1
           }

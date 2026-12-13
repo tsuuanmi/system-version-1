@@ -4,7 +4,8 @@
  * keeps a Work running while the CLI that followed it goes away.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createConnection, createServer, type Socket } from 'node:net'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -15,6 +16,7 @@ import { entryOf, repo, systemCli, type Running } from '../support/cli.ts'
 import { withFakes } from '../support/fakes.ts'
 import { mergedWork } from '../support/records.ts'
 import { gitIn } from '../support/repo.ts'
+import { createPublishEnv } from '../support/publish.ts'
 
 const cli = systemCli('system-cli-host')
 const home = cli.home
@@ -247,6 +249,54 @@ test('a follower whose Host unit stays stopped exits 69', { timeout: 120_000 }, 
   writeFileSync(hold, '')
   await cli.start({ env: held })
   await until('the Work to finish', () => status(workId) === 'succeeded')
+})
+
+test('approve of two Works exits 69 and decides no more when the Host stops after the first', {
+  timeout: 300_000,
+  skip: spawnSync('script', ['--version']).status !== 0 && 'needs script(1) for a pseudo-terminal',
+}, async () => {
+  const h = createPublishEnv('system-approve-gone')
+  try {
+    await h.init()
+    const gh = await h.github()
+    h.profile(gh.url)
+    await h.restart()
+    const p = h.project()
+    const ready = join(h.home, 'ready.yaml')
+    writeFileSync(
+      join(h.home, 'ship-ready.yaml'),
+      readFileSync(join(repo, 'packages', 'workflows', 'integrate.yaml'), 'utf8').replace('params: { merge: true }', 'params: { ready: true }'),
+    )
+    writeFileSync(ready, readFileSync(h.SE, 'utf8').replace('uses: ship-draft.yaml', 'uses: ship-ready.yaml'))
+    const hold = () => {
+      const submitted = h.system(['work', 'submit', '--workflow', ready, '--input', p.task])
+      assert.equal(submitted.status, 3, submitted.stderr)
+      return submitted.stdout.trim()
+    }
+    const [first, second] = [hold(), hold()]
+    // No systemd unit knows `system`, so a dead Host is not started again.
+    const bin = join(h.home, 'fake-bin')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'systemctl'), "#!/bin/sh\nprintf 'LoadState=not-found\\nActiveState=inactive\\nEnvironment=\\n'\n")
+    chmodSync(join(bin, 'systemctl'), 0o755)
+    const run = h.cli.runAsync(['approve', first, second, '--reason', 'r'], {
+      terminal: true,
+      env: { SYSTEM_CALLER: '', PATH: `${bin}:${process.env.PATH}` },
+    })
+    run.child.stdin!.write('approve 2\n')
+    // The Host goes the moment the first decision is recorded.
+    await until('the first decision to be recorded', () => run.stdout().includes('following it'))
+    process.kill(Number(readFileSync(h.hostPid, 'utf8')), 'SIGKILL')
+    const ran = await run.done
+    assert.equal(ran.status, 69, ran.stdout)
+    assert.match(ran.stdout, /\(exit 69\)/)
+    assert.ok(ran.stdout.includes(second), ran.stdout)
+    assert.doesNotMatch(ran.stdout, new RegExp(`approved \\w+ of ${second}`), 'no decision was sent for the second Work')
+    await h.restart()
+    assert.equal(h.show(second).state.status, 'held')
+  } finally {
+    await h.close()
+  }
 })
 
 test('work submit with no unit and no Host fails at once with exit 69', () => {
