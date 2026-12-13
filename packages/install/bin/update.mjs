@@ -303,6 +303,23 @@ const linkSkill = ({ install, home, readlink, exists, switchLink, mkdir, log }) 
   }
 }
 
+/**
+ * The Work and Artifact IDs the target release's own `doctor --store --json` (read-only, safe beside a running Host) says it cannot read: its
+ * `unreadable` array. A release from before that check, or one that cannot run, says nothing: one log line, and the revert goes on (as it
+ * did before this check), so only a release that ships the check protects a revert to it.
+ */
+async function targetUnreadable({ run, release, read, exists, log }) {
+  try {
+    const entry = releaseEntry(release, exists, read)
+    const answer = JSON.parse((await run(process.execPath, [entry, 'doctor', '--store', '--json'])).stdout)
+    if (Array.isArray(answer?.unreadable)) return answer.unreadable.map(String)
+  } catch {
+    // no answer: said below
+  }
+  log('the release cannot say whether it reads the store; going on')
+  return []
+}
+
 async function revert({
   lock,
   install,
@@ -341,6 +358,13 @@ async function revert({
   }
   const release = join(install, 'releases', commit)
   try {
+    const unreadable = await targetUnreadable({ run, release, read, exists, log })
+    if (unreadable.length > 0) {
+      log(
+        `${commit.slice(0, 12)} cannot read the store: ${unreadable.join(', ')} were written by a newer release; the revert needs a newer release (update forward, or let that Work end on the newer release); current stays ${before ?? 'unset'}`,
+      )
+      return 1
+    }
     const listed = (await run('git', ['-C', repo, 'show', `${commit}:.system/checks.yaml`])).stdout
     const pending = (await hasAfterInstall(listed)) && before !== undefined
     let task

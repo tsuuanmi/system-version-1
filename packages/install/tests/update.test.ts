@@ -31,6 +31,8 @@ function machine(
     /** What `<home>/.claude/skills/item-line` is before the update: a link to this target, or a directory. */
     skillLink?: string
     skillDir?: boolean
+    /** What the target release's `doctor --store --json` prints: a report with these unreadable IDs, a text that is no JSON (an older release), or a failure to run. */
+    store?: { unreadable: string[] } | 'no-json' | 'cannot-run'
   } = {},
 ) {
   const ran: string[] = []
@@ -127,6 +129,14 @@ function machine(
       // Version skew: once the Host runs the new release, it refuses the old release's client (`cli`).
       if (options.skew && links.get('/i/current') === `releases/${SHA}` && command === '/cli/bin/system' && args[0] === 'work')
         return { status: 1, stdout: 'the client is older: restart the client\n' }
+      if (args[1] === 'doctor' && args.includes('--store') && /^\/i\/releases\/[a-f0-9]+\/packages\/cli\/lib\/bin\.js$/.test(args[0] ?? '')) {
+        if (options.store === 'cannot-run') throw new Error('spawn ENOENT')
+        if (options.store === 'no-json') return { status: 1, stdout: 'error: unknown option --store\n' }
+        return {
+          status: options.store?.unreadable.length ? 1 : 0,
+          stdout: JSON.stringify({ ok: true, problems: [], unreadable: options.store?.unreadable ?? [] }),
+        }
+      }
       // The first `node` on PATH is an old Node (below MIN_NODE) that fails; only process.execPath works.
       if (command === 'node') return { status: 1, stdout: 'node: too old\n' }
       if (command === process.execPath && /^\/i\/releases\/[a-f0-9]+\/packages\/cli\/lib\/bin\.js$/.test(args[0] ?? '')) {
@@ -840,6 +850,31 @@ test("revert: to the previous release switches current, asks the Host and runs t
   // no fetch, build or release check: the kept release passed them when it was installed
   assert.ok(!m.ran.some((line) => line.includes('fetch') || line.includes('corepack') || line.includes('--against')))
   assert.deepEqual(m.deps.releases().sort(), [OLD, SHA].sort())
+})
+
+test('a revert to a release whose store check lists unreadable Works is refused and current stays', async () => {
+  const m = machine({ current: SHA, releases: [OLD, SHA], afterInstall: true, store: { unreadable: ['work:future', 'sha256:newer'] } })
+  assert.equal(await update({ ...m.deps, to: OLD }), 1)
+  assert.equal(m.links.get('/i/current'), `releases/${SHA}`)
+  assert.equal(m.probes(), 0)
+  assert.equal(m.written.size, 0)
+  assert.ok(m.ran.some((line) => line.startsWith(`${process.execPath} /i/releases/${OLD}/packages/cli/lib/bin.js doctor --store --json`)))
+  assert.ok(m.log.some((line) => line.includes('work:future') && line.includes('sha256:newer') && line.includes('needs a newer release')))
+})
+
+test('a revert to a release that reads the store, with an empty unreadable list, goes on', async () => {
+  const m = machine({ current: SHA, releases: [OLD, SHA], store: { unreadable: [] } })
+  assert.equal(await update({ ...m.deps, to: OLD }), 0)
+  assert.equal(m.links.get('/i/current'), `releases/${OLD}`)
+})
+
+test('a revert to a release that prints no unreadable field says so and goes on', async () => {
+  for (const store of ['no-json', 'cannot-run'] as const) {
+    const m = machine({ current: SHA, releases: [OLD, SHA], store })
+    assert.equal(await update({ ...m.deps, to: OLD }), 0)
+    assert.equal(m.links.get('/i/current'), `releases/${OLD}`)
+    assert.ok(m.log.some((line) => line.includes('the release cannot say whether it reads the store; going on')))
+  }
 })
 
 test('revert: an unknown release is refused and nothing changes', async () => {
