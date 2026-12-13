@@ -575,6 +575,33 @@ describe('verify', { concurrency: true }, () => {
     assert.match(String(verdict.envelope.content.reason), /s2/)
   })
 
+  test('i-45: through a real Host, a failed citation check is a recorded failure of class change:citations:, not unrecorded', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      RESEARCH,
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:cite2=${site}/other`),
+    ])
+    assert.equal(ran.status, 1, ran.stderr)
+    const workId = ran.stdout.trim()
+    const report = await system(['work', 'report', workId])
+    assert.equal(report.status, 0, report.stderr)
+    const parsed = JSON.parse(report.stdout) as { unrecordedFailures: number; failures: { failure?: { check?: string; cause?: string } }[] }
+    assert.equal(parsed.unrecordedFailures, 0)
+    assert.ok(
+      parsed.failures.some((f) => f.failure?.check === 'citations' && f.failure.cause === 'no-quote-words'),
+      report.stdout,
+    )
+    // The Work failed the same citation check twice, so its class recurs in the range report.
+    const range = JSON.parse((await system(['work', 'report', '--since', '2000-01-01'])).stdout) as { recurringClasses: { class: string }[] }
+    assert.ok(
+      range.recurringClasses.some((c) => c.class === 'change:citations:'),
+      JSON.stringify(range.recurringClasses),
+    )
+  })
+
   test('cite6-1: through a real Host, a research citation step pinned to citations-v6 passes one good source beside a PDF and a 300 without Location, which are listed as unreadable', async () => {
     const ran = await system([
       'work',

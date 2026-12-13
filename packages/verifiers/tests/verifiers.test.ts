@@ -1766,6 +1766,34 @@ test("citev5-1: citations-v5 fails on a readable source with none of its quote's
   assert.match(partialAnswer.result.reason, /"answered" is "partial"/)
 })
 
+test('i-45: every non-pass citation verdict carries failure kind check, check citations and its cause code; a pass carries none', async () => {
+  const check = (cause: string) => ({ kind: 'check', check: 'citations', cause })
+  const report = 'A [s1] and B [s2].'
+  const one = (quote: string, url = `${base}/france`) => ({ answered: 'full', sources: [{ id: 's1', url, quote, claims: ['c'] }] })
+  const two = (quote2: string) => ({
+    answered: 'full',
+    sources: [
+      { id: 's1', url: `${base}/france`, quote: franceQuote, claims: ['c'] },
+      { id: 's2', url: `${base}/paris`, quote: quote2, claims: ['c'] },
+    ],
+  })
+  const file = await citeV2('not an object', undefined, 'citations-v5')
+  assert.equal(file.result.verdict, 'fail')
+  assert.deepEqual(file.result.failure, check('sources-file'))
+  const empty = await citeV2(two('zebra quartz mango violin'), report, 'citations-v5')
+  assert.equal(empty.result.verdict, 'fail')
+  assert.deepEqual(empty.result.failure, check('no-quote-words'))
+  const unreadable = await citeV2(one(franceQuote, `${base}/forbidden`), 'A [s1].', 'citations-v5')
+  assert.equal(unreadable.result.verdict, 'inconclusive')
+  assert.deepEqual(unreadable.result.failure, check('unreadable'))
+  const below = await citeV2(one('zebra quartz mango violin'), 'A [s1].', 'citations-v4')
+  assert.equal(below.result.verdict, 'inconclusive')
+  assert.deepEqual(below.result.failure, check('below-ratio'))
+  const pass = await citeV2(one(franceQuote), 'A [s1].', 'citations-v5')
+  assert.equal(pass.result.verdict, 'pass', pass.result.reason)
+  assert.equal('failure' in pass.result, false)
+})
+
 test('citations-v6: a PDF body and a 300 without Location are unreadable and not counted, and citations-v5 judges the same pages as before', async () => {
   const three = (name: string) => ({
     ...(name === 'citations-v2' ? {} : { answered: 'full' }),
