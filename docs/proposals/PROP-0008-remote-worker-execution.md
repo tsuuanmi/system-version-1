@@ -5,7 +5,7 @@ status: proposed
 created: 2026-12-13
 summary: Offload Website Worker execution from a shared System Host without moving Work authority or trust boundaries.
 evidence: [RES-0015, RES-0055]
-related: [ADR-0003, ADR-0007, ADR-0016, ADR-0018, ADR-0025, ADR-0026]
+related: [PROP-0009, ADR-0003, ADR-0007, ADR-0016, ADR-0018, ADR-0025, ADR-0026]
 ---
 
 # Remote execution of Workers without moving System Host
@@ -13,6 +13,10 @@ related: [ADR-0003, ADR-0007, ADR-0016, ADR-0018, ADR-0025, ADR-0026]
 **Proposal for discussion, not an accepted decision or implemented feature.**
 No runtime code, profile, credentials, Workflow or accepted ADR changes in this PR.
 The operator must decide whether to run an experiment before approving implementation.
+
+The related [Website Worker purpose and standardized ask/response proposal](PROP-0009-website-worker-purpose-and-contract.md) explains why websites are useful as
+AI capability and quota sources and identifies the existing Responses-shaped
+`ask` interface. This document focuses on **where and how** that Worker runs.
 
 ## Problem and present environment
 
