@@ -20,12 +20,14 @@ import {
   checksSchema,
   requiredChecks,
 } from './checks.ts'
+import { attemptSetup } from './attempt-setup.ts'
 import { CHECK_LOAD_KIND, checkLoadSchema } from './load-evidence.ts'
 import { installCheck } from './install-check.ts'
 import { CITATION_CHECK_KIND, CITATION_CRITERIA_KIND, citationCheck, citationCheckSchema, citationCriteriaSchema } from './citations.ts'
 import { PLAN_ITEMS_CHECK_KIND, PLAN_ITEMS_CRITERIA_KIND, planItemsCheck, planItemsCheckSchema, planItemsCriteriaSchema } from './plan-items.ts'
 
 export * from './checks.ts'
+export * from './attempt-setup.ts'
 export { inDependencyOrder, outputTail, stopLeftovers } from './check-run.ts'
 export * from './citations.ts'
 export * from './install-check.ts'
@@ -120,6 +122,16 @@ export function apply(ctx: Context, config: Config): void {
       for (const d of dispose) d()
     },
     'verifier registrations',
+  )
+  // Item i-135: read by a caller when used (not injected, as `sandbox` is); the verifier's `checkEnv`, `checkWritable`, Sandbox and spawner.
+  ctx.provide(
+    'attemptSetup',
+    attemptSetup({
+      spawner: subprocessSpawner(ctx.get('subprocess') as SubprocessRuntime),
+      checkEnv: config.checkEnv,
+      checkWritable: config.checkWritable,
+      sandbox,
+    }),
   )
   ctx.provide('verifiers', { refs: ['code.required-checks', 'release.install-check', 'research.citation-check', 'plan.items-check'] })
 }
