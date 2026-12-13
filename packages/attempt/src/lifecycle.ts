@@ -189,7 +189,8 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
           ...kept,
           reason: `${o.ref} wrote no output ${noun} for ${captured.missing.join(', ')}${captured.refused?.length ? `; refused: ${captured.refused.map((r) => `${r.slot}=${r.cause}`).join(', ')}` : ''}`,
           // Provisional (i-31): a refused slot is not marked retryable; the retry policy is unsettled.
-          ...(captured.refused?.length ? {} : { retryable: true }),
+          // A refused slot is a refusal, not an adapter fault: no failure, so the step is not retried on another Account (i-31 keeps its partial).
+          ...(captured.refused?.length ? {} : { retryable: true, failure: { kind: 'adapter' as const, cause: 'no-output' } }),
           ...common,
         }
       else if (captured?.empty?.length)
@@ -199,6 +200,7 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
           ...kept,
           reason: `${o.ref} wrote an empty output ${noun}: ${captured.empty.map((slot) => `output ${slot} is empty`).join(', ')}`,
           retryable: true,
+          failure: { kind: 'adapter', cause: 'no-output' },
           ...common,
         }
       else
