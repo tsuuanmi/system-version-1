@@ -11,6 +11,7 @@
 //   FAKE:sign     with FAKE:outputs, each file names its runtime, repeats the prompt's Context header and quotes every input file listed
 //   FAKE:hang=STEP:FILE  at step STEP, unless FILE exists: create it and wait (until SIGTERM, then exit 143)
 //   FAKE:cite=URL with FAKE:outputs, "sources" cites URL with the quote QUOTE below, and every other output ends with the citation [s1]
+//   FAKE:quote=A_B_C  with FAKE:cite, the quote is "A B C" (underscores are spaces) instead of QUOTE
 //   FAKE:cite2=URL  with FAKE:cite, a second source s2 cites URL with the same quote, and the report cites [s2] too
 //   FAKE:cite3=URL  with FAKE:cite2, a third source s3 cites URL with the same quote, and the report cites [s3] too
 //   FAKE:longquote  with FAKE:cite, the quote is 60 words of `the of and to a in` then 240 words no page has
@@ -236,9 +237,13 @@ function signed(slot) {
   const context = at < 0 ? [] : lines.slice(at, at + lines.slice(at).indexOf(''))
   return [`# ${slot} by ${codex ? 'codex' : 'claude'}`, ...context, ...read].join('\n')
 }
-const QUOTE = has('longquote')
-  ? `${Array.from({ length: 300 }, (_, i) => (i < 60 ? ['the', 'of', 'and', 'to', 'a', 'in'][i % 6] : 'zebra')).join(' ')}`
-  : 'System verifies citations exactly'
+const customQuote = /FAKE:quote=(\S+)/.exec(prompt)?.[1]?.replaceAll('_', ' ')
+const QUOTE =
+  customQuote !== undefined
+    ? customQuote
+    : has('longquote')
+      ? `${Array.from({ length: 300 }, (_, i) => (i < 60 ? ['the', 'of', 'and', 'to', 'a', 'in'][i % 6] : 'zebra')).join(' ')}`
+      : 'System verifies citations exactly'
 const cited = /FAKE:cite=(\S+)/.exec(prompt)?.[1]
 const cited2 = cited ? /FAKE:cite2=(\S+)/.exec(prompt)?.[1] : undefined
 const cited3 = cited2 ? /FAKE:cite3=(\S+)/.exec(prompt)?.[1] : undefined
