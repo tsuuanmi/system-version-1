@@ -40,6 +40,41 @@ test('handMerges lists first-parent merges of dev and m/* in the range that no W
   }
 })
 
+test('a sync merge of dev whose merged side holds only commits a recorded Work merge brought in is not a hand merge; a merge of unrecorded Item commits still is', async () => {
+  const r = makeRepo({ branch: 'dev' })
+  const g = r.gitAt
+  const commit = (at: string, file: string, message: string) => {
+    r.write(file, message)
+    g(at, 'add', '-A')
+    g(at, 'commit', '-q', '-m', message)
+  }
+  try {
+    commit('2026-11-01T00:00:00Z', 'a', 'base')
+    // origin-dev gets a Work's recorded merge; local dev diverges, then syncs by merging origin-dev.
+    g('2026-11-20T01:00:00Z', 'checkout', '-q', '-b', 'origin-dev', 'dev')
+    g('2026-11-20T01:00:00Z', 'checkout', '-q', '-b', 'system/w1', 'dev')
+    commit('2026-11-20T01:00:00Z', 'b', 'i-1: by a Work')
+    g('2026-11-20T01:00:00Z', 'checkout', '-q', 'origin-dev')
+    g('2026-11-20T01:00:00Z', 'merge', '--no-ff', '-q', '-m', 'Merge system/w1', 'system/w1')
+    const recorded = g('2026-11-20T01:00:00Z', 'rev-parse', 'HEAD')
+    g('2026-11-20T02:00:00Z', 'checkout', '-q', 'dev')
+    commit('2026-11-20T02:00:00Z', 'c', 'notes: local')
+    g('2026-11-20T03:00:00Z', 'merge', '--no-ff', '-q', '-m', 'Merge branch dev', 'origin-dev')
+    assert.deepEqual(await handMerges([r.dir], '2026-11-15T00:00:00Z', undefined, new Set([recorded])), [])
+    g('2026-11-20T04:00:00Z', 'checkout', '-q', '-b', 'fix/h', 'dev')
+    commit('2026-11-20T04:00:00Z', 'd', 'i-2: by hand')
+    g('2026-11-20T04:00:00Z', 'checkout', '-q', 'dev')
+    g('2026-11-20T05:00:00Z', 'merge', '--no-ff', '-q', '-m', 'Merge fix/h', 'fix/h')
+    const got = await handMerges([r.dir], '2026-11-15T00:00:00Z', undefined, new Set([recorded]))
+    assert.deepEqual(
+      got.map((h) => h.item),
+      ['i-2'],
+    )
+  } finally {
+    r.cleanup()
+  }
+})
+
 test('handMerges is empty for a path that is not a repository', async () => {
   assert.deepEqual(await handMerges(['/nonexistent-repository'], '2026-11-15T00:00:00Z', undefined, new Set()), [])
 })

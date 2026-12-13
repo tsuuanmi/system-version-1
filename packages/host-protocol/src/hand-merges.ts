@@ -1,7 +1,7 @@
 /**
  * meas-2: merges no Work made. The first-parent merges of the repository's integration branch and Batch branches in a report's range
  * whose commit no Work recorded (`factsOf`'s `mergeCommit`) are a person's: each assists the Item its commits name (`<item>: ...`
- * at the start of a subject on the merged side). A merge naming no Item is left out.
+ * at the start of a subject on the merged side, leaving out commits a recorded Work merge brought in). A merge naming no Item is left out.
  */
 import { git } from '@system/git'
 import { ITEM_ID, localRef, remoteRef, repoRef } from '@system/work/contract'
@@ -53,7 +53,10 @@ export async function handMerges(
           seen.add(commit)
           const at = new Date(time).toISOString()
           if (at < new Date(since).toISOString() || (until !== undefined && at >= new Date(until).toISOString()) || recorded.has(commit)) continue
-          const subjects = (await git(repository, ['log', '--format=%s', `${first}..${second}`])).split('\n')
+          // Commits a recorded Work merge brought in (a caller's sync merge of dev carries them) are not a person's.
+          const range = `${first}..${second}`
+          const brought = (await git(repository, ['log', '--format=%H', range])).split('\n').filter((h) => h && recorded.has(h))
+          const subjects = (await git(repository, ['log', '--format=%s', range, ...brought.map((h) => `^${h}`)])).split('\n')
           const item = subjects.map((s) => SUBJECT_ITEM.exec(s)?.[1]).find((i) => i !== undefined && ITEM_ID.test(i))
           if (item) found.push({ item, commit, at })
         }
