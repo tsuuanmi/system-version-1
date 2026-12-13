@@ -671,8 +671,8 @@ test('alog-2: an MCP tool result over 32 KiB is cut with a marker; artifact.cat 
   // The cancel and the retry each record their reason as an event, and the retried Work runs to its end.
   const ok = async (name: string, args: Record<string, unknown>) => {
     const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] }
-    // A reply over the bound is cut, and an error result then; the call itself was made.
-    if (r.isError) assert.match(r.content[0]!.text.split('\n').at(-1)!, /^\[cut: /, r.content[0]!.text.slice(0, 300))
+    // A Work record over the bound is trimmed like work.show and is a normal result (i-146).
+    assert.notEqual(r.isError, true, r.content[0]!.text.slice(0, 300))
   }
   await ok('work.cancel', { workId, reason })
   await ok('work.retry', { workId, step: 'task', reason })

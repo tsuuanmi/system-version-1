@@ -209,7 +209,15 @@ const CAT_PART = 24_000
 
 const sizeOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(value) ?? 'null')
 
-/** A `work.show` result over the bound without its oldest events, saying how many were left out and which call returns them. */
+/** Whether a result is a Work record (the shape `workRecord` in host-protocol gives): an `id`, an `events` array and a `state.status`. */
+function isWorkRecord(value: unknown): boolean {
+  const record = value as { id?: unknown; events?: unknown; state?: { status?: unknown } | null } | null
+  return (
+    typeof record === 'object' && record !== null && typeof record.id === 'string' && Array.isArray(record.events) && typeof record.state?.status === 'string'
+  )
+}
+
+/** A Work-record result over the bound without its oldest events, saying how many were left out and which call returns them. */
 function boundShow(record: unknown): unknown {
   const shown = record as { events?: unknown[] } | null
   if (sizeOf(record) <= RESULT_BOUND || !shown || !Array.isArray(shown.events)) return record
@@ -738,7 +746,8 @@ export function createMcpServer(
     name: string,
     result: unknown,
   ): { content: { type: 'text'; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean } => {
-    const shown = name === 'work.show' ? boundShow(result) : result
+    // A Work record (the result of any Work write or of work.show) is trimmed to the bound; any other result over it is cut (i-146).
+    const shown = name === 'work.show' || isWorkRecord(result) ? boundShow(result) : result
     const method = methods.get(name)
     const { text, cut } = cutText(JSON.stringify(shown) ?? 'null', name)
     if (cut) return { isError: true, content: [{ type: 'text' as const, text }] }
