@@ -5,7 +5,7 @@
  * on newer code, with `notifications/tools/list_changed`), with the row's zod params as JSON Schema and
  * its summary as the description; each call is forwarded over the socket. A call
  * that finds the connection closed (the Host restarted) reconnects once and is
- * sent again only if its repeat is idempotent: a read, or a write with a `commandId` (made here when the caller gave none). It
+ * sent again only if its repeat is idempotent: a read, an `idempotent` write, or a `once` write with a `commandId` (made here when the caller gave none). It
  * decides nothing: who may do what is the Host's, from the caller it declares.
  * Each tool declares the `outputSchema` of its row's `result` and returns `structuredContent` beside its text (a result that is
  * not an object is the `result` of one). Each Work is also a resource, `system://work/<id>`, whose reading
@@ -658,7 +658,7 @@ export function createMcpServer(
   /**
    * Run a Host call for a request: a failure is the request's error. A connection that was open and is found closed
    * (the Host restarted, e.g. a `system update`) is opened again, with the version handshake, and the call is sent
-   * once more, but only when its repeat is idempotent: a read, or a write with a `commandId` (made before the first send; the Host answers a
+   * once more, but only when its repeat is idempotent: a read, an `idempotent` write, or a `once` write with a `commandId` (made before the first send; the Host answers a
    * repeat from its receipt). Any other write may have been done before the connection closed, so it reports the
    * error and the next call reconnects.
    */

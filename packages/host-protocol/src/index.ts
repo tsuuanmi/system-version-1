@@ -209,7 +209,9 @@ export interface Method {
   read?: boolean
   /** A write that destroys or overwrites what it touches (MCP `destructiveHint`); meaningless for a read. */
   destructive?: boolean
-  /** A write that is safe to repeat with the same arguments (MCP `idempotentHint`). A write is not by its `commandId` through MCP: the server makes a fresh one per call. */
+  /** A write whose Host honours the `commandId` (in memory or in the `commands` table): a repeat with the same id gives the first result. A client sends it again after `NotAnswering`. */
+  once?: boolean
+  /** A write whose repeat gives the same result by its content (MCP `idempotentHint`), whatever its `commandId`. A client sends it again after `NotAnswering`. */
   idempotent?: boolean
   /** The tool's title where the one derived from the operation name is not right. */
   title?: string

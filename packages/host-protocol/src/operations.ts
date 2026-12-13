@@ -199,6 +199,7 @@ export function operations(services: Services) {
   }
   return {
     'work.submit': row({
+      once: true,
       authority: 'caller',
       result: workRecord,
       summary:
@@ -219,6 +220,7 @@ export function operations(services: Services) {
       handler: submit,
     }),
     'work.run': row({
+      once: true,
       authority: 'caller',
       result: workRecord,
       summary: 'Start admitted or interrupted Work and return its record once it is running; follow it with `work.events`.',
@@ -226,6 +228,7 @@ export function operations(services: Services) {
       handler: (host, p) => started(host, p.workId, (go) => host.run(p.workId, { commandId: p.commandId, started: go })),
     }),
     'work.retry': row({
+      once: true,
       authority: 'caller',
       result: workRecord,
       summary:
@@ -245,6 +248,7 @@ export function operations(services: Services) {
         ),
     }),
     'work.verifyAgain': row({
+      once: true,
       authority: 'operator',
       result: workRecord,
       summary:
@@ -258,6 +262,7 @@ export function operations(services: Services) {
       },
     }),
     'work.cancel': row({
+      once: true,
       destructive: true,
       authority: 'caller',
       result: z.union([workRecord, z.literal('requested')]),
@@ -356,6 +361,7 @@ export function operations(services: Services) {
       },
     }),
     'approval.decide': row({
+      once: true,
       authority: 'operator',
       summary:
         "Record a human's decision on what held Work awaits, and continue it. Only a human caller; the CLI sends it after its terminal confirmation, and `system mcp` as the tool `approval.decide` (channel `mcp`) when the profile's `approval.heldWork` is on and the client is in `approval.clients`.",
@@ -382,6 +388,7 @@ export function operations(services: Services) {
       handler: () => approvalPolicy(services),
     }),
     'release.approve': row({
+      once: true,
       authority: 'operator',
       result: z.looseObject({ approval: z.string() }),
       summary:
@@ -445,6 +452,7 @@ export function operations(services: Services) {
       },
     }),
     'intent.new': row({
+      idempotent: true,
       authority: 'caller',
       result: artifactResult('intent'),
       summary:
@@ -462,6 +470,7 @@ export function operations(services: Services) {
         services.operatorRecords.add('intent', { ...intent, ...(settledByOperator ? { settledBy: 'operator' as const } : {}) }, caller),
     }),
     'artifact.confirm': row({
+      once: true,
       authority: 'caller',
       result: artifactResult('confirmation'),
       summary:
@@ -481,6 +490,7 @@ export function operations(services: Services) {
         host.command(commandId, 'artifact.confirm', { ...p, operatorId: caller.operatorId }, () => services.operatorRecords.add('confirmation', p, caller)),
     }),
     'defect.add': row({
+      once: true,
       authority: 'caller',
       result: artifactResult('defect'),
       summary:
@@ -512,6 +522,7 @@ export function operations(services: Services) {
       handler: () => ({ defects: services.operatorRecords.all('defect'), withdrawals: services.operatorRecords.all('withdrawal') }),
     }),
     'defect.withdraw': row({
+      once: true,
       authority: 'caller',
       result: artifactResult('withdrawal'),
       summary:
@@ -634,6 +645,7 @@ export function operations(services: Services) {
       },
     }),
     'item.new': row({
+      once: true,
       authority: 'caller',
       result: z.looseObject({ path: z.string(), yaml: z.string(), id: z.string(), warnings: z.array(z.string()) }),
       summary:
@@ -643,6 +655,7 @@ export function operations(services: Services) {
         host.command(commandId, 'item.new', { ...p, operatorId: caller.operatorId }, () => services.writeItem(p.repository, p.item, 'new')),
     }),
     'item.update': row({
+      idempotent: true,
       authority: 'caller',
       result: z.looseObject({ path: z.string(), yaml: z.string(), id: z.string(), warnings: z.array(z.string()) }),
       summary:
@@ -651,6 +664,7 @@ export function operations(services: Services) {
       handler: (_host, p) => services.writeItem(p.repository, p.item, 'update'),
     }),
     'artifact.put': row({
+      idempotent: true,
       authority: 'caller',
       result: anObject,
       summary: 'Store bytes (base64, within the frame limit) as a `file@1` Artifact: its envelope.',
@@ -750,6 +764,7 @@ export function operations(services: Services) {
         ),
     }),
     'credentials.set': row({
+      idempotent: true,
       destructive: true,
       authority: 'operator',
       summary: 'Store a value under a name in the DSH credential store. Nothing returns it.',
