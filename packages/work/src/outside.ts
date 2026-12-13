@@ -13,6 +13,7 @@ export type OutsideCause =
   | 'conflict'
   | 'load'
   | 'base-broken'
+  | 'unstable'
   | 'slow-host'
   | 'attach'
   | 'flaky'
@@ -78,6 +79,8 @@ export function outsideCause(failure: FailureFields | undefined, from?: 'verdict
   if (from === 'verdict') {
     if (failure.kind === 'load') return 'load'
     // i-38: the same failure on the change and on its base; no new FailureKind (failure@1 is a closed enum), so it is a `check` with this cause.
+    // i-40: `unstable` is a `check` failure with that cause: the four runs disagree or timed out with no measured pressure over the Host's bound.
+    if (failure.kind === 'check' && failure.cause === 'unstable') return 'unstable'
     return failure.kind === 'check' && failure.cause === 'base-broken' ? 'base-broken' : undefined
   }
   return OUTSIDE_OF_KIND[failure.kind]

@@ -185,3 +185,80 @@ test("i-38: through a real Host, a Work whose check fails the same way on its ba
     rmSync(brokenHome, { recursive: true, force: true })
   }
 })
+
+test('i-40: through a real Host with loadPressureMax set, a failure with pressure over it is reported as load and one without as unstable', async () => {
+  const loadCli = systemCli('system-failure-kinds-load')
+  const loadHome = loadCli.home
+  const system = (args: string[]) => loadCli.runAsync(args).done
+  try {
+    assert.equal((await system(['init'])).status, 0)
+    // A fake /proc: the bound is 10 and the reading is changed between the Works.
+    const proc = join(loadHome, 'proc')
+    mkdirSync(join(proc, 'pressure'), { recursive: true })
+    const pressure = (avg10: string) => {
+      for (const resource of ['cpu', 'io', 'memory'])
+        writeFileSync(join(proc, 'pressure', resource), `some avg10=${resource === 'io' ? avg10 : '0.00'} avg60=0.00 avg300=0.00 total=1\n`)
+    }
+    writeFileSync(
+      join(loadHome, 'profiles', 'system', 'cordis.patch.yml'),
+      `- id: verifiers
+  config:
+    loadPressureMax: 10
+    procRoot: ${proc}
+- id: runtime-cli
+  config:
+    $patch: replace
+    accounts:
+      - ref: claude-code/1
+        runtime: claude-code
+        capabilities: [repo.write, develop.implement, tier.standard, research, web.search]
+        command: ${fakeAgent}
+        tokenRef: CLAUDE_CODE_OAUTH_TOKEN
+        models: { standard: sonnet }
+        maxConcurrentAttempts: 6
+`,
+    )
+    await loadCli.start()
+    const set = loadCli.run(['credentials', 'set', 'CLAUDE_CODE_OAUTH_TOKEN'], { input: 'fake\n', terminal: true })
+    assert.equal(set.status, 0, set.stderr)
+    await loadCli.start()
+    const dir = mkdtempSync(join(loadHome, 'repo-'))
+    git(dir, 'init', '--quiet')
+    writeFileSync(join(dir, 'README.md'), 'base\n')
+    mkdirSync(join(dir, '.system'))
+    // Fails with a different output each run, so the four runs differ.
+    writeFileSync(join(dir, '.system', 'checks.yaml'), 'checks:\n  - name: unit\n    run: \'echo "$(date +%N | tr 0-9 a-j)" >&2; exit 3\'\n')
+    git(dir, 'add', '.')
+    git(dir, 'commit', '--quiet', '-m', 'base')
+    const workflow = join(loadHome, 'software-engineering-checks.yaml')
+    writeFileSync(
+      workflow,
+      readFileSync(join(repo, 'packages', 'workflows', 'develop.yaml'), 'utf8')
+        .replace('uses: integrate.yaml', 'uses: checks.yaml')
+        .replace('    with: { event: pull_request }\n', '')
+        .replace('integrate.checks, integrate.publish', 'integrate.checks'),
+    )
+    for (const [i, over] of [true, true, false, false].entries()) {
+      pressure(over ? '50.00' : '0.00')
+      const task = (await system(['task', 'new', '--text', 'FAKE:edit', '--repo', dir])).stdout.trim().split('\n').at(-1)!
+      const ran = await system(['work', 'submit', '--workflow', workflow, '--input', task])
+      assert.equal(ran.status, 3, `${ran.stdout}\n${ran.stderr}`)
+      const log = (
+        JSON.parse((await system(['work', 'show', ran.stdout.trim()])).stdout) as { events: { type: string; verdict?: string; failure?: unknown }[] }
+      ).events
+      const verdict = log.find((e) => e.type === 'verified' && e.verdict === 'inconclusive')
+      assert.deepEqual(verdict?.failure, over ? { kind: 'load', check: 'unit' } : { kind: 'check', check: 'unit', cause: 'unstable' }, `work ${i}`)
+    }
+    const report = await system(['work', 'report', '--since', '2000-01-01'])
+    assert.equal(report.status, 0, report.stderr)
+    const parsed = JSON.parse(report.stdout)
+    assert.equal(parsed.unknownFailures, 0)
+    assert.deepEqual(parsed.recurringClasses.map((c: { class: string; count: number }) => [c.class, c.count]).sort(), [
+      ['load', 2],
+      ['unstable', 2],
+    ])
+  } finally {
+    await loadCli.stop()
+    rmSync(loadHome, { recursive: true, force: true })
+  }
+})

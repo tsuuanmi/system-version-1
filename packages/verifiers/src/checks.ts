@@ -40,6 +40,7 @@ import type { FailureFields, GitTreeContent, Task, VerifyResult } from '@system/
 import { z } from 'zod'
 import { checkout } from './checkout.ts'
 import { SandboxRefused, envBinds, type SandboxGetter } from './confine.ts'
+import { CHECK_LOAD_KIND, overBound, readLoadAverage, readPressure, type CheckLoad, type PressureReading } from './load-evidence.ts'
 import { decide, planChecks, wantedChecks, type RunFacts } from './check-plan.ts'
 import {
   runCheck,
@@ -131,6 +132,10 @@ export interface RequiredChecksDeps {
   sandbox?: SandboxGetter | undefined
   /** The bound of one test of `satisfied-tests-v1` (seconds). */
   namedTestTimeoutSeconds?: number | undefined
+  /** i-40: the pressure (`some avg10`) over which a failure is `load`; unset means off. Read from the Host's config only. */
+  loadPressureMax?: number | undefined
+  /** The `/proc` the pressure is read from (a test's fake root); default `/proc`. */
+  procRoot?: string | undefined
 }
 
 export function requiredChecks({
@@ -142,6 +147,8 @@ export function requiredChecks({
   maxConcurrentChecks,
   sandbox,
   namedTestTimeoutSeconds = DEFAULT_NAMED_TEST_TIMEOUT_SECONDS,
+  loadPressureMax,
+  procRoot,
 }: RequiredChecksDeps): VerifierPort {
   const given = checkEnvSchema.safeParse(checkEnv)
   if (!given.success) throw new Error(`checkEnv is invalid: ${describeIssues(given.error)}`)
@@ -192,10 +199,10 @@ export function requiredChecks({
       v: VerifyResult['verdict'],
       reason: string,
       evidence: string[],
-      cause?: VerifyResult['cause'] | 'base-broken',
+      cause?: VerifyResult['cause'] | 'base-broken' | 'unstable',
       failedCheck?: string,
     ): VerifyResult => ({
-      ...(cause === 'base-broken' && failedCheck
+      ...((cause === 'base-broken' || cause === 'unstable') && failedCheck
         ? { failure: { kind: 'check' as const, check: failedCheck, cause } }
         : cause === 'load'
           ? { cause, failure: { kind: 'load' as const, ...(failedCheck ? { check: failedCheck } : {}) } }
@@ -239,6 +246,8 @@ export function requiredChecks({
     if ('error' in out) return verdict('error', out.error, [])
     const worktree = out.worktree
     const evidence: string[] = merged.kind === 'merged' ? [merged.id] : []
+    // i-40: a reading when the checks start and one when `decide` decides; `load` only when either is over the bound.
+    const startReading = loadPressureMax === undefined ? undefined : readPressure(procRoot)
     const failed: string[] = []
     /** The checks that failed on the change, in file order: the verdict's failure fields are the first one's. */
     const failedNames: string[] = []
@@ -441,6 +450,31 @@ export function requiredChecks({
           runBase: failingOnBase,
           rerunChange: rerunOnChange,
           factsOf: (name) => factsByCheck.get(name) ?? [],
+          ...(loadPressureMax === undefined
+            ? {}
+            : {
+                overBound: async () => {
+                  const decisionReading = readPressure(procRoot)
+                  const content: CheckLoad = {
+                    bound: loadPressureMax,
+                    start: startReading ?? null,
+                    decision: decisionReading ?? null,
+                    loadAverage1m: readLoadAverage(procRoot) ?? null,
+                  }
+                  evidence.push(
+                    (
+                      await artifacts.put({
+                        ...CHECK_LOAD_KIND,
+                        content,
+                        inputs: [request.subject, request.criteria],
+                        classification: 'local-private',
+                        producer,
+                      })
+                    ).id,
+                  )
+                  return [startReading, decisionReading].some((r: PressureReading | undefined) => overBound(r, loadPressureMax))
+                },
+              }),
         })
         if (decision.kind === 'settled') return verdict(decision.verdict, decision.reason, evidence, decision.cause, decision.check)
         failed.splice(0, failed.length, ...decision.failed)

@@ -42,3 +42,11 @@ test('the defaults of today are the schema defaults', () => {
     assert.equal((parse(verifiers.Config, undefined) as { maxConcurrentChecks: number }).maxConcurrentChecks, 2)
   })
 })
+
+test('i-40: verifiers config accepts loadPressureMax and refuses a value that is not a number', async () => {
+  const verifiers = await import('../../verifiers/src/index.ts')
+  const parse = (value: unknown) => (verifiers.Config as unknown as (value: unknown) => { loadPressureMax?: number })(value)
+  assert.equal(parse({ loadPressureMax: 25 }).loadPressureMax, 25)
+  assert.equal(parse(undefined).loadPressureMax, undefined, 'unset means off')
+  assert.throws(() => parse({ loadPressureMax: 'high' }), /loadPressureMax/)
+})
