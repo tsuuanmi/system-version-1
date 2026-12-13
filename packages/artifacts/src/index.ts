@@ -9,6 +9,7 @@ import type { AttachmentStore, FileAttachmentRef } from '@deepseek-ai/dsh-attach
 import { defineDomain, domainTable, type DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { Artifacts, type BlobStore, type RecordTable } from './artifacts.ts'
 import { recordSchema } from './envelope.ts'
+import { readStored } from './tolerant.ts'
 
 // What the row's importers use (the Artifacts class and the records and stores it is built from); everything else is `./contract`.
 export { Artifacts, type BlobStore, type KindSpec, type RecordTable } from './artifacts.ts'
@@ -20,7 +21,7 @@ export const inject = ['storageDomain', 'attachments']
 const artifactsDomain = defineDomain({
   name: 'system_artifacts',
   version: 1,
-  tables: { artifacts: domainTable(recordSchema) },
+  tables: { artifacts: domainTable(readStored(recordSchema)) },
 })
 
 /** Every Artifact blob is stored under this display name, so one bytes object has one alias. */

@@ -3,7 +3,7 @@
  * deletes nothing. Reading a Work through its record schema re-folds its state; each Artifact ID its events name must be
  * stored; each stored Artifact is verified by `Artifacts.verify` (a blob read in full, inline content re-hashed).
  */
-import type { Artifacts } from '@system/artifacts/contract'
+import type { Artifacts, NewerArtifact } from '@system/artifacts/contract'
 import type { NewerWork, WorkRecord, WorkTable } from '@system/work'
 
 export interface StoreReport {
@@ -22,6 +22,8 @@ interface StoreSources {
   artifacts: Pick<Artifacts, 'ids' | 'get' | 'verify'>
   /** The Works a newer release wrote (`WorkService.newer`): named as problems, never read. */
   newer?: NewerWork[]
+  /** The Artifacts a newer release wrote (`Artifacts.newer`): named by ID. */
+  newerArtifacts?: NewerArtifact[]
 }
 
 /** Every Artifact ID a Work's events and folded state name, with the place that names it. */
@@ -83,7 +85,7 @@ function namedArtifacts(record: WorkRecord): { id: string; role: string }[] {
   return named
 }
 
-export async function checkStore({ works, artifacts, newer = [] }: StoreSources): Promise<StoreReport> {
+export async function checkStore({ works, artifacts, newer = [], newerArtifacts = [] }: StoreSources): Promise<StoreReport> {
   const report: StoreReport = { ok: true, works: 0, artifacts: 0, blobs: 0, bytes: 0, problems: [], unreadable: [] }
   const problem = (text: string) => {
     report.problems.push(text)
@@ -106,6 +108,10 @@ export async function checkStore({ works, artifacts, newer = [] }: StoreSources)
     report.unreadable.push(id)
     problem(`Work ${id}: written by a newer release (${kind === 'dropped-keys' ? 'frozen' : 'unreadable'}: ${details})`)
   }
+  for (const { id, kind, details } of newerArtifacts) {
+    report.unreadable.push(id)
+    problem(`Artifact ${id}: written by a newer release (${kind === 'dropped-keys' ? 'frozen' : 'unreadable'}: ${details})`)
+  }
   for (const key of [...works.keys()]) {
     report.works += 1
     let record: WorkRecord | undefined
@@ -126,6 +132,7 @@ export async function checkStore({ works, artifacts, newer = [] }: StoreSources)
       problem(`Work ${key}: Artifact ${id} (${role}) is not stored`)
     }
   }
+  report.artifacts += newerArtifacts.filter((n) => n.kind === 'unreadable').length
   for (const id of artifacts.ids()) {
     report.artifacts += 1
     try {
