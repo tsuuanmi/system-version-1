@@ -204,6 +204,18 @@ A Host that stops with attempts running holds their Account slots until the
 process is gone ([host.md](../architecture/host.md)). If a
 slot never clears, find the process with `pgrep -fa claude` or `pgrep -fa codex`.
 
+## Before a Worker starts
+
+When the verifiers plugin is loaded, an Attempt that has a base worktree runs the checks of the base commit's
+`.system/checks.yaml` that are setup (`setup: true`, or `install` and `build` in a file with no `setup` key) in its
+worktree, one after another, before the Worker's turn (a retry or reopen runs them again in its new worktree).
+They run with the verifier's `checkEnv` and `checkWritable`, so the operator's cache is the one a verify uses; the
+Worker gets no write access to it. They count toward the Attempt's time limit and stall clock, and a cancel stops
+them. A failing setup check ends the Attempt `failed` with `{kind: 'toolchain', check, cause: 'setup'}` and the Worker
+never starts; that is an Outside failure, retried on another Account and held after three in a row. An Attempt
+whose pnpm `node_modules` was linked from the cache (a sandboxed Account) runs no setup. A file with no setup check,
+no file, or a Host without the verifiers plugin runs nothing.
+
 ## Antigravity Accounts
 
 How to add an Antigravity CLI (`agy`) sign-in as Workers (flags and adapter details live in the

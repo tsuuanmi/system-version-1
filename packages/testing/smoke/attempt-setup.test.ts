@@ -1,0 +1,87 @@
+/**
+ * i-135 (RES-0054 option 1) through a real Host: the base's setup checks run on the Attempt's worktree before the Worker starts.
+ */
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { fakeAgent, repo, systemCli } from '../support/cli.ts'
+import { git } from '../support/repo.ts'
+
+const cli = systemCli('system-attempt-setup')
+const home = cli.home
+const system = (args: string[]) => cli.runAsync(args).done
+const seen = join(home, 'seen.log')
+const wrapper = join(home, 'wrapper-agent.mjs')
+
+before(async () => {
+  assert.equal((await system(['init'])).status, 0)
+  // The Worker's command: records what its working directory holds when it starts, then is the fake agent.
+  writeFileSync(
+    wrapper,
+    `#!/usr/bin/env node
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+const args = process.argv.slice(2)
+if (args.join(' ').includes('You are a Worker')) appendFileSync(${JSON.stringify(seen)}, existsSync('SETUP.txt') ? readFileSync('SETUP.txt', 'utf8') : 'absent\\n')
+process.exit(spawnSync(${JSON.stringify(fakeAgent)}, args, { stdio: 'inherit' }).status ?? 1)
+`,
+    { mode: 0o755 },
+  )
+  writeFileSync(
+    join(home, 'profiles', 'system', 'cordis.patch.yml'),
+    `- id: runtime-cli
+  config:
+    $patch: replace
+    accounts:
+      - ref: claude-code/1
+        runtime: claude-code
+        capabilities: [repo.write, develop.implement, tier.standard, research, web.search]
+        command: ${wrapper}
+        tokenRef: CLAUDE_CODE_OAUTH_TOKEN
+        models: { standard: sonnet }
+`,
+  )
+  await cli.start()
+  const set = cli.run(['credentials', 'set', 'CLAUDE_CODE_OAUTH_TOKEN'], { input: 'fake\n', terminal: true })
+  assert.equal(set.status, 0, set.stderr)
+  await cli.start()
+})
+
+after(async () => {
+  await cli.stop()
+  rmSync(home, { recursive: true, force: true })
+})
+
+async function submit(checks: string) {
+  const dir = mkdtempSync(join(home, 'repo-'))
+  git(dir, 'init', '--quiet')
+  writeFileSync(join(dir, 'README.md'), 'base\n')
+  mkdirSync(join(dir, '.system'))
+  writeFileSync(join(dir, '.system', 'checks.yaml'), checks)
+  git(dir, 'add', '.')
+  git(dir, 'commit', '--quiet', '-m', 'base')
+  const task = (await system(['task', 'new', '--text', 'FAKE:edit', '--repo', dir])).stdout.trim().split('\n').at(-1)!
+  const workflow = join(home, `develop-${Math.random().toString(16).slice(2)}.yaml`)
+  writeFileSync(
+    workflow,
+    readFileSync(join(repo, 'packages', 'workflows', 'develop.yaml'), 'utf8')
+      .replace('uses: integrate.yaml', 'uses: checks.yaml')
+      .replace('    with: { event: pull_request }\n', '')
+      .replace('integrate.checks, integrate.publish', 'integrate.checks'),
+  )
+  return system(['work', 'submit', '--workflow', workflow, '--input', task])
+}
+
+test("a Worker starts in a worktree prepared by the base's setup checks, and a failing setup check ends the Attempt as a toolchain failure with cause setup before the Worker runs", async () => {
+  await submit('checks:\n  - name: prepare\n    run: echo made > SETUP.txt\n    setup: true\n')
+  assert.equal(readFileSync(seen, 'utf8'), 'made\n', 'the Worker found what the setup check made')
+
+  rmSync(seen)
+  const failed = await submit('checks:\n  - name: prepare\n    run: echo no toolchain >&2; exit 3\n    setup: true\n')
+  assert.equal(existsSync(seen), false, 'the Worker never ran')
+  const shown = (await system(['work', 'show', failed.stdout.trim()])).stdout
+  assert.match(shown, /"kind": ?"toolchain"/)
+  assert.match(shown, /"cause": ?"setup"/)
+  assert.match(shown, /setup check prepare failed before the Worker started/)
+})

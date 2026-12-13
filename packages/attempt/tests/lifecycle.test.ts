@@ -3,7 +3,7 @@
  * with a stand-in turn in place of a Runtime.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -358,4 +358,66 @@ test('a non-secret line is unchanged', async () => {
   const r = await run(request([]), async () => ({ failure: 'exit 1: boom' }), { log: () => log })
   assert.equal(await stored(r), log)
   assert.equal(r.result.reason, 'exit 1: boom')
+})
+
+test('setup runs after prepare and before the turn, is skipped for a linked workspace, and a failure never starts the turn', async () => {
+  const { makeRepo } = await import('../../testing/support/repo.ts')
+  const { GIT_TREE_KIND, TASK_KIND, gitTreeSchema, snapshot, taskSchema } = await import('@system/work')
+  const { memoryArtifacts: memory } = await import('../../testing/support/memory.ts')
+  const repository = makeRepo({ tmp: root, files: { 'pnpm-lock.yaml': 'lock: 1\n', 'a.txt': 'a' } }).dir
+  const attempt = async (
+    setup: NonNullable<Parameters<typeof runAttempt>[0]['setup']> | undefined,
+    extra: Partial<Parameters<typeof runAttempt>[0]> = {},
+    signal = new AbortController().signal,
+  ) => {
+    const { artifacts } = memory({ ...TASK_KIND, content: taskSchema }, { ...GIT_TREE_KIND, content: gitTreeSchema })
+    const producer = { type: 'operator' as const, ref: 'tester' }
+    const base = (await artifacts.put({ ...GIT_TREE_KIND, content: await snapshot(repository), classification: 'local-private', producer })).id
+    const task = (await artifacts.put({ ...TASK_KIND, content: { instructions: 'x', base }, inputs: [base], classification: 'local-private', producer })).id
+    const req: WorkerRequest = { ...request(['change']), capabilities: ['repo.write'], inputs: { task }, signal }
+    const order: string[] = []
+    const result = await runAttempt({
+      artifacts,
+      ref: 'x/y',
+      executor,
+      request: req,
+      dir: join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_')),
+      cancelReason: 'cancelled; stopped',
+      log: () => 'log\n',
+      ...(setup ? { setup: async (dir, o) => (order.push('setup'), existsSync(join(dir, 'a.txt')) || assert.fail('no worktree'), setup(dir, o)) } : {}),
+      ...extra,
+      turn: async () => (order.push('turn'), {}),
+    })
+    return { result, order }
+  }
+  const passed = await attempt(async () => ({ ran: ['install'] }))
+  assert.deepEqual(passed.order, ['setup', 'turn'])
+
+  const none = await attempt(undefined)
+  assert.deepEqual(none.order, ['turn'], 'no service: nothing runs')
+
+  const cache = join(root, 'cache-setup')
+  mkdirSync(cache)
+  const linked = await attempt(async () => ({ ran: [] }), { dependencies: { cache, install: async () => {} } })
+  assert.deepEqual(linked.order, ['turn'], 'a linked pnpm workspace is already prepared')
+
+  const failed = await attempt(async () => ({ failed: { check: 'install', reason: 'install failed: boom' } }))
+  assert.deepEqual(failed.order, ['setup'], 'the Worker is never started')
+  assert.equal(failed.result.status, 'failed')
+  assert.equal(failed.result.reason, 'setup check install failed before the Worker started: install failed: boom')
+  assert.deepEqual(failed.result.failure, { kind: 'toolchain', check: 'install', cause: 'setup' })
+  assert.equal(failed.result.usage, undefined)
+
+  const cancel = new AbortController()
+  const stopped = await attempt(
+    (_dir, o) =>
+      new Promise((resolve) => {
+        o.signal?.addEventListener('abort', () => resolve({ failed: { check: 'install', reason: 'install (stopped)' } }), { once: true })
+        cancel.abort()
+      }),
+    {},
+    cancel.signal,
+  )
+  assert.equal(stopped.result.status, 'cancelled')
+  assert.deepEqual(stopped.order, ['setup'])
 })

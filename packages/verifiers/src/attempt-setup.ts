@@ -5,8 +5,7 @@
  * belong to the check's own process, never to the Attempt's Sandbox.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Spawner } from '@system/attempt'
 import { CHECKS_FILE, isSetup, parseChecksFile, withSetup } from '@system/work/contract'
 import type { FailureFields } from '@system/work'
@@ -43,7 +42,9 @@ export function attemptSetup({ spawner, now = Date.now, checkEnv = {}, checkWrit
     if (!setup.length) return { ran: [] }
     const bindings = bindsOf(givenEnv, checkWritable, sandbox)
     if ('error' in bindings) return fail(CHECKS_FILE, bindings.error)
-    const scratch = mkdtempSync(join(tmpdir(), 'system-setup-'))
+    // The scratch (HOME) lies in the Attempt's own directory, the Sandbox's writable root, which holds the worktree: a root elsewhere would leave the worktree unbound.
+    const root = dirname(worktree)
+    const scratch = mkdtempSync(join(root, 'system-setup-'))
     const stopped = new Set<number>()
     try {
       let deps
@@ -64,6 +65,7 @@ export function attemptSetup({ spawner, now = Date.now, checkEnv = {}, checkWrit
       } catch (error) {
         return fail(CHECKS_FILE, (error as Error).message)
       }
+      deps = { ...deps, scratch: root }
       const ran: string[] = []
       for (const check of setup) {
         if (signal?.aborted) return fail(check.name, `${check.name} (stopped)`)
