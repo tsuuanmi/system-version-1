@@ -263,7 +263,15 @@ export function requiredChecks({
       // What a check sees as its base (SYSTEM_CHECK_BASE): the commit the checks were pinned from, unless that is the commit under check (a release,
       // pinned from itself), when it is the parent the tree names (the running release); else unit-affected and the impact check saw no change (2026-11-30).
       const checkBase = merged.kind === 'merged' ? merged.tip : tree.commit === checks.source.commit && tree.parent ? tree.parent : checks.source.commit
-      const reuse = reuseIndex(artifacts, tree.repository, { checks, extraNames: extra, nodeVersion: node?.version ?? '', writable: checkWritable })
+      const reuse = reuseIndex(artifacts, tree.repository, {
+        checks,
+        extraNames: extra,
+        nodeVersion: node?.version ?? '',
+        writable: checkWritable,
+        sandboxed: sandbox?.() !== undefined,
+        envValues: givenEnv,
+        binds: bound?.binds,
+      })
       const runDeps: CheckRunDeps = {
         spawner,
         now,
