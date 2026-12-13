@@ -188,6 +188,7 @@ CT log) are in [PLAN.md at `4f6cb24`](https://github.com/tsuuanmi/System/blob/4f
 
 ### RB and later decisions
 
+- i-127 (operator, 2026-12-13): commands that wait on a Work exit 130 on Ctrl-C (was 0) and 69 when the Host does not answer (was 6; 1 for no unit or no answer). Exit 6 is gone. Scripts must change 6 to 69 and 0-after-interrupt to 130; the Work's own codes 0, 1, 3, 4, 5 are unchanged.
 - revertstore-2 (2026-12-10): the refused-revert rehearsal (`--add-record-key`, added by revertstore-1) was removed: it took 261 s of the `upgrade` check (test file 122 s before, 421 s after); the read-back after the revert stays.
 - RB: the unattended-scale spike (isolation in section 0) comes after the Items still open in `.system/items/`. The
   Classifier stays off and report-only after two evaluations failed cls-2's gate (63.4%); keep the code, off;

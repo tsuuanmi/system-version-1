@@ -122,7 +122,7 @@ test('login --remote waits and cancels over the operator socket, which is the on
   })
   for (let i = 0; i < 100 && !host.sent.some((s) => s.method === 'workers.loginWait'); i++) await new Promise((r) => setTimeout(r, 10))
   process.emit('SIGINT')
-  assert.deepEqual(await done, { signedIn: false, detail: 'cancelled' })
+  assert.deepEqual(await done, { signedIn: false, detail: 'cancelled', interrupted: true })
   assert.equal(shown, 1)
   const waits = host.sent.filter((s) => s.method === 'workers.loginWait')
   assert.equal(waits.length, 2)

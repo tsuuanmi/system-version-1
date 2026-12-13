@@ -130,16 +130,36 @@ test('work show --ndjson of an unknown Work is the same one-line error', () => {
   assert.equal(ran.stderr, 'system: no Work work:nope\n')
 })
 
-test('Ctrl-C detaches: exit 0, and the Work finishes in the Host', { timeout: 120_000 }, async () => {
+test('Ctrl-C detaches: exit 130, and the Work finishes in the Host', { timeout: 120_000 }, async () => {
   rmSync(hold, { force: true })
   const run = cli.runAsync(['work', 'submit', '--capability', 'repo.write'])
   const workId = await admitted(run)
   assert.equal(status(workId), 'running')
   run.child.kill('SIGINT')
   const ran = await run.done
-  assert.equal(ran.status, 0, ran.stderr)
+  assert.equal(ran.status, 130, ran.stderr)
   assert.match(ran.stderr, new RegExp(`detached; ${workId} goes on in the Host`))
   assert.equal(status(workId), 'running', 'the Host still runs it')
+  writeFileSync(hold, '')
+  await until('the Work to finish', () => status(workId) === 'succeeded')
+})
+
+test('work wait interrupted by Ctrl-C exits 130 and the Work keeps running', { timeout: 120_000 }, async () => {
+  rmSync(hold, { force: true })
+  const submitted = cli.runAsync(['work', 'submit', '--capability', 'repo.write'])
+  const workId = await admitted(submitted)
+  submitted.child.kill('SIGINT')
+  await submitted.done
+  for (const extra of [[], ['--any']]) {
+    const run = cli.runAsync(['work', 'wait', workId, ...extra])
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    run.child.kill('SIGINT')
+    const ran = await run.done
+    assert.equal(ran.status, 130, ran.stderr)
+    assert.match(ran.stderr, new RegExp(`detached; ${workId} goes on in the Host`))
+    assert.match(ran.stdout, new RegExp(`${workId}  running`))
+    assert.equal(status(workId), 'running', 'the Host still runs it')
+  }
   writeFileSync(hold, '')
   await until('the Work to finish', () => status(workId) === 'succeeded')
 })
@@ -212,7 +232,7 @@ test('system status waits past the connect retry while the unit is activating an
   assert.doesNotMatch(ran.stderr, /not running/)
 })
 
-test('work submit exits 6 when the unit is inactive', { timeout: 120_000 }, async () => {
+test('a follower whose Host unit stays stopped exits 69', { timeout: 120_000 }, async () => {
   const state = join(home, 'unit-state')
   writeFileSync(state, 'active')
   rmSync(hold, { force: true })
@@ -221,7 +241,7 @@ test('work submit exits 6 when the unit is inactive', { timeout: 120_000 }, asyn
   writeFileSync(state, 'inactive')
   process.kill(await cli.pid(), 'SIGKILL')
   const ran = await run.done
-  assert.equal(ran.status, 6, ran.stderr)
+  assert.equal(ran.status, 69, ran.stderr)
   assert.match(ran.stderr, /systemctl --user start system/)
   assert.ok(ran.stderr.includes(`system work wait ${workId}`), ran.stderr)
   writeFileSync(hold, '')
@@ -229,7 +249,7 @@ test('work submit exits 6 when the unit is inactive', { timeout: 120_000 }, asyn
   await until('the Work to finish', () => status(workId) === 'succeeded')
 })
 
-test('work submit with no unit and no Host fails at once with exit 1', () => {
+test('work submit with no unit and no Host fails at once with exit 69', () => {
   const empty = systemCli('system-no-unit')
   try {
     // systemd knows no unit `system`.
@@ -238,7 +258,7 @@ test('work submit with no unit and no Host fails at once with exit 1', () => {
     writeFileSync(join(bin, 'systemctl'), "#!/bin/sh\nprintf 'LoadState=not-found\\nActiveState=inactive\\nEnvironment=\\n'\n")
     chmodSync(join(bin, 'systemctl'), 0o755)
     const ran = empty.run(['work', 'submit', '--capability', 'repo.write'], { env: { PATH: `${bin}:${process.env.PATH}`, DSH_HOME: empty.home } })
-    assert.equal(ran.status, 1, ran.stderr)
+    assert.equal(ran.status, 69, ran.stderr)
     assert.match(ran.stderr, /the System Host is not running for/)
   } finally {
     rmSync(empty.home, { recursive: true, force: true })
@@ -328,7 +348,7 @@ test('a Host that does not answer is named, with the runbook', { timeout: 120_00
   }
 })
 
-test('work wait on a silent Host exits 6 after the bound', { timeout: 120_000 }, async () => {
+test('work wait on a silent Host exits 69 after the bound', { timeout: 120_000 }, async () => {
   const silentHome = join(home, 'silent-wait')
   mkdirSync(join(silentHome, 'system'), { recursive: true })
   const sockets: Socket[] = []
@@ -342,7 +362,7 @@ test('work wait on a silent Host exits 6 after the bound', { timeout: 120_000 },
   })
   try {
     const ran = await waiting.done
-    assert.equal(ran.status, 6, ran.stderr)
+    assert.equal(ran.status, 69, ran.stderr)
     assert.match(ran.stderr, /did not answer/)
   } finally {
     waiting.child.kill('SIGTERM')

@@ -53,7 +53,7 @@ export function errorLine(error: unknown): string {
 /** The Host's unit as a follower sees it: on its way (`coming`), stopped (`gone`) or not known (`unknown`: no unit for this home). */
 export type Away = 'coming' | 'gone' | 'unknown'
 
-/** The Host's unit stayed stopped while a follower waited for it: the Work is not lost, it is the unit that is down. Exit 6 (`work wait`'s too). */
+/** The Host's unit stayed stopped while a follower waited for it: the Work is not lost, it is the unit that is down. A waiting command exits 69 on it (`work wait` too). */
 export class HostGone extends NotRunning {
   readonly workId: string
   constructor(message: string, workId: string) {
@@ -65,6 +65,8 @@ export class HostGone extends NotRunning {
 const isNotRunning = (error: unknown): error is NotRunning => error instanceof NotRunning || (error instanceof Error && error.constructor.name === 'NotRunning')
 const isNotAnswering = (error: unknown): error is NotAnswering =>
   error instanceof NotAnswering || (error instanceof Error && error.constructor.name === 'NotAnswering')
+/** The Host did not answer: stopped, not running, not answering, or still upgrading (a waiting command's exit 69). By class, so another release's errors match. */
+export const hostDidNotAnswer = (error: unknown): boolean => isNotRunning(error) || isNotAnswering(error) || (isRpcError(error) && error.code === UPGRADING)
 const isRpcError = (error: unknown): error is RpcError =>
   error instanceof RpcError || (error instanceof Error && error.constructor.name === 'RpcError' && typeof (error as { code?: unknown }).code === 'number')
 
@@ -117,6 +119,8 @@ export interface Waited {
   timedOut: boolean
   /** The Host did not answer for the bound; the Works were not read. */
   unreachable?: string
+  /** Ctrl-C detached the wait: the Works were left as they are, still running in the Host. */
+  interrupted?: boolean
 }
 
 /** A Work's record once it is terminal, or `detached` when the operator left it running in the Host. */
@@ -143,7 +147,7 @@ export interface HostClient {
   /** Wait for every one of `workIds`, or with `any` the first, to end, be held or await approval. */
   waitFor(workIds: string[], options: WaitOptions): Promise<Waited>
   /** The remote sign-in: `show` is given where to reach the viewer once it is up; resolves when it ends. Ctrl-C cancels it. */
-  loginRemote(ref: string, show: (view: RemoteLoginView) => void): Promise<{ signedIn: boolean; detail: string }>
+  loginRemote(ref: string, show: (view: RemoteLoginView) => void): Promise<{ signedIn: boolean; detail: string; interrupted?: boolean }>
 }
 
 /** What the call policy needs of a table row. */
@@ -396,6 +400,7 @@ export function hostClient(remote: Remote): HostClient {
       let timedOut = false
       let down = false
       let decided: string | undefined
+      let interrupted = false
       const outage = (now: boolean) => {
         down = now
       }
@@ -409,6 +414,7 @@ export function hostClient(remote: Remote): HostClient {
       // Each Work is followed as `work run` follows one; a Work that ended (held and awaiting approval included) decides.
       const ended = workIds.map(async (workId) => {
         const followed = await follow(workId, { signal: stop.signal, patient: true, outage })
+        if (followed === 'detached') interrupted = true
         if (typeof followed === 'object' && !(any && decided)) decided = workId
       })
       const unreachable = (error: unknown): string => {
@@ -431,7 +437,7 @@ export function hostClient(remote: Remote): HostClient {
       // The records as they are now, whichever ended: a read, so it works while the Host upgrades.
       try {
         const records = await Promise.all(workIds.map((workId) => reread('work.show', { workId }, true, undefined, outage) as Promise<WorkRecord>))
-        return { records, decided: timedOut ? undefined : decided, timedOut }
+        return { records, decided: timedOut ? undefined : decided, timedOut, ...(interrupted ? { interrupted } : {}) }
       } catch (error) {
         return { records: [], timedOut: false, unreachable: unreachable(error) }
       }
@@ -442,12 +448,15 @@ export function hostClient(remote: Remote): HostClient {
       // `workers.loginWait` goes over the operator socket like `workers.loginRemote`, each call on its own connection
       // (`onOperatorSocket` opens one per call), so the Ctrl-C cancel is not queued behind the pending wait.
       // Ctrl-C ends the session in the Host; the wait below then returns its report.
+      let interrupted = false
       const onInterrupt = () => {
+        interrupted = true
         void onOperatorSocket('workers.loginWait', { ref, cancel: true }).catch(() => {})
       }
       process.once('SIGINT', onInterrupt)
       try {
-        return (await onOperatorSocket('workers.loginWait', { ref })) as { signedIn: boolean; detail: string }
+        const report = (await onOperatorSocket('workers.loginWait', { ref })) as { signedIn: boolean; detail: string }
+        return interrupted ? { ...report, interrupted } : report
       } finally {
         process.off('SIGINT', onInterrupt)
       }
