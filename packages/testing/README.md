@@ -70,6 +70,7 @@ Read from the environment:
 | `SYSTEM_FAKE_FAIL=<stepId>` | that step's Worker reports failure |
 | `SYSTEM_FAKE_FAIL_KIND=<kind>` | with `SYSTEM_FAKE_FAIL`, the failed attempt carries the failure fields `{ kind }` (`failure@1`) |
 | `SYSTEM_FAKE_FAIL_REF=<provider>` | with `SYSTEM_FAKE_FAIL`, only the fake Workers of that Provider (the part of their ref before `/`, config `workerRefs`) fail |
+| `SYSTEM_FAKE_FAIL_TIMES=<n>` | with `SYSTEM_FAKE_FAIL`, only the first n runs fail (a hold at the same step comes first) |
 | `SYSTEM_FAKE_SLEEP_AT=<stepId>` | that step's Worker waits until cancelled, then reports `cancelled` with one partial output |
 | `SYSTEM_FAKE_HOLD_AT=<stepId>`, `SYSTEM_FAKE_HOLD_FILE=<file>` | that step's Worker waits until the file exists, then succeeds; cancelled meanwhile, it reports `cancelled` as with `SLEEP_AT` |
 | `SYSTEM_FAKE_SIGNIN_LOG=<file>` | the fake Workers have a sign-in: `workers.loginWait` stays until `workers.loginWait` with `cancel` ends it; each call appends `wait <ref>` or `cancel <ref>` |

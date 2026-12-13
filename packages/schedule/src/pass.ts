@@ -133,10 +133,25 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
       settled.add(item.key)
     }
     const follow = (item: ParsedStatusItem, workId: string, mode: 'run' | 'wait', failedCount: number) => {
-      const carried = runAndMaybeRetry(host, item.repository, item.id, item.itemLine, workId, mode, failedCount, true)
+      const works: string[] = []
+      const carried = runAndMaybeRetry(host, item.repository, item.id, item.itemLine, workId, mode, failedCount, true, works)
       inFlight.set(
         item.key,
-        carried.then((result) => ({ key: item.key, result })),
+        carried.then(
+          (result) => ({ key: item.key, result }),
+          (error: unknown) => {
+            // A Host that is down ends the Pass; any other refusal fails this Item alone and the Pass goes on.
+            if (isHostDown(error)) throw error
+            const explained = explain(error, home)
+            const reason = singleLine(explained instanceof Error ? explained.message : String(explained))
+            io.err(`${item.id} failed: ${reason}\n`)
+            errors.push(`${item.id}: ${reason}`)
+            return {
+              key: item.key,
+              result: { repository: item.repository, item: item.id, works, outcome: 'failed', reason, account: null, tokens: 0, cost: null },
+            }
+          },
+        ),
       )
     }
     /** Follow a running Work a killed pass left, without submitting anything twice; a Work with only its admission event is still to start. */

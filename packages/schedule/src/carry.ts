@@ -77,8 +77,10 @@ export async function runAndMaybeRetry(
   firstMode: 'run' | 'wait',
   priorFailedCount: number,
   includeRepository: boolean,
+  /** Filled with every Work ID as it is submitted, so a caller whose follow rejects still knows them. */
+  works: string[] = [],
 ): Promise<ItemCarryResult> {
-  const works: string[] = [firstWorkId]
+  works.push(firstWorkId)
   const ran: WorkRecord[] = []
   let outcome = 'failed'
   let priorVerdict: string | undefined
