@@ -125,11 +125,11 @@ export const eventSchema = z.discriminatedUnion('type', [
       input: contentIdSchema.optional(),
       /** Read-only: the Goal a Work was admitted for, in records stored before Goals were removed. New events never carry it. */
       goal: contentIdSchema.optional(),
-      /** The Item of a repository's STATUS.md the input Task names (Item df-3); absent when it names none. */
+      /** The Item of a repository's `.system/items/` the input Task names (Item df-3); absent when it names none. */
       item: z.object({ id: z.string(), repository: z.string().optional() }).strict().optional(),
       /** Only this Worker may take the Work's Worker steps (`system work submit --worker`), unless a retry names another. */
       worker: z.string().optional(),
-      /** The caller admitted it with `force` (past a busy or Blocked Item, or a missing STATUS.md line): an assisting act (GLOSSARY: Unassisted Item). */
+      /** The caller admitted it with `force` (past a busy or Blocked Item, or a missing Item file): an assisting act (GLOSSARY: Unassisted Item). */
       forced: z.literal(true).optional(),
       /** Each verify step's criteria Artifact, pinned at admission. */
       criteria: z.record(z.string(), contentIdSchema).optional(),

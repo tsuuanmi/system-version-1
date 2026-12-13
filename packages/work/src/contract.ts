@@ -38,8 +38,7 @@ export type {
   EffectPort,
 } from './registry.ts'
 export { callerSchema, fold, TERMINAL, type WorkEvent } from './record.ts'
-export { ITEM_ID } from './status-parse.ts'
-export { itemSchema, newItemSchema, type ItemFile } from './item.ts'
+export { ITEM_ID, itemSchema, newItemSchema, type ItemFile } from './item.ts'
 export { WorkError, AnchorError, ItemFinishedError } from './errors.ts'
 export { WorkflowError } from './workflow.ts'
 export { pin, fetchOrigin } from './git.ts'
@@ -54,7 +53,6 @@ export { laterPasses } from './later-pass.ts'
 export { projectStatus, type ProjectStatus } from './project-status.ts'
 export { itemsQuery, type ItemsQuery } from './items-query.ts'
 export { classify, isChangeFailure, flaky, failureClass, type ClassifiedFailure, type FailureCause } from './failures.ts'
-export { parseItemLines, parseStatus } from './status-parse.ts'
 export { parseWorkflow, directTask, resolve } from './workflow.ts'
 export {
   askVerifier,

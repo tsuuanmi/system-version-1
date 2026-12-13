@@ -2685,7 +2685,6 @@ test('items check is selected by YAML/schema/tool changes and not by STATUS.md',
   ])
     assert.ok(selected(items, [touched], 'release'), touched)
   assert.ok(!selected(items, ['STATUS.md'], 'release'))
-  assert.ok(!selected(items, ['packages/work/src/status-parse.ts'], 'release'))
 })
 
 /** `looseMatch` as the previous release ran it, synchronously: the reference. */
