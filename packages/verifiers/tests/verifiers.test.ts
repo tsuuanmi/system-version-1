@@ -1450,7 +1450,7 @@ test("release boundary: the previous release's verifier (a glob match, no `!` me
   assert.equal(old(['!**/*.md'], ['README.md']), false)
 })
 
-test("System's own checks: a change to docs alone runs only docs; code, tests or the Charter run the main checks; the web Runtime adds web", async () => {
+test("System's own checks: a change to docs alone runs docs, its setup checks and tools; code, tests or the Charter run the main checks; the web Runtime adds web", async () => {
   const { readFileSync } = await import('node:fs')
   const { parse } = await import('yaml')
   const { checksFileSchema } = await import('../../work/src/checks-file.ts')
@@ -1462,7 +1462,21 @@ test("System's own checks: a change to docs alone runs only docs; code, tests or
     assert.ok(selected(secrets, touched, 'release'), touched.join())
   // `paths` are checked on the `release` event here, which `on:` leaves every check (ADR-0014; the per-event selection is tests/repo-checks.test.ts).
   const run = (touched: string[]) => own.checks.filter((c) => c.name !== 'secrets' && selected(c, touched, 'release')).map((c) => c.name)
-  // The tools check (Item i-36) has no `paths`: its tests list every tracked file or walk every package, so a docs-only change runs it beside `docs` (the setup checks `install` and `build` are added when a selected check needs them, not by `paths`).
+  // The tools check (Item i-36) has no `paths`: its tests list every tracked file or walk every package, so a docs-only change runs it beside `docs`.
+  // The setup checks `install` and `build` run whenever any non-setup check runs (`wantedChecks`: `needsSetup` is true for `docs` too), so the chosen list of a docs-only change has them.
+  const { planChecks } = await import('../src/check-plan.ts')
+  const chosen = planChecks({
+    checks: own.checks as never,
+    event: 'pull_request',
+    touched: ['docs/architecture/host.md', 'PLAN.md'],
+    asItIs: false,
+    failedBefore: new Set(),
+    reusedNames: new Map(),
+  }).chosen.map((c) => c.name)
+  assert.deepEqual(
+    chosen,
+    own.checks.filter((c) => ['install', 'build', 'docs', 'tools'].includes(c.name) || c.name === 'secrets').map((c) => c.name),
+  )
   assert.deepEqual(run(['docs/architecture/host.md', 'PLAN.md']), ['docs', 'tools'])
   // Markdown among code paths runs no code check (2026-11-17), unless the check names it (the runbook, the Charter).
   assert.deepEqual(run(['packages/runtime-web/README.md', 'packages/runtime-web/ui/README.md']), ['docs', 'tools'])
@@ -1482,8 +1496,7 @@ test("System's own checks: a change to docs alone runs only docs; code, tests or
     all.filter((name) => name !== 'web' && name !== 'items' && name !== 'references'),
   )
   assert.deepEqual(run(['packages/bundle/src/index.ts']), ordered([...main, 'references', 'install-guide']))
-  for (const file of ['docs/operations/install-and-update.md', 'scripts/install.sh'])
-    assert.deepEqual(run([file]), file === 'scripts/install.sh' ? ['docs', 'tools', 'install-guide'] : ['docs', 'tools', 'install-guide'], file)
+  for (const file of ['docs/operations/install-and-update.md', 'scripts/install.sh']) assert.deepEqual(run([file]), ['docs', 'tools', 'install-guide'], file)
   // The format and typecheck checks (Biome, tsconfig.json) also cover the scripts' TypeScript, so a scripts test runs them beside `tools` (Item i-35); a change to biome.json runs it.
   assert.deepEqual(run(['scripts/tests/docs.test.ts', 'docs/research/review-evalset/st-1.json']), ['docs', 'typecheck', 'format', 'tools'])
   assert.ok(run(['biome.json']).includes('format') && run(['scripts/lint-affected.ts']).includes('format') && !run(['scripts/install.sh']).includes('format'))
