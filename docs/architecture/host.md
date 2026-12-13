@@ -120,6 +120,8 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   at start, so it survives a restart; a `run` cut short has no
   receipt. A refusal of a command that began nothing is not remembered (i-54): the same `commandId` is decided again, so a refusal whose
   cause has gone no longer blocks it; a failure after the command began driving its Work is remembered while the Host runs.
+  A `submit` that failed after its Work record was written (i-152) is not remembered either, but its resend never writes the record again: it
+  answers with the stored Work as it is, or is refused when its arguments differ.
 - **Commands outside a Work (i-52):** `item.new`, `defect.add`, `defect.withdraw`, `artifact.confirm` and `release.approve` honour
   `commandId` through `Host.command`: same check, same refusal and same joining as above, and the first successful result is
   also kept in the `commands` table of the `system_work` domain, so a repeat after a restart gives the same `i-<n>` (one file)
