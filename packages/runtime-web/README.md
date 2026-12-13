@@ -311,6 +311,9 @@ tests through a real Host. The real-site test is `SYSTEM_REAL_WEB=1 node --test 
 <a id="further-exploration"></a>
 ## Further Exploration
 
+- [Website Worker purpose and Responses-shaped contract](../../docs/proposals/PROP-0009-website-worker-purpose-and-contract.md): **proposed** scope as an extra AI capability/quota source, separate from the current implementation.
+- [Scheduled Website research and daily synthesis](../../docs/proposals/PROP-0010-scheduled-website-research.md): **proposed** periodic Work submissions and end-of-day Artifact synthesis; no Website-owned scheduler exists today, and `kind: work` is not implemented.
+- [Remote Worker execution](../../docs/proposals/PROP-0008-remote-worker-execution.md): **proposed** placement of Website Workers on another machine, not existing functionality.
 - [ADR-0026](../../docs/decisions/ADR-0026-website-workers-are-a-ui-map-and-a-tab.md): Website Workers are a UI map and a
   tab.
 - [ADR-0018](../../docs/decisions/ADR-0018-runtimes-plug-into-the-worker-registry.md): Runtimes plug into the Worker
