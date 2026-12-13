@@ -6,13 +6,14 @@
 import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
-import type { Spawner } from '@system/attempt'
+import { isAbsolute, join, relative } from 'node:path'
+import { maskValues, type Spawner } from '@system/attempt'
 import { CLOCKS, isSetup } from '@system/work/contract'
 import type { FailureFields } from '@system/work'
 import { confine, type EnvBind, type SandboxGetter } from './confine.ts'
+import { failingTests } from './junit.ts'
 import { failureLine } from './reasons.ts'
 import type { Check, CheckRunV1 } from './checks.ts'
 import type { RunFacts } from './check-plan.ts'
@@ -249,6 +250,19 @@ kill -s KILL -- "-$p" 2>/dev/null
 exit "$rc"
 `
 
+/** The first failing test of a check's JUnit report as `<file> "<test>"` (a crashed file: the file), with the count; undefined when there is no usable report. Never throws. */
+function readReport(path: string, cwd: string): { count: number; test: string; message: string } | undefined {
+  try {
+    const failing = failingTests(readFileSync(path, 'utf8'))
+    if (!failing) return undefined
+    const { file, test, message } = failing.first
+    const shown = isAbsolute(file) ? relative(cwd, file) : file
+    return { count: failing.count, test: test === undefined ? shown : `${shown} "${test}"`, message }
+  } catch {
+    return undefined
+  }
+}
+
 /** One check on one commit's worktree: the change and the base run it the same way, so "fails" means the same on both. */
 export async function runCheck(
   deps: CheckRunDeps,
@@ -260,6 +274,12 @@ export async function runCheck(
 ): Promise<{ run: CheckRunV1; facts: RunFacts; failed?: string; fields?: FailureFields }> {
   const { spawner, now, sandbox, givenEnv, extra, binds, checkBase, path, scratch, node, pnpmVersion, stopped } = deps
   const started = now()
+  // Item i-42: where the check may write its JUnit report: inside its own HOME (the one place the Sandbox lets it write), under its own name, emptied
+  // before every run so a re-run never reads the last run's file; the base run has a HOME of its own.
+  const reportDir = join(home, '.system-check-reports')
+  const report = join(reportDir, `${check.name.replace(/[^A-Za-z0-9._-]/g, '_')}.xml`)
+  mkdirSync(reportDir, { recursive: true })
+  rmSync(report, { force: true })
   const key = isSetup(check) ? undefined : await deps.keyOf(check, commit)
   // `timeout` interrupts the whole group first, so a test runner says what it was running; the abort is the backstop.
   const backstop = AbortSignal.timeout(check.timeoutSeconds * 1000 + CLOCKS.checkBackstopMs)
@@ -271,6 +291,7 @@ export async function runCheck(
     LANG: process.env.LANG,
     PATH: path,
     HOME: home,
+    SYSTEM_CHECK_REPORT: report,
     CI: '1',
   }
   const argv = ['/bin/sh', '-c', SUPERVISE, 'system-check', String(CLOCKS.checkKillAfterMs / 1000), String(check.timeoutSeconds), check.run]
@@ -316,6 +337,14 @@ export async function runCheck(
     )
     failure = line.reason
     fields = { kind: 'check', check: check.name }
+    const named = readReport(report, cwd)
+    if (named) {
+      const secrets = Object.values(givenEnv).filter((v): v is string => typeof v === 'string')
+      const more = named.count > 1 ? ` (and ${named.count - 1} more)` : ''
+      const message = named.message.split('\n')[0]!.replace(/\s+/g, ' ').trim()
+      failure = maskValues(`${check.name}: ${named.test}${message ? `: ${message}` : ''}${more}`, secrets)
+      fields = { kind: 'check', check: check.name, test: maskValues(named.test, secrets) }
+    }
   } else if (leftovers.length) {
     failure = `${check.name} (left running: ${leftovers.join(', ')})`
     fields = { kind: 'check', check: check.name, cause: 'leftovers' }

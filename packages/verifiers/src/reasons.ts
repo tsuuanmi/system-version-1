@@ -2,8 +2,9 @@
  * What a check needs besides its command (PROP-0007 decision 4): the fields and the one line saying why it failed. The Node the
  * repository asks for (decision 3) is `nodeBin` of `@system/attempt`, which a Worker's PATH uses too (fl-3).
  *
- * A check's free-form output is only quoted: its tail, unfiltered. No reporter glyph, package-manager noise or JUnit file is parsed:
- * a NODE_OPTIONS reporter would be inherited by every node child of the check (nested `node --test` runs, Hosts the smoke tests start).
+ * A check's free-form output is only quoted: its tail, unfiltered; no reporter glyph or package-manager noise is parsed. The failing test
+ * comes from the JUnit report a check may write to `SYSTEM_CHECK_REPORT` (read by `runCheck` in check-run.ts with `failingTests`, as arguments of the
+ * check's own `node --test`, never NODE_OPTIONS, which every node child would inherit); the tail below is the reason when there is no usable report.
  */
 import { maskValues } from '@system/attempt'
 
@@ -50,7 +51,7 @@ function bothStreams(stdout: string, stderr: string, secrets: readonly string[])
 /**
  * Why a check that exited non-zero failed, as a reason line: the tail of its stderr and stdout (labelled `stdout:` and
  * `stderr:` when both have text, unlabelled when one does), unfiltered, else `name (exit N)`.
- * The failing test is not read from the output: the check's own reporter is not the verifier's to parse.
+ * The failing test is not read from this output (see above).
  */
 export function failureLine(
   name: string,

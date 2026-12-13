@@ -144,11 +144,12 @@ checks:
   gets it too, fl-3): when the commit's `package.json` has `engines.node`, a Node that satisfies it goes first on the
   checks' `PATH`: the Host's own, else the newest under `~/.nvm/versions/node`, as `system` looks; none is an `error`
   verdict. Whatever Node the Host's `PATH` starts with no longer decides.
-- **Reasons** (decision 4): a check that failed under Node's test runner is one line,
-  `<check>: <file> "<test>": <first error line>`, read from the runner's `failing tests` summary. A check runs under
-  `timeout -s INT`, so on its time limit the runner prints what it was running:
-  `<check>: timed out after <n> s while running <file> "<test>"`. Other commands keep `<check> (exit <n>)`. Several
-  failures are joined by `; `.
+- **Reasons** (decision 4): a failed check's reason is the tail of its output, `<check>: <last lines>`, else `<check> (exit <n>)`.
+  A test run that wrote a JUnit report to `$SYSTEM_CHECK_REPORT` (a file in the check's own HOME, removed before each run; the
+  `unit`, `smoke` and `smoke-full` checks do, through the reporter arguments of `scripts/test-sets.ts`) gives
+  `<check>: <file> "<test>": <first message line>` instead, with ` (and <n> more)` when several failed, and the verdict's
+  `failure.test` is `<file> "<test>"`. A missing, malformed or failure-free report keeps the tail. On its time limit a check
+  is `<check> (timed out after <n> s)`. As a result `work report` classes are finer: a Recurring failure needs the same test to fail twice.
   After the interrupt the processes of the check that still run keep running, and their output is still read, until they
   have all exited or `checkKillAfterMs` has passed; only then is what is left killed (the wrapper of a runner, such as
   `corepack pnpm` or `uv run`, dies at the interrupt while the runner prints its summary). A check that ends by itself

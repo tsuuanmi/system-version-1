@@ -30,7 +30,7 @@ import {
   requiredChecks,
   type CheckRun,
 } from '../src/checks.ts'
-import { inDependencyOrder, stopLeftovers } from '../src/check-run.ts'
+import { inDependencyOrder, runCheck, stopLeftovers } from '../src/check-run.ts'
 import { parseChecksFile } from '@system/work/contract'
 import {
   CITATION_CHECK_KIND,
@@ -401,6 +401,55 @@ test("a failed check's reason is the tail of its output, unfiltered, bounded and
   assert.ok(long.length <= 'docs: '.length + 300 + 1, String(long.length))
   assert.equal(failureLine('docs', 1, null, '').reason, 'docs (exit 1)')
   assert.equal(failureLine('docs', 1, null, 'token=abc123\n', ['abc123']).reason, 'docs: token=[redacted]')
+})
+
+const JUNIT = (file: string, test: string, message: string, extra = '') =>
+  `<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="${test}" file="${file}"><testcase name="${test}" file="${file}"><failure message="${message}" type="Error"/></testcase>${extra}</testsuite></testsuites>`
+
+test('i-42: a check that writes a JUnit report to SYSTEM_CHECK_REPORT fails with its file, test and first message line, and failure.test is set', async () => {
+  const xml = JUNIT('$PWD/t.test.ts', 'adds up', 'boom&#10;second', '<testcase name="two" file="$PWD/t.test.ts"><failure message="x"/></testcase>')
+  const { result } = await verifyChange(
+    `checks:\n  - name: unit\n    run: ${JSON.stringify(`[ -e NOTES.md ] || exit 0\ncat > "$SYSTEM_CHECK_REPORT" <<EOF\n${xml}\nEOF\nexit 1`)}\n`,
+    { 'NOTES.md': 'x\n' },
+  )
+  assert.equal(result.verdict, 'fail')
+  assert.ok(result.reason.includes('unit: t.test.ts "adds up": boom (and 1 more)'), result.reason)
+  assert.deepEqual(result.failure, { kind: 'check', check: 'unit', test: 't.test.ts "adds up"' })
+})
+
+test('i-42: a missing, empty or malformed report keeps the output tail and no test; a stale report from an earlier run is never read', async () => {
+  const cases: Record<string, string> = {
+    missing: 'echo tail-text; exit 1',
+    empty: ': > "$SYSTEM_CHECK_REPORT"; echo tail-text; exit 1',
+    malformed: 'echo "<testsuites><oops" > "$SYSTEM_CHECK_REPORT"; echo tail-text; exit 1',
+  }
+  for (const [name, run] of Object.entries(cases)) {
+    const { result } = await verifyChange(`checks:\n  - name: unit\n    run: ${JSON.stringify(`[ -e NOTES.md ] || exit 0; ${run}`)}\n`, { 'NOTES.md': 'x\n' })
+    assert.equal(result.verdict, 'fail', name)
+    assert.ok(result.reason.includes('unit: tail-text'), `${name}: ${result.reason}`)
+    assert.doesNotMatch(result.reason, /old failure/, name)
+    assert.deepEqual(result.failure, { kind: 'check', check: 'unit' }, name)
+  }
+  // A file an earlier run left at the report path: removed before the run, so a check that writes nothing never has it read.
+  const home = mkdtempSync(join(root, 'stale-home-'))
+  mkdirSync(join(home, '.system-check-reports'))
+  writeFileSync(join(home, '.system-check-reports', 'unit.xml'), JUNIT('/w/t.test.ts', 'old', 'old failure'))
+  const deps = {
+    spawner: processSpawner,
+    now: () => Date.now(),
+    givenEnv: {},
+    extra: [],
+    checkBase: 'base',
+    path: process.env.PATH ?? '/usr/bin:/bin',
+    scratch: home,
+    node: undefined,
+    pnpmVersion: undefined,
+    stopped: new Set<number>(),
+    keyOf: async () => 'k',
+  }
+  const ran = await runCheck(deps, { name: 'unit', run: 'echo tail-text; exit 1', timeoutSeconds: 60 } as never, home, 'c', home, false)
+  assert.equal(ran.failed, 'unit: tail-text')
+  assert.deepEqual(ran.fields, { kind: 'check', check: 'unit' })
 })
 
 test('a failing check that prints to both stdout and stderr quotes both in the reason', async () => {

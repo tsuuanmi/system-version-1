@@ -122,6 +122,8 @@ Checks run in parallel, opt-in (Item chk-par-2, 2026-12-02, asked by the operato
 
 Checks of a develop Work (Item i-11, 2026-12-11): a change that already contains the base's tip is now checked on the `merge_group` tier too (lockkind-4 merged with `smoke-full` skipped), so the time a develop Work takes grows by the `merge_group` checks its files select (`smoke-full`, `upgrade`, `install-guide`); a check passed on byte-identical inputs is still reused at publish. Not yet measured.
 
+A failed `unit`, `smoke` or `smoke-full` check names its file and test (Item i-42, 2026-12-13): `runCheck` gives each check `SYSTEM_CHECK_REPORT`, a JUnit path in the check's own HOME, and reads it with `failingTests` after a non-zero exit; `work report` classes fragment, since a Recurring failure now needs the same test to fail twice. `unit` wall time on this repository (every package, same machine, two runs each): 123 and 127 s without the report, 129 and 131 s with it.
+
 The `ratchets` check is retired (operator, 2026-12-02): the `as unknown as` baseline in `.system/ratchets` and
 `scripts/check-ratchets.ts` are deleted; a debt count that only fails is a petty failure while System is in development
 (AGENTS.md "No petty failures"), and `lint` remains the check of the sources.
