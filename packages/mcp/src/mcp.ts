@@ -181,6 +181,13 @@ recommends (\`denied\`, or a verify step asked again) and the weakness in
 prompt decides nothing:
 the caller does not call again for the same Works or Account and asks the
 operator in chat.
+When the profile's \`approval.confirm\` is false (ADR-0045, temporary), \`approval.decide\`,
+\`work.verifyAgain\` and \`release.approve\` are listed without
+\`_meta["anthropic/requiresUserInteraction"]\`: for those the calling session
+decides and gives its reason, and the client shows no prompt, so the caller states
+the decision and the reason in chat as it calls. A tool listed with the marker
+keeps the prompt as above, and \`workers.recheck\` and \`workers.loginRemote\`
+always do.
 - \`approval.decide\`: approve or deny held Works;
 - \`work.verifyAgain\`: ask a verify step of a Work again;
 - \`release.approve\`: approve a commit of the integration branch for release;
@@ -255,6 +262,13 @@ const outputOf = (name: string) => outputSchemaOf(TABLE[name]!)
 const metaOf = (name: string) => {
   const annotations = annotationsOf(name, {})
   return { title: annotations.title, annotations, _meta: { 'anthropic/requiresUserInteraction': true } }
+}
+
+/** The tools whose prompt `approval.confirm: false` takes away (ADR-0045); the two account tools open a browser and keep it. */
+const NO_PROMPT = new Set(['approval.decide', 'work.verifyAgain', 'release.approve'])
+const withoutPrompt = <T extends object>(tool: T): T => {
+  const { _meta: _dropped, ...rest } = tool as T & { _meta?: unknown }
+  return rest as T
 }
 
 /** The client a request names (`clientInfo` in its envelope, MCP 2026-07-28), else the one the SDK holds from the session. */
@@ -489,12 +503,14 @@ export function createMcpServer(
    * What `system mcp` may offer this client: its name and the profile's switches, or why nothing: the client unnamed or not in the profile's
    * list, the policy unreadable.
    */
-  const allowed = async (meta: unknown): Promise<{ name: string; version: string; on: Record<Kind, boolean> } | { why: string; down?: true }> => {
+  const allowed = async (
+    meta: unknown,
+  ): Promise<{ name: string; version: string; on: Record<Kind, boolean>; confirm: boolean } | { why: string; down?: true }> => {
     const asked = (meta as Record<string, { name?: unknown; version?: unknown } | undefined> | undefined)?.[CLIENT_INFO]
     const held = server.getClientVersion()
     const named = typeof asked?.name === 'string' ? { name: asked.name, version: typeof asked.version === 'string' ? asked.version : '' } : held
     if (!named?.name) return { why: 'the client did not name itself (clientInfo)' }
-    let policy: { heldWork?: boolean; verifyAgain?: boolean; releaseApprove?: boolean; accounts?: boolean; clients?: string[] }
+    let policy: { heldWork?: boolean; verifyAgain?: boolean; releaseApprove?: boolean; accounts?: boolean; clients?: string[]; confirm?: boolean }
     try {
       policy = (await forwarded('approval.policy', {})) as typeof policy
     } catch (error) {
@@ -504,6 +520,8 @@ export function createMcpServer(
     return {
       name: named.name,
       version: named.version || 'unknown',
+      // A Host of the previous release gives no `confirm`: the prompt stays (ADR-0045).
+      confirm: policy.confirm !== false,
       on: {
         heldWork: policy.heldWork === true,
         verifyAgain: policy.verifyAgain === true,
@@ -543,7 +561,8 @@ export function createMcpServer(
     const probe = await asHuman(who)
     if (!('client' in probe)) return { tools: current, short: true }
     probe.client.close()
-    return { tools: [...current, ...kinds.flatMap((kind) => APPROVALS[kind].tools)], short: false }
+    const offered = kinds.flatMap((kind) => APPROVALS[kind].tools).map((tool) => (who.confirm || !NO_PROMPT.has(tool.name) ? tool : withoutPrompt(tool)))
+    return { tools: [...current, ...offered], short: false }
   }
   /** One list, waiting for the Host at most `connectRetryMs`: past it the list is the code's own tools, short, and the late answer is dropped. */
   const bounded = async (meta: unknown): Promise<{ tools: unknown[]; short: boolean }> => {

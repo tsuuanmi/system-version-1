@@ -14,6 +14,7 @@ Status: superseded in part. Decisions not listed here still stand.
 | Decision | Replaced or amended by |
 |---|---|
 | 1 (the tools carry `anthropic/requiresUserInteraction`) | amended by [ADR-0039](ADR-0039-an-approval-through-system-mcp-is-confirmed-by-a-form-elicitation.md): a form elicitation confirms when the client declares it; the key stays for a listed client without elicitation |
+| 1 (the tools carry `anthropic/requiresUserInteraction`) | amended also by [ADR-0045](ADR-0045-approvals-through-mcp-may-skip-the-prompt.md): the profile switch `approval.confirm: false` lists three of the tools without it, temporarily |
 | 3 (a list of client names) | amended by [ADR-0039](ADR-0039-an-approval-through-system-mcp-is-confirmed-by-a-form-elicitation.md): a client that declares `elicitation.form` sees the tools too, behind the switch `approval.elicitation` |
 
 Settled by the operator on 2026-12-10 (Intent `43966055b9d0`). This replaces part of decision 2 and part of decision 3 of

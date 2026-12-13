@@ -230,6 +230,7 @@ test('mcpappr-4: through a real Host, a client named claude-code sees approval.d
         verifyAgain: true,
         releaseApprove: true,
         accounts: true,
+        confirm: true,
         clients: ['claude-code'],
       })
     } finally {
@@ -241,6 +242,8 @@ test('mcpappr-4: through a real Host, a client named claude-code sees approval.d
       const decide = tools.find((t) => t.name === 'approval.decide')
       assert.ok(decide, 'approval.decide is listed')
       assert.equal(decide._meta?.['anthropic/requiresUserInteraction'], true)
+      for (const name of ['work.verifyAgain', 'release.approve', 'workers.recheck', 'workers.loginRemote'])
+        assert.equal(tools.find((t) => t.name === name)?._meta?.['anthropic/requiresUserInteraction'], true, `${name} asks the person`)
       for (const op of ['workers.login', 'credentials.set']) assert.ok(!tools.some((t) => t.name === op), `${op} stays absent`)
       const result = (await client.callTool({
         name: 'approval.decide',
@@ -259,6 +262,35 @@ test('mcpappr-4: through a real Host, a client named claude-code sees approval.d
       assert.equal(state.status, 'succeeded')
       assert.equal(state.steps.accept!.state, 'succeeded')
     }
+  } finally {
+    await h.close()
+  }
+})
+
+test('mcpnoask-1: through a real Host with approval.confirm false, a client named claude-code sees approval.decide, work.verifyAgain and release.approve without requiresUserInteraction, approves a held Work, and the decision is recorded with channel mcp', {
+  timeout: 300_000,
+}, async () => {
+  const { h, hold } = await heldEnv('authority-mcp-noask', '- id: work\n  config:\n    approval:\n      confirm: false\n')
+  try {
+    const first = hold()
+    const { client } = await connectMcp({ args: [entryOf(repo), 'mcp'], env: h.env as Record<string, string>, name: 'claude-code' })
+    try {
+      const { tools } = await client.listTools()
+      for (const name of ['approval.decide', 'work.verifyAgain', 'release.approve']) {
+        const tool = tools.find((t) => t.name === name)
+        assert.ok(tool, `${name} is listed`)
+        assert.equal(tool._meta?.['anthropic/requiresUserInteraction'], undefined, `${name} asks no one`)
+      }
+      for (const name of ['workers.recheck', 'workers.loginRemote'])
+        assert.equal(tools.find((t) => t.name === name)?._meta?.['anthropic/requiresUserInteraction'], true, `${name} keeps the prompt`)
+      const result = (await client.callTool({ name: 'approval.decide', arguments: { workIds: [first], decision: 'approved', reason: 'reviewed' } })) as Called
+      assert.notEqual(result.isError, true, result.content[0]?.text)
+    } finally {
+      await client.close()
+    }
+    const decided = h.show(first).events.find((e) => e.type === 'decided') as unknown as { caller: { type: string; channel?: unknown }; reason?: string }
+    assert.equal(decided.caller.type, 'human')
+    assert.deepEqual(decided.caller.channel, { type: 'mcp', client: { name: 'claude-code', version: '0' } })
   } finally {
     await h.close()
   }
