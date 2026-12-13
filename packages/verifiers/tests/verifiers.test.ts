@@ -18,6 +18,7 @@ import { git, makeRepo } from '../../testing/support/repo.ts'
 import { captureTree } from '@system/git'
 import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, putVerdict, verdictSchema, gitTreeSchema, snapshot, taskSchema, type GitTreeContent } from '@system/work'
 import { reuseIndex } from '../src/check-reuse.ts'
+import { attemptSetup } from '../src/attempt-setup.ts'
 import { failureLine } from '../src/reasons.ts'
 import {
   CHECKS_KIND,
@@ -2772,4 +2773,61 @@ test('a long quote matched against a long page lets a timer tick and gives the s
   clearInterval(timer)
   assert.ok(ticks > 0, 'the event loop ran during the match')
   assert.deepEqual(got, looseMatchBefore(page, quote, 0.8))
+})
+
+const SETUP_CHECKS = `checks:
+  - name: prepare
+    run: echo one >> "$PWD/order.txt"
+    setup: true
+  - name: lint
+    run: echo lint >> "$PWD/order.txt"
+  - name: fetch
+    run: echo two >> "$PWD/order.txt"
+    setup: true
+  - name: unit
+    run: echo unit >> "$PWD/order.txt"
+`
+
+test("attemptSetup runs the setup checks of the worktree's checks file in order, skips the others, and stops at the first failing one with its output tail", async () => {
+  const worktree = repo(SETUP_CHECKS)
+  const setup = attemptSetup({ spawner: processSpawner })
+  assert.deepEqual(await setup(worktree, {}), { ran: ['prepare', 'fetch'] })
+  assert.equal(readFileSync(join(worktree, 'order.txt'), 'utf8'), 'one\ntwo\n')
+
+  const failing = repo(
+    'checks:\n  - name: a\n    run: echo a > a.txt\n    setup: true\n  - name: b\n    run: echo boom-output >&2; exit 3\n    setup: true\n  - name: c\n    run: echo c > c.txt\n    setup: true\n',
+  )
+  const got = await setup(failing, {})
+  assert.ok('failed' in got)
+  assert.equal(got.failed.check, 'b')
+  assert.equal(got.failed.reason, failureLine('b', 3, null, { stderr: 'boom-output\n', stdout: '' }).reason)
+  assert.match(got.failed.reason, /boom-output/)
+  assert.ok(existsSync(join(failing, 'a.txt')))
+  assert.ok(!existsSync(join(failing, 'c.txt')), 'no later setup check ran')
+
+  // A file with no `setup` key keeps install and build as setup.
+  const named = repo('checks:\n  - name: install\n    run: echo i > i.txt\n  - name: build\n    run: echo b > b.txt\n  - name: unit\n    run: echo u > u.txt\n')
+  assert.deepEqual(await setup(named, {}), { ran: ['install', 'build'] })
+  assert.ok(!existsSync(join(named, 'u.txt')))
+
+  // A file that does not parse fails, naming the file.
+  const bad = await setup(repo('checks: [\n'), {})
+  assert.ok('failed' in bad)
+  assert.equal(bad.failed.check, '.system/checks.yaml')
+  assert.ok(bad.failed.reason.length > 0)
+})
+
+test('attemptSetup gives a setup check the checkEnv and the writable cache, and passes a file with no setup checks', async () => {
+  const cache = mkdtempSync(join(root, 'setup-cache-'))
+  const passthrough = () => ({ confine: async (argv: string[]) => ({ argv: [...argv], enforcement: 'full' as const }) })
+  const setup = attemptSetup({ spawner: processSpawner, checkEnv: { UV_CACHE_DIR: cache }, checkWritable: ['UV_CACHE_DIR'], sandbox: passthrough })
+  const worktree = repo('checks:\n  - name: sync\n    run: echo cached > "$UV_CACHE_DIR/marker" && echo "$HOME" > home.txt\n    setup: true\n')
+  assert.deepEqual(await setup(worktree, {}), { ran: ['sync'] })
+  assert.equal(readFileSync(join(cache, 'marker'), 'utf8'), 'cached\n')
+  const home = readFileSync(join(worktree, 'home.txt'), 'utf8').trim()
+  assert.ok(!existsSync(home), 'the throwaway HOME is removed')
+  assert.notEqual(home, process.env.HOME)
+
+  assert.deepEqual(await setup(repo('checks:\n  - name: unit\n    run: "true"\n    setup: false\n'), {}), { ran: [] })
+  assert.deepEqual(await setup(repo(), {}), { ran: [] })
 })

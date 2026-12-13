@@ -17,6 +17,10 @@ verifier contract, the verdict record or the `.system/checks.yaml` format: `@sys
 the `verdict@1`; the format is its [checks-file.ts](../work/src/checks-file.ts)). It does not publish or merge: the
 [effects](../effects/README.md) merge queue calls it.
 
+It also provides the service `attemptSetup(worktree, { signal })` (read by a caller when used, not injected): it runs the
+`setup` checks of the worktree's `.system/checks.yaml` (the same selection and `runCheck` as a verify, with the row's `checkEnv`,
+`checkWritable` and Sandbox) and returns `{ ran }` or the first `{ failed: { check, reason, fields } }`; it stores no Artifact.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)
@@ -414,6 +418,7 @@ start). So a check failure has no `test`, and its class is `change:<check>:`.
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | The row: `Config`, `apply`, registers the Artifact kinds and the three verifiers, provides `verifiers`. |
+| [`src/attempt-setup.ts`](src/attempt-setup.ts) | `attemptSetup`: a worktree's setup checks, run before a Worker starts. |
 | [`src/checks.ts`](src/checks.ts) | `code.required-checks` (`requiredChecks`), the `checks@1` and `check-run@1` kinds, `pinChecks`. |
 | [`src/check-plan.ts`](src/check-plan.ts) | `planChecks` (which checks run) and `decide` (the base and one-re-run decision, the two re-runs injected); both pure. |
 | [`src/check-reuse.ts`](src/check-reuse.ts) | `reuseIndex`: the reuse keys, one index of earlier passes per verify. |
