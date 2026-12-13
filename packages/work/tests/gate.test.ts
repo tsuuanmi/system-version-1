@@ -515,3 +515,20 @@ test('an Item with a Work a newer release wrote is busy', async () => {
   assert.ok(other!({ id: 'a-3', repository: REPO }))
   assert.ok(await gate.claim(REPO, 'a-3', caller('s')))
 })
+
+test('force lifts the newer-release freeze in deciding and in claim, and without force both refuse naming force', async () => {
+  const newer = [{ id: 'work:frozen', kind: 'dropped-keys' as const, details: 'keys this release does not know: x', item: { id: 'a-2', repository: REPO } }]
+  const gate = new ItemGate({ records: () => [], claims: memoryClaims(), readStatus: async () => reading(SPECS), newer: () => newer })
+  const refused = await gate.deciding({ id: 'a-2', repository: REPO })
+  assert.throws(() => refused!({ id: 'a-2', repository: REPO }), /work:frozen.*\(--force\)/)
+  await assert.rejects(gate.claim(REPO, 'a-2', caller('s')), /work:frozen.*to claim it on purpose, give force \(--force\)/)
+  const lifted = await gate.deciding({ id: 'a-2', repository: REPO }, true)
+  assert.ok(lifted!({ id: 'a-2', repository: REPO }))
+  const claim = await gate.claim(REPO, 'a-2', caller('s'), true)
+  assert.equal(claim.item, 'a-2')
+  // another caller's claim without force is still refused
+  await assert.rejects(gate.claim(REPO, 'a-2', caller('t')), /to claim it on purpose/)
+  // with force the other checks still run: another caller's claim needs its own force
+  assert.ok(await gate.claim(REPO, 'a-3', caller('s')))
+  await assert.rejects(gate.claim(REPO, 'a-3', caller('t')), /to take it over on purpose/)
+})

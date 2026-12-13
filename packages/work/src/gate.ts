@@ -366,13 +366,13 @@ export class ItemGate {
 
   /**
    * Claim an Item for `caller` before submitting a Work for it. Refused while a Work for the Item is running or held,
-   * and while another caller holds the claim unless `force`. Call it in the commit lane.
+   * and while another caller holds the claim unless `force`; `force` also lifts the refusal for a Work a newer release wrote. Call it in the commit lane.
    */
   async claim(repository: string, item: string, caller: Caller, force = false, who?: string): Promise<Claim> {
     if (who !== undefined && !SCHEDULED_WHO.test(who)) throw new WorkError(`who must be scheduled/<name>, not ${who}`)
     const holder = who ?? caller.operatorId
-    const frozen = this.frozenFor({ id: item, repository })
-    if (frozen) throw new WorkError(`Item ${item} already has Work ${frozen.id} (needs a newer release)`)
+    const frozen = force ? undefined : this.frozenFor({ id: item, repository })
+    if (frozen) throw new WorkError(`Item ${item} already has Work ${frozen.id} (needs a newer release); to claim it on purpose, give force (--force)`)
     const busy = this.busy({ id: item, repository })
     if (busy) throw new WorkError(`Item ${item} already has Work ${busy.id} (${busy.state.status}, ${factsOf(busy).account ?? 'no Worker yet'})`)
     const held = this.claimed.get(claimKey(repository, item))
