@@ -45,6 +45,11 @@ test('revertstore-1: after the revert the previous release shows the Work the ne
   const ran = await good
   assert.equal(ran.status, 0, ran.output)
   assert.match(ran.output, /the previous release read work:\S+ after the revert, with its terminal event/)
+  // Item i-51: refused while a Work has a future key, when the last release can answer; else the step says it is skipped.
+  assert.match(
+    ran.output,
+    /ok: the revert was refused while work:\S+ had a key the last release does not know|skipped: the last release cannot read a newer store yet/,
+  )
 })
 
 test('Escaped defect 7: a checks.yaml key that the last release does not know fails the rehearsal, naming the refusal', { timeout: 850_000 }, async () => {

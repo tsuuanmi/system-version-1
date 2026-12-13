@@ -20,6 +20,7 @@
 //   `--release-cache <dir>` builds the last release once per commit in <dir>; a later rehearsal against the same commit copies the built
 //   tree (and the pnpm store it filled) and runs no `pnpm install` or `pnpm build` for it. Both installs use one pnpm store in the scratch directory.
 import { spawn, spawnSync } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -257,6 +258,36 @@ async function rehearse(scratch) {
       .map((line) => line.split('passed: ').at(1)?.trim())
       .findLast((id) => id?.startsWith('work:'))
     if (!installWork) throw new Failed('the update passed its afterInstall checks but named no Work for them')
+
+    // Item i-51: a revert asks the target release whether it reads the store. When the last release has `tolerant.ts` (it answers `unreadable`),
+    // a Work the new release wrote with a key the last release does not know must make `update --to` refuse, `current` unchanged; with the
+    // edit undone the revert below goes through.
+    if (existsSync(join(release, 'packages', 'work', 'src', 'tolerant.ts'))) {
+      const db = new DatabaseSync(join(home, 'system', 'state.sqlite'))
+      db.exec('PRAGMA busy_timeout = 60000')
+      const table = 'u_system_work_work'
+      const row = db.prepare(`SELECT key, value FROM ${table} WHERE key = ?`).get(installWork) ?? db.prepare(`SELECT key, value FROM ${table} LIMIT 1`).get()
+      if (!row) throw new Failed('the new release wrote no Work row to give a future key')
+      const document = JSON.parse(row.value)
+      const admitted = document.events?.find((event) => event.type === 'admitted')
+      if (!admitted) throw new Failed(`${row.key} has no admitted event to give a future key`)
+      admitted.futureKey = true
+      const write = (text) => db.prepare(`UPDATE ${table} SET value = ? WHERE key = ?`).run(text, row.key)
+      write(JSON.stringify(document))
+      let refused
+      try {
+        refused = await updateTo(old)
+      } finally {
+        write(row.value)
+        db.close()
+      }
+      const stayed = readlinkSync(join(install, 'current'))
+      if (refused.code === 0 || stayed !== `releases/${next}`)
+        throw new Failed(
+          `\`system update --to ${old.slice(0, 12)}\` with a future key in ${row.key} exited ${refused.code} with current ${stayed} (wanted a refusal and releases/${next})`,
+        )
+      log(`ok: the revert was refused while ${row.key} had a key the last release does not know, and current stayed ${next.slice(0, 12)}`)
+    } else log('skipped: the last release cannot read a newer store yet')
 
     // Item revert-1: the way back. The new release's `system update --to` (cli follows `current`) switches to the previous release
     // through the same drain and afterInstall check; the supervisor starts the old code again.
