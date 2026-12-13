@@ -347,6 +347,27 @@ describe('verify', { concurrency: true }, () => {
     assert.match(String(run.envelope.content.stdoutTail), /t\/a-hang\.test\.mjs/)
   })
 
+  test('i-42: a failed unit check reports its file and test through a real Host, in the Sandbox', async () => {
+    // Only the change (it adds NOTE.md) fails: the base passes.
+    const repository = gitRepo(
+      'checks:\n  - name: unit\n    run: node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination="$SYSTEM_CHECK_REPORT" t/a.test.mjs\n',
+      {
+        't/a.test.mjs':
+          "import { test } from 'node:test'\nimport { existsSync } from 'node:fs'\n" +
+          "test('adds up', () => { if (existsSync('NOTE.md')) throw new Error('boom here\\nsecond line') })\n",
+      },
+    )
+    const ran = await system(['work', 'submit', '--workflow', SE, '--input', await task('FAKE:edit', repository)])
+    assert.equal(ran.status, 1, ran.stdout + ran.stderr)
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.find((e) => e.type === 'verified')!
+    assert.equal(verified.verdict, 'fail')
+    const verdict = await artifact(verified.verdictId!)
+    const content = verdict.envelope.content as { reason: string; failure?: unknown }
+    assert.match(content.reason, /unit: t\/a\.test\.mjs "adds up": boom here/)
+    assert.deepEqual(content.failure, { kind: 'check', check: 'unit', test: 't/a.test.mjs "adds up"' })
+  })
+
   test('Software Engineering: a Worker that writes `satisfied` on a base that already holds ends the Work Satisfied; the named tests ran on the base, and `system status` counts the Item done', async () => {
     const repository = gitRepo('checks:\n  - name: install\n    run: "true"\n  - name: unit\n    run: "false"\n', {
       't/ok.test.mjs': "import { test } from 'node:test'\ntest('holds', () => {})\n",

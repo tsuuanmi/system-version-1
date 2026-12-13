@@ -60,7 +60,11 @@ test('the scripts take their file sets from scripts/test-sets.ts: no hand-writte
     ['test:web', 'web'],
   ] as const) {
     const text = scripts[script] ?? ''
-    assert.ok(text.includes(`$(node scripts/test-sets.ts ${name})`), `${script} reads its files from test-sets.ts ${name}`)
+    // Item i-42: the smoke scripts run through `test-sets.ts run <set>`, which adds the reporter arguments when SYSTEM_CHECK_REPORT is set.
+    assert.ok(
+      text.includes(`$(node scripts/test-sets.ts ${name})`) || text.includes(`node scripts/test-sets.ts run ${name}`),
+      `${script} reads its files from test-sets.ts ${name}`,
+    )
     assert.ok(!/\.test\.ts/.test(text), `${script} names no test file`)
     assert.ok(!/--test-(timeout|concurrency)/.test(text), `${script} sets no per-test timeout or concurrency (the check's timeoutSeconds is the backstop)`)
   }

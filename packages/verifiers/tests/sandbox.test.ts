@@ -89,6 +89,20 @@ test('a required check still writes its worktree and scratch home inside the San
   assert.equal(result.verdict, 'pass', result.reason)
 })
 
+test('i-42: a check in the Sandbox writes SYSTEM_CHECK_REPORT and the verifier reads it', { skip }, async () => {
+  const artifacts = store()
+  const xml = '<testsuites><testsuite name="s"><testcase name="adds up" file="$PWD/t.test.ts"><failure message="boom"/></testcase></testsuite></testsuites>'
+  const { task, treeId } = await taskOn(
+    artifacts,
+    repo(`checks:\n  - name: unit\n    run: ${JSON.stringify(`cat > "$SYSTEM_CHECK_REPORT" <<EOF\n${xml}\nEOF\nexit 1`)}\n`),
+  )
+  const verifier = requiredChecks({ artifacts, spawner: processSpawner, sandbox: () => localSandbox() })
+  const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
+  const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-r`, stepId: 'checks', capability: 'code.required-checks', subject: treeId, criteria })
+  assert.equal(result.reason.includes('unit: t.test.ts "adds up": boom'), true, result.reason)
+  assert.deepEqual(result.failure, { kind: 'check', check: 'unit', test: 't.test.ts "adds up"' })
+})
+
 test('three checks run at once in one home under the Sandbox all exit 0, and a fifo left by a killed run does not fail the next run', { skip }, async () => {
   const dir = repo('checks:\n  - name: x\n    run: "true"\n')
   const home = mkdtempSync(join(root, 'alongside-home-'))
