@@ -145,8 +145,9 @@ shown by `status`, never ended by System. A Claim with no Work for
 _Avoid_: abandoned, expired
 
 **Stale**:
-A `todo` Item with an Anchor that no longer holds at the tip of the
-integration branch: the code its claim rests on has changed. Shown by `status`
+A `todo` Item that `task.new` would refuse by the Anchor rule at the tip of the
+integration branch (an excerpt that no longer holds, or a `files[]` path that is
+missing and not `new`): the code its claim rests on has changed. Shown by `status`
 and `items.query`, never ended or deleted by System; the Item is rewritten
 or dropped by its author.
 _Avoid_: idle (that is about Work, not about the code), outdated

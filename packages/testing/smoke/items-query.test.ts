@@ -191,3 +191,42 @@ test('through a real Host, status against an unreachable origin fetches once wit
     rmSync(tracedCli.home, { recursive: true, force: true })
   }
 })
+
+test('through a real Host, status flags stale the Item that task.new refuses for a deleted file, with the same problem text', async () => {
+  const other = realpathSync(mkdtempSync(join(home, 'repo-')))
+  const git = (...args: string[]) => gitIn(other, args)
+  git('init', '--quiet', '-b', 'dev')
+  writeFileSync(join(other, 'README.md'), 'hello world\n')
+  writeFileSync(join(other, 'old.ts'), 'export {}\n')
+  mkdirSync(join(other, '.system', 'items'), { recursive: true })
+  const gone = stringify({
+    id: 'g-1',
+    title: 'Item g-1',
+    goal: 'Carry out g-1.',
+    anchors: [{ path: 'README.md', excerpt: 'hello world' }],
+    files: [{ path: 'old.ts', why: 'it is edited' }],
+    tests: [{ path: 'greet.test.ts', name: 'greets' }],
+    entryNone: 'a data file',
+    doneWhen: [{ text: 'it greets' }],
+  })
+  writeFileSync(join(other, '.system', 'items', 'g-1.yaml'), gone)
+  git('add', '.')
+  git('commit', '--quiet', '-m', 'items')
+  git('rm', '--quiet', 'old.ts')
+  git('commit', '--quiet', '-m', 'delete old.ts')
+  const status = cli.run(['status', '--repo', other])
+  assert.match(status.stdout, /g-1.*todo.*stale.*path `old\.ts` is missing/)
+  const queried = await (async () => {
+    const saved = project
+    project = other
+    try {
+      return await query({ state: 'todo' })
+    } finally {
+      project = saved
+    }
+  })()
+  assert.equal(queried.items[0]!.stale, true)
+  const refused = cli.run(['task', 'new', '--text', 'do g-1', '--repo', other, '--ref', 'dev', '--item', 'g-1'])
+  assert.notEqual(refused.status, 0)
+  for (const problem of queried.items[0]!.staleReason!) assert.ok(refused.stderr.includes(problem), `${problem} in ${refused.stderr}`)
+})
