@@ -12,7 +12,17 @@ import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, gitTreeSchema, snapshot, taskSc
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
-import { CHECKS_KIND, CHECK_RUN_KIND, checkRunSchema, checksSchema, requiredChecks, type CheckRun } from '../src/checks.ts'
+import {
+  CHECKS_KIND,
+  CHECK_OUTPUT_KIND,
+  CHECK_RUN_KIND,
+  CHECK_RUN_V2_KIND,
+  checkRunSchema,
+  checkRunV2Schema,
+  checksSchema,
+  requiredChecks,
+  type CheckRun,
+} from '../src/checks.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'system-merge-checks-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -39,6 +49,8 @@ async function world() {
     { ...GIT_TREE_KIND, content: gitTreeSchema },
     { ...CHECKS_KIND, content: checksSchema },
     { ...CHECK_RUN_KIND, content: checkRunSchema },
+    { ...CHECK_RUN_V2_KIND, content: checkRunV2Schema },
+    { ...CHECK_OUTPUT_KIND },
     { ...VERDICT_KIND, content: verdictSchema },
   )
   const origin = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'a.txt': 'a\n', '.system/checks.yaml': CHECKS } })

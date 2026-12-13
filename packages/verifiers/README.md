@@ -113,7 +113,7 @@ checks:
 - **Verify:** check out the exact subject commit into a fresh worktree, run each check with a minimal environment
   (`PATH`, `LANG`, a throwaway `HOME`, `CI=1`, and `SYSTEM_CHECK_BASE`, the commit the checks were pinned from, or for a
   release, pinned from itself, the running release it is a change from) through the DSH subprocess service, and store
-  one `check-run@1` evidence Artifact per check (exit, signal, timeout, duration, output tails). The checks run in that
+  one `check-run@2` evidence Artifact per check (exit, signal, timeout, duration; the two output tails are `check-output@1` text/plain blobs its `stdout` and `stderr` name, and an empty tail has neither blob nor key; `artifact cat <id>` prints the blob's text). The `afterInstall` checks of `system update` still write `check-run@1`, with the tails inline. The checks run in that
   one worktree with one `HOME`, so a later check reuses what an earlier one built (`install` and `build` once, not per
   check); name one check per part so a failure says which part failed. Without `parallel` they run one after another in
   file order; with it, see **Parallel**. `pass` when every check exits 0 and leaves nothing; `fail` when any does not or

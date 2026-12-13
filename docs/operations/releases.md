@@ -187,6 +187,14 @@ for `system work run`, is in [Stop, restart, status](install-and-update.md#stop-
 refuses a store whose records it does not know only if a later release changed the record schema (`git diff
 <commit>..<later> -- packages/work/src/record.ts packages/artifacts/src` shows it).
 
+### A revert past `check-run@2` (Item i-133; RES-0055)
+
+From the release of Item i-133, `code.required-checks` stores each check run as a `check-run@2` naming two
+`check-output@1` blobs. The release before knows only `check-run@1`: its reuse index and `failedBefore` read every
+`check-run` Artifact and throw `unknown-kind` on a `@2`, so after a revert `code.required-checks` throws until
+the `@2` records are gone. This is a one-way step, settled as one release for a new Artifact kind; the `doctor --store`
+check above does not name these records. Revert past this release only for a store whose `check-run@2` records are removed.
+
 ## The dev branch
 
 System merges a Work's change into `dev` only through its merge queue

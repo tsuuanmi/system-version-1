@@ -12,6 +12,7 @@ import { after, before, test } from 'node:test'
 import type { Spawner } from '@system/attempt'
 import type { Artifacts } from '@system/artifacts/contract'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
+import { checkOutput } from '../../testing/support/check-run.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
 import { captureTree } from '@system/git'
@@ -21,6 +22,7 @@ import { failureLine } from '../src/reasons.ts'
 import {
   CHECKS_KIND,
   CHECK_RUN_KIND,
+  CHECK_OUTPUT_KIND,
   CHECK_RUN_V2_KIND,
   DEFAULT_NAMED_TEST_TIMEOUT_SECONDS,
   checkEnvSchema,
@@ -144,6 +146,8 @@ const store = () =>
     { ...GIT_TREE_KIND, content: gitTreeSchema },
     { ...CHECKS_KIND, content: checksSchema },
     { ...CHECK_RUN_KIND, content: checkRunSchema },
+    { ...CHECK_RUN_V2_KIND, content: checkRunV2Schema },
+    { ...CHECK_OUTPUT_KIND },
     { ...VERDICT_KIND, content: verdictSchema },
     { ...CITATION_CRITERIA_KIND, content: citationCriteriaSchema },
     { ...CITATION_CHECK_KIND, content: citationCheckSchema },
@@ -256,7 +260,10 @@ test('checks run on the exact subject commit: a good change passes with one evid
   assert.equal(result.verdict, 'pass', result.reason)
   assert.deepEqual([result.subject, result.criteria, result.evidence.length], [subject, criteria, 2])
   const run = artifacts.get(result.evidence[1]!)
-  assert.equal(run.state === 'stored' && (run.envelope.content as { stdoutTail: string }).stdoutTail, 'checked\n')
+  assert.ok(run.state === 'stored' && run.envelope.schemaVersion === 2 && !('stdoutTail' in (run.envelope.content as object)))
+  assert.equal(await checkOutput(artifacts, result.evidence[1]!, 'stdout'), 'checked\n')
+  assert.equal(await checkOutput(artifacts, result.evidence[1]!, 'stderr'), '')
+  assert.equal('stderr' in (run.envelope.content as object), false, 'an empty tail has no blob and no key')
   assert.equal(git(repository, 'worktree', 'list').trim().split('\n').length, 1, 'the check worktree is removed')
 })
 
@@ -287,7 +294,7 @@ async function verifyChange(yaml: string, files: Record<string, string>, subject
     const read = artifacts.get(id)
     assert.equal(read.state, 'stored')
     assert.ok(read.state === 'stored' && read.envelope.kind === CHECK_RUN_KIND.kind)
-    return checkRunSchema.parse(read.envelope.content)
+    return checkRunV2Schema.parse(read.envelope.content)
   })
   return { result, runs, commits: runs.map((run) => run.commit), base: tree.commit, repository }
 }
@@ -1583,8 +1590,7 @@ test('a release is checked against the running one: SYSTEM_CHECK_BASE is the par
     const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
     const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'checks', capability: 'code.required-checks', subject: task, criteria })
     assert.equal(result.verdict, 'pass', result.reason)
-    const read = artifacts.get(result.evidence[0]!)
-    return /base=(\S*)/.exec(read.state === 'stored' ? (read.envelope.content as { stdoutTail: string }).stdoutTail : '')?.[1]
+    return /base=(\S*)/.exec(await checkOutput(artifacts, result.evidence[0]!, 'stdout'))?.[1]
   }
   assert.equal(await baseSeen(running), running, 'a release: the running one')
   assert.equal(await baseSeen(), release, 'no parent: the commit the checks were pinned from, as before')
@@ -1599,9 +1605,10 @@ async function withCheckEnv(run: string, checkEnv: Record<string, string>) {
   const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
   const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'checks', capability: 'code.required-checks', subject: treeId, criteria })
   const read = result.evidence[0] ? artifacts.get(result.evidence[0]) : undefined
+  const stdoutTail = result.evidence[0] ? await checkOutput(artifacts, result.evidence[0], 'stdout') : ''
   return {
     result,
-    run: (read?.state === 'stored' ? read.envelope.content : {}) as {
+    run: { ...((read?.state === 'stored' ? read.envelope.content : {}) as object), stdoutTail } as {
       stdoutTail: string
       checkEnv?: string[]
       nodeVersion?: string
@@ -1701,8 +1708,7 @@ test("satisfied-tests-v1: the named tests pass on the base; the repository's own
   assert.equal(result.verdict, 'pass', result.reason)
   assert.deepEqual([result.subject, result.criteria], [task, criteria])
   assert.equal(result.evidence.length, 2, 'the setup check and the one test')
-  const run = artifacts.get(result.evidence[1]!)
-  assert.match(run.state === 'stored' ? (run.envelope.content as { stdoutTail: string }).stdoutTail : '', /good thing/)
+  assert.match(await checkOutput(artifacts, result.evidence[1]!, 'stdout'), /good thing/)
 })
 
 test('satisfied-tests-v1: a failing test, a test that matches nothing, and a bad line or path are not a pass', async () => {
@@ -2185,6 +2191,26 @@ test('a pass is not reused when a checkEnv value, the Sandbox flag or a Sandbox 
   assert.doesNotMatch(writable.reason, /reused/, 'a writable bind')
   // No record or key holds a value in clear.
   for (const id of artifacts.idsByKind('check-run')) assert.doesNotMatch(JSON.stringify(artifacts.content(id, 'check-run')), /hunter2-secret|another-secret/)
+})
+
+test('a passing check stores a check-run@2 whose stdout blob holds the tail and whose empty stderr has no blob', async () => {
+  // The reuse index finding such a record is pinned by the chk-reuse-1 tests below, whose runs are all `check-run@2` now.
+  const artifacts = store()
+  const repository = repo('checks:\n  - name: say\n    run: echo hello\n')
+  const { task, treeId } = await taskOn(artifacts, repository)
+  const verifier = requiredChecks({ artifacts, spawner: processSpawner })
+  const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
+  const request = { workId: 'w', attemptId: `${RUN}-a`, stepId: 'checks', capability: 'code.required-checks', subject: treeId, criteria }
+  const first = await verifier.verify(request)
+  assert.equal(first.verdict, 'pass', first.reason)
+  const run = artifacts.get(first.evidence[0]!)
+  assert.ok(run.state === 'stored' && run.envelope.kind === 'check-run' && run.envelope.schemaVersion === 2)
+  const content = run.envelope.content as Record<string, unknown>
+  assert.equal('stdoutTail' in content || 'stderrTail' in content || 'stderr' in content, false)
+  const blob = artifacts.get(content.stdout as string)
+  assert.ok(blob.state === 'stored' && blob.envelope.kind === 'check-output' && blob.envelope.classification === 'local-private')
+  assert.deepEqual([...blob.envelope.inputs].sort(), [treeId, criteria].sort())
+  assert.equal(await checkOutput(artifacts, first.evidence[0]!, 'stdout'), 'hello\n')
 })
 
 test('a stored check-run@2 pass is found by the reuse index like the check-run@1 of the same key', async () => {

@@ -15,7 +15,17 @@ import { processSpawner } from '../../testing/support/process.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
 import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, gitTreeSchema, putVerdict, snapshot, taskSchema, verdictSchema } from '@system/work'
 import { z } from 'zod'
-import { CHECKS_KIND, CHECK_RUN_KIND, checkRunSchema, checksSchema, requiredChecks } from '../src/checks.ts'
+import { checkOutput } from '../../testing/support/check-run.ts'
+import {
+  CHECKS_KIND,
+  CHECK_OUTPUT_KIND,
+  CHECK_RUN_KIND,
+  CHECK_RUN_V2_KIND,
+  checkRunSchema,
+  checkRunV2Schema,
+  checksSchema,
+  requiredChecks,
+} from '../src/checks.ts'
 import { runCheck, scratchOf } from '../src/check-run.ts'
 import { envBinds } from '../src/confine.ts'
 import { INSTALL_CHECK_V1, installCheck } from '../src/install-check.ts'
@@ -45,6 +55,8 @@ const store = () =>
     { ...GIT_TREE_KIND, content: gitTreeSchema },
     { ...CHECKS_KIND, content: checksSchema },
     { ...CHECK_RUN_KIND, content: checkRunSchema },
+    { ...CHECK_RUN_V2_KIND, content: checkRunV2Schema },
+    { ...CHECK_OUTPUT_KIND },
     { ...VERDICT_KIND, content: verdictSchema },
   ).artifacts
 
@@ -73,8 +85,7 @@ test('a required check that reads the Host state fails in the Sandbox, and passe
   const result = await confined.verify({ ...request, attemptId: `${RUN}-confined` })
   assert.equal(result.verdict, 'fail', result.reason)
   assert.match(result.reason, /reads-state/)
-  const run = artifacts.get(result.evidence[0]!)
-  assert.ok(run.state === 'stored' && !(run.envelope.content as { stdoutTail: string }).stdoutTail.includes('ghp_secret'))
+  assert.ok(!(await checkOutput(artifacts, result.evidence[0]!, 'stdout')).includes('ghp_secret'))
 })
 
 test('a required check still writes its worktree and scratch home inside the Sandbox', { skip }, async () => {
@@ -125,8 +136,8 @@ test('three checks run at once in one home under the Sandbox all exit 0, and a f
   const run = (name: string) => runCheck(deps, { name, run: `sleep 2; echo ran-${name}`, timeoutSeconds: 60 } as never, dir, 'c', home, true)
   const results = await Promise.all(['a', 'b', 'c'].map(run))
   for (const [i, name] of ['a', 'b', 'c'].entries()) {
-    assert.equal(results[i]!.run.exitCode, 0, results[i]!.run.stderrTail)
-    assert.match(results[i]!.run.stdoutTail, new RegExp(`ran-${name}`))
+    assert.equal(results[i]!.run.exitCode, 0, results[i]!.tails.stderr)
+    assert.match(results[i]!.tails.stdout, new RegExp(`ran-${name}`))
   }
   assert.deepEqual(
     readdirSync(home).filter((n) => n.startsWith('.system-check.') && n !== '.system-check.2'),
@@ -474,7 +485,11 @@ test("a check-run this release writes under checkWritable omits checkWritable an
   assert.equal(result.verdict, 'pass', result.reason)
   const record = artifacts.get(result.evidence[0]!)
   assert.ok(record.state === 'stored')
-  releaseBeforeSchema.parse(record.envelope.content)
+  // The release before cannot read a `check-run@2` at all (RES-0055: a one-way step); what it would read of the fields is unchanged: no `checkWritable`, no new key.
+  const fields = { ...(record.envelope.content as Record<string, unknown>) }
+  delete fields.stdout
+  delete fields.stderr
+  releaseBeforeSchema.parse({ ...fields, stdoutTail: '', stderrTail: '' })
 })
 
 test('a checkEnv value at <state>/..cred or <writable>/..data/inner is refused (Item sbxenv-6)', async () => {
@@ -706,8 +721,9 @@ test("a check that times out in the Sandbox while its test runner is a grandchil
   assert.equal(result.verdict, 'fail', result.reason)
   const stored = artifacts.get(result.evidence[0]!)
   assert.ok(stored.state === 'stored')
-  const run = stored.envelope.content as { timedOut: boolean; stdoutTail: string }
+  const run = stored.envelope.content as { timedOut: boolean }
+  const stdoutTail = await checkOutput(artifacts, result.evidence[0]!, 'stdout')
   assert.equal(run.timedOut, true)
-  assert.match(run.stdoutTail, /failing tests/)
-  assert.match(run.stdoutTail, /t\/a-hang\.test\.mjs/)
+  assert.match(stdoutTail, /failing tests/)
+  assert.match(stdoutTail, /t\/a-hang\.test\.mjs/)
 })

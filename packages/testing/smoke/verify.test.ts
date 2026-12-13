@@ -352,7 +352,7 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(record.events.find((e) => e.type === 'verified')!.verdict, 'pass')
   })
 
-  test('through a real Host, the check-run of a check that timed out names the hung test file its runner printed after the interrupt', async () => {
+  test("a hung check's output tails are check-output blobs named by its check-run@2, and work trace shows them", async () => {
     // A wrapper runs `node --test` with spawnSync over a hung first file and much later output: the interrupt kills the wrapper at once.
     const files: Record<string, string> = {
       'wrap.mjs':
@@ -379,8 +379,15 @@ describe('verify', { concurrency: true }, () => {
     assert.deepEqual((verdict.envelope.content as { failure?: unknown }).failure, { kind: 'check', check: 'hung', cause: 'timeout' })
     const run = await artifact(verified.evidence![0]!)
     assert.equal(run.envelope.content.timedOut, true)
-    assert.match(String(run.envelope.content.stdoutTail), /failing tests/)
-    assert.match(String(run.envelope.content.stdoutTail), /t\/a-hang\.test\.mjs/)
+    assert.equal(run.envelope.kind, 'check-run')
+    assert.equal('stdoutTail' in run.envelope.content || 'stderrTail' in run.envelope.content, false)
+    const blob = await artifact(String(run.envelope.content.stdout))
+    assert.equal(blob.envelope.kind, 'check-output')
+    const text = (await system(['artifact', 'cat', String(run.envelope.content.stdout)])).stdout
+    assert.match(text, /failing tests/)
+    assert.match(text, /t\/a-hang\.test\.mjs/)
+    const trace = await system(['work', 'trace', ran.stdout.trim()])
+    assert.match(trace.stdout, /t\/a-hang\.test\.mjs/)
   })
 
   test('i-42: a failed unit check reports its file and test through a real Host, in the Sandbox', async () => {
