@@ -954,6 +954,27 @@ test('safeup-1: when the new release composes with the Host unit overlays, the u
   assert.equal(m.links.get('/i/current'), `releases/${SHA}`)
 })
 
+test("safeup-2: system update refuses a profile whose plugin config value the new release's Schema rejects, naming the plugin and key, and current does not move", async () => {
+  const unit = '/h/.config/systemd/user/system.service'
+  const m = machine({ current: OLD })
+  m.written.set(unit, '[Service]\nExecStart=/n /i/current/bin/system --patch /i/profile.yml host\n')
+  const run = m.deps.run
+  const rejection = 'work: approval.confirm expected boolean but got maybe\n'
+  m.deps.run = async (command: string, args: string[], cwd?: string) => {
+    if (command === process.execPath && args[0] === `/i/releases/${SHA}/packages/cli/lib/bin.js` && args.includes('--check-config')) {
+      m.ran.push([command, ...args].join(' '))
+      return { status: 1, stdout: rejection }
+    }
+    return run(command, args, cwd)
+  }
+  assert.equal(await update({ ...m.deps, unit }), 1)
+  assert.equal(m.links.get('/i/current'), `releases/${OLD}`)
+  assert.equal(m.probes(), 0)
+  assert.ok(m.ran.some((line) => line === `${process.execPath} /i/releases/${SHA}/packages/cli/lib/bin.js --patch /i/profile.yml --check-config`))
+  assert.ok(!m.ran.some((line) => line.includes('task new')))
+  assert.ok(m.log.some((line) => line.includes('work: approval.confirm') && line.includes('current stays')))
+})
+
 test('ADR-0024: the updater runs the new release through the bin field of its packages/cli/package.json, and --dump-config too', async () => {
   const unit = '/h/.config/systemd/user/system.service'
   const m = machine({ current: OLD, afterInstall: true })

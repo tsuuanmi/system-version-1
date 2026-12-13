@@ -518,11 +518,12 @@ async function upgrade({
       if (record.profile === profile) log(`${commit.slice(0, 12)} composed with this Host unit's profile before (the Install record)`)
       else {
         log(`checking ${commit.slice(0, 12)} against the Host unit's profile`)
-        const composed = await run(process.execPath, [
-          releaseEntry(release, exists, read),
-          ...overlays.flatMap((overlay) => ['--patch', overlay]),
-          '--dump-config',
-        ])
+        // The new release's entry runs DSH's `--dump-config` (the composition) and then `--check-config`, which resolves every
+        // plugin's `config` through its own Schema as the Host does at start (Item safeup-2); DSH's dump alone does not validate.
+        const entry = releaseEntry(release, exists, read)
+        const patches = overlays.flatMap((overlay) => ['--patch', overlay])
+        let composed = await run(process.execPath, [entry, ...patches, '--dump-config'])
+        if (composed.status === 0) composed = await run(process.execPath, [entry, ...patches, '--check-config'])
         if (composed.status !== 0) {
           const output = composed.stdout.trim()
           log(

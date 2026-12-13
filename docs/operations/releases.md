@@ -50,7 +50,9 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   link to another, and nothing changes it after its checks;
 - when the Host's systemd user unit exists, it runs the new release's own
   composition with the overlays read from the unit `system init` wrote (`node <entry> --patch <overlay> --dump-config`,
-  where `<entry>` is the `bin` field of the release's `packages/cli/package.json`); when that exits non-zero, it prints
+  where `<entry>` is the `bin` field of the release's `packages/cli/package.json`) and then `--check-config`, which
+  resolves every plugin's `config` through that plugin's own `Config` Schema as the Host does at start (DSH's dump does
+  not validate); when either exits non-zero, it prints
   its output, leaves `current` where it was and exits 1;
 - it checks that commit by a Work, `packages/workflows/verify.yaml` on a task whose
   base is the commit, and prints the Work ID: the evidence, bound to the exact
