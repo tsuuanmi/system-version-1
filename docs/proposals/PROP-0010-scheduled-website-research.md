@@ -3,229 +3,221 @@ id: PROP-0010
 type: proposal
 status: proposed
 created: 2026-12-13
-summary: Evaluate scheduled Website Worker research and brainstorm with evidence-backed daily synthesis.
-related: [PROP-0009, PROP-0008, ADR-0012, ADR-0020, ADR-0003, ADR-0013]
+summary: Capture long-running Website research by Topic and Artifact without automatically creating Works.
+related: [PROP-0009, PROP-0008, ADR-0003, ADR-0012, ADR-0018, ADR-0020, ADR-0026]
 ---
 
-# Scheduled Website research and daily synthesis
+# Topic-driven Website research without Work proliferation
 
-**Discussion-only proposal. No timer, background job, new Workflow, package,
-account login or source-changing automation is implemented by this document.**
-This follows the Website Worker [purpose and request/response proposal]
-(PROP-0009-website-worker-purpose-and-contract.md); [PROP-0008]
-(PROP-0008-remote-worker-execution.md) discusses remote execution, which is
-orthogonal. A scheduled Work may run locally before any remote runner exists.
+**Discussion-only; no scheduler, runtime, schema registration, data store, Work,
+Item or deployment change is authorized by this proposal.** This supersedes
+the *earlier idea in this same proposal* of creating one System Work for each
+periodic research question. The operator settled a different principle:
+**capture research as Artifacts; create an Intent/Item/Work only after a
+separate, explicitly authorized review or instruction**.
 
-## The user scenario
+The related [Website Worker contract proposal](PROP-0009-website-worker-purpose-and-contract.md)
+covers the Responses-shaped question/answer interface; [remote execution]
+(PROP-0008-remote-worker-execution.md) covers *where* a Worker might run. Neither
+is a prerequisite for Topic-driven capture.
 
-Once Website Workers are reliable, use their available **authorized** capacity
-for bounded, periodic research or brainstorming. A proposed pilot is:
+## Product model
 
-- Every **15, 30 or 60 minutes**, let a deterministic caller submit predefined
-  public/repository-safe research and brainstorm questions, for example
-  "Read the pinned public System repository snapshot and identify one
-  evidence-backed improvement worth testing".
-- A cycle might aim for **up to 10 Works** as an illustrative ceiling, subject
-  to live Account availability, provider limits, slots, cost, and a total
-  daily budget. Ten completed Works per 15 minutes is **not a throughput
-  promise** and should not become a default configuration.
-- Each Work returns through the existing Website WorkerPort, is recorded
-  with its status, failures, provenance and output Artifact IDs, and goes
-  through the Workflow's existing verification.
-- **Once per day** a separately admitted synthesis Work reads an immutable
-  manifest of the day's eligible Artifacts, deduplicates and ranks findings,
-  reconciles contradictory evidence, and produces a digest and **candidate**
-  follow-ups. It must not silently alter the System codebase or accepted docs.
+Think of a long-running research notebook with a structured Topic, many
+independent observations, and occasional **operator-initiated** synthesis.
+An operator may create a Topic such as "Develop Website Worker", set the
+objective/questions/allowed providers, and choose a 60-minute research hint.
+Research may continue over days or weeks, without creating hundreds of
+unrelated entries in the primary Work queue.
 
-**Product goal:** turn idle, permitted Website capacity into a steady stream
-of *reviewable, evidence-linked* potential improvements, not maximize calls,
-generate repeated speculation, or turn every model suggestion into an Item.
-
-## Grounding: what System already does vs what is missing
-
-- [`@system/schedule`](../../packages/schedule/README.md) already implements
-  a deterministic Scheduled session, `kind: items` over Ready Items and a
-  systemd-based timer. Its [schema](../../packages/schedule/src/schedule.ts)
-  explicitly **rejects `kind: work` as not built yet**. It would be incorrect
-  to claim arbitrary recurring research submissions work today.
-- [ADR-0020](../decisions/ADR-0020-the-scheduled-session-is-a-deterministic-caller.md)
-  expressly allows a future fixed Workflow+Task schedule, but the caller
-  performs fixed rules **without an LLM choosing Work**. It never writes Items
-  or grants approvals. [ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md)
-  keeps the Host from autonomously picking Items.
-- The existing [research Workflow](../../packages/workflows/research.yaml)
-  creates report/sources Artifacts and runs a citation checker; the
-  [research-lanes Workflow](../../packages/workflows/research-lanes.yaml)
-  adds independently sourced lanes and synthesis; neither is an end-to-end
-  guarantee of truth or scientific correctness.
-- The [brainstorm Workflow](../../packages/workflows/brainstorm.yaml)
-  produces proposals and synthesis, **but has no verifier**. Its completed
-  output is a hypothesis to investigate, not a verified improvement.
-- [`runtime-web`](../../packages/runtime-web/README.md) is an optional
-  Account-backed browser Worker with Responses-shaped `ask`; it is not the
-  schedule owner and must not gain its own cron, Work ledger, or approval path.
-
-## Proposed dataflow and ownership
+- **Research Topic** = what to learn, why, allowed data, questions and limits;
+  operator-owned, versioned, read-only to ordinary research workers.
+- **Research Record** = one immutable observation of a capture request,
+  including Topic/revision, question, source/Account, status, timestamps and
+  referenced Artifact IDs; not itself a Work.
+- **Artifact** = immutable actual request/response/evidence bytes in System's
+  existing Artifact Store. A captured answer is **unverified** unless a
+  distinct trusted verifier produces an accepted verdict.
+- **Synthesis** = on demand, or via a separately authorized external Claude
+  schedule, read Topic + its bounded Records and referenced Artifacts, identify
+  insights/duplicates/disagreement, and propose candidate Intents.
+- **Intent / Item / Work** = deliberate downstream action through existing
+  System policy, never an automatic side effect of adding a Record.
 
 ~~~text
-Operator: approves a fixed recurring research brief + limits
-             |
-System Scheduled caller (deterministic; currently lacks kind: work)
-             |
-             +--> every 15/30/60 min: fixed Work submission(s)
-             |        |
-             |        +--> existing capability/headroom/slot routing
-             |                 |
-             |                 +--> Website Worker Account (local/remote)
-             |                           |
-             |                           +--> AskResponse; no guaranteed usage
-             |        |
-             |        +--> Work event + Artifact ID + verifier verdict
-             |
-             +--> end-of-day: deterministic Artifact manifest
-                          |
-                          +--> new/adapted synthesis Work
-                                  |
-                                  +--> Daily insight Artifact + candidates
-                                  +--> optional operator review / follow-up
+Operator writes/approves ResearchTopic@1 (revision n)
+                  |
+  manual caller OR operator-configured external schedule
+                  |
+       bounded Capture request, no Work submission
+                  |
+          Website Account ask() (existing)
+                  |
+    Artifacts (prompt / response / evidence, immutable)
+                  |
+    ResearchRecord@1 --> topicId index --> discover/list
+                  |
+     optional Claude synthesis reads a pinned selection
+                  |
+          Digest + candidate Intents (review only)
+                  |
+          separate authorized decision to create Work
 ~~~
 
-The **Host remains the sole owner** of Work/Attempt/Artifact identifiers,
-dispatch, validation, verification, admission and effects. The Scheduled
-caller never impersonates the operator. Website sessions live with the
-registered Accounts and are used within each provider's applicable limits.
+A Topic file is a manifest of **operator intent**, *not* a giant mutable
+array of every Record or the source of truth for all research bytes.
+Do not rewrite the Topic document on every capture. An index can be rebuilt
+from stored Records; the Artifact Store remains authoritative for bytes.
 
-### A single periodic Work
+## Proposed JSON Schemas and examples
 
-The caller reads a named, **versioned and operator-authorized** schedule
-and a fixed Task brief. It submits via existing Host operations; it does
-not create a new Work based on a model recommendation or scrape suggestions
-and immediately act on them. The Worker sees exactly the available
-`input` Artifact(s), task constraints and response slots.
+JSON Schema Draft 2020-12 is used **for proposals and independent validation**,
+not yet as a deployed Runtime contract. Files reviewed together:
 
-If the prompt needs repository knowledge, the caller **must pin an exact
-commit and source snapshot or permitted public URL**. A Website Worker
-does **not** automatically have `repo.read` simply because it can browse.
-An authorized repository-reading capability can prepare a minimal, bounded
-context Artifact, which can then be sent to a website **only when its
-classification and outbound disclosure policy allow it**. Otherwise keep
-repo-reading and analysis on the company server, and send only public
-research questions to external Sites.
+- [ResearchTopic@1 schema](schemas/research-topic.v1.schema.json)
+- [ResearchRecord@1 schema](schemas/research-record.v1.schema.json)
+- [Topic example](examples/research-topic.example.json)
+- [Record example](examples/research-record.example.json)
 
-Capture in the Work record or related Artifacts:
-the schedule ID/version, window ID, question/Task hash, snapshot commit,
-Site/provider/Account ref, UI-map revision, request/response status, output,
-source URLs and verified citations when applicable, missing evidence,
-failure and quota state. The daily job must load these references rather
-than copy unbounded conversations into its prompt.
+### ResearchTopic@1
 
-### End-of-day synthesis
+`schemaVersion`, `topicId`, `revision`, `title`, `objective`,
+`questions`, `policy`, `createdAt` are required. Optional `domain`,
+`status`, `updatedAt` and `scheduleHint` permit grouping, pausing and
+operator preferences. Schema-enforced policy constants
+`autoCreateWork: false` and `allowRepositoryWrites: false` protect the
+proposed *data shape*, but **cannot enforce runtime authorization**. Runtime
+must separately deny unapproved writes, Worker/Account selection, restricted
+data egress and unapproved edit of objectives.
 
-A **deterministic selector** creates a manifest for a fixed timezone and
-interval (for example, the previous local calendar day), bounded by a
-cutoff time and a maximum item count/bytes. It lists successful,
-failed, held, incomplete and skipped Works separately; an absent Artifact
-or missing verifier is never silently omitted or counted as passing.
-The same window and pinned manifest must be repeatable and
-idempotently deduplicated after restarts.
+`scheduleHint.mode` is `manual` or `external`; external mode can name a
+15/30/60-minute interval. These are **hints, not accepted or executable
+System schedules**. A separate Claude schedule may be an authorized
+caller only if it actually has the needed MCP/CLI access and credentials.
 
-A synthesis Worker consumes *only* the pinned eligible Artifacts and writes:
+The operator increments `revision` when objective, scope, approved provider
+list or policy changes. A Record always pins the revision under which it ran.
+A capture must refuse a paused/archived Topic or an unapproved revision.
 
-1. **Daily digest**: key insights, exact source/Work/Artifact references,
-   disagreement and unresolved evidence; distinguish facts from proposals.
-2. **Novelty and priority**: de-duplicate earlier digests, existing Items,
-   known defects and already accepted changes; rank by impact, evidence,
-   cost and feasibility. Repetition is **not** independent corroboration.
-3. **Candidate actions**: experiments, targeted research questions, and
-   optional draft Item lines with files and acceptance checks to be
-   reviewed by an authorized caller. No automatic Item admission.
-4. **Operational summary**: requests attempted vs finished, verifier
-   outcomes, tokens/cost only when known, website quota unknowns,
-   retries, rate limits and required operator interventions.
+### ResearchRecord@1
 
-**"Automatically update" has two different meanings:**
+Each observation has stable `recordId`, idempotent `captureId`,
+`topicId` and `topicRevision`, its exact question, `startedAt`, source
+Site and Worker ref, a `status`, and explicit verification state.
+`responseArtifactId` is required only for `captured` records, and may be
+supplemented with `evidenceArtifactIds`. A failed capture preserves an error;
+a missing/ambiguous response stays `outcome_unknown`. Do not falsely
+coerce uncertainty to failure or successful capture.
 
-- **Automatically maintain derived knowledge** (e.g. an immutable daily
-  insight Artifact and a read-only digest generated from it) is the
-  recommended first experiment, with retention and provenance rules.
-- **Automatically update the System repository**, write canonical docs,
-  create/approve Items, or merge code is **not approved** by this proposal.
-  A possible follow-up is a separate authorized develop Work producing a
-  draft PR whose exact change must be tested, verified and approved under
-  existing policy. Accepted decisions and production behavior are never
-  silently changed by a daily AI synthesis.
+A Record is **immutable**. When later evidence resolves an ambiguous event,
+append another Record with `reconcilesRecordId` rather than rewriting the
+original. Similarly, a later verification verdict may be recorded in a
+follow-on observation with exact subject/criteria evidence rather than
+retroactively claiming the original website reply was verified.
 
-## Scheduling and backpressure
+The example `sha256:aaaaaaaa...` is intentionally a dummy shape-valid ID,
+not a real Artifact. At runtime, enforce **referential integrity**: every
+claimed ID must already exist, be readable and pass the Artifact Store's
+integrity/classification checks.
 
-A useful pilot should start with **hourly or 30-minute** batches and a
-small maximum, not 10 Works every 15 minutes from day one. Fifteen minutes
-may become an option only after quota, provider terms, Account health and
-real throughput are observed.
+## Existing seams and actual implementation gaps
 
-Proposed per-schedule controls (names illustrative, **not current YAML keys**):
-`workflow`, `taskArtifact`, `at`, `timezone`, `maxParallel`,
-`maxWorksPerWindow`, `maxWorksPerDay`, `maxRuntime`,
-`allowedCapabilities`, `dataScope`, `cooldown` and `reviewPolicy`.
-Do not advertise this as a runnable `~/.system/schedules` file yet.
+1. [`runtime-web/src/ask.ts`](../../packages/runtime-web/src/ask.ts)
+   already defines one `AskRequest` -> `AskResponse` and stable failure
+   categories. But the package currently exports only the runtime row, **not
+   a public standalone ask/capture API**. Do not pretend a schedule can call
+   Website Worker directly through existing CLI/MCP.
+2. [`runtime-web/src/worker.ts`](../../packages/runtime-web/src/worker.ts)
+   currently writes `conversation@1` from a **Work Attempt**. A small
+   **Capture gateway** needs to reuse the existing browser session,
+   Account health/slot/circuit breaker and Artifact writer without
+   `work.submit`. It may call a narrow `ask` adapter internally.
+   Do **not** expose the operator Host socket to web or remote callers,
+   create a second scheduler, or bypass browser lock/profile affinity.
+3. [`@system/artifacts`](../../packages/artifacts/README.md) already
+   supports immutable content-addressed `put` / `putBytes` and producer
+   occurrences; these occurrences can omit Work/Attempt IDs. But
+   `conversation@1` is currently registered by `@system/work`;
+   an independent capture still needs explicit kind registration/writer
+   ownership or a narrowly supported reuse of that helper.
+4. Existing `idsByKind` / `idsByPrefix` enumerate stored records and
+   **are not an indexed Topic query**. Design a small durable
+   `topicId -> ordered record IDs` index or projection, with a rebuild
+   path, pagination, time-window filtering and crash-safe commit order.
+   Avoid a second full Artifact database or a growing JSON Topic log.
+5. [`@system/schedule`](../../packages/schedule/README.md) handles
+   deterministic `kind: items` passes; `kind: work` remains unimplemented.
+   **Do not implement `kind: work` for this use case**. An operator-owned
+   external timer, Claude schedule (subject to actual integration), or
+   future deterministic Capture caller can invoke the thin capture path
+   under rate/backpressure controls; the Host does not decide what to
+   research on its own.
 
-- Do **not** launch a new overlapping batch if the previous one is
-  active; existing Works continue, with an explicit skip/defer record.
-- Stop/back off at Account sign-out, challenge, detected rate limit,
-  provider restriction or unreliable UI drift. Never rotate Accounts to
-  defeat a limit.
-- Record unknown usage as unknown; cap by Work count, time and allowed
-  Account, not invented token/quota data.
-- Use stable schedule/window/work idempotency keys and Host receipts to
-  avoid duplicate Work admission after crash/retry; remote runner
-  receipts are separately discussed in PROP-0008.
-- Limit context bytes, generated output size, accumulated Artifacts and
-  retention; monitor server and remote-runner load. Add a kill switch
-  without deleting already committed evidence.
-- Keep secrets, internal datasets and unpublished company information
-  off external websites unless expressly authorized, even when the
-  browser runs on a company PC.
+## Authorization, safety, reliability
 
-## Experiment and acceptance gates
+- One operator-owned Topic revision defines **allowed Sites, data scope,
+  questions and limits**. A worker can propose new questions in a Record
+  or synthesis but cannot mutate the approved objective, policy, or Topic.
+- A "public" research label does not guarantee the prompt is safe to upload.
+  Check each prompt and attached input's true classification. Company
+  server data never moves to consumer AI websites or a personal Mac mini
+  without explicit authorization.
+- Account sign-in, quotas, provider restrictions, UI drift and challenges
+  are stop/backoff signals, not obstacles to bypass. `usage: null` is
+  unknown consumption, never free or unlimited capacity.
+- Limit parallel captures, per-day captures, bytes, context, duration,
+  storage retention and worker priority. Primary System Works retain
+  capacity precedence; capture cannot monopolize shared accounts/CPU.
+- Stable `captureId` ties repeated submissions to the same request.
+  A lost channel or `send_unknown` must not be silently resent; append
+  a reconciled observation after checking the original outcome.
+- Use write order **Artifact bytes -> durable Record -> discoverability
+  index**, with replay/rebuild and consistent ID resolution. Partial
+  failure may leave an orphan Artifact (recoverable) but never a Record
+  that falsely references committed data.
+- Captured != verified != approved. Citation links and source quotes must
+  be checked independently where appropriate. Brainstorm conclusions
+  are hypotheses, not verified research results.
 
-**S0: Elicit the target and choose a bounded brief.** Decide whether the
-daily update is an Artifact digest, a candidate-Item review queue, or a
-draft PR. Pick a public-only System question and an exact repository commit.
-Confirm permitted Accounts/sites and provider policies.
+## Synthesis without autonomous implementation
 
-**S1: Manual pilot.** Run representative research and brainstorm Works
-through the existing Host to validate output slots, browser stability,
-provenance and actual verifier semantics. Record quality and human review
-cost. No new scheduler needed to learn this.
+A person can ask Claude to "review everything captured for topic
+`system.website-worker`". Optionally a separate operator-authorized
+Claude schedule creates a *read-only summary/digest* periodically. It pins a
+Topic revision, bounded Record ID list and exact Artifact references,
+reconciles duplicates and conflicting evidence, and distinguishes observed
+facts from proposals, unknowns and unverified claims.
 
-**S2: Implement the smallest fixed `kind: work` Scheduled caller
-extension**, with one Work per window, stable idempotency keys, bounded
-concurrency and tests for missed/overlapping windows, no readiness,
-quota/rate-limit, cancellation and restart. No model in the caller role.
+It may produce an insight Artifact or **candidate** Intent text. It **must
+not** create/approve/execute Works, edit the repo, change canonical docs or
+write accepted Items merely because a website generated a recommendation.
+Only a later specifically authorized action can invoke existing System
+governance. Never label a daily digest "verified" just because a model
+summarized it.
 
-**S3: Add daily synthesis using a pinned Artifact manifest** and explicit
-read-only results. Fault-inject missing/contradictory Artifacts and
-unverified brainstorming claims. Require no fake pass and no duplicate
-daily digest for the same manifest.
+## Incremental experiment / measurable gates
 
-**S4: Evaluate before scaling** from 60 minutes to 30 or 15 minutes.
-Compare distinct evidence-backed candidate findings, operator decisions
-needed, verified downstream acceptance, site failure/rate limits, total
-compute, data transfer and known/unknown cost. Reject expansion if noise
-or provider strain increases without better verified outcomes.
+1. **Paper contract:** review both JSON Schemas, examples, permissions,
+   Artifact writer and topic-index ownership. Validate schema examples
+   and rejected invalid cases, but do not register them as implemented.
+2. **Manual non-Work capture:** one approved public Topic, one Website
+   Account, one question; verify no Work ID/event was created and that
+   prompt, response, status and Artifact integrity survive restart.
+3. **Index and retrieval:** two Topics with multiple Records, duplicate
+   capture IDs, failure/unknown records, revision change, partial
+   writes and index rebuild. A Claude session reads only the requested
+   Topic's authorized Artifacts.
+4. **Constrained schedule pilot:** optionally every 60 minutes with a
+   low daily cap; monitor rate limits, Account health, main Work
+   starvation, output quality, storage growth and provider terms.
+   Compare to manual capture before considering 30/15 minutes.
+5. **Human-reviewed synthesis:** one on-demand digest and candidate
+   Intent review. Passing means grounded, non-duplicated useful findings
+   without a surprise Work/Item/PR or unapproved data exfiltration.
 
-## Questions to settle during PR review
-
-- When you say **"auto update"**, should the first target be a daily
-  Artifact/digest, a draft research note, draft Items, or a draft PR?
-- Should the recurring brief stay fixed for a day, rotate across an
-  operator-approved question set, or sample existing open public Items?
-  The Host must not select new Items on its own.
-- Should Website Workers do only public source research while a
-  `repo.read` CLI Worker evaluates the pinned repository snapshot locally?
-- What is the stop condition and useful-output threshold for 15-, 30-
-  and 60-minute schedules? What daily Work and concurrency caps are safe?
-- Should the report be prepared in Vietnam local time or the Host's
-  timezone? The manifest must store the chosen timezone explicitly.
-
-**No decision here changes existing ADR-0020 or authorizes a release,
-autonomous repo mutation, a new scheduler or unattended website login.**
+The initial review asks: who owns Capture authorization and the Topic index;
+is a read-only Claude schedule available on the chosen machine; how should
+failed and later-verified Records be linked; which retention budget is
+acceptable? **Nothing in this proposal changes the accepted deterministic
+Scheduled session, existing verification/approval gates or the shared-server
+Host deployment.**
