@@ -1,6 +1,6 @@
 /** i-39: a real Host starts on a home whose Work row holds a key and an event type this release does not know. */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, test } from 'node:test'
@@ -180,4 +180,71 @@ test('after the store is readable again the Host resumes the Work that was froze
   await cli.start({ env: held })
   await until('the Work to finish', () => (JSON.parse(cli.run(['work', 'show', workId]).stdout) as { state: { status: string } }).state.status === 'succeeded')
   assert.ok(cli.run(['work', 'list']).stdout.includes(workId))
+})
+
+test('through a real Host, an unreadable claim row holds its Item and an unreadable item_ids row stops auto-numbering, both rows unchanged', {
+  timeout: 180_000,
+}, async () => {
+  const repo3 = realpathSync(mkdtempSync(join(home, 'project3-')))
+  const git = (...args: string[]) => gitIn(repo3, args)
+  git('init', '-q', '-b', 'dev')
+  writeFileSync(join(repo3, 'README.md'), 'a project\n')
+  mkdirSync(join(repo3, '.system', 'items'), { recursive: true })
+  const file = (id: string) => ({
+    id,
+    title: id,
+    goal: `Carry out ${id}`,
+    anchors: [{ path: 'README.md', excerpt: 'a project' }],
+    files: [{ path: 'README.md', why: 'already there' }],
+    tests: [],
+    entryNone: 'smoke fixture',
+    doneWhen: [{ text: 'it runs' }],
+  })
+  writeFileSync(join(repo3, '.system', 'items', 'p-3.yaml'), stringify(file('p-3')))
+  git('add', '.')
+  git('commit', '-qm', 'items')
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const { client } = await connectMcp({ args: [entryOf(repo), 'mcp'], env: cli.env as Record<string, string>, name: 'newer' })
+    try {
+      const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] }
+      return { isError: r.isError === true, text: r.content[0]!.text }
+    } finally {
+      await client.close()
+    }
+  }
+  const first = await call('item.new', { repository: repo3, item: { ...file('x'), id: undefined } })
+  assert.equal(first.isError, false, first.text) // creates the counter row for this repository
+  rmSync(join(repo3, '.system', 'items', JSON.parse(first.text).id + '.yaml'))
+  await cli.stop()
+  const open = new DatabaseSync(join(home, 'system', 'state.sqlite'))
+  const ids = open.prepare('SELECT key FROM u_system_work_item_ids').all() as { key: string }[]
+  assert.equal(ids.length, 1)
+  const idsText = JSON.stringify({ n: 'from the future' })
+  open.prepare('UPDATE u_system_work_item_ids SET value = ? WHERE key = ?').run(idsText, ids[0]!.key)
+  const claimText = JSON.stringify({ repository: 7, item: 'p-3', who: 'newer', at: 'later' })
+  open.prepare('INSERT OR REPLACE INTO u_system_work_claims (key, value) VALUES (?, ?)').run(`${repo3}\np-3`, claimText)
+  open.close()
+  await cli.start({ env: held })
+  for (const force of [false, true]) {
+    for (const tool of ['item.claim', 'item.release']) {
+      const r = await call(tool, { repository: repo3, item: 'p-3', ...(force ? { force } : {}) })
+      assert.equal(r.isError, true, r.text)
+      assert.match(r.text, /needs a newer release/)
+    }
+  }
+  const status = cli.run(['status', '--repo', repo3, '--item', 'p-3', '--json'])
+  assert.equal(status.status, 0, status.stderr)
+  assert.match((JSON.parse(status.stdout) as { items: { line: string }[] }).items[0]!.line, /claimed by a newer release/)
+  const refused = await call('item.new', { repository: repo3, item: { ...file('x'), id: undefined } })
+  assert.equal(refused.isError, true, refused.text)
+  assert.match(refused.text, /needs a newer release/)
+  assert.deepEqual(readdirSync(join(repo3, '.system', 'items')), ['p-3.yaml'])
+  const explicit = await call('item.new', { repository: repo3, item: file('p-9') })
+  assert.equal(explicit.isError, false, explicit.text)
+  assert.ok(existsSync(join(repo3, '.system', 'items', 'p-9.yaml')))
+  await cli.stop()
+  const check = new DatabaseSync(join(home, 'system', 'state.sqlite'))
+  assert.equal((check.prepare('SELECT value FROM u_system_work_item_ids').get() as { value: string }).value, idsText)
+  assert.equal((check.prepare('SELECT value FROM u_system_work_claims WHERE key = ?').get(`${repo3}\np-3`) as { value: string }).value, claimText)
+  check.close()
 })

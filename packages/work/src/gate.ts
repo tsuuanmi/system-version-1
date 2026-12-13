@@ -28,6 +28,9 @@ export interface ClaimTable {
   put(key: string, value: Claim): Promise<void>
   delete(key: string): Promise<boolean>
   keys(): IterableIterator<string>
+  /** Rows a newer release wrote that this one cannot read (i-132): held, never replaced or deleted. */
+  unreadable?(key: string): boolean
+  unreadableKeys?(): string[]
 }
 
 export interface StatusFile extends ParsedStatus {
@@ -351,6 +354,7 @@ export class ItemGate {
    */
   async release(repository: string, item: string, caller: Caller, force = false, who?: string): Promise<Claim> {
     const holder = who ?? caller.operatorId
+    this.refuseUnreadable(repository, item)
     const held = this.claimed.get(claimKey(repository, item))
     if (!held) throw new WorkError(`Item ${item} has no Claim to release`)
     if (held.who !== holder && !force)
@@ -361,7 +365,17 @@ export class ItemGate {
 
   /** The claims on Items, by session. */
   claims(): Claim[] {
-    return [...this.claimed.keys()].map((key) => this.claimed.get(key)!)
+    const newer = (this.claimed.unreadableKeys?.() ?? []).map((key): Claim => {
+      const at = key.lastIndexOf('\n')
+      return { repository: key.slice(0, at), item: key.slice(at + 1), who: 'a newer release', at: '' }
+    })
+    return [...[...this.claimed.keys()].map((key) => this.claimed.get(key)!), ...newer]
+  }
+
+  /** i-132: a claim row this release cannot read counts as held, with or without force. */
+  private refuseUnreadable(repository: string, item: string): void {
+    if (this.claimed.unreadable?.(claimKey(repository, item)))
+      throw new WorkError(`Item ${item} is claimed by a newer release (needs a newer release); its claim is not changed`)
   }
 
   /**
@@ -371,6 +385,7 @@ export class ItemGate {
   async claim(repository: string, item: string, caller: Caller, force = false, who?: string): Promise<Claim> {
     if (who !== undefined && !SCHEDULED_WHO.test(who)) throw new WorkError(`who must be scheduled/<name>, not ${who}`)
     const holder = who ?? caller.operatorId
+    this.refuseUnreadable(repository, item)
     const frozen = force ? undefined : this.frozenFor({ id: item, repository })
     if (frozen) throw new WorkError(`Item ${item} already has Work ${frozen.id} (needs a newer release); to claim it on purpose, give force (--force)`)
     const busy = this.busy({ id: item, repository })
