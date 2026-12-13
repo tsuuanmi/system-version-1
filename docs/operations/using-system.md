@@ -12,7 +12,8 @@ Part of the [runbook](runbook.md).
 
 ## Following a Work, and detaching
 
-Commands that wait follow the Work; Ctrl-C detaches without touching it, and
+Commands that wait follow the Work; Ctrl-C detaches without touching it (exit 130,
+was 0), a Host that does not answer is exit 69 (was 6), and
 only `system work cancel` cancels ([cli README](../../packages/cli/README.md#commands)
 has the exit codes). While attempts run, `work show` prints `live`; one quiet
 for `stallMinutes` (10 by default, the `work` row's config) is `stalled: true`,
