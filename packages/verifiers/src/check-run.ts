@@ -178,14 +178,19 @@ export const outputTail = (text: string) => {
 }
 
 /**
- * The signature of a run's output (i-38): the SHA-256 of its last 20 lines with the run's own directories removed (literal split and join)
- * and every ASCII digit dropped. It is only compared for equality with another run's, never read, so a difference it wrongly finds only
- * downgrades a verdict from `base-broken` to `load`.
+ * The signature of a run's output (i-38, i-140): the SHA-256 of the last 20 lines of its stdout and the last 20 lines of its stderr, each on its
+ * own (an empty stream adds nothing; a trailing newline costs no line), with the run's own directories removed (literal split and join, longest
+ * first). Digits are kept, so a count (`# fail 3`, `# fail 5`) tells runs apart. It is only compared for equality with another run's, never read,
+ * so a difference it wrongly finds only downgrades a verdict from `base-broken` to `load`.
  */
-export function outputSignature(output: string, dirs: readonly string[]): string {
-  let text = output.split('\n').slice(-20).join('\n')
-  for (const dir of [...dirs].sort((a, b) => b.length - a.length)) if (dir) text = text.split(dir).join('')
-  return createHash('sha256').update(text.replace(/[0-9]/g, '')).digest('hex')
+export function outputSignature(streams: { stdout: string; stderr: string }, dirs: readonly string[]): string {
+  const tail = (text: string): string => {
+    const lines = text.replace(/\n+$/, '').split('\n').slice(-20)
+    return text.length ? lines.join('\n') : ''
+  }
+  let text = JSON.stringify([tail(streams.stdout), tail(streams.stderr)])
+  for (const dir of [...dirs].sort((a, b) => b.length - a.length)) if (dir) text = text.split(JSON.stringify(dir).slice(1, -1)).join('')
+  return createHash('sha256').update(text).digest('hex')
 }
 
 /** What one check run needs from its verify: where it runs, what it sees, and how its reuse key is made. */
@@ -349,13 +354,12 @@ export async function runCheck(
     failure = `${check.name} (left running: ${leftovers.join(', ')})`
     fields = { kind: 'check', check: check.name, cause: 'leftovers' }
   }
-  // Kept in memory only (check-run@1 is unchanged): the stdout then the stderr, each without its trailing newline, so the last 20 lines are of both.
-  const output = [spawned.stdout(), spawned.stderr()].map((text) => text.replace(/\n+$/, '')).join('\n')
+  // Kept in memory only (check-run@1 is unchanged).
   const facts = {
     exitCode: run.exitCode,
     signal: run.signal ?? null,
     timedOut: run.timedOut,
-    signature: outputSignature(output, [cwd, home, scratch]),
+    signature: outputSignature({ stdout: spawned.stdout(), stderr: spawned.stderr() }, [cwd, home, scratch]),
   }
   return { run, facts, ...(failure ? { failed: failure, fields } : {}) }
 }

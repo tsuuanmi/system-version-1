@@ -151,7 +151,7 @@ test("i-38: through a real Host, a Work whose check fails the same way on its ba
     writeFileSync(join(dir, 'README.md'), 'base\n')
     mkdirSync(join(dir, '.system'))
     // Fails the same way on every commit, with digits and the run's own directories in its output: only the base can be to blame.
-    writeFileSync(join(dir, '.system', 'checks.yaml'), 'checks:\n  - name: unit\n    run: \'echo "No module named encodings at $PWD $HOME $$" >&2; exit 3\'\n')
+    writeFileSync(join(dir, '.system', 'checks.yaml'), 'checks:\n  - name: unit\n    run: \'echo "No module named encodings at $PWD $HOME" >&2; exit 3\'\n')
     git(dir, 'add', '.')
     git(dir, 'commit', '--quiet', '-m', 'base')
     const workflow = join(brokenHome, 'software-engineering-checks.yaml')

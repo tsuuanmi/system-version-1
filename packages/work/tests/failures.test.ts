@@ -77,6 +77,12 @@ test('classify places a cause per failure: change, Outside, unrecorded, unknown;
   assert.equal(isChangeFailure(build([admitted], 'work:3', 'succeeded')), false)
 })
 
+test('a failed Work whose check failure is base-broken is not a change failure; the same Work without the cause is', () => {
+  const denied = (extra: object): WorkRecord => build([admitted, verified('fail', id('1'), id('c'), { failure: { kind: 'check', check: 'unit', ...extra } })])
+  assert.equal(isChangeFailure(denied({ cause: 'base-broken' })), false)
+  assert.equal(isChangeFailure(denied({})), true)
+})
+
 test('flaky is read from the structured `flaky` field, never from a reason text', () => {
   const words = 'flaky: failed (x) then passed on the same change (flaky)'
   // a re-run pass marked by the field names the first run
