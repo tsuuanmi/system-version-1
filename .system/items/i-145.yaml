@@ -1,0 +1,48 @@
+title: ADR-0040 says what a web Runtime attempt on another Machine changes
+goal: "ADR-0040 (proposed) puts checks before Worker attempts because model time
+  is not the Host's CPU. That reason does not hold for the web Runtime: its
+  headed Chrome and Xvfb run on the Host's own computer, one profile per Account
+  (packages/runtime-web/README.md). Draft PR #1270 (PROP-0008) argued the web
+  attempt first and did not cite ADR-0040; this Item puts what it adds into
+  ADR-0040 instead, as the one home. Amend ADR-0040, still proposed: (a) under
+  Considered, `Attempts first` notes the exception: a web Runtime attempt moves
+  browser CPU and memory, so its order against checks is decided by a
+  measurement of the Host's computer (browser processes against the Host, checks
+  and other processes) taken before the first Item, not assumed; (b) decision 4
+  notes that a web Account's signed-in browser profile, and the browser while it
+  serves attempts, lives on its Machine (decision 8 already keeps the credential
+  there), so `nothing installed there to stay` means no System server, not no
+  browser profile; (c) Open gains: how a web Account's slot and health are seen
+  when its browser is on another Machine. Use the term Machine, never runner or
+  node (ADR-0040 Consequences). Name no company, host, workstation or Account
+  count: the repository is public. Docs only."
+anchors:
+  - path: docs/decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md
+    excerpt: "- **Attempts first:** it needs decisions 6 and 8 at once and moves the
+      credential question to the front for a gain"
+  - path: docs/decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md
+    excerpt: 4. **No server on the other Machine.** Each step is one batch `ssh`
+      command the Host starts and watches, as it
+files:
+  - path: docs/decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md
+    why: the three notes; status stays proposed
+tests: []
+entryNone: one proposed ADR's text; no System entry changes and no behaviour has
+  a test to turn red
+doneWhen:
+  - text: "ADR-0040 has the three notes, keeps `status: proposed` and its ten
+      decisions' numbering; RES-0055 or the runtime-web README is cited for
+      where the browser runs"
+  - text: "`git grep -n -i 'runner' docs/decisions/ADR-0040*` finds only the
+      Consequences line that forbids the word"
+  - text: Run python3 scripts/docs.py check, sync --check and impact against the
+      Work base, and corepack pnpm format:check
+intent: 19f280448929
+tier: economy
+invariants:
+  - ADR-0040 stays proposed; no decision is accepted, withdrawn or renumbered
+  - No other ADR changes; no code, Workflow or config changes
+outOfScope:
+  - Any implementation of ADR-0040 (after the stable release)
+  - "PROP-0009 and PROP-0010 of PR #1270 (not brought into the repository)"
+id: i-145
