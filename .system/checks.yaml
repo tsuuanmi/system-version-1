@@ -9,10 +9,10 @@
 # install takes under 10 s from an empty HOME, so leaking host state into the
 # check would buy nothing.
 #
-# `paths` (PROP-0007 decision 5): every check but `docs` runs only when the
+# `paths` (PROP-0007 decision 5): every check but `docs`, `tools` and `secrets` (which have none and run for every change) runs only when the
 # change touches code, its tests, its tooling or the Charter, or a check of the
 # same verify step failed earlier in the Work; a change to docs alone runs
-# `docs`. How the verifier selects checks: packages/verifiers/README.md.
+# `docs`, `tools` and `secrets` (and `install` and `build`, which any of them needs). How the verifier selects checks: packages/verifiers/README.md.
 # `on:` (ADR-0014, docs/decisions/ADR-0014-checks-in-tiers-by-event.md; the selection is in packages/verifiers/README.md "Events"):
 # a check without `on:` runs on every event (docs, items, install, build, typecheck, unit); secrets, lint, smoke and web run on
 # `pull_request` (a Work's checks step) and `release` (`system update`), not on the merge re-check (`merge_group`); smoke-full, upgrade and

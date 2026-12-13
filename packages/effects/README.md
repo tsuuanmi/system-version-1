@@ -100,7 +100,7 @@ that holds the base's tip goes in as it is. Any other is merged with the tip by 
 
 - **Re-check skipped when disjoint:** when the target moved but no check of the pinned checks file (`paths` and `on:` as
   the verifier reads them, `merge_group`) selects both a file the Work changed and a file the target changed since the
-  Work's base, the re-check is skipped and the merge record says `re-check skipped: disjoint (<checks>)` (ckt-6).
+  Work's base, the re-check is skipped and the merge record says `re-check skipped: disjoint (<checks>)` (ckt-6). A check without `paths` that runs on `merge_group` (`tools` in this repository's own checks) selects every file, so it makes every merge overlap and the skip is not taken.
 - **The re-check is a verification like any other** (`mergeCheck`): it runs the verifier ref and version pinned at
   admission, binds subject, criteria and evidence through Verification (`packages/work/src/verification.ts`, shared with
   the controller) (a pass without stored evidence is refused) and stores a verdict Artifact per check, named in
