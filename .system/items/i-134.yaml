@@ -35,7 +35,7 @@ anchors:
   - path: packages/verifiers/src/citations.ts
     excerpt: "          if (normalize(source.quote).length < criteria.minQuoteChars)"
   - path: packages/verifiers/src/citations.ts
-    excerpt: "            const near = readable ? await
+    excerpt: "            let near = readable ? await
       looseMatch(normalize(page.text, page.html), normalize(source.quote,
       page.html), loose) : { ratio: 0, passage: '' }"
   - path: packages/verifiers/src/citations.ts
