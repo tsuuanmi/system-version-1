@@ -17,8 +17,7 @@ periodic research question. The operator settled a different principle:
 separate, explicitly authorized review or instruction**.
 
 The related [Website Worker contract proposal](PROP-0009-website-worker-purpose-and-contract.md)
-covers the Responses-shaped question/answer interface; [remote execution]
-(PROP-0008-remote-worker-execution.md) covers *where* a Worker might run. Neither
+covers the Responses-shaped question/answer interface; [remote execution](PROP-0008-remote-worker-execution.md) covers *where* a Worker might run. Neither
 is a prerequisite for Topic-driven capture.
 
 ## Product model
