@@ -1862,6 +1862,44 @@ test('a changed lockfile or a changed selected file does not reuse', async () =>
   }
 })
 
+test('a pass is not reused when a checkEnv value, the Sandbox flag or a Sandbox bind changes, and is when none does', async () => {
+  const artifacts = store()
+  const repository = reuseRepo()
+  const { task, tree, treeId } = await taskOn(artifacts, repository)
+  const jdk17 = mkdtempSync(join(root, 'jdk17-'))
+  const jdk21 = mkdtempSync(join(root, 'jdk21-'))
+  const passthrough = () => ({ confine: async (argv: string[]) => ({ argv: [...argv], enforcement: 'full' as const }) })
+  type Options = { checkEnv?: Record<string, string>; checkWritable?: string[]; sandbox?: typeof passthrough }
+  const run = async (options: Options, attempt: string) => {
+    const verifier = requiredChecks({ artifacts, spawner: processSpawner, ...options })
+    const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
+    // A docs-only change of the same tree selects the same files, so only the key decides whether the pass is reused.
+    const subject = attempt === 'k1' ? treeId : await change(artifacts, repository, tree.commit, { [`docs/${attempt}.md`]: `${attempt}\n` })
+    return verified(artifacts, verifier, criteria, subject, attempt, attempt === 'k1' ? {} : { earlier: await failedEarlier(artifacts, ['unit']) })
+  }
+  const base: Options = { checkEnv: { JAVA_HOME: jdk17, SECRET_TOKEN: 'hunter2-secret' } }
+  const first = await run(base, 'k1')
+  assert.equal(first.verdict, 'pass', first.reason)
+  assert.doesNotMatch(first.reason, /reused/)
+  // Nothing changed, the variables in another order: reused.
+  const same = await run({ checkEnv: { SECRET_TOKEN: 'hunter2-secret', JAVA_HOME: jdk17 } }, 'k2')
+  assert.match(same.reason, new RegExp(`unit pass \\(reused ${first.verdictId}\\)`))
+  // A value changed (same names): runs again.
+  const value = await run({ checkEnv: { JAVA_HOME: jdk17, SECRET_TOKEN: 'another-secret' } }, 'k3')
+  assert.doesNotMatch(value.reason, /reused/, 'another checkEnv value')
+  // A Sandbox mounted when the first had none.
+  const sandboxed = await run({ ...base, sandbox: passthrough }, 'k4')
+  assert.doesNotMatch(sandboxed.reason, /reused/, 'a Sandbox mounted')
+  assert.match((await run({ ...base, sandbox: passthrough }, 'k5')).reason, new RegExp(`unit pass \\(reused ${sandboxed.verdictId}\\)`))
+  // Another bind (a path), and a bind made writable.
+  const bind = await run({ checkEnv: { JAVA_HOME: jdk21, SECRET_TOKEN: 'hunter2-secret' }, sandbox: passthrough }, 'k6')
+  assert.doesNotMatch(bind.reason, /reused/, 'another bind path')
+  const writable = await run({ ...base, sandbox: passthrough, checkWritable: ['JAVA_HOME'] }, 'k7')
+  assert.doesNotMatch(writable.reason, /reused/, 'a writable bind')
+  // No record or key holds a value in clear.
+  for (const id of artifacts.idsByKind('check-run')) assert.doesNotMatch(JSON.stringify(artifacts.content(id, 'check-run')), /hunter2-secret|another-secret/)
+})
+
 test('a failed verdict is not reused; a pass is, on the release event too', async () => {
   const artifacts = store()
   const repository = repo(REUSE, { 'package.json': '{}\n' })
