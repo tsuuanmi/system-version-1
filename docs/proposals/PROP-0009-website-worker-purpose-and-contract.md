@@ -14,9 +14,11 @@ This document defines *why* Website Workers matter and the narrow contract
 System should preserve when using one locally or through a remote runner.
 The related [remote execution proposal](PROP-0008-remote-worker-execution.md)
 covers placement, transport, failure recovery and security decisions.
-The separate [scheduled research and daily synthesis proposal](PROP-0010-scheduled-website-research.md)
-explores reusing this same interface for operator-authorized fixed Work cycles,
-Artifact-backed insights and a daily review digest; it does not change runtime behavior.
+The separate [Topic-driven research proposal](PROP-0010-scheduled-website-research.md)
+explores reusing the same ask interface for operator-approved research Topics:
+standalone Capture records and Artifacts **without creating a Work for each
+question**, followed by optional human-reviewed synthesis. That Capture path
+is proposed, not implemented.
 
 ## Product purpose
 
