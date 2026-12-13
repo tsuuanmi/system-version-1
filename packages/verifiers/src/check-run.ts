@@ -214,6 +214,8 @@ export interface CheckRunDeps {
   stopped: Set<number>
   /** The reuse key of a check on a commit (the reuse index's `keyOf` at this verify's base). */
   keyOf: (check: Check, commit: string) => Promise<string>
+  /** i-147: an abort that stops the check's process as its own backstop does (an Attempt's cancel or limit); it is not a time-out of the check. */
+  signal?: AbortSignal | undefined
 }
 
 /**
@@ -223,7 +225,8 @@ export interface CheckRunDeps {
  * fifo to a `cat`, which sees end of file only when every process holding the check's stdout has exited: after `timeout` returns, the shell
  * waits for that `cat`, at most `<kill>` seconds (the timer is `timeout` itself, not a sleep), and then kills what is left (the check's
  * process group). A check that did not time out has its group killed first, as the end of the namespace did, so nothing is waited for.
- * The shell exits with `timeout`'s status. The fifo lies in a directory `mktemp` made in HOME: every run's shell has the same pid under the
+ * An abort (the Attempt's stop) reaches the shell as SIGTERM: it passes an interrupt to `timeout`, which is in a group of its own, and waits for it
+ * as it does for the limit. The shell exits with `timeout`'s status. The fifo lies in a directory `mktemp` made in HOME: every run's shell has the same pid under the
  * Sandbox's pid namespace and the checks alongside share one HOME, so no name made of the pid is its own. The directory is removed when the shell
  * ends, also by a signal; a leftover of a killed shell is under a name no later run takes.
  */
@@ -237,8 +240,14 @@ cat <"$d" >&3 &
 f=$!
 timeout -s INT -k "$1" "$2" /bin/sh -c "$3" >"$d" 3>&- &
 p=$!
+trap 'kill -s INT "$p" 2>/dev/null' HUP INT TERM
 wait "$p"
 rc=$?
+while kill -0 "$p" 2>/dev/null; do
+  wait "$p"
+  rc=$?
+done
+trap 'exit 143' HUP INT TERM
 rm -f "$d"
 if [ "$rc" != 124 ]; then
   kill -s KILL -- "-$p" 2>/dev/null
@@ -303,7 +312,7 @@ export async function runCheck(
   const spawned = spawner.spawn({
     argv: sandbox ? await confine(sandbox, argv, { scratch, cwd, env, binds }) : argv,
     cwd,
-    signal: backstop,
+    signal: deps.signal ? AbortSignal.any([backstop, deps.signal]) : backstop,
     graceMs: CLOCKS.checkGraceMs,
     env,
   })

@@ -161,7 +161,9 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
       activity()
       const setup = await o.setup(ws.work, { signal: stopper.signal })
       activity()
-      if ('failed' in setup) {
+      // A stop during setup (cancel, time limit, stall) is not a setup fault, and no turn starts for it: the result is the stop's.
+      if (stopper.signal.aborted) outcome = {}
+      else if ('failed' in setup) {
         const { check, reason } = setup.failed as { check: string; reason: string }
         outcome = { failure: `setup check ${check} failed before the Worker started: ${reason}`, fields: { kind: 'toolchain', check, cause: 'setup' } }
       }

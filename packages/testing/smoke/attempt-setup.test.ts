@@ -53,7 +53,7 @@ after(async () => {
   rmSync(home, { recursive: true, force: true })
 })
 
-async function submit(checks: string) {
+async function start(checks: string) {
   const dir = mkdtempSync(join(home, 'repo-'))
   git(dir, 'init', '--quiet')
   writeFileSync(join(dir, 'README.md'), 'base\n')
@@ -70,8 +70,9 @@ async function submit(checks: string) {
       .replace('    with: { event: pull_request }\n', '')
       .replace('integrate.checks, integrate.publish', 'integrate.checks'),
   )
-  return system(['work', 'submit', '--workflow', workflow, '--input', task])
+  return cli.runAsync(['work', 'submit', '--workflow', workflow, '--input', task])
 }
+const submit = (checks: string) => start(checks).then((running) => running.done)
 
 test("a Worker starts in a worktree prepared by the base's setup checks, and a failing setup check ends the Attempt as a toolchain failure with cause setup before the Worker runs", async () => {
   await submit('checks:\n  - name: prepare\n    run: echo made > SETUP.txt\n    setup: true\n')
@@ -84,4 +85,23 @@ test("a Worker starts in a worktree prepared by the base's setup checks, and a f
   assert.match(shown, /"kind": ?"toolchain"/)
   assert.match(shown, /"cause": ?"setup"/)
   assert.match(shown, /setup check prepare failed before the Worker started/)
+})
+
+test('work cancel during a running setup check ends the Work at once and the Worker never runs', async () => {
+  rmSync(seen, { force: true })
+  const running = await start('checks:\n  - name: wait\n    run: sleep 120\n    setup: true\n    timeoutSeconds: 300\n')
+  let id = ''
+  for (let i = 0; i < 600 && !id; i++) {
+    id = running.stdout().trim().split('\n')[0]!
+    if (!id) await new Promise((r) => setTimeout(r, 100))
+  }
+  assert.ok(id, 'the submit printed its Work ID')
+  await new Promise((r) => setTimeout(r, 3_000))
+  const started = Date.now()
+  const cancel = cli.runAsync(['work', 'cancel', id, '--wait'])
+  assert.equal((await cancel.done).status, 5, 'cancelled')
+  assert.equal((await running.done).status, 5, 'cancelled')
+  assert.ok(Date.now() - started < 30_000, 'ended within seconds, not after the check')
+  assert.match((await system(['work', 'show', id])).stdout, /cancelled/)
+  assert.equal(existsSync(seen), false, 'the Worker never ran')
 })

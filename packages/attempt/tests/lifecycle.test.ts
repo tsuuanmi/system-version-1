@@ -360,7 +360,7 @@ test('a non-secret line is unchanged', async () => {
   assert.equal(r.result.reason, 'exit 1: boom')
 })
 
-test('setup runs after prepare and before the turn, is skipped for a linked workspace, and a failure never starts the turn', async () => {
+async function setupAttempt() {
   const { makeRepo } = await import('../../testing/support/repo.ts')
   const { GIT_TREE_KIND, TASK_KIND, gitTreeSchema, snapshot, taskSchema } = await import('@system/work')
   const { memoryArtifacts: memory } = await import('../../testing/support/memory.ts')
@@ -390,6 +390,11 @@ test('setup runs after prepare and before the turn, is skipped for a linked work
     })
     return { result, order }
   }
+  return attempt
+}
+
+test('setup runs after prepare and before the turn, is skipped for a linked workspace, and a failure never starts the turn', async () => {
+  const attempt = await setupAttempt()
   const passed = await attempt(async () => ({ ran: ['install'] }))
   assert.deepEqual(passed.order, ['setup', 'turn'])
 
@@ -420,4 +425,12 @@ test('setup runs after prepare and before the turn, is skipped for a linked work
   )
   assert.equal(stopped.result.status, 'cancelled')
   assert.deepEqual(stopped.order, ['setup'])
+})
+
+test('a stop during a setup that does not itself react to the signal starts no turn', async () => {
+  const attempt = await setupAttempt()
+  const late = new AbortController()
+  const ignored = await attempt(async () => (late.abort(), { ran: [] }), {}, late.signal)
+  assert.equal(ignored.result.status, 'cancelled')
+  assert.deepEqual(ignored.order, ['setup'], 'no turn after a stop in setup')
 })
