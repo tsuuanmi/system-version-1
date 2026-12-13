@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { after, before, test } from 'node:test'
 import { stringify } from 'yaml'
-import { VERSION, connect } from '../../host-protocol/src/index.ts'
+import { MAX_FRAME, VERSION, connect } from '../../host-protocol/src/index.ts'
 import { socketPath } from '../../host-protocol/src/socket.ts'
 import { connectMcp, type McpClient } from '../support/mcp.ts'
 import { entryOf, repo, systemCli } from '../support/cli.ts'
@@ -495,6 +495,22 @@ test('a work.retry on a Work whose record is over 32 KiB is not an error result 
     assert.equal(r.structuredContent?.id, workId)
     assert.ok(r.structuredContent!.omittedEvents! > 0)
     assert.ok(Buffer.byteLength(JSON.stringify(r.structuredContent)) <= 32 * 1024)
+  } finally {
+    await connected.client.close()
+  }
+})
+
+test("an artifact.put over one frame through system mcp is an error result with the Host's invalid-request text, not a not-running Host", async () => {
+  const connected = await connectMcp({ args: [entryOf(repo), 'mcp'], env: cli.env as Record<string, string>, name: 'mcp-frame' })
+  try {
+    const put = (await connected.client.callTool({ name: 'artifact.put', arguments: { data: 'A'.repeat(MAX_FRAME) } })) as {
+      isError?: boolean
+      content: { text: string }[]
+    }
+    assert.equal(put.isError, true)
+    const text = put.content.map((part) => part.text).join('\n')
+    assert.match(text, /invalid request: a line is larger than/)
+    assert.doesNotMatch(text, /not running/)
   } finally {
     await connected.client.close()
   }

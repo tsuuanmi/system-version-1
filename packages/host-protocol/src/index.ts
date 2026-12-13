@@ -251,7 +251,7 @@ const requestSchema = z.object({
 
 /** A message the client reads: a reply (`id`, with a `result` or an `error`); the Host sends nothing else. */
 const messageSchema = z.object({
-  id: z.union([z.number(), z.string()]).optional(),
+  id: z.union([z.number(), z.string(), z.null()]).optional(),
   result: z.unknown().optional(),
   error: z.object({ code: z.number(), message: z.string(), data: z.unknown().optional() }).optional(),
 })
@@ -667,10 +667,14 @@ function connectOnce(path: string, options: ConnectOptions): Promise<Client> {
           for (const call of pending.values()) call.rearm()
           continue
         }
+        // An error with a null id (an oversize frame, JSON-RPC 2.0 for a request whose id could not be read) is for every call of this connection.
+        if (reply.id === null) {
+          if (reply.error) drop(new RpcError(reply.error.code, reply.error.message, reply.error.data))
+          continue
+        }
         const call = reply.id === undefined ? undefined : pending.get(reply.id as number)
         if (!call) {
-          // A reply with an id that is not pending (its call expired or was aborted) is ignored;
-          // an error without an id (an oversize frame) is for whoever waits.
+          // A reply with an id that is not pending (its call expired or was aborted) is ignored.
           if (reply.id === undefined && reply.error) drop(new RpcError(reply.error.code, reply.error.message, reply.error.data))
           continue
         }
