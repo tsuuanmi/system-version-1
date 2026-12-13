@@ -324,12 +324,23 @@ export function citationSupport(record: WorkRecord, store: TraceStore): ({ stepI
   })
 }
 
-function readFailedChecks(event: Extract<WorkEvent, { type: 'verified' }>, store: TraceStore): FailedCheckTrace[] {
+/** The text of one `check-run@2` output: empty when absent, a one-line marker when its bytes are no longer stored. */
+async function readOutput(id: string | undefined, store: TraceStore): Promise<string> {
+  if (id === undefined) return ''
+  try {
+    return Buffer.from(await store.readBytes(id)).toString('utf8')
+  } catch {
+    return `(the output ${id} is no longer stored)`
+  }
+}
+
+async function readFailedChecks(event: Extract<WorkEvent, { type: 'verified' }>, store: TraceStore): Promise<FailedCheckTrace[]> {
   const ids = evidenceIds(event, store)
   const failed: FailedCheckTrace[] = []
   for (const id of ids) {
     const read = store.artifact(id)
     if (!read || read.state !== 'stored' || read.envelope?.kind !== 'check-run') continue
+    // `check-run@1` holds the tails; `check-run@2` names `check-output@1` blobs (`stdout`, `stderr`).
     const run = read.envelope.content as {
       name: string
       run: string
@@ -338,8 +349,10 @@ function readFailedChecks(event: Extract<WorkEvent, { type: 'verified' }>, store
       signal: string | null
       timedOut: boolean
       leftovers?: string[]
-      stdoutTail: string
-      stderrTail: string
+      stdoutTail?: string
+      stderrTail?: string
+      stdout?: string
+      stderr?: string
     }
     if (run.exitCode === 0 && !run.timedOut && !run.leftovers?.length) continue
     failed.push({
@@ -351,8 +364,8 @@ function readFailedChecks(event: Extract<WorkEvent, { type: 'verified' }>, store
       signal: run.signal,
       timedOut: run.timedOut,
       ...(run.leftovers?.length ? { leftovers: run.leftovers } : {}),
-      stdoutTail: run.stdoutTail,
-      stderrTail: run.stderrTail,
+      stdoutTail: run.stdoutTail ?? (await readOutput(run.stdout, store)),
+      stderrTail: run.stderrTail ?? (await readOutput(run.stderr, store)),
     })
   }
   return failed
@@ -416,7 +429,7 @@ export async function traceWork(record: WorkRecord, store: TraceStore): Promise<
         ...(event.verdictId ? { verdictId: event.verdictId } : {}),
         ...(event.verifier ? { verifier: event.verifier } : {}),
         ...(event.rerunOf ? { rerunOf: event.rerunOf } : {}),
-        failedChecks: readFailedChecks(event, store),
+        failedChecks: await readFailedChecks(event, store),
         ...(citations ? { citations } : {}),
       })
     } else if (event.type === 'reopened') {

@@ -84,32 +84,51 @@ export type Checks = z.infer<typeof checksSchema>
 export type Check = Checks['checks'][number]
 
 export const CHECK_RUN_KIND = { kind: 'check-run', schemaVersion: 1 } as const
+/** The fields `check-run@1` and `check-run@2` share (everything but how the output tails are held). */
+const checkRunFields = {
+  name: z.string(),
+  run: z.string(),
+  commit: z.string(),
+  exitCode: z.number().int().nullable(),
+  signal: z.string().nullable(),
+  timedOut: z.boolean(),
+  /** Xvfb and Chrome processes the check started and left running (stopped by the verifier), as `name pid N`. */
+  leftovers: z.array(z.string()).optional(),
+  /** The names (never the values) of the machine-level `checkEnv` variables the check was given. */
+  checkEnv: z.array(z.string()).optional(),
+  /** Item sbxenv-3: read, never written, by this release (the release before reads `check-run@1` strictly, so a record that carries it breaks its reuse after a revert); the release after this one writes it. */
+  checkWritable: z.array(z.string()).optional(),
+  /** Item nodever-1: the Node and pnpm the check ran with, and the Node's path (absent in older records, and pnpm when it could not be run). */
+  nodeVersion: z.string().optional(),
+  nodePath: z.string().optional(),
+  pnpmVersion: z.string().optional(),
+  /** Item chk-reuse-1: the hash of this check's inputs (its definition, the files its `paths` select, the toolchain); a pass with a key can be reused by a later run with the same key. */
+  key: z.string().optional(),
+  durationMs: z.number().int().nonnegative(),
+}
 export const checkRunSchema = z
   .object({
-    name: z.string(),
-    run: z.string(),
-    commit: z.string(),
-    exitCode: z.number().int().nullable(),
-    signal: z.string().nullable(),
-    timedOut: z.boolean(),
-    /** Xvfb and Chrome processes the check started and left running (stopped by the verifier), as `name pid N`. */
-    leftovers: z.array(z.string()).optional(),
-    /** The names (never the values) of the machine-level `checkEnv` variables the check was given. */
-    checkEnv: z.array(z.string()).optional(),
-    /** Item sbxenv-3: read, never written, by this release (the release before reads `check-run@1` strictly, so a record that carries it breaks its reuse after a revert); the release after this one writes it. */
-    checkWritable: z.array(z.string()).optional(),
-    /** Item nodever-1: the Node and pnpm the check ran with, and the Node's path (absent in older records, and pnpm when it could not be run). */
-    nodeVersion: z.string().optional(),
-    nodePath: z.string().optional(),
-    pnpmVersion: z.string().optional(),
-    /** Item chk-reuse-1: the hash of this check's inputs (its definition, the files its `paths` select, the toolchain); a pass with a key can be reused by a later run with the same key. */
-    key: z.string().optional(),
-    durationMs: z.number().int().nonnegative(),
+    ...checkRunFields,
     stdoutTail: z.string(),
     stderrTail: z.string(),
   })
   .strict()
-export type CheckRun = z.infer<typeof checkRunSchema>
+
+/** The bytes of one output of a check run (text/plain): `check-run@2` names them by Artifact ID instead of holding a tail inline. */
+export const CHECK_OUTPUT_KIND = { kind: 'check-output', schemaVersion: 1, blob: true } as const
+export const CHECK_RUN_V2_KIND = { kind: 'check-run', schemaVersion: 2 } as const
+export const checkRunV2Schema = z
+  .object({
+    ...checkRunFields,
+    /** The `check-output@1` Artifact holding the stdout tail; absent when the output was empty. */
+    stdout: z.string().optional(),
+    stderr: z.string().optional(),
+  })
+  .strict()
+/** What both versions of `check-run` have: the readers that need no output (reuse, `failedBefore`) read this. */
+export type CheckRun = z.infer<z.ZodObject<typeof checkRunFields>>
+/** A `check-run@1` record, the one this release writes (with its tails). */
+export type CheckRunV1 = z.infer<typeof checkRunSchema>
 
 /** The verifiers row's `checkEnv`: variables every check is given on top of its minimal environment (Item df-2). */
 export const checkEnvSchema = z

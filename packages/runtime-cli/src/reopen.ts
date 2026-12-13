@@ -8,11 +8,21 @@ import { checkSize, type Reopen, type Workspace } from '@system/attempt'
 import type { Artifacts, Envelope } from '@system/artifacts/contract'
 import { git } from '@system/git'
 
+/** The text of one `check-run@2` output: empty when absent, a one-line marker when its bytes are no longer stored (an Attempt's preparation never fails for it). */
+async function outputText(artifacts: Artifacts, id: string | undefined): Promise<string> {
+  if (id === undefined) return ''
+  try {
+    return Buffer.from(await artifacts.readBytes(id)).toString('utf8')
+  } catch {
+    return `(the output ${id} is no longer stored)`
+  }
+}
+
 /**
  * Item reopen-1: each failing check-run Artifact of a failing verdict as `in/failure-<n>-<check>.txt` (its command, the commit it ran on,
  * its exit code and output tails), listed by name in the prompt, so a reopened step reads what failed, not only the reason line.
  */
-function writeFailingChecks(artifacts: Artifacts, ws: Workspace, verdict: { evidence?: string[] }): void {
+async function writeFailingChecks(artifacts: Artifacts, ws: Workspace, verdict: { evidence?: string[] }): Promise<void> {
   let n = 0
   for (const id of verdict.evidence ?? []) {
     const run = artifacts.content<{
@@ -23,8 +33,10 @@ function writeFailingChecks(artifacts: Artifacts, ws: Workspace, verdict: { evid
       signal: string | null
       timedOut: boolean
       leftovers?: string[]
-      stdoutTail: string
-      stderrTail: string
+      stdoutTail?: string
+      stderrTail?: string
+      stdout?: string
+      stderr?: string
     }>(id, 'check-run')
     if (!run) continue
     if (run.exitCode === 0 && !run.timedOut && !run.leftovers?.length) continue
@@ -37,9 +49,9 @@ function writeFailingChecks(artifacts: Artifacts, ws: Workspace, verdict: { evid
       ...(run.leftovers?.length ? [`left running: ${run.leftovers.join(', ')}`] : []),
       '',
       '--- stdout (tail) ---',
-      run.stdoutTail,
+      run.stdoutTail ?? (await outputText(artifacts, run.stdout)),
       '--- stderr (tail) ---',
-      run.stderrTail,
+      run.stderrTail ?? (await outputText(artifacts, run.stderr)),
     ].join('\n')
     const path = join(ws.inputs, file)
     checkSize(`failure ${file}`, Buffer.byteLength(text))

@@ -54,7 +54,7 @@ export interface Workspace {
 /** What a Runtime lays out for a reopened step (the Attempt knows nothing of a Work's steps): the failure files and the carry-over of a previous change. */
 export interface Reopen {
   /** An input named `failure` that is a verdict: write the files a reopened step reads, listing each in `ws.listed`. */
-  failure(artifacts: Artifacts, ws: Workspace, verdict: Envelope): void
+  failure(artifacts: Artifacts, ws: Workspace, verdict: Envelope): void | Promise<void>
   /** The change of `commit` (the `previous` input) is to be applied to the new tip in `ws.work`; returns how the prompt lists it. */
   carried(ws: Workspace, commit: string): Promise<string>
 }
@@ -133,7 +133,7 @@ export async function prepare(
       const path = join(ws.inputs, `${name}.json`)
       writeFileSync(path, JSON.stringify(envelope.content, null, 2), { mode: 0o400 })
       ws.listed.push({ name, where: path })
-      if (name === 'failure' && envelope.kind === 'verdict') reopen?.failure(artifacts, ws, envelope)
+      if (name === 'failure' && envelope.kind === 'verdict') await reopen?.failure(artifacts, ws, envelope)
     }
   }
   if (ws.base) {

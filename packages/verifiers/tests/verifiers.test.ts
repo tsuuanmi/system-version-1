@@ -16,13 +16,16 @@ import { processSpawner } from '../../testing/support/process.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
 import { captureTree } from '@system/git'
 import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, putVerdict, verdictSchema, gitTreeSchema, snapshot, taskSchema, type GitTreeContent } from '@system/work'
+import { reuseIndex } from '../src/check-reuse.ts'
 import { failureLine } from '../src/reasons.ts'
 import {
   CHECKS_KIND,
   CHECK_RUN_KIND,
+  CHECK_RUN_V2_KIND,
   DEFAULT_NAMED_TEST_TIMEOUT_SECONDS,
   checkEnvSchema,
   checkRunSchema,
+  checkRunV2Schema,
   checksSchema,
   requiredChecks,
   type CheckRun,
@@ -1931,6 +1934,43 @@ test('a pass is not reused when a checkEnv value, the Sandbox flag or a Sandbox 
   assert.doesNotMatch(writable.reason, /reused/, 'a writable bind')
   // No record or key holds a value in clear.
   for (const id of artifacts.idsByKind('check-run')) assert.doesNotMatch(JSON.stringify(artifacts.content(id, 'check-run')), /hunter2-secret|another-secret/)
+})
+
+test('a stored check-run@2 pass is found by the reuse index like the check-run@1 of the same key', async () => {
+  const artifacts = memoryArtifacts(
+    { ...TASK_KIND, content: taskSchema },
+    { ...CHECK_RUN_KIND, content: checkRunSchema },
+    { ...CHECK_RUN_V2_KIND, content: checkRunV2Schema },
+    { ...VERDICT_KIND, content: verdictSchema },
+  ).artifacts
+  const subject = (await artifacts.put({ ...TASK_KIND, content: { instructions: 's' }, classification: 'local-private', producer })).id
+  const body = { name: 'unit', run: 'x', commit: 'a'.repeat(40), exitCode: 0, signal: null, timedOut: false, durationMs: 1, key: 'k1' }
+  const v1 = (
+    await artifacts.put({
+      ...CHECK_RUN_KIND,
+      content: { ...body, key: 'k0', stdoutTail: '', stderrTail: '' },
+      inputs: [subject],
+      classification: 'local-private',
+      producer,
+    })
+  ).id
+  const v2 = (await artifacts.put({ ...CHECK_RUN_V2_KIND, content: body, inputs: [subject], classification: 'local-private', producer })).id
+  await putVerdict(artifacts, {
+    subject,
+    criteria: subject,
+    capability: 'code.required-checks',
+    verifier: { ref: 'code.required-checks', version: '1' },
+    verdict: 'pass',
+    reason: 'ok',
+    evidence: [v1, v2],
+  })
+  const index = reuseIndex(artifacts, '/nowhere', {
+    checks: { name: 'c', source: { repository: 'r', commit: 'c', path: '.system/checks.yaml' }, checks: [], parallel: 1 } as never,
+    extraNames: [],
+    nodeVersion: 'v',
+  })
+  assert.equal((await index.find('k0', 'unit'))?.run, v1)
+  assert.equal((await index.find('k1', 'unit'))?.run, v2)
 })
 
 test('a failed verdict is not reused; a pass is, on the release event too', async () => {
