@@ -1680,6 +1680,19 @@ test("a Worker's failure is recorded with its failed attempt, and only a failed 
   assert.equal(done.id !== '', true)
 })
 
+test('i-46: a Worker that throws is recorded with failure kind adapter, cause worker-threw', async () => {
+  const h = harness({
+    worker: {
+      async run() {
+        throw new Error('boom')
+      },
+    },
+  })
+  const done = await runRetrying(h)
+  const observed = done.events.find((e) => e.type === 'observed')
+  assert.deepEqual(observed?.type === 'observed' ? observed.failure : undefined, { kind: 'adapter', cause: 'worker-threw' })
+})
+
 /** `failing` names the checks to fail once; `producers` maps a check to the step whose sources it must judge to fail: a check wired to another step's answer then passes. */
 type LaneWorker = [ref: string, provider: string, capabilities: string[]]
 function lanesHarness(failing: Set<string>, producers: Record<string, string> = {}, workers?: LaneWorker[]) {
