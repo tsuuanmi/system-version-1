@@ -1,7 +1,7 @@
 /**
  * Whether a recorded failure is an Outside failure (GLOSSARY): machine load, an Account's quota or sign-in, a Host restart or a lost
  * attempt, a conflict with other work at publish, a slow Host. Read from the failure's fields (`failure.ts`), never from the reason text:
- * a record without fields is `unrecorded` to the report. A verdict is Outside only when its Verifier says `load` (the base fails the check too).
+ * a record without fields is `unrecorded` to the report. A verdict is Outside only when its Verifier says `load` (machine load) or a `check` failure with `cause: 'base-broken'` (the base fails the check the same way).
  */
 import type { FailureFields, FailureKind } from './failure.ts'
 import type { WorkEvent } from './record.ts'
