@@ -35,7 +35,9 @@
  *
  * `citations-v6` (verifier version 9): as v5, except that a source whose response media type is
  * present, parsed and not text-like (a PDF), or whose status is 3xx with no `Location`, is
- * unreadable (not counted, status kept) rather than a readable page with no words.
+ * unreadable (not counted, status kept) rather than a readable page with no words. Also a body longer
+ * than `maxBytes` whose quote is not confirmed in the part read is unreadable, with an `error` saying the
+ * page was cut (the quote may stand after the cut); a quote confirmed in the part read stays confirmed.
  */
 import { createHash } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
@@ -383,7 +385,7 @@ async function fetchText(
   start: string,
   criteria: CitationCriteria,
   options: CitationOptions,
-): Promise<{ status: number; text: string; contentHash: string; html: boolean; nonText?: string; noLocation: boolean }> {
+): Promise<{ status: number; text: string; contentHash: string; html: boolean; nonText?: string; noLocation: boolean; truncated: boolean }> {
   const signal = AbortSignal.timeout(criteria.fetchTimeoutMs)
   let url = new URL(start)
   let response: Response
@@ -399,7 +401,8 @@ async function fetchText(
   const reader = response.body?.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
-  while (reader && size < criteria.maxBytes) {
+  // One byte past maxBytes (at most one chunk more) tells whether the body went on.
+  while (reader && size <= criteria.maxBytes) {
     const { done, value } = await reader.read()
     if (done) break
     chunks.push(value)
@@ -413,6 +416,7 @@ async function fetchText(
     text: bytes.toString('utf8'),
     html: isHtml(response.headers.get('content-type')),
     ...(nonText === undefined ? {} : { nonText }),
+    truncated: size > criteria.maxBytes,
     noLocation: response.status >= 300 && response.status < 400 && !response.headers.get('location'),
     contentHash: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
   }
@@ -485,8 +489,15 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
             const page = await fetchText(source.url, criteria, options)
             // v6: a non-text body or a 3xx without Location is unreadable, not a page with no words.
             const unreadableV6 = isV6 ? (page.nonText ?? (page.noLocation ? `HTTP ${page.status} without Location` : undefined)) : undefined
-            const readable = page.status < 400 && unreadableV6 === undefined
-            const near = readable ? await looseMatch(normalize(page.text, page.html), normalize(source.quote, page.html), loose) : { ratio: 0, passage: '' }
+            let readable = page.status < 400 && unreadableV6 === undefined
+            let near = readable ? await looseMatch(normalize(page.text, page.html), normalize(source.quote, page.html), loose) : { ratio: 0, passage: '' }
+            // v6: an unconfirmed quote on a page cut at maxBytes may stand after the cut, so the source is unreadable.
+            let cut: string | undefined
+            if (isV6 && readable && page.truncated && near.ratio < loose) {
+              cut = `page cut at ${criteria.maxBytes} bytes`
+              readable = false
+              near = { ratio: 0, passage: '' }
+            }
             results.push({
               id: source.id,
               url: source.url,
@@ -494,7 +505,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
               found: readable && near.ratio >= loose,
               contentHash: page.contentHash,
               readable,
-              ...(unreadableV6 === undefined ? {} : { error: unreadableV6 }),
+              ...(unreadableV6 === undefined && cut === undefined ? {} : { error: unreadableV6 ?? cut }),
               ...(readable ? { wordRatio: near.ratio, passage: near.passage } : {}),
             })
           } catch (error) {

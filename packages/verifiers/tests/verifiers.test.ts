@@ -71,6 +71,19 @@ before(async () => {
     } else if (req.url === '/pdf') {
       res.writeHead(200, { 'content-type': 'application/pdf' })
       res.end('%PDF-1.4 Paris is the capital and largest city of France.')
+    } else if (req.url?.startsWith('/big-')) {
+      // 2 MiB is the default maxBytes of the criteria the verifier pins itself.
+      const max = 2 * 1024 * 1024
+      const quote = 'Paris is the capital and largest city of France.'
+      const filler = (n: number) => 'zebra '.repeat(Math.ceil(n / 6)).slice(0, n)
+      const bodies: Record<string, string> = {
+        '/big-late': `${filler(max + 100)} ${quote}`,
+        '/big-early': `${quote} ${filler(max + 100)}`,
+        '/big-exact': filler(max),
+        '/big-plus1': filler(max + 1),
+      }
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end(bodies[req.url])
     } else if (req.url === '/multiple') {
       res.writeHead(300)
       res.end()
@@ -1674,6 +1687,43 @@ test('citations-v6: a PDF body and a 300 without Location are unreadable and not
   // With every source unreadable the verdict is inconclusive.
   const none = await citeV2({ answered: 'full', sources: three('x').sources.slice(1) }, 'B [s2] C [s3].', 'citations-v6')
   assert.equal(none.result.verdict, 'inconclusive')
+})
+
+test('citations-v6: a quote not found on a page cut at maxBytes leaves the source unreadable, one found in the part read is confirmed, and v5 keeps its verdict', async () => {
+  const two = (path: string) => ({
+    answered: 'full',
+    sources: [
+      { id: 's1', url: `${base}/france`, quote: franceQuote, claims: ['c'] },
+      { id: 's2', url: `${base}${path}`, quote: franceQuote, claims: ['c'] },
+    ],
+  })
+  const report = 'A [s1] B [s2].'
+  const byId = (r: Awaited<ReturnType<typeof citeV2>>) => Object.fromEntries((r.evidence?.results ?? []).map((x) => [x.id, x]))
+  // Late quote on a cut page: unreadable, status kept, not counted, so the good source carries a pass.
+  const late = await citeV2(two('/big-late'), report, 'citations-v6')
+  assert.equal(late.result.verdict, 'pass', late.result.reason)
+  assert.match(late.result.reason, /unreadable, not counted: s2 \(.*cut.*2097152/)
+  assert.equal(byId(late).s2?.readable, false)
+  assert.equal(byId(late).s2?.status, 200)
+  assert.equal(byId(late).s2?.found, false)
+  // With only that source nothing is readable.
+  const only = await citeV2({ answered: 'full', sources: [two('/big-late').sources[1]!] }, 'B [s2].', 'citations-v6')
+  assert.equal(only.result.verdict, 'inconclusive')
+  // Early quote on a cut page is confirmed.
+  const early = await citeV2(two('/big-early'), report, 'citations-v6')
+  assert.equal(early.result.verdict, 'pass', early.result.reason)
+  assert.equal(byId(early).s2?.readable, true)
+  assert.equal(byId(early).s2?.found, true)
+  // Exactly maxBytes is not cut (a readable miss); one byte more is.
+  const exact = await citeV2(two('/big-exact'), report, 'citations-v6')
+  assert.equal(byId(exact).s2?.readable, true)
+  assert.equal(byId(exact).s2?.found, false)
+  const plus1 = await citeV2(two('/big-plus1'), report, 'citations-v6')
+  assert.equal(byId(plus1).s2?.readable, false)
+  // v5 keeps its verdict: the late quote is a readable miss with 0 percent.
+  const v5 = await citeV2(two('/big-late'), report, 'citations-v5')
+  assert.equal(byId(v5).s2?.readable, true)
+  assert.equal(v5.result.verdict, 'fail')
 })
 
 test('citetext-1: a quote that stands between a < and a later > is found on a text/plain page and on a page with no Content-Type it is matched as before; the same bytes as text/html lose their tags as before', async () => {
