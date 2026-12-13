@@ -65,11 +65,13 @@ export function attemptSetup({ spawner, now = Date.now, checkEnv = {}, checkWrit
       } catch (error) {
         return fail(CHECKS_FILE, (error as Error).message)
       }
-      deps = { ...deps, scratch: root }
+      deps = { ...deps, scratch: root, signal }
       const ran: string[] = []
       for (const check of setup) {
         if (signal?.aborted) return fail(check.name, `${check.name} (stopped)`)
         const out = await runCheck(deps, check, worktree, '', scratch, false)
+        // A stop (cancel, time limit, stall) ended the check's process: the result is the stop, not the check's exit.
+        if (signal?.aborted) return fail(check.name, `${check.name} (stopped)`)
         if (out.failed) return { failed: { check: check.name, reason: out.failed, fields: out.fields ?? { kind: 'check', check: check.name } } }
         ran.push(check.name)
       }
