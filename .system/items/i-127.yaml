@@ -1,0 +1,143 @@
+title: Commands that wait on a Work exit 130 on Ctrl-C and 69 when the Host does
+  not answer
+goal: "Settled by the operator (2026-12-13). Today the commands that wait on a
+  Work report an interrupt as success and a silent Host as a Work-like code.
+  What each does now (origin/dev): (a) `work submit`, `work run`, `work retry`,
+  `work cancel --wait`, `approve`, `deny`, `milestone merge` follow the Work
+  with `follow` in `packages/host-protocol/src/client.ts`; Ctrl-C returns
+  `'detached'` and `exitOf` in `packages/cli/src/cli.ts` maps any string to 0
+  (pinned by the smoke test 'Ctrl-C detaches: exit 0' in
+  `packages/testing/smoke/cli-host.test.ts` and said in
+  `packages/cli/README.md`: it 'exits 0'). (b) `work wait <id...>`: each Work's
+  `follow` detaches on Ctrl-C, no Work `decided`, the records are read as
+  `running`, and `worst()` falls back to `'succeeded'`, so a script's `system
+  work wait <id> && deploy` runs `deploy` for a Work that is still running; with
+  `--any` the code is 0 (`decider ? ... : 0`); `--json` prints `exitCode: 4` per
+  running Work yet the process exits 0. (c) A Host that does not answer:
+  `HostGone` (its systemd unit stays stopped under a follower: submit, run,
+  retry, approve, deny, milestone merge, cancel --wait) exits 6 through
+  `EXIT_HOST_UNREACHABLE` in `packages/cli/src/client.ts`; `work wait` exits 6
+  when `waitFor` reports `unreachable` (NotRunning, NotAnswering or UPGRADING
+  for longer than its bound; the `--json` lines carry `exitCode: 6`); a plain
+  `NotRunning` or `NotAnswering` thrown to a follower (no unit for this home, a
+  Host run by hand, or a call that gets no answer) exits 1, the code of a failed
+  Work. (d) `workers login --remote`: Ctrl-C sends `workers.loginWait` with
+  `cancel: true`, the wait returns `{signedIn: false}` and the command exits 1;
+  a Host that does not answer exits 1 (error line) or 6 only for HostGone, which
+  a login does not raise. (e) A timeout of `work wait --timeout` exits 4
+  (unchanged). Wanted behaviour: (1) Ctrl-C that detaches from a wait (every
+  command in (a), `work wait` with and without `--any`, and `workers login
+  --remote` after it sent its cancel) exits 130 (128 + SIGINT, the shell's own
+  code), prints what it printed before, and never touches the Work: the Work
+  keeps running in the Host (the existing 'detached; <id> goes on in the Host'
+  line stays; for `work wait` the records are still printed one per Work, and
+  with `--json` each line is unchanged, `exitCode` per Work is still the Work's
+  code, 4 while running). With `--cancel-on-interrupt` the first Ctrl-C still
+  cancels and follows to the end (exit 5 for a cancelled Work); only a detach is
+  130. A second Ctrl-C after a first that already detached is not needed. (2) A
+  Host that does not answer, in these waiting commands, exits 69 (EX_UNAVAILABLE
+  of sysexits.h): `HostGone`, `NotRunning`, `NotAnswering` and an UPGRADING that
+  outlasted the bound, for the commands in (a), `work wait` and `workers login
+  --remote`; its `--json` line says `exitCode: 69`; the stderr text keeps its
+  remedy line and says `(exit 69)`. Other commands keep exit 1 for these errors
+  (that is not changed here). (3) 130 and 69 are neither a Work status nor 1, 3,
+  4, 5. Exit 6 goes away: nothing returns it afterwards. What a script that
+  reads today's codes sees: after Ctrl-C, 0 becomes 130 (an `&&` chain after
+  `system work wait` or `work submit` no longer continues; a script that
+  compared to 0 as 'detached is fine' must accept 130); Host unreachable, 6
+  becomes 69 (and 1 becomes 69 for NotRunning and NotAnswering in the waiting
+  commands); codes 0, 1, 3, 4, 5 for a Work that ended or timed out are
+  unchanged. This is a public format: no compatibility path can return both 6
+  and 69, so say in the commit message and in PLAN.md's line for this Item that
+  scripts must change 6 to 69 and 0-after-interrupt to 130, and write the
+  previous codes in the README table as changed in this release. Two processes
+  at once: each process decides its own code; the Host and the Work are not
+  touched by either."
+anchors:
+  - path: packages/cli/src/cli.ts
+    excerpt: "const exitOf = (followed: Followed): number => (typeof followed ===
+      'string' ? 0 : exitCode(followed.state.status))"
+  - path: packages/cli/src/cli.ts
+    excerpt: export const EXIT_HOST_UNREACHABLE = 6
+  - path: packages/cli/src/cli.ts
+    excerpt: "        return exitCode(worst(waited.records.map((record) =>
+      record.state.status)))"
+  - path: packages/cli/src/client.ts
+    excerpt: "    return error instanceof HostGone ? EXIT_HOST_UNREACHABLE : 1"
+files:
+  - path: packages/cli/src/cli.ts
+    why: exitOf maps 'detached' to 130; work wait exits 130 when a follow detached;
+      the unreachable code is 69; help texts say so; login --remote exits 130
+      after its Ctrl-C cancel
+  - path: packages/cli/src/client.ts
+    why: the waiting commands map HostGone, NotRunning and NotAnswering to 69; other
+      commands keep 1
+  - path: packages/host-protocol/src/client.ts
+    why: Waited (and loginRemote's report) say that the wait was interrupted, so the
+      CLI can tell a detached wait from a Work that is running; a detach is no
+      longer read as no news
+  - path: packages/testing/smoke/cli-host.test.ts
+    why: "'Ctrl-C detaches: exit 0' becomes exit 130 with the Work still running; a
+      new test for work wait with Ctrl-C; the two assertions of exit 6 become
+      69"
+  - path: packages/cli/tests/wait.test.ts
+    why: the assertions of exit 6 (and the /exit 6/ message match) become 69; a case
+      for Ctrl-C of work wait, with and without --any
+  - path: packages/cli/README.md
+    why: the exit code paragraph and the Ctrl-C sentence list 130 and 69 and say
+      what changed from 0 and 6
+  - path: docs/architecture/host.md
+    why: its list of follower exit codes (0, 1, 3, 5, 6) and Ctrl-C line state the
+      new codes
+  - path: docs/operations/using-system.md
+    why: if it names the codes, it names the new ones
+tests:
+  - path: packages/testing/smoke/cli-host.test.ts
+    name: "Ctrl-C detaches: exit 130, and the Work finishes in the Host"
+    redFirst: true
+  - path: packages/testing/smoke/cli-host.test.ts
+    name: work wait interrupted by Ctrl-C exits 130 and the Work keeps running
+    redFirst: true
+  - path: packages/testing/smoke/cli-host.test.ts
+    name: a follower whose Host unit stays stopped exits 69
+    redFirst: true
+  - path: packages/cli/tests/wait.test.ts
+    name: work wait exits 69 and says exit 69 when the Host stayed unreachable
+    redFirst: true
+entry: "packages/testing/smoke/cli-host.test.ts: the real CLI against a real
+  Host, with SIGINT sent to the process and with the Host stopped"
+doneWhen:
+  - text: "`system work submit` and `system work wait <id>` on a running Work, sent
+      SIGINT, exit 130, print the detached line or the record line, and the Work
+      is still `running` in the Host and finishes later"
+    test:
+      path: packages/testing/smoke/cli-host.test.ts
+      name: work wait interrupted by Ctrl-C exits 130 and the Work keeps running
+  - text: "A follower whose Host unit stays stopped, and `work wait` with the Host
+      unreachable, exit 69 (with `--json`, `exitCode: 69`); no path returns 6"
+    test:
+      path: packages/testing/smoke/cli-host.test.ts
+      name: a follower whose Host unit stays stopped exits 69
+  - text: The first existing test of Ctrl-C detaching now asserts 130
+    test:
+      path: packages/testing/smoke/cli-host.test.ts
+      name: "Ctrl-C detaches: exit 130, and the Work finishes in the Host"
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - Ctrl-C of a wait never cancels or stops a Work (only --cancel-on-interrupt
+    does, and then it follows to the end)
+  - A Work's own codes 0, 1, 3, 4, 5 and the timeout code 4 are unchanged
+  - "No regex over error text decides the code: HostGone, NotRunning and
+    NotAnswering are recognised by class, as `isNotRunning` and `isNotAnswering`
+    do for another release's module"
+  - The code values live in one place in `packages/cli/src/cli.ts`, as
+    EXIT_HOST_UNREACHABLE does, not as bare numbers in several files
+  - Docs say what changed in the same change (AGENTS.md documentation rules)
+outOfScope:
+  - Exit codes of commands that do not wait (they keep 1 for a Host that does
+    not answer)
+  - Giving `system mcp` or any non-CLI front these codes
+  - The read-only fallback during an upgrade
+  - Changing what is printed on stdout
+id: i-127

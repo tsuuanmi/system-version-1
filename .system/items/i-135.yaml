@@ -1,0 +1,115 @@
+title: "The verifiers plugin provides attemptSetup: run a worktree's pinned
+  setup checks as a check runs"
+goal: "RES-0054 option 1 (Intent 893ca27d3ac8), the first half. Today only a
+  pnpm repository gets a prepared Attempt workspace
+  (`packages/attempt/src/dependencies.ts`: the lock file name and the install
+  command are constants); a Worker on a `uv` repository got a bare worktree and
+  spent two whole 120-minute Attempts re-running the install without the cache
+  (RES-0054). The repository's own `.system/checks.yaml` already says how to
+  prepare: its checks with `setup: true` (`isSetup`), which a verify runs first
+  with `checkEnv` and `checkWritable` through `runCheck`. This Item adds the
+  function that runs them on a worktree, as a service the next Item calls before
+  a Worker starts. Wanted behaviour of `attemptSetup(worktree, { signal })`
+  (provided by the verifiers plugin as the service `attemptSetup`, read by
+  callers when used, not injected, as `sandbox` is): it reads
+  `.system/checks.yaml` from the worktree (the base commit's file; the Worker
+  has not run yet), takes the checks `isSetup` selects after `withSetup` (so a
+  file with no `setup` key keeps `install` and `build` as setup, exactly as a
+  verify does), and runs them in file order, one after another, each with
+  `runCheck` (same `SUPERVISE` wrapper, minimal environment, `timeoutSeconds`,
+  the verifiers row's `checkEnv`, the Sandbox with `checkWritable` binds when
+  one is mounted, its own throwaway HOME under the scratch directory which is
+  removed after, leftovers swept). A setup check does not read `paths` or `on`
+  (it runs whatever the change will be; Workers start before any change exists).
+  Result: `{ ran: string[] }` when every setup check passed or the file has
+  none, or no `.system/checks.yaml` exists; `{ failed: { check, reason, fields }
+  }` for the first setup check that failed (exit code, signal, timeout or
+  leftovers), with the reason from the same `failureLine` a verify uses (it
+  includes the output tail), and no later setup check runs. A file that does not
+  parse is `{ failed }` too with the parse error as the reason and `check`
+  naming the file. The Worker gets the environment the checks made in the
+  worktree and never write access to the cache: `checkWritable` binds apply only
+  to the setup check's own process, not to anything the Attempt's sandbox mounts
+  (this Item does not change the Attempt's sandbox). Two calls at once (two
+  Attempts of one repository) each have their own worktree and scratch and share
+  only the writable cache the operator named, as two verifies do now. No
+  check-run Artifact is stored. The release before had no such service, so
+  nothing changes for a caller that does not call it; the verify path of
+  `requiredChecks` behaves as before."
+anchors:
+  - path: packages/verifiers/src/check-run.ts
+    excerpt: export async function runCheck(
+  - path: packages/verifiers/src/check-run.ts
+    excerpt: "  const key = isSetup(check) ? undefined : await deps.keyOf(check,
+      commit)"
+  - path: packages/verifiers/src/index.ts
+    excerpt: "  ctx.provide('verifiers', { refs: ['code.required-checks',
+      'release.install-check', 'research.citation-check', 'plan.items-check']
+      })"
+  - path: packages/work/src/checks-file.ts
+    excerpt: "    setup: z.boolean().optional(),"
+files:
+  - path: packages/verifiers/src/attempt-setup.ts
+    why: "`attemptSetup(deps)` returns the function above; builds `CheckRunDeps`
+      like `requiredChecks` does"
+    new: true
+  - path: packages/verifiers/src/checks.ts
+    why: move the construction of `CheckRunDeps` (PATH with the repository's Node
+      first, the scratch, the Sandbox binds, `givenEnv`) into a function both
+      `requiredChecks` and `attemptSetup` call; behaviour of a verify unchanged
+  - path: packages/verifiers/src/index.ts
+    why: "`ctx.provide('attemptSetup', ...)` with the same `checkEnv`,
+      `checkWritable`, `sandbox` and spawner as the verifier"
+  - path: packages/verifiers/tests/verifiers.test.ts
+    why: "attemptSetup cases: runs setup checks only, in order, stops at the first
+      failure, no file, bad file"
+  - path: packages/verifiers/README.md
+    why: name the service beside the plugin's other provided services
+tests:
+  - path: packages/verifiers/tests/verifiers.test.ts
+    name: attemptSetup runs the setup checks of the worktree's checks file in order,
+      skips the others, and stops at the first failing one with its output tail
+    redFirst: true
+  - path: packages/verifiers/tests/verifiers.test.ts
+    name: attemptSetup gives a setup check the checkEnv and the writable cache, and
+      passes a file with no setup checks
+    redFirst: true
+entryNone: the service has no caller until the next Item wires it into the
+  Attempt, so no CLI, Host or MCP call reaches it; the next Item's smoke test
+  drives it through a real Host. These tests call the exported function with the
+  process spawner, as the existing requiredChecks tests do
+doneWhen:
+  - text: "`attemptSetup` runs only the `setup: true` checks (and the
+      `install`/`build` names of a file with no `setup` key), in file order, and
+      returns the first failure with the same reason line a verify gives"
+    test:
+      path: packages/verifiers/tests/verifiers.test.ts
+      name: attemptSetup runs the setup checks of the worktree's checks file in order,
+        skips the others, and stops at the first failing one with its output
+        tail
+  - text: a setup check sees `checkEnv` and, in a Sandbox, can write the
+      `checkWritable` path; a file with no setup check or none at all passes
+    test:
+      path: packages/verifiers/tests/verifiers.test.ts
+      name: attemptSetup gives a setup check the checkEnv and the writable cache, and
+        passes a file with no setup checks
+after:
+  - i-133
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - A verify (`requiredChecks`) runs the same checks, in the same environment,
+    with the same results as before
+  - Every git call goes through `@system/git`; the checks file is read with the
+    work package's `parseChecksFile`, not a regex
+  - "No hardcoded names or paths: the checks file path is `CHECKS_FILE`, the
+    install command is the repository's"
+  - No time limit beyond the check's own `timeoutSeconds` and the existing check
+    backstop
+outOfScope:
+  - Calling it before a Worker (the next Item)
+  - Replacing `packages/attempt/src/dependencies.ts`
+  - A new key in `.system/checks.yaml` or any stored record
+  - Any change to `.system/checks.yaml`, `packages/bundle/` or
+    `packages/install/`
+id: i-135

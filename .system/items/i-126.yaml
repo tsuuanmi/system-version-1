@@ -1,0 +1,101 @@
+title: citations-v6 exists, and under it a PDF body or a 3xx without Location is
+  unreadable, not a miss
+goal: "Found by reading `packages/verifiers/src/citations.ts` on dev. Under
+  citations-v5 two pages that no quote can be found on count as READABLE with 0
+  percent of the words, and v5 then fails the whole report (\"a readable source
+  holds none of its quote's words\"), which spends the research Workflow's
+  single retry (`retry: { onFail: [investigate, citations], max: 1 }`) on
+  something the Worker cannot fix. (1) A PDF: `fetchText` returns
+  `bytes.toString('utf8')` and `isHtml` only decides `html`, so an
+  `application/pdf` body is matched as text; PDFs are a usual source in
+  Scientific Research. (2) A 3xx answer with no `Location`: the redirect loop
+  breaks on `!location` and the status is then `< 400`, so the empty body is a
+  readable page. The class comment says an unreadable page counts neither way;
+  these two should be unreadable. A stored verdict must not change, so the
+  change is a NEW criteria version, `citations-v6` (this Item introduces it; the
+  Items that come after it add more rules to it). Wanted behaviour:
+  `verifier.criteria({name:'citations-v6'})` is accepted and stored with the
+  same settings as v5; `KNOWN_CRITERIA` and the `unknown criteria ... known:`
+  message list it; the verifier version becomes '9' (the verifier is one
+  unreleased step ahead of the release, so the later v6 rules need no further
+  bump). Under v6 only, a source is `readable: false` (not counted, named under
+  \"unreadable, not counted\" with an `error` text such as the media type or
+  `HTTP 302 without Location`, status kept) when (a) its response media type is
+  present and parsed and is not text-like (text/*, application/xhtml+xml,
+  application/json, application/xml and any +xml or +json type are text-like; a
+  missing or unparseable Content-Type stays readable, as `isHtml` treats it), or
+  (b) its status is 300 to 399 and the response has no `Location`. With every
+  source unreadable the verdict is `inconclusive` (as today). Verdicts already
+  given under v2 to v5 keep their version and are unchanged; a verify step pins
+  its criteria version, so a Work pinned to v5 judges as before, and replay
+  reads events only. No bundled Workflow is re-pinned here:
+  `packages/workflows/*.yaml` pin v5 and the Q0 rule says a new criteria version
+  is pinned in a Workflow only in a later release; the operator changes the pins
+  then. Two verifies at once share nothing but the Artifact store. The smoke
+  test needs a Workflow pinned to v6: it writes a copy of research.yaml into its
+  own temporary directory with the citations step's criteria set to citations-v6
+  (a helper the later Items reuse) and leaves the bundled file alone."
+anchors:
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3',
+      'citations-v4', 'citations-v5']"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "    if (response.status < 300 || response.status >= 400 || !location)
+      break"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "            const readable = page.status < 400"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "    version: '8',"
+files:
+  - path: packages/verifiers/src/citations.ts
+    why: citations-v6 is known; under it a non-text body or a 3xx without Location
+      is unreadable; version '9'; the header comment names v6
+  - path: packages/verifiers/tests/verifiers.test.ts
+    why: the known-criteria list and the unknown-version case (citations-v6 moves to
+      citations-v7), unit cases for the two readability rules, and v5 keeping
+      its verdicts on the same pages
+  - path: packages/testing/smoke/verify.test.ts
+    why: routes for a PDF and a 300 without Location, the v6 copy of research.yaml,
+      a real-Host test, and the verifier version assertion '8' becomes '9'
+  - path: packages/verifiers/README.md
+    why: lists citations-v6 and its rules beside v2 to v5
+tests:
+  - path: packages/verifiers/tests/verifiers.test.ts
+    name: "citations-v6: a PDF body and a 300 without Location are unreadable and
+      not counted, and citations-v5 judges the same pages as before"
+    redFirst: true
+  - path: packages/testing/smoke/verify.test.ts
+    name: "cite6-1: through a real Host, a research citation step pinned to
+      citations-v6 passes one good source beside a PDF and a 300 without
+      Location, which are listed as unreadable"
+    redFirst: true
+entry: packages/testing/smoke/verify.test.ts
+doneWhen:
+  - text: "Under citations-v6 a good HTML source plus a source served as
+      application/pdf and a source answering 300 without Location give `pass`,
+      with the two listed under unreadable, not counted, and `readable: false`
+      in the evidence; the same pages under citations-v5 still give `fail`"
+    test:
+      path: packages/verifiers/tests/verifiers.test.ts
+      name: "citations-v6: a PDF body and a 300 without Location are unreadable and
+        not counted, and citations-v5 judges the same pages as before"
+  - text: Through a real Host, a Work whose citation step is pinned to citations-v6
+      passes with that page set, and its verdict names verifier version 9
+    test:
+      path: packages/testing/smoke/verify.test.ts
+      name: "cite6-1: through a real Host, a research citation step pinned to
+        citations-v6 passes one good source beside a PDF and a 300 without
+        Location, which are listed as unreadable"
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - A stored verdict keeps the criteria version it was given under; v2 to v5
+    judge exactly as before
+  - The evidence schema gets no new key (`error` and `readable` exist)
+  - No regex over English text; the media type is read by MIMEType
+  - No Workflow file under packages/workflows is changed
+outOfScope:
+  - Pinning any bundled Workflow to citations-v6
+  - PDF text extraction (a PDF is unreadable, not read)
+  - Truncation, charset, entities and quotes holding `<...>` (later Items)
+id: i-126
