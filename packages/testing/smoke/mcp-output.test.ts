@@ -92,7 +92,9 @@ test('itemf-7: the Item resources read', async () => {
   )
 })
 
-test('mcpmeta-1: through a real Host, every listed tool has a title, an outputSchema and openWorldHint false, and idempotentHint is true for reads only unless the row says so', async () => {
+const IDEMPOTENT_WRITES = new Set(['intent.new', 'item.update', 'artifact.put', 'credentials.set'])
+
+test('mcpmeta-1: through a real Host, every listed tool has a title, an outputSchema and openWorldHint false, and idempotentHint is true for reads and idempotent rows only', async () => {
   // The approval tools are listed to a client named in the profile's `approval.clients`.
   const approver = (await connectMcp({ args: [entryOf(repo), 'mcp'], env: cli.env as Record<string, string>, name: 'claude-code' })).client
   try {
@@ -106,8 +108,8 @@ test('mcpmeta-1: through a real Host, every listed tool has a title, an outputSc
       assert.equal(tool.outputSchema?.type, 'object', `${tool.name} has no outputSchema`)
       assert.equal(hints?.openWorldHint, false, `${tool.name} openWorldHint`)
       assert.equal(typeof hints?.idempotentHint, 'boolean', `${tool.name} idempotentHint`)
-      // No row of the table is idempotent but a read, and the approval tools are writes.
-      assert.equal(hints?.idempotentHint, hints?.readOnlyHint === true, `${tool.name} idempotentHint`)
+      // A read is idempotent, and so are the writes whose row says `idempotent`; the approval tools are not.
+      assert.equal(hints?.idempotentHint, hints?.readOnlyHint === true || IDEMPOTENT_WRITES.has(tool.name), `${tool.name} idempotentHint`)
     }
     assert.equal(tools.find((t) => t.name === 'work.verifyAgain')!.title, 'Work verify again')
   } finally {

@@ -4,7 +4,8 @@ import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSy
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { connectMcp, type McpClient } from '../support/mcp.ts'
-import { VERSION, connectHello } from '../../host-protocol/src/index.ts'
+import { NotAnswering, VERSION, connectHello } from '../../host-protocol/src/index.ts'
+import { hostClient } from '../../host-protocol/src/client.ts'
 import { operatorSocketPath } from '../../host-protocol/src/socket.ts'
 import { entryOf, repo, systemCli } from '../support/cli.ts'
 import { gitIn } from '../support/repo.ts'
@@ -106,4 +107,36 @@ test('a repeat of item.new after a Host restart gives the same i-<n> and no seco
   await cli.start()
   client = await connect()
   assert.equal((await ok('defect.add', { ...d, commandId: 'd-restart' })).defect, first.defect)
+})
+
+test('a lost reply to item.new is resent with the same id and gives one Item; item.claim is not resent', async () => {
+  const before = itemFiles().length
+  const direct = await connectHello(operatorSocketPath(home), { version: VERSION, caller: { type: 'human', operatorId: 'tester' } })
+  try {
+    const lose = (method: string, params: object) =>
+      (
+        hostClient({
+          err: () => {},
+          open: async () => ({
+            close: () => direct.close(),
+            // The Host does the call, and its reply is lost the first time.
+            call: async (m: string, p?: unknown) => {
+              const sent = (calls[m] = (calls[m] ?? 0) + 1)
+              const reply = await direct.call(m, p).catch((error: unknown) => (sent === 1 ? undefined : Promise.reject(error)))
+              if (sent === 1) throw new NotAnswering(`the Host is not answering ${m}`)
+              return reply
+            },
+          }),
+        }).call as unknown as (method: string, params: object) => Promise<unknown>
+      )(method, params)
+    const calls: Record<string, number> = {}
+    const made = (await lose('item.new', { repository: project, item: { ...item(), title: 'Lost reply' } })) as { id: string }
+    assert.equal(calls['item.new'], 2)
+    assert.ok(made.id)
+    assert.equal(itemFiles().length, before + 1)
+    await assert.rejects(lose('item.claim', { repository: project, item: made.id }), NotAnswering)
+    assert.equal(calls['item.claim'], 1)
+  } finally {
+    direct.close()
+  }
 })

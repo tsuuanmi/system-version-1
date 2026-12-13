@@ -154,6 +154,10 @@ export interface HostClient {
 export interface Row {
   /** It only reads: a repeat is harmless, and a read-only connection may serve it. */
   read: boolean
+  /** The Host honours its `commandId`: a repeat gives the first result. */
+  once: boolean
+  /** A repeat gives the same result by content. */
+  idempotent: boolean
   /** Its params declare `commandId`: the Host does it once per id. */
   takesId: boolean
   /** Its Authority is the Operator's: it is called over the operator socket. */
@@ -167,6 +171,8 @@ export function rowsOf(table: Methods): Map<string, Row> {
       name,
       {
         read: row.read === true,
+        once: row.once === true,
+        idempotent: row.idempotent === true,
         takesId: 'commandId' in ((row.params as unknown as { shape?: object } | undefined)?.shape ?? {}),
         operator: row.authority === 'operator',
       },
@@ -183,9 +189,9 @@ export function withCommandId<P extends object>(row: Row | undefined, params: P,
   return typeof (params as { commandId?: unknown }).commandId === 'string' ? params : { ...params, commandId: `${prefix}${randomUUID()}` }
 }
 
-/** Whether sending `params` again is harmless: a read, or a write with a `commandId` (the Host answers a repeat from its receipt). */
+/** Whether sending `params` again is harmless: a read, an `idempotent` write, or a `once` write with a `commandId` (the Host answers a repeat from its receipt). Any other write is sent once. */
 export const repeatable = (row: Row | undefined, params: object): boolean =>
-  row?.read === true || typeof (params as { commandId?: unknown }).commandId === 'string'
+  row?.read === true || row?.idempotent === true || (row?.once === true && typeof (params as { commandId?: unknown }).commandId === 'string')
 
 /** How often `work.events` is asked while following a Work (PROP-0004 C13). */
 const POLL_MS = CLOCKS.workPollMs

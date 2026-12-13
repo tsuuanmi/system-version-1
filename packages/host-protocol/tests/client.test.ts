@@ -83,6 +83,22 @@ test('a write carries a fresh commandId, and a repeat after NotAnswering carries
   assert.equal(ids[0], ids[1])
 })
 
+test('a write that is neither once nor idempotent is not sent again after NotAnswering; a once row is', async () => {
+  const sent: string[] = []
+  const open = async (): Promise<Client> =>
+    client(async (method) => {
+      sent.push(method)
+      // The reply is lost the first time each operation is asked.
+      if (sent.filter((m) => m === method).length === 1) throw new NotAnswering(`the Host is not answering ${method}`)
+      return {}
+    })
+  const host = hostClient({ open, err: () => {} })
+  await assert.rejects(host.call('item.claim', { repository: '/r', item: 'i-1' }), NotAnswering)
+  assert.deepEqual(sent, ['item.claim'])
+  await host.call('defect.add', { subject: 's', foundBy: 'operator', reason: 'r', guardrail: 'none: t' })
+  assert.deepEqual(sent, ['item.claim', 'defect.add', 'defect.add'])
+})
+
 // A Host that, like the real one (ADR-0016), serves an `operator` operation only on the operator socket.
 const operatorMethods = Object.entries(tableOf(operations({} as Services)))
   .filter(([, row]) => row.authority === 'operator')

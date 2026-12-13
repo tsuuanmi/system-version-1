@@ -123,6 +123,11 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   `commandId` through `Host.command`: same check, same refusal and same joining as above, and the first successful result is
   also kept in the `commands` table of the `system_work` domain, so a repeat after a restart gives the same `i-<n>` (one file)
   or Artifact ID. `item.claim` and `item.release` stay in memory only.
+- **Repeat after a lost connection (i-53):** each table row says how a repeat is handled: `read`; `once` (the Host honours its
+  `commandId`, in memory or in the table); `idempotent` (a repeat gives the same result by content, `intent.new`, `item.update`,
+  `artifact.put`, `credentials.set`; MCP `idempotentHint`). After `NotAnswering` the client and `system mcp` send again only such a
+  row (a `once` row with its `commandId`); any other write (`item.claim`, `item.release`, `task.new`, `milestone.merge`, the Worker
+  sign-in rows) is sent once and the caller sees the error. The test `every write says how a repeat is handled` lists the exceptions.
 - **Implemented (H3), the socket and the operation table:** `packages/host-protocol`.
   Its README is the protocol (hello, 1 MiB frames, table rows, long calls) and the API reference, the latter generated
   from the
@@ -325,8 +330,8 @@ attempt to do it.
   upgrading, for 3 s before it says "not running", and a client following a
   Work opens a closed connection again once. `system mcp` does the same for a
   call that finds its connection closed by a Host restart: it reconnects (with
-  that retry) and sends the call once more, a write with the `commandId` it made
-  before the first send, so the Host runs it once; a second failure is reported.
+  that retry) and sends the call once more, a `once` write with the `commandId` it made
+  before the first send, so the Host runs it once, an `idempotent` write as it is; a second failure is reported.
   A session keeps `system mcp` for days, so `system mcp` replaces itself
   ([ADR-0035](../decisions/ADR-0035-system-mcp-replaces-itself-and-serves-no-resource-subscriptions.md)):
   it looks at the install's `current` link on every request and every 30 s while idle, and when the link
