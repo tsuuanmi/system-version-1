@@ -387,7 +387,27 @@ test('a check that passes on the base keeps the fail verdict, and the base was r
   const { result } = await verifyChange('checks:\n  - name: value-is-good\n    run: grep -qx good value.txt\n', { 'value.txt': 'bad\n' })
   assert.equal(result.verdict, 'fail')
   assert.match(result.reason, /value-is-good \(exit 1\)/)
-  assert.equal(result.evidence.length, 2)
+  assert.equal(result.evidence.length, 3, 'change, base, and the one re-run of the change')
+})
+
+test('i-43: a check that fails once on the change and passes on the base and on a re-run passes with flaky, three runs in the evidence; failing again it fails', async () => {
+  const { result, runs, commits, base } = await verifyChange(flakyChecks(1), { 'NOTES.md': 'x\n' })
+  assert.equal(result.verdict, 'pass', result.reason)
+  assert.match(result.reason, /re-run/)
+  assert.deepEqual(result.flaky, { checks: ['transient'] })
+  assert.deepEqual(commits, [commits[0], base, commits[0]])
+  assert.deepEqual(
+    runs.map((run) => run.exitCode),
+    [1, 0, 0],
+  )
+  const again = await verifyChange('checks:\n  - name: value-is-good\n    run: grep -qx good value.txt\n', { 'value.txt': 'bad\n' })
+  assert.equal(again.result.verdict, 'fail')
+  assert.equal(again.result.flaky, undefined)
+  assert.deepEqual(
+    again.runs.map((run) => run.exitCode),
+    [1, 0, 1],
+    'change, base, change: no third run of the change',
+  )
 })
 
 test('a failing check that is not a test run puts the last lines of its stderr (else stdout) into the reason', async () => {

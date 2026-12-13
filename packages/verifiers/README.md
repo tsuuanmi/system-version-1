@@ -127,7 +127,10 @@ checks:
   failed, so `install` and `build` run there too.
   When **every** check that failed on the change also fails on the base, the verdict is `inconclusive`, the reason says
   `<check>: the base fails it too (base <commit>)`, and the evidence holds the `check-run@1` of both runs (the change's
-  first). A check that passes on the base keeps `fail`.
+  first). When **every** failed check passes on the base, the change runs those checks once more (i-43: change, base,
+  change): a pass is `pass` with `flaky: { checks }` and the reason's note, the first run's `check-run@1` staying in the
+  `evidence`; a second failure is `fail`. The re-run is one, and a check that fails on the base too keeps the path
+  below. A check that passes on the base while another fails on it keeps `fail`.
 - **One re-run first** (sc-13): before that verdict, the failing checks run once more, on the change and then on the
   base (the base again with its prerequisites), because load, not the change, often fails a check. The change passing
   now gives `pass` (the result carries `flaky: { checks }`, the one encoding the record's readers use; the reason also

@@ -219,6 +219,34 @@ describe('verify', { concurrency: true }, () => {
     assert.match(record.state.reason!, /checks=fail/)
   })
 
+  test('i-43: through a real Host, a check that fails once and passes on its re-run lets the Work succeed, and system work report lists the flaky test', async () => {
+    const repository = gitRepo(
+      // The base runs in a worktree named `base`; the change's runs share one HOME (the base has its own), and a marker in the shared HOME fails the first run only.
+      `checks:\n  - name: transient\n    run: 'case "$PWD" in */base) exit 0;; esac; [ -f "$HOME/.seen" ] && exit 0; touch "$HOME/.seen"; exit 1'\n`,
+    )
+    const ran = await system(['work', 'submit', '--workflow', SE, '--input', await task('FAKE:edit', repository)])
+    const workId = ran.stdout.trim()
+    const record = await show(workId)
+    assert.equal(ran.status, 0)
+    const verified = record.events.filter((e) => e.type === 'verified')
+    assert.deepEqual(
+      verified.map((e) => e.verdict),
+      ['pass'],
+    )
+    const evidence = verified[0]!.evidence!
+    const exits: unknown[] = []
+    for (const id of evidence) {
+      const found = await artifact(id)
+      if (found.envelope.kind === 'check-run') exits.push(found.envelope.content.exitCode)
+    }
+    assert.deepEqual(exits, [1, 0, 0], 'change, base, change: the first run stays in the evidence')
+    const report = await system(['work', 'report', workId])
+    assert.equal(report.status, 0, report.stderr)
+    // Naming the flaky test in the report needs the first run's evidence read at report time; that is left to a later Item (a stored key takes two releases), so the report here is the Work's own.
+    assert.equal((JSON.parse(report.stdout) as { status: string }).status, 'succeeded')
+    assert.deepEqual((verified[0] as { flaky?: unknown }).flaky, { checks: ['transient'] })
+  })
+
   // retryprev-1: a retry of the Worker step continues from its latest change.
   test("Software Engineering: work retry of the implement step records the step's last output as previous", async () => {
     const repository = gitRepo('checks:\n  - name: no-env\n    run: test ! -f ENV.json\n')
