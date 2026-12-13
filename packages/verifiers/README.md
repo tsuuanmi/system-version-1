@@ -383,9 +383,8 @@ is its scratch directory.
   and the first 12 hex digits of any `intent@1` Artifact in the Task's context. Admission refuses, in one message that
   names `.system/items/`, a missing Task, a Task with no base, or a base that does not track that directory (a tracked
   `.gitkeep` is enough). Version 1 also pinned `status-lines`; those stored criteria and evidence keep their enum value.
-- **Verify:** parses the `items` file as a YAML stream of `itemSchema` documents (`item-files`), or, for a stored
-  `status-lines` criteria only, as proposed Item lines decoded by [`src/pinned-item-lines.ts`](src/pinned-item-lines.ts)
-  (a stored planning output, never a repository `STATUS.md`; readable for as long as the record is stored), refusing syntax errors, schema errors, duplicate IDs, dependency cycles, empty output, or a missing
+- **Verify:** parses the `items` file as a YAML stream of `itemSchema` documents (`item-files`; stored
+  `status-lines` criteria give an `error` verdict naming the format and version 1; the controller refuses their pin first); refusing syntax errors, schema errors, duplicate IDs, dependency cycles, empty output, or a missing
   or mismatched `intent` when one was pinned. Evidence is `plan-items-check@1`.
 
 ### Observable outcomes and failures
@@ -419,7 +418,6 @@ start). So a check failure has no `test`, and its class is `change:<check>:`.
 | [`src/install-check.ts`](src/install-check.ts) | `release.install-check`. |
 | [`src/citations.ts`](src/citations.ts) | `research.citation-check`: fetch, loose match, completeness, the internal-address refusal. |
 | [`src/plan-items.ts`](src/plan-items.ts) | `plan.items-check`: parse and validate `plan.yaml`'s `items` output (`item@1` YAML stream; stored `status-lines` criteria still verify). |
-| [`src/pinned-item-lines.ts`](src/pinned-item-lines.ts) | The decoder of a stored `status-lines` planning output for criteria pinned before i-28. |
 | [`src/confine.ts`](src/confine.ts) | A check in DSH's Sandbox (`confine`, `SandboxRefused`). |
 | [`src/checkout.ts`](src/checkout.ts) | The scratch directory and worktree of one verification, shared by the two code verifiers. |
 | [`src/reasons.ts`](src/reasons.ts) | The one line saying why a check failed; re-exports `nodeBin` and `satisfies` of `@system/attempt`. |

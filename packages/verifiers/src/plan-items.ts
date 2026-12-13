@@ -5,7 +5,9 @@
  * `format: 'item-files'` and the first 12 hex digits of any `intent@1` Artifact in the Task's context; a missing Task, base
  * or directory refuses. At verification, checks that the `items` file Artifact parses in the pinned format: a YAML stream of
  * `itemSchema` documents, with no duplicate IDs, no dependency cycles, and every Item carrying the Intent's 12 hex when one
- * was pinned. Criteria pinned `status-lines` by version 1 still verify their stored subject, through `pinned-item-lines.ts`.
+ * was pinned. Criteria pinned `status-lines` by version 1 still parse (a stored Artifact stays readable), but no Work reaches them:
+ * the controller refuses a pin whose version differs from the enabled verifier, so `verify` returns an `error` verdict for them.
+ * The line decoder was deleted (AGENTS.md: code nothing reaches is deleted).
  */
 import { describeIssues, type Artifacts } from '@system/artifacts/contract'
 import { git } from '@system/git'
@@ -13,7 +15,6 @@ import type { VerifyResult } from '@system/work'
 import { GIT_TREE_KIND, TASK_KIND, itemSchema, type ItemFile, type VerifierPort } from '@system/work/contract'
 import { parseAllDocuments } from 'yaml'
 import { z } from 'zod'
-import { decodePinnedItemLines } from './pinned-item-lines.ts'
 
 export const PLAN_ITEMS_CRITERIA = 'plan-items-v1'
 
@@ -160,21 +161,16 @@ export function planItemsCheck(artifacts: Artifacts): VerifierPort {
           criteria: request.criteria,
           evidence: [],
         }
-      const text = Buffer.from(await artifacts.readBytes(request.subject)).toString('utf8')
-      let items: string[]
-      let problems: string[]
-      if (criteria.format === 'item-files') {
-        ;({ items, problems } = checkItemStream(text, criteria.intent))
-      } else {
-        const parsed = decodePinnedItemLines(text)
-        items = parsed.items.map((i) => i.id)
-        problems = [...parsed.problems]
-        if (criteria.intent) {
-          for (const item of parsed.items) {
-            if (item.intent !== criteria.intent) problems.push(`Item ${item.id}: intent must be ${criteria.intent} (got ${item.intent ?? 'none'})`)
-          }
+      if (criteria.format !== 'item-files')
+        return {
+          verdict: 'error',
+          reason: `criteria format ${criteria.format} was pinned by plan.items-check@1 and is no longer verified; this verifier is version 2 (item-files only)`,
+          subject: request.subject,
+          criteria: request.criteria,
+          evidence: [],
         }
-      }
+      const text = Buffer.from(await artifacts.readBytes(request.subject)).toString('utf8')
+      const { items, problems } = checkItemStream(text, criteria.intent)
       const evidence = (
         await artifacts.put({
           ...PLAN_ITEMS_CHECK_KIND,
