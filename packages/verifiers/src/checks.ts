@@ -127,7 +127,7 @@ export const checkRunV2Schema = z
   .strict()
 /** What both versions of `check-run` have: the readers that need no output (reuse, `failedBefore`) read this. */
 export type CheckRun = z.infer<z.ZodObject<typeof checkRunFields>>
-/** A `check-run@1` record, the one this release writes (with its tails). */
+/** A `check-run@1` record (with its tails; `install-check.ts` still writes it). */
 export type CheckRunV1 = z.infer<typeof checkRunSchema>
 
 /** The verifiers row's `checkEnv`: variables every check is given on top of its minimal environment (Item df-2). */
@@ -319,7 +319,7 @@ export function requiredChecks({
       const width = checks.parallel ?? 1
       /**
        * The checks of `list` on one commit's worktree, `width` at a time once the setup checks before each have finished (`inDependencyOrder`);
-       * each `check-run@1` is stored, and returned, in list order, whatever order they finished in (one after another, each as soon as it ends).
+       * each `check-run@2` is stored, and returned, in list order, whatever order they finished in (one after another, each as soon as it ends).
        * A check that throws (a refused Sandbox) is rethrown once every check still running has ended, so none outlives its worktree.
        */
       const runChecks = async (
@@ -338,15 +338,37 @@ export function requiredChecks({
             await Promise.all(outcomes)
             throw outcome.reason
           }
-          const { run, facts, failed, fields } = outcome.value
+          const { run, tails, facts, failed, fields } = outcome.value
           factsByCheck.set(run.name, [...(factsByCheck.get(run.name) ?? []), facts])
           // Only the change's runs name its failure; the base's re-run says whether the base fails it too.
           if (commit === tree.commit) {
             if (fields) fieldsByCheck.set(run.name, fields)
             else fieldsByCheck.delete(run.name)
           }
+          // Item i-133: the blobs first, then the record that names them (a crash leaves at most an unreferenced blob); an empty tail has none.
+          const blob = async (text: string): Promise<string | undefined> =>
+            text
+              ? (
+                  await artifacts.putBytes({
+                    ...CHECK_OUTPUT_KIND,
+                    data: Buffer.from(text, 'utf8'),
+                    mediaType: 'text/plain',
+                    inputs: [request.subject, request.criteria],
+                    classification: 'local-private',
+                    producer,
+                  })
+                ).id
+              : undefined
+          const stdout = await blob(tails.stdout)
+          const stderr = await blob(tails.stderr)
           const id = (
-            await artifacts.put({ ...CHECK_RUN_KIND, content: run, inputs: [request.subject, request.criteria], classification: 'local-private', producer })
+            await artifacts.put({
+              ...CHECK_RUN_V2_KIND,
+              content: { ...run, ...(stdout ? { stdout } : {}), ...(stderr ? { stderr } : {}) },
+              inputs: [request.subject, request.criteria],
+              classification: 'local-private',
+              producer,
+            })
           ).id
           results.push({ id, ...(failed ? { failed } : {}), ms: run.durationMs })
         }

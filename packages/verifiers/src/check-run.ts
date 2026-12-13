@@ -15,7 +15,7 @@ import type { FailureFields } from '@system/work'
 import { confine, type EnvBind, type SandboxGetter } from './confine.ts'
 import { failingTests } from './junit.ts'
 import { failureLine } from './reasons.ts'
-import type { Check, CheckRunV1 } from './checks.ts'
+import type { Check, CheckRun } from './checks.ts'
 import type { RunFacts } from './check-plan.ts'
 
 const TAIL = 16 * 1024
@@ -276,7 +276,7 @@ export async function runCheck(
   commit: string,
   home: string,
   alongside: boolean,
-): Promise<{ run: CheckRunV1; facts: RunFacts; failed?: string; fields?: FailureFields }> {
+): Promise<{ run: CheckRun; tails: { stdout: string; stderr: string }; facts: RunFacts; failed?: string; fields?: FailureFields }> {
   const { spawner, now, sandbox, givenEnv, extra, binds, checkBase, path, scratch, node, pnpmVersion, stopped } = deps
   const started = now()
   // Item i-42: where the check may write its JUnit report: inside its own HOME (the one place the Sandbox lets it write), under its own name, emptied
@@ -318,8 +318,6 @@ export async function runCheck(
     timedOut: backstop.aborted || outcome.exitCode === 124,
     durationMs: Math.max(0, Math.round(now() - started)),
     ...(key ? { key } : {}),
-    stdoutTail: outputTail(spawned.stdout()),
-    stderrTail: outputTail(spawned.stderr()),
     ...(leftovers.length ? { leftovers } : {}),
     ...(extra.length ? { checkEnv: extra } : {}),
     // Item sbxenv-3 (N-1): `checkWritable` is not written yet: the release before has a strict `check-run@1` schema. The release after this one writes it
@@ -354,12 +352,14 @@ export async function runCheck(
     failure = `${check.name} (left running: ${leftovers.join(', ')})`
     fields = { kind: 'check', check: check.name, cause: 'leftovers' }
   }
-  // Kept in memory only (check-run@1 is unchanged).
+  // Item i-133: the tails are stored by the caller as `check-output@1` blobs, beside the `check-run@2` that names them.
+  const tails = { stdout: outputTail(spawned.stdout()), stderr: outputTail(spawned.stderr()) }
+  // Kept in memory only.
   const facts = {
     exitCode: run.exitCode,
     signal: run.signal ?? null,
     timedOut: run.timedOut,
     signature: outputSignature({ stdout: spawned.stdout(), stderr: spawned.stderr() }, [cwd, home, scratch]),
   }
-  return { run, facts, ...(failure ? { failed: failure, fields } : {}) }
+  return { run, tails, facts, ...(failure ? { failed: failure, fields } : {}) }
 }

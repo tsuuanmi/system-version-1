@@ -91,7 +91,7 @@ export function apply(ctx: Context, config: Config): void {
     artifacts.registerKind({ ...CHECKS_KIND, content: checksSchema }),
     artifacts.registerKind({ ...CHECK_RUN_KIND, content: checkRunSchema }),
     artifacts.registerKind({ ...CHECK_LOAD_KIND, content: checkLoadSchema }),
-    // Item i-130: read only by this release; the release after writes both.
+    // Item i-130, i-133: `code.required-checks` writes `check-run@2` and its `check-output@1` blobs; `install-check.ts` still writes `check-run@1`.
     artifacts.registerKind({ ...CHECK_OUTPUT_KIND }),
     artifacts.registerKind({ ...CHECK_RUN_V2_KIND, content: checkRunV2Schema }),
     artifacts.registerKind({ ...CITATION_CRITERIA_KIND, content: citationCriteriaSchema }),

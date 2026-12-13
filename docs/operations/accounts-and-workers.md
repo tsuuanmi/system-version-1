@@ -81,7 +81,7 @@ A Worker's Attempt gets the same for its own repository through the `runtime-cli
 These validations run only with a Sandbox (the check that a `*_HOME` or `*_DIR` path exists runs without one).
 A revert to the release before loads a row with `checkWritable` (schemastery keeps a key it does not know; checked on 2026-12-08), ignores it and binds no `checkEnv` path; passes made under a writable path are not reused there.
 
-The names allowed, what a `check-run@1` records and `maxConcurrentChecks` (how many
+The names allowed, what a `check-run` records and `maxConcurrentChecks` (how many
 `code.required-checks` runs go at once on the machine) are in the
 [verifiers README](../../packages/verifiers/README.md); the others show as waiting for a check slot in `work show`
 and `system status`.
