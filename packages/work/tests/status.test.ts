@@ -13,7 +13,7 @@ import { fold, type WorkEvent, type WorkRecord } from '../src/record.ts'
 import { Capabilities, type WorkerRequest } from '../src/registry.ts'
 import { ItemGate, readStatus } from '../src/gate.ts'
 import { isChangeFailure } from '../src/failures.ts'
-import { countedFailedWorks, itemLines, itemStates, parseStatus, readyCount, workStatus, type Item } from '../src/status.ts'
+import { countedFailedWorks, itemLines, itemStates, readyCount, workStatus, type Item } from '../src/status.ts'
 import type { ItemFile } from '../src/item.ts'
 import type { LiveAttempt } from '../src/live.ts'
 import { directTask, type ResolvedSpec } from '../src/workflow.ts'
@@ -49,62 +49,6 @@ const DONE_ARTIFACT = `sha256:${'b'.repeat(64)}`
 
 /** A Work merged into dev for `id` in `repository`: what makes an Item done now that no checkbox does. */
 const doneWork = (id: string, repository: string): WorkRecord => mergedWork(`work:done-${id}`, { item: { id, repository }, at: '2026-11-01T00:00:00.000Z' })
-
-// RETIRING (i-27, i-30): the STATUS.md grammar. Everything that uses `LEGACY_STATUS`,
-// or `AFTER` below tests the parser while it exists; delete it with them.
-const LEGACY_STATUS = [
-  '# Status',
-  '',
-  'Aim: A durable work control plane.',
-  'It runs Works.',
-  '',
-  '- [x] df-1 Drop Goals',
-  '- [ ] df-3 The status of a project',
-  '- [ ] df-4 The MCP instructions',
-  '',
-].join('\n')
-
-// RETIRING (i-27, i-30): parser grammar.
-test('STATUS.md is parsed leniently: the aim, the Items, and a one-line reason per malformed line', () => {
-  const parsed = parseStatus(LEGACY_STATUS)
-  assert.deepEqual(parsed.aim, ['A durable work control plane.', 'It runs Works.'])
-  assert.deepEqual(parsed.items, [
-    { id: 'df-1', title: 'Drop Goals', done: true },
-    { id: 'df-3', title: 'The status of a project', done: false },
-    { id: 'df-4', title: 'The MCP instructions', done: false },
-  ])
-  assert.deepEqual(parsed.problems, [])
-
-  const bad = parseStatus(
-    [
-      '# S',
-      'Aim: x',
-      '- [ ] Df-3 upper case',
-      '- [ ] df-3 ok',
-      '- [ ] df-3 twice',
-      '- [?] df-5 odd box',
-      '- just a bullet',
-      '- [x] nonumber title',
-      '- [ ] df-9',
-      'prose is fine',
-    ].join('\n'),
-  )
-  assert.deepEqual(
-    bad.items.map((i) => i.id),
-    ['df-3', 'df-9'],
-  )
-  assert.equal(bad.problems.length, 6)
-  assert.ok(bad.problems.every((p) => !p.includes('\n')))
-  assert.match(bad.problems[0]!, /^line 3: .*Df-3/)
-  assert.match(bad.problems[1]!, /^line 5: .*df-3/)
-  assert.match(bad.problems[2]!, /^line 6:/)
-  assert.match(bad.problems[3]!, /^line 7:/)
-  assert.match(bad.problems[4]!, /^line 8: .*nonumber/)
-  assert.match(bad.problems[5]!, /^line 9: .*title/)
-
-  assert.deepEqual(parseStatus('').problems, ['no Aim: line'])
-  assert.match(parseStatus(`Aim: x\n${'\n'.repeat(120)}`).problems.join(), /lines/)
-})
 
 test('.system/items is read from the dev tip, not the working tree', async () => {
   const dir = repository()
@@ -900,47 +844,6 @@ test('i-12: done by a succeeded Work with no effect and no skipped step; not by 
   assert.match(line(withEffect), /^\[ \] df-3 .*todo: nobody$/)
 })
 
-// RETIRING (i-27, i-30): the grammar of an Item line in STATUS.md.
-const AFTER = (...lines: string[]) => ['Aim: x', ...lines, ''].join('\n')
-
-test('(after: id, id) at the end of an Item line is parsed and stripped from the title; prose without the colon stays title', () => {
-  const parsed = parseStatus(
-    AFTER(
-      '- [ ] cm-1 First',
-      '- [ ] cm-2 Second (after: cm-1)',
-      '- [ ] cm-3 Third, with (after: cm-1) inside and more (after:cm-1,cm-2)',
-      '- [ ] cm-4 Prose (after cm-1)',
-      '- [x] cm-5 Early (after: cm-1) text after',
-    ),
-  )
-  assert.deepEqual(parsed.items, [
-    { id: 'cm-1', title: 'First', done: false },
-    { id: 'cm-2', title: 'Second', done: false, after: ['cm-1'] },
-    { id: 'cm-3', title: 'Third, with (after: cm-1) inside and more', done: false, after: ['cm-1', 'cm-2'] },
-    { id: 'cm-4', title: 'Prose (after cm-1)', done: false },
-    { id: 'cm-5', title: 'Early (after: cm-1) text after', done: true },
-  ])
-  assert.deepEqual(parsed.problems, [])
-})
-
-test('an unknown id, a deleted id, a self-dependency and a cycle are problems naming them; strict mode throws on any problem', () => {
-  const unknown = parseStatus(AFTER('- [ ] cm-1 One (after: cm-9, cm-2)', '- [ ] cm-2 Two'))
-  assert.equal(unknown.problems.length, 1)
-  assert.match(unknown.problems[0]!, /^line 2: .*cm-1.*unknown id cm-9/)
-  const two = parseStatus(AFTER('- [ ] cm-2 Two (after: cm-3)', '- [ ] cm-3 Three (after: cm-2)'))
-  assert.deepEqual(two.problems, ['cycle: cm-2 -> cm-3 -> cm-2'])
-  const three = parseStatus(AFTER('- [ ] cm-1 A (after: cm-3)', '- [ ] cm-2 B (after: cm-1)', '- [ ] cm-3 C (after: cm-2)', '- [ ] cm-4 D (after: cm-3)'))
-  assert.deepEqual(three.problems, ['cycle: cm-1 -> cm-3 -> cm-2 -> cm-1'])
-  assert.deepEqual(parseStatus(AFTER('- [ ] cm-1 A (after: cm-1)')).problems, ['cycle: cm-1 -> cm-1'])
-  assert.deepEqual(parseStatus(AFTER('- [ ] cm-1 A (after: )')).problems.length, 1)
-
-  assert.deepEqual(parseStatus(AFTER('- [ ] cm-1 A', '- [ ] cm-2 B (after: cm-1)'), { strict: true }).items.length, 2)
-  assert.throws(() => parseStatus(AFTER('- [ ] cm-1 A (after: cm-9)'), { strict: true }), /unknown id cm-9/)
-  assert.throws(() => parseStatus(AFTER('- [ ] cm-2 B (after: cm-3)', '- [ ] cm-3 C (after: cm-2)'), { strict: true }), /cycle: cm-2 -> cm-3 -> cm-2/)
-  assert.throws(() => parseStatus(AFTER('- [ ] cm-1 A', '- bad line'), { strict: true }), /line 3/)
-  assert.throws(() => parseStatus('- [ ] cm-1 A', { strict: true }), /no Aim/)
-})
-
 test('a Blocked Item is shown as todo (blocked by ...), derived from what is done; a cycle shows blocked: cycle', () => {
   const dir = '/p'
   const lines = (status: { items: Item[] }, records: WorkRecord[] = [], filter: { state?: 'todo' | 'doing' | 'done'; item?: string } = {}) =>
@@ -1000,36 +903,6 @@ test('admitting a Work for a Blocked Item is refused naming what blocks it, unle
   await assert.rejects(admit(task(dir, 'cm-5')), /blocked by cm-6/)
   assert.equal((await admit(task(dir, 'cm-2'), true)).state.status, 'running')
   assert.equal((await admit(task(dir, 'cm-1'))).state.status, 'running')
-})
-
-// RETIRING (i-27, i-30): the grammar of an Item line in STATUS.md.
-test('in-2: an Item line may end with (intent: <12 hex>) beside (after: ...), in either order, once each', () => {
-  const hex = 'abc123def456'
-  const parsed = parseStatus(
-    AFTER(
-      '- [ ] a-1 One',
-      `- [ ] a-2 Two (intent: ${hex})`,
-      `- [ ] a-3 Three (after: a-1) (intent: ${hex})`,
-      `- [ ] a-4 Four (intent: ${hex}) (after: a-1, a-2)`,
-    ),
-  )
-  assert.deepEqual(parsed.problems, [])
-  assert.deepEqual(parsed.items, [
-    { id: 'a-1', title: 'One', done: false },
-    { id: 'a-2', title: 'Two', done: false, intent: hex },
-    { id: 'a-3', title: 'Three', done: false, after: ['a-1'], intent: hex },
-    { id: 'a-4', title: 'Four', done: false, after: ['a-1', 'a-2'], intent: hex },
-  ])
-  for (const bad of ['ABC123DEF456', 'abc123', 'abc123def4567', 'sha256:abc123def456', '']) {
-    assert.ok(
-      parseStatus(AFTER(`- [ ] a-1 One (intent: ${bad})`)).problems.some((p) => /^line 2: .*intent/.test(p)),
-      bad,
-    )
-  }
-  assert.ok(parseStatus(AFTER(`- [ ] a-1 One (intent: ${hex}) (intent: ${hex})`)).problems.some((p) => /intent/.test(p)))
-  assert.ok(parseStatus(AFTER('- [ ] a-1 One', '- [ ] a-2 Two (after: a-1) (after: a-1)', '')).problems.some((p) => /after/.test(p)))
-  // Without the colon it is title text, as for after.
-  assert.equal(parseStatus(AFTER('- [ ] a-1 One (intent 123)')).items[0]!.title, 'One (intent 123)')
 })
 
 test('in-2: status shows `intent: <prefix>` for an Item that has one, and nothing for an Item without', () => {
@@ -1226,74 +1099,15 @@ test("pass-7: readyCount leaves out an Item with two recent failed Works of its 
   assert.equal(readyCount(status, dir, [dropGoals], [{ repository: dir, item: 'df-4', who: 'tan', at: now }]), 1)
 })
 
-// RETIRING (i-27, i-30): the grammar of an Item line in STATUS.md.
-test('sch-1: an Item line may end with (workflow: <name>) beside (after: ...) and (intent: ...), once each, and status shows it', () => {
-  const hex = 'abc123def456'
-  const parsed = parseStatus(
-    AFTER(
-      '- [ ] a-1 One (workflow: research)',
-      `- [ ] a-2 Two (after: a-1) (workflow: maintain) (intent: ${hex})`,
-      `- [ ] a-3 Three (intent: ${hex}) (workflow: plan)`,
-    ),
-  )
-  assert.deepEqual(parsed.problems, [])
-  assert.deepEqual(parsed.items, [
-    { id: 'a-1', title: 'One', done: false, workflow: 'research' },
-    { id: 'a-2', title: 'Two', done: false, after: ['a-1'], intent: hex, workflow: 'maintain' },
-    { id: 'a-3', title: 'Three', done: false, intent: hex, workflow: 'plan' },
-  ])
-  for (const bad of ['', 'bad/name', 'develop.yaml', 'has space']) {
-    assert.ok(
-      parseStatus(AFTER(`- [ ] a-1 One (workflow: ${bad})`)).problems.some((p) => /^line 2: .*workflow/.test(p)),
-      bad,
-    )
-  }
-  assert.ok(parseStatus(AFTER('- [ ] a-1 One (workflow: research) (workflow: maintain)')).problems.some((p) => /workflow/.test(p)))
-})
-
 test('sch-1: status shows the intent and the workflow of an Item beside what blocks it', () => {
   const hex = 'abc123def456'
   const status = { items: [item('a-1', 'One', { workflow: 'research' }), item('a-2', 'Two', { after: ['a-1'], workflow: 'maintain', intent: hex })] }
   assert.deepEqual(itemLines(status, undefined, [], undefined, { item: 'a-2' }), [`[ ] a-2 Two (intent: ${hex}) (workflow: maintain) - todo (blocked by a-1)`])
 })
 
-// RETIRING (i-27, i-30): the grammar of an Item line in STATUS.md.
-test('ckt-7: an Item line may end with (branch: m/<name>); any other branch name is a problem, and status shows the branch', () => {
-  const parsed = parseStatus(AFTER('- [ ] a-1 One (branch: m/demo)', '- [ ] a-2 Two (after: a-1) (workflow: maintain) (branch: m/v-2)'))
-  assert.deepEqual(parsed.problems, [])
-  assert.deepEqual(parsed.items, [
-    { id: 'a-1', title: 'One', done: false, branch: 'm/demo' },
-    { id: 'a-2', title: 'Two', done: false, after: ['a-1'], workflow: 'maintain', branch: 'm/v-2' },
-  ])
-  for (const bad of ['', 'dev', 'main', 'm/', 'm/a/b', 'x/demo', 'm/Has Space', 'm/-x']) {
-    assert.ok(
-      parseStatus(AFTER(`- [ ] a-1 One (branch: ${bad})`)).problems.some((p) => /^line 2: .*branch/.test(p)),
-      bad,
-    )
-  }
-  assert.ok(parseStatus(AFTER('- [ ] a-1 One (branch: m/a) (branch: m/b)')).problems.some((p) => /branch/.test(p)))
-})
-
 test('ckt-7: status shows the branch of an Item beside what blocks it', () => {
   const status = { items: [item('a-1', 'One', { branch: 'm/demo' }), item('a-2', 'Two', { after: ['a-1'], workflow: 'maintain', branch: 'm/v-2' })] }
   assert.deepEqual(itemLines(status, undefined, [], undefined, { item: 'a-2' }), ['[ ] a-2 Two (workflow: maintain) (branch: m/v-2) - todo (blocked by a-1)'])
-})
-
-// RETIRING (i-27, i-30): the grammar of an Item line in STATUS.md.
-test('relmark-1: (released: id, ...) parses beside (after: ...), checks unknown ids and cycles, and blocks until done and in the running release', () => {
-  const dir = '/project'
-  const hex = 'abc123def456'
-  const parsed = parseStatus(AFTER('- [ ] a-1 First', `- [ ] a-2 Second (released: a-1) (intent: ${hex})`, '- [ ] a-3 Third (after: a-1) (released: a-2)'))
-  assert.deepEqual(parsed.problems, [])
-  assert.deepEqual(parsed.items, [
-    { id: 'a-1', title: 'First', done: false },
-    { id: 'a-2', title: 'Second', done: false, released: ['a-1'], intent: hex },
-    { id: 'a-3', title: 'Third', done: false, after: ['a-1'], released: ['a-2'] },
-  ])
-  assert.ok(parseStatus(AFTER('- [ ] a-1 One (released: a-9)')).problems.some((p) => /unknown id a-9/.test(p)))
-  assert.ok(parseStatus(AFTER('- [ ] a-1 One (released: )')).problems.some((p) => /released/.test(p)))
-  assert.ok(parseStatus(AFTER('- [ ] a-1 One', '- [ ] a-2 Two (released: a-1) (released: a-1)')).problems.some((p) => /released/.test(p)))
-  assert.deepEqual(parseStatus(AFTER('- [ ] a-1 One (released: a-2)', '- [ ] a-2 Two (after: a-1)')).problems, ['cycle: a-1 -> a-2 -> a-1'])
 })
 
 test('relmark-1: an Item with (released: id, ...) waits until that Item is done and in the running release', () => {
@@ -1335,7 +1149,7 @@ test('relmark-1: an Item with (released: id, ...) waits until that Item is done 
   )
 })
 
-// RETIRING (i-27): an Item ticked by hand is `done` of the parsed line only; an Item file has no such field.
+// An Item with `done: true` and no merged Work is not taken as released: state comes from Works.
 test('relmark-1: an Item ticked by hand with no merged Work is not taken as released (wf-4 ran on 2026-12-02 while wf-1 was only on m/plugins)', () => {
   const dir = '/project'
   const parsed = { items: [item('a-1', 'First', { done: true }), item('a-2', 'Second', { released: ['a-1'] })] }

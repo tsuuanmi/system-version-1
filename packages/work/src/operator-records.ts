@@ -13,7 +13,7 @@ import { contentIdSchema, type Artifacts } from '@system/artifacts/contract'
 import { z } from 'zod'
 import { WorkError } from './errors.ts'
 import { channelSchema, type Caller } from './record.ts'
-import { ITEM_ID } from './status-parse.ts'
+import { ITEM_ID } from './item.ts'
 
 type KindId = { kind: string; schemaVersion: number }
 type Stored = { id: string; createdAt: string; content: unknown }

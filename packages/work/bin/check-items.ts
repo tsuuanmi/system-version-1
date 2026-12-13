@@ -11,8 +11,7 @@ import { join, resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { gitSync, readAtSync, toplevelSync } from '../../git/src/index.ts'
 import { entryTestsOf, itemFileAnchorProblems } from '../src/anchors.ts'
-import { itemJsonSchema, itemSchema, type ItemFile } from '../src/item.ts'
-import { dependencyProblems, type Item } from '../src/status-parse.ts'
+import { dependencyProblems, itemJsonSchema, itemSchema, type Item, type ItemFile } from '../src/item.ts'
 
 const DIR = '.system/items'
 

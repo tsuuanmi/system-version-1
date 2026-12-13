@@ -1,16 +1,16 @@
 /**
- * The status of a project (Item df-3): the Items of a repository's `STATUS.md`
- * and the Works that carry them out, derived from a STATUS.md already read (see gate.ts, which reads it).
+ * The status of a project (Item df-3): the Items of a repository's `.system/items/` files
+ * and the Works that carry them out, derived from Items already read (see gate.ts, which reads them).
  * Nothing here is stored.
  */
-import { blockedBy, blockedText, cyclic, type BlockedReason, type Item, type ParsedStatus } from './status-parse.ts'
+import { blockedBy, blockedText, cyclic, type BlockedReason, type Item, type ParsedStatus } from './item.ts'
 import type { LiveAttempt } from './live.ts'
 import type { Claim, WorkEvent, WorkRecord } from './record.ts'
 import { isChangeFailure, outsideFailureCount } from './failures.ts'
 import { factsOf, type ItemRef } from './facts.ts'
 import type { NewerWork } from './tolerant.ts'
 
-export { parseStatus, type BlockedReason, type Item, type ParsedStatus } from './status-parse.ts'
+export type { BlockedReason, Item, ParsedStatus }
 export { blockedText }
 
 export type { ItemRef }

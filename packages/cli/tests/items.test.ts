@@ -1881,11 +1881,16 @@ test('tmo-3: scripts/docs.py trace runs in parallel for each path and keeps line
 })
 
 test('relmark-1: a Pass skips an Item whose (released: a-1) is done but not in the running release, and carries it once released', async () => {
-  const { itemLines, parseStatus } = await import('@system/work/contract')
+  const { itemLines } = await import('@system/work/contract')
   const home = mkdtempSync(join(tmpdir(), 'system-relmark-home-'))
   const repo = makeRepo()
   try {
-    const parsed = parseStatus('Aim: relmark\n- [ ] a-1 First\n- [ ] a-2 Second (released: a-1)\n')
+    const parsed = {
+      items: [
+        { id: 'a-1', title: 'First', done: false },
+        { id: 'a-2', title: 'Second', done: false, released: ['a-1'] },
+      ],
+    }
     const mergeCommit = 'c'.repeat(40)
     const mergedA1: any = {
       ...workRecord('work:a1', repo, 'a-1', 'succeeded', { merged: true }),

@@ -42,9 +42,9 @@ export interface HostOptions {
   claims?: ClaimTable
   /** The first successful result of `Host.command`, kept across restarts; in memory only when not given. */
   commands?: CommandsTable
-  /** Reads a repository's STATUS.md for the Item gate; default git (a test replaces it). */
+  /** Reads a repository's Items (`.system/items/`) for the Item gate; default git (a test replaces it). */
   readStatus?: GateOptions['readStatus']
-  /** Whether a merge commit is in the running release of a repository, for `(released: ...)` in STATUS.md. */
+  /** Whether a merge commit is in the running release of a repository, for an Item's `released` list. */
   releaseHolds?: GateOptions['releaseHolds']
   specs: SpecStore
   capabilities: Capabilities
@@ -286,7 +286,7 @@ export class Host {
   /** Admit a Work. With a `commandId` its ID derives from it, and the same submit again returns that Work. */
   submit(admission: Admission, options: Idempotent = {}): Promise<WorkRecord> {
     const workId = options.commandId ? workIdOf(options.commandId) : undefined
-    // STATUS.md is read before the lane (git); the decision that touches the record stays in it, so "busy" is race-free.
+    // The Items are read before the lane (git); the decision that touches the record stays in it, so "busy" is race-free.
     return this.once({ commandId: options.commandId, op: 'submit', args: admission }, async (command) => {
       const decide = await this.gate.deciding(this.controller.itemOf(admission), admission.force)
       return this.lane(`submit ${workId ?? 'new Work'}`, () => this.controller.admit(admission, { workId, command, decide }))

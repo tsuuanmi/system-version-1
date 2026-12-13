@@ -1,5 +1,5 @@
 /**
- * The default branch names and the patterns over them, with no imports (as `status-parse.ts`, which uses them, has none).
+ * The default branch names and the patterns over them, with no imports.
  * `repository.ts` reads `.system/repository.yaml` over these defaults; nothing else spells them.
  */
 

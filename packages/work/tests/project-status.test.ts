@@ -8,7 +8,7 @@ import { makeRepo } from '../../testing/support/repo.ts'
 import type { WorkRecord } from '../src/record.ts'
 import { mergedWork } from '../../testing/support/records.ts'
 import { projectStatus } from '../src/project-status.ts'
-import { cyclic, type Item } from '../src/status-parse.ts'
+import { cyclic, type Item } from '../src/item.ts'
 
 const REPO = '/repo/a'
 const OTHER = '/repo/b'
