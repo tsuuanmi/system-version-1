@@ -38,6 +38,9 @@
  * unreadable (not counted, status kept) rather than a readable page with no words. Also a body longer
  * than `maxBytes` whose quote is not confirmed in the part read is unreadable, with an `error` saying the
  * page was cut (the quote may stand after the cut); a quote confirmed in the part read stays confirmed.
+ * The page text is decoded with the charset the response names: a byte order mark, else the `charset` of
+ * Content-Type, else (HTML) a `<meta>` charset in the first 1024 bytes, else UTF-8; a label the platform
+ * does not know reads as UTF-8. `contentHash` stays the hash of the raw bytes.
  */
 import { createHash } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
@@ -380,11 +383,45 @@ function nonTextMediaType(contentType: string | null): string | undefined {
   return textLike ? undefined : essence
 }
 
+/** The `charset` of a `<meta charset>` or `<meta http-equiv="Content-Type" content="...; charset=">` in the first 1024 bytes (read as latin-1, which keeps ASCII markup intact). */
+function metaCharset(bytes: Uint8Array): string | undefined {
+  const head = Buffer.from(bytes.subarray(0, 1024)).toString('latin1')
+  for (const tag of head.matchAll(/<meta\s[^>]*>/gi)) {
+    const found = /charset\s*=\s*["']?\s*([^\s"';>/]+)/i.exec(tag[0])
+    if (found) return found[1]
+  }
+  return undefined
+}
+
+/** `citations-v6`: the text decoded with the charset the response names (BOM, else Content-Type, else a meta of an HTML page, else UTF-8); an unknown label reads as UTF-8. */
+function decodeText(bytes: Buffer, contentType: string | null, html: boolean): string {
+  let label: string | undefined
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) label = 'utf-8'
+  else if (bytes[0] === 0xff && bytes[1] === 0xfe) label = 'utf-16le'
+  else if (bytes[0] === 0xfe && bytes[1] === 0xff) label = 'utf-16be'
+  else {
+    if (contentType !== null) {
+      try {
+        label = new MIMEType(contentType).params.get('charset') || undefined
+      } catch {
+        label = undefined
+      }
+    }
+    if (label === undefined && html) label = metaCharset(bytes)
+  }
+  try {
+    return new TextDecoder(label ?? 'utf-8').decode(bytes)
+  } catch {
+    return bytes.toString('utf8')
+  }
+}
+
 /** Follows redirects itself (at most 10), checking every URL before the request. */
 async function fetchText(
   start: string,
   criteria: CitationCriteria,
   options: CitationOptions,
+  decodeCharset = false,
 ): Promise<{ status: number; text: string; contentHash: string; html: boolean; nonText?: string; noLocation: boolean; truncated: boolean }> {
   const signal = AbortSignal.timeout(criteria.fetchTimeoutMs)
   let url = new URL(start)
@@ -413,7 +450,7 @@ async function fetchText(
   const bytes = Buffer.concat(chunks).subarray(0, criteria.maxBytes)
   return {
     status: response.status,
-    text: bytes.toString('utf8'),
+    text: decodeCharset ? decodeText(bytes, response.headers.get('content-type'), isHtml(response.headers.get('content-type'))) : bytes.toString('utf8'),
     html: isHtml(response.headers.get('content-type')),
     ...(nonText === undefined ? {} : { nonText }),
     truncated: size > criteria.maxBytes,
@@ -486,7 +523,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
       if (parsed && !problems.length) {
         for (const source of parsed.sources) {
           try {
-            const page = await fetchText(source.url, criteria, options)
+            const page = await fetchText(source.url, criteria, options, isV6)
             // v6: a non-text body or a 3xx without Location is unreadable, not a page with no words.
             const unreadableV6 = isV6 ? (page.nonText ?? (page.noLocation ? `HTTP ${page.status} without Location` : undefined)) : undefined
             let readable = page.status < 400 && unreadableV6 === undefined

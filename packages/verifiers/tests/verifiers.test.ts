@@ -71,6 +71,29 @@ before(async () => {
       if (req.url === '/code-bare') res.writeHead(200)
       else res.writeHead(200, { 'content-type': req.url === '/code-plain' ? 'text/plain; charset=utf-8' : 'text/html' })
       res.end('if (a < b) {\n  // Paris is the capital and largest city of France.\n  run()\n} else if (c > d) {}\n')
+    } else if (req.url?.startsWith('/cs-')) {
+      // Charset cases: bytes are latin-1 / windows-1252 (0xE9 is é, 0x92 a curly apostrophe).
+      const meta = (c: string) => `<html><head><meta charset="${c}"></head><body><p>`
+      const pages: Record<string, [string | undefined, Buffer]> = {
+        '/cs-latin1': [
+          'text/html; charset=iso-8859-1',
+          Buffer.from([...Buffer.from('<p>caf'), 0xe9, ...Buffer.from(' soci'), 0xe9, ...Buffer.from('t quote text here</p>')]),
+        ],
+        '/cs-1252': ['text/html; charset=windows-1252', Buffer.from([...Buffer.from('<p>the owner'), 0x92, ...Buffer.from('s society quote text here</p>')])],
+        '/cs-meta': [
+          'text/html',
+          Buffer.from([...Buffer.from(`${meta('iso-8859-1')}caf`), 0xe9, ...Buffer.from(' soci'), 0xe9, ...Buffer.from('t quote text here</p>')]),
+        ],
+        '/cs-conflict': [
+          'text/html; charset=iso-8859-1',
+          Buffer.from([...Buffer.from(`${meta('utf-8')}caf`), 0xe9, ...Buffer.from(' soci'), 0xe9, ...Buffer.from('t quote text here</p>')]),
+        ],
+        '/cs-unknown': ['text/html; charset=no-such-charset', Buffer.from('<p>café sociét quote text here</p>')],
+        '/cs-utf8': ['text/html', Buffer.from('<p>café sociét quote text here</p>')],
+      }
+      const [type, body] = pages[req.url]!
+      res.writeHead(200, type ? { 'content-type': type } : {})
+      res.end(body)
     } else if (req.url === '/pdf') {
       res.writeHead(200, { 'content-type': 'application/pdf' })
       res.end('%PDF-1.4 Paris is the capital and largest city of France.')
@@ -1727,6 +1750,27 @@ test('citations-v6: a quote not found on a page cut at maxBytes leaves the sourc
   const v5 = await citeV2(two('/big-late'), report, 'citations-v5')
   assert.equal(byId(v5).s2?.readable, true)
   assert.equal(v5.result.verdict, 'fail')
+})
+
+test('citations-v6: a page in iso-8859-1 or windows-1252 or with a meta charset is decoded with it, a bad label falls back to utf-8, and v5 keeps its verdict', async () => {
+  const one = (path: string, quote: string) => ({ answered: 'full', sources: [{ id: 's1', url: `${base}${path}`, quote, claims: ['c'] }] })
+  const found = async (path: string, quote: string, name: string) => {
+    const r = await citeV2(one(path, quote), 'A [s1].', name)
+    return { verdict: r.result.verdict, found: r.evidence?.results[0]?.found, readable: r.evidence?.results[0]?.readable }
+  }
+  const cafe = 'café sociét quote text here'
+  for (const path of ['/cs-latin1', '/cs-meta', '/cs-conflict', '/cs-unknown', '/cs-utf8']) {
+    const v6 = await found(path, cafe, 'citations-v6')
+    assert.equal(v6.verdict, 'pass', path)
+    assert.equal(v6.found, true, path)
+  }
+  assert.equal((await found('/cs-1252', 'the owner\u2019s society quote text here', 'citations-v6')).verdict, 'pass')
+  // v5 keeps its verdict: the 0xE9 byte is U+FFFD, so the word splits and the quote is not found.
+  const v5 = await found('/cs-latin1', cafe, 'citations-v5')
+  assert.notEqual(v5.verdict, 'pass')
+  assert.equal(v5.found, false)
+  // The header beats a meta that disagrees: read as utf-8 the 0xE9 would not match.
+  assert.equal((await found('/cs-conflict', cafe, 'citations-v5')).found, false)
 })
 
 test('citetext-1: a quote that stands between a < and a later > is found on a text/plain page and on a page with no Content-Type it is matched as before; the same bytes as text/html lose their tags as before', async () => {

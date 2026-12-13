@@ -36,6 +36,10 @@ const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' })
     return res.end('<script>'.concat('var a = 1;\\n'.repeat(300000), '</script><p>System verifies citations exactly.</p>'))
   }
+  if (req.url === '/latin1') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=iso-8859-1' })
+    return res.end(Buffer.concat([Buffer.from('<p>caf'), Buffer.from([0xe9]), Buffer.from(' society quote text here</p>')]))
+  }
   if (req.url === '/multiple') {
     res.writeHead(300)
     return res.end()
@@ -557,6 +561,26 @@ describe('verify', { concurrency: true }, () => {
     assert.deepEqual(
       (evidence.envelope.content.results as { readable: boolean }[]).map((r) => r.readable),
       [true, false],
+    )
+  })
+
+  test('cite6-3: through a real Host, a research citation step pinned to citations-v6 passes a quote with a non-ASCII letter on an iso-8859-1 page', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      researchPinned('citations-v6'),
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/latin1 FAKE:quote=café_society_quote_text_here`),
+    ])
+    assert.equal(ran.status, 0, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'pass', JSON.stringify(record))
+    const evidence = await artifact(verified.evidence![0]!)
+    assert.deepEqual(
+      (evidence.envelope.content.results as { found: boolean }[]).map((r) => r.found),
+      [true],
     )
   })
 
