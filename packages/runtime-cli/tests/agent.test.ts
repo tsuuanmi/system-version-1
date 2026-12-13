@@ -38,7 +38,7 @@ import {
   type SpecStore,
   type WorkerRequest,
 } from '@system/work'
-import { CHECK_RUN_KIND, checkRunSchema } from '../../testing/support/check-run.ts'
+import { CHECK_OUTPUT_KIND, CHECK_RUN_KIND, CHECK_RUN_V2_KIND, checkRunSchema, checkRunV2Schema } from '../../testing/support/check-run.ts'
 import { agentWorker, type Account } from '../src/agent.ts'
 import { CAPTURE_CUT_MARKER, capture, cleanup, lazyVersion, prepare, subprocessSpawner } from '@system/attempt'
 import { prompt } from '../src/prompt.ts'
@@ -1138,6 +1138,66 @@ test("a reopen after a failing check has each failing check's command, exit code
     assert.match(text, /exit code: 1/)
     assert.match(text, /AssertionError: 2 !== 3/)
     assert.ok(prompt(ws, req).includes(join(ws.inputs, files[0]!)))
+  } finally {
+    await cleanup(ws)
+  }
+})
+
+test('a reopen after a failing check-run@2 writes its tails from the blobs into in/failure-1', async () => {
+  const { artifacts } = memoryArtifacts(
+    { ...TASK_KIND, content: taskSchema },
+    { ...GIT_TREE_KIND, content: gitTreeSchema },
+    { ...VERDICT_KIND, content: verdictSchema },
+    { ...CHECK_RUN_KIND, content: checkRunSchema },
+    { ...CHECK_RUN_V2_KIND, content: checkRunV2Schema },
+    { ...CHECK_OUTPUT_KIND, blob: true },
+  )
+  const producer = { type: 'system' as const, ref: 'test' }
+  const input = await task(artifacts, 'fix it', repo())
+  const blob = async (text: string) =>
+    (await artifacts.putBytes({ ...CHECK_OUTPUT_KIND, data: Buffer.from(text), mediaType: 'text/plain', classification: 'local-private', producer })).id
+  const failing = (
+    await artifacts.put({
+      ...CHECK_RUN_V2_KIND,
+      content: {
+        name: 'unit',
+        run: 'pnpm unit',
+        commit: 'c1',
+        exitCode: 1,
+        signal: null,
+        timedOut: false,
+        durationMs: 5,
+        stdout: await blob('AssertionError: 2 !== 3\n'),
+        stderr: await blob('stderr words\n'),
+      },
+      classification: 'local-private',
+      producer,
+    })
+  ).id
+  const subject = (await artifacts.put({ ...TASK_KIND, content: { instructions: 's' }, classification: 'local-private', producer })).id
+  const verdict = (
+    await artifacts.put({
+      ...VERDICT_KIND,
+      content: {
+        subject,
+        criteria: subject,
+        capability: 'code.required-checks',
+        verifier: { ref: 'v', version: '1' },
+        verdict: 'fail',
+        reason: 'failed: unit',
+        evidence: [failing],
+      },
+      inputs: [subject, failing],
+      classification: 'local-private',
+      producer,
+    })
+  ).id
+  const ws = await prepare(artifacts, request({ task: input, failure: verdict }, ['change']), join(root, 'ws-failure-v2'), undefined, reopen)
+  try {
+    const files = readdirSync(ws.inputs).filter((f) => f.startsWith('failure-'))
+    assert.deepEqual(files, ['failure-1-unit.txt'])
+    const text = readFileSync(join(ws.inputs, files[0]!), 'utf8')
+    assert.match(text, /--- stdout \(tail\) ---\nAssertionError: 2 !== 3\n\n--- stderr \(tail\) ---\nstderr words\n$/)
   } finally {
     await cleanup(ws)
   }

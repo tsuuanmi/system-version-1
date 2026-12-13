@@ -9,7 +9,17 @@ import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { subprocessSpawner, type Confiner } from '@system/attempt'
 import type { Artifacts } from '@system/artifacts/contract'
 import type { Capabilities } from '@system/work/contract'
-import { CHECKS_KIND, CHECK_RUN_KIND, DEFAULT_NAMED_TEST_TIMEOUT_SECONDS, checkRunSchema, checksSchema, requiredChecks } from './checks.ts'
+import {
+  CHECKS_KIND,
+  CHECK_OUTPUT_KIND,
+  CHECK_RUN_KIND,
+  CHECK_RUN_V2_KIND,
+  DEFAULT_NAMED_TEST_TIMEOUT_SECONDS,
+  checkRunSchema,
+  checkRunV2Schema,
+  checksSchema,
+  requiredChecks,
+} from './checks.ts'
 import { CHECK_LOAD_KIND, checkLoadSchema } from './load-evidence.ts'
 import { installCheck } from './install-check.ts'
 import { CITATION_CHECK_KIND, CITATION_CRITERIA_KIND, citationCheck, citationCheckSchema, citationCriteriaSchema } from './citations.ts'
@@ -81,6 +91,9 @@ export function apply(ctx: Context, config: Config): void {
     artifacts.registerKind({ ...CHECKS_KIND, content: checksSchema }),
     artifacts.registerKind({ ...CHECK_RUN_KIND, content: checkRunSchema }),
     artifacts.registerKind({ ...CHECK_LOAD_KIND, content: checkLoadSchema }),
+    // Item i-130: read only by this release; the release after writes both.
+    artifacts.registerKind({ ...CHECK_OUTPUT_KIND }),
+    artifacts.registerKind({ ...CHECK_RUN_V2_KIND, content: checkRunV2Schema }),
     artifacts.registerKind({ ...CITATION_CRITERIA_KIND, content: citationCriteriaSchema }),
     artifacts.registerKind({ ...CITATION_CHECK_KIND, content: citationCheckSchema }),
     artifacts.registerKind({ ...PLAN_ITEMS_CRITERIA_KIND, content: planItemsCriteriaSchema }),

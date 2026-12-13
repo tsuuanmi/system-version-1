@@ -14,7 +14,7 @@ import { CLOCKS, isSetup } from '@system/work/contract'
 import type { FailureFields } from '@system/work'
 import { confine, type EnvBind, type SandboxGetter } from './confine.ts'
 import { failureLine } from './reasons.ts'
-import type { Check, CheckRun } from './checks.ts'
+import type { Check, CheckRunV1 } from './checks.ts'
 import type { RunFacts } from './check-plan.ts'
 
 const TAIL = 16 * 1024
@@ -257,7 +257,7 @@ export async function runCheck(
   commit: string,
   home: string,
   alongside: boolean,
-): Promise<{ run: CheckRun; facts: RunFacts; failed?: string; fields?: FailureFields }> {
+): Promise<{ run: CheckRunV1; facts: RunFacts; failed?: string; fields?: FailureFields }> {
   const { spawner, now, sandbox, givenEnv, extra, binds, checkBase, path, scratch, node, pnpmVersion, stopped } = deps
   const started = now()
   const key = isSetup(check) ? undefined : await deps.keyOf(check, commit)
