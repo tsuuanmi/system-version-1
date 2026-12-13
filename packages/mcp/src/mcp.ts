@@ -382,7 +382,7 @@ const APPROVALS: Record<Kind, { tools: { name: string }[]; label: string }> = {
   releaseApprove: { tools: [releaseApproveTool], label: 'approving a commit for release' },
   accounts: { tools: [recheckTool, loginRemoteTool], label: 'rechecking or signing in an Account' },
 }
-/** The operator-record rows whose Host stamps `now` as the `date` when none is given, and answers a repeat from no receipt. */
+/** The operator-record rows whose Host stamps `now` as the `date` when none is given; the Host answers a repeat of their `commandId` from its `commands` table (i-52). */
 const DATED = new Set(['defect.add', 'defect.withdraw', 'artifact.confirm'])
 
 /** The kind a forwarded tool belongs to. */
@@ -685,8 +685,8 @@ export function createMcpServer(
         { once: true },
       )
     }
-    // The Host drops the `commandId` of these three rows and stamps `now` on a record without a `date`: the date is fixed here,
-    // at the first send, so a repeat after a lost reply is the same content-addressed Artifact. A date the caller gave is kept.
+    // The Host stamps `now` on a record without a `date`: the date is fixed here, at the first send, so the arguments of a repeat
+    // after a lost reply are the same ones as the first's. A date the caller gave is kept.
     const dated = DATED.has(method) && !('date' in given) ? { ...given, date: new Date().toISOString() } : given
     const params = withCommandId(row, dated, 'mcp-')
     const again = repeatable(row, params)

@@ -45,6 +45,7 @@ test('revertstore-1: after the revert the previous release shows the Work the ne
   const ran = await good
   assert.equal(ran.status, 0, ran.output)
   assert.match(ran.output, /the previous release read work:\S+ after the revert, with its terminal event/)
+  assert.match(ran.output, /the new release wrote a `commands` row with defect.add/)
   // Item i-51: refused while a Work has a future key, when the last release can answer; else the step says it is skipped.
   assert.match(
     ran.output,

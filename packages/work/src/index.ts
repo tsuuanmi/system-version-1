@@ -26,7 +26,7 @@ import { OperatorRecords, recordKind, registerRecordKinds } from './operator-rec
 import { readStatus, type ClaimTable, type GateOptions } from './gate.ts'
 import { AnchorError, WorkError } from './errors.ts'
 import { doneWhenFileTests, itemFileAnchorProblems } from './anchors.ts'
-import { Host, type HostOptions } from './host.ts'
+import { Host, type CommandsTable, type HostOptions } from './host.ts'
 import { ITEM_KIND, itemSchema, type ItemFile } from './item.ts'
 import type { Item } from './status-parse.ts'
 import { DEFAULT_STALL_MINUTES } from './live.ts'
@@ -61,7 +61,7 @@ export { type FailureFields } from './failure.ts'
 export { NewerReleaseError, type NewerWork } from './tolerant.ts'
 export { pin, snapshot } from './git.ts'
 export { type QuotaReading } from './headroom.ts'
-export { Host, type HostOptions } from './host.ts'
+export { Host, type CommandsTable, type HostOptions } from './host.ts'
 export { type LiveAttempt } from './live.ts'
 export { type RangeReport } from './measures.ts'
 export { type OutsideRun } from './outside.ts'
@@ -108,11 +108,18 @@ export interface ItemIdsTable {
   /** True when the row is there but this release cannot read it: a newer release's, never replaced (i-132). */
   unreadable(key: string): boolean
 }
+/** i-52: the first successful result of a command by its `commandId`; one row per `item.new`, `defect.add`, `defect.withdraw`, `artifact.confirm` and `release.approve` with a `commandId`, never pruned. */
+const commandSchema = z.object({ args: z.string(), result: z.unknown() }).strict()
 export const workDomain = defineDomain({
   name: 'system_work',
   version: 1,
   // Every table reads through `readStored` (Item i-39): a key this release does not know is dropped, anything else is an `UnreadableRecord`, so no stored row stops the open.
-  tables: { work: domainTable(readStored(workRecordSchema)), claims: domainTable(readStored(claimSchema)), item_ids: domainTable(readStored(itemIdsSchema)) },
+  tables: {
+    work: domainTable(readStored(workRecordSchema)),
+    claims: domainTable(readStored(claimSchema)),
+    item_ids: domainTable(readStored(itemIdsSchema)),
+    commands: domainTable(readStored(commandSchema)),
+  },
 })
 
 /**
@@ -225,6 +232,7 @@ interface HostStorage {
   table: GuardedWorkTable
   claims: ClaimTable
   itemIds: ItemIdsTable
+  commands: CommandsTable
   specs: SpecStore
 }
 
@@ -710,6 +718,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const table = guardedWorkTable(domain.table('work') as unknown as RawWorkTable)
   const claims = readable(domain.table('claims') as never) as unknown as ClaimTable
   const itemIds = readable(domain.table('item_ids') as never) as unknown as ItemIdsTable
+  const commands = readable(domain.table('commands') as never) as unknown as CommandsTable
   const specs = specStore(artifacts, dispose)
   ctx.effect(
     () => () => {
@@ -718,5 +727,5 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     'work kinds',
   )
   ctx.provide('capabilities', capabilities)
-  ctx.provide('work', new WorkService(capabilities, artifacts, { table, claims, itemIds, specs }, config))
+  ctx.provide('work', new WorkService(capabilities, artifacts, { table, claims, itemIds, commands, specs }, config))
 }

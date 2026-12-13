@@ -94,6 +94,7 @@ export interface Fixture {
       maxCpuPressure?: number
       logger?: HostOptions['logger']
       laneQuietMs?: number
+      commands?: HostOptions['commands']
     },
   ): Promise<Host>
 }

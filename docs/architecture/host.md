@@ -119,6 +119,10 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   with the event it caused ([work README](../../packages/work/README.md)). A repeat is answered from an index built
   at start, so it survives a restart; a refusal is remembered only while the Host runs; a `run` cut short has no
   receipt.
+- **Commands outside a Work (i-52):** `item.new`, `defect.add`, `defect.withdraw`, `artifact.confirm` and `release.approve` honour
+  `commandId` through `Host.command`: same check, same refusal and same joining as above, and the first successful result is
+  also kept in the `commands` table of the `system_work` domain, so a repeat after a restart gives the same `i-<n>` (one file)
+  or Artifact ID. `item.claim` and `item.release` stay in memory only.
 - **Implemented (H3), the socket and the operation table:** `packages/host-protocol`.
   Its README is the protocol (hello, 1 MiB frames, table rows, long calls) and the API reference, the latter generated
   from the
