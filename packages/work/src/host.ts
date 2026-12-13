@@ -291,7 +291,17 @@ export class Host {
     // The Items are read before the lane (git); the decision that touches the record stays in it, so "busy" is race-free.
     return this.once({ commandId: options.commandId, op: 'submit', args: admission }, async (command) => {
       const decide = await this.gate.deciding(this.controller.itemOf(admission), admission.force)
-      return this.lane(`submit ${workId ?? 'new Work'}`, () => this.controller.admit(admission, { workId, command, decide }))
+      return this.lane(`submit ${workId ?? 'new Work'}`, async () => {
+        // i-152: a first submit that failed past the record write (the claim delete) is not remembered (i-54); its resend answers from the
+        // stored Work, whatever a run appended since, and never writes the record again.
+        const stored = workId ? this.controller.get(workId) : undefined
+        if (stored && command) {
+          const receipt = stored.receipts?.find((r) => r.commandId === command.id)
+          if (receipt) await (this.sameCommand(command.id, receipt.args, command.args) ?? Promise.resolve())
+          return stored
+        }
+        return this.controller.admit(admission, { workId, command, decide })
+      })
     })
   }
 
