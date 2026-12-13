@@ -1,0 +1,79 @@
+title: A command whose commandId row this release cannot read is refused before
+  its act runs
+goal: "Found in the review of packages/work (2026-12-13). `Host.command` reads
+  `this.commandRows?.get(commandId)`; the `commands` table is wrapped by
+  `readable`, whose `get` returns `undefined` for an unreadable row (a row a
+  newer release wrote in a shape this release cannot read), so `command` sees no
+  row and runs `act`. Only then does `commandRows.put` refuse (`row ... needs a
+  newer release; it is not replaced`). After a revert, a resend of `item.new`,
+  `defect.add`, `defect.withdraw`, `artifact.confirm` or `release.approve` whose
+  commandId has such a row therefore does its act a second time (a second
+  `i-<n>` file, a second defect, a second approval) and only afterwards answers
+  with an error. i-132 settled the rule for the claims and item_ids tables: a
+  row that cannot be read counts as held and is never overwritten; it was not
+  applied to `commands`. Wanted: when the row of `commandId` is unreadable,
+  `Host.command` rejects with the same `needs a newer release` WorkError BEFORE
+  `act` runs, `act` runs zero times, the row's stored bytes are unchanged, and
+  the refusal is not remembered in memory (so after an update forward the same
+  commandId is answered from the row). Cases: (1) unreadable row, any op:
+  refused, act not run; (2) readable row, same args: answered from the row as
+  today; (3) readable row, different args: `commandId ... was used with
+  different arguments` as today; (4) no row: act runs once as today; (5) no
+  commandId: act runs, unchanged. Two calls at once with the same commandId and
+  an unreadable row: both reject, act never runs. The release before had no
+  `commands` table (i-52 is unreleased or the previous release ignores the
+  table), so there is no earlier behaviour to keep."
+anchors:
+  - path: packages/work/src/host.ts
+    excerpt: "    const row = this.commandRows?.get(commandId)"
+  - path: packages/work/src/index.ts
+    excerpt: "    unreadable,"
+  - path: packages/work/src/host.ts
+    excerpt: "  get(key: string): { args: string; result: unknown } | undefined"
+files:
+  - path: packages/work/src/host.ts
+    why: CommandsTable gains `unreadable?`; `command` refuses an unreadable row
+      before act
+  - path: packages/testing/smoke/newer-release.test.ts
+    why: "real Host: seed an unreadable commands row, send defect.add with that
+      commandId through MCP"
+  - path: packages/work/tests/host.test.ts
+    why: unit case with a counting act over a readable() table
+tests:
+  - path: packages/testing/smoke/newer-release.test.ts
+    name: through a real Host, a command whose commandId row a newer release wrote
+      is refused and its act does not run, the row unchanged
+    redFirst: true
+  - path: packages/work/tests/host.test.ts
+    name: a command with an unreadable commands row rejects with needs a newer
+      release and runs act zero times
+    redFirst: true
+entry: "packages/testing/smoke/newer-release.test.ts: stop the Host, insert an
+  unreadable row into u_system_work_commands under commandId c-1 (as the claims
+  row is inserted in the existing unreadable-claim case), start it, call
+  defect.add through MCP with commandId c-1"
+doneWhen:
+  - text: through a real Host, defect.add with a commandId whose stored row is
+      unreadable is refused with `needs a newer release`, no defect is recorded
+      and the row is byte-identical
+    test:
+      path: packages/testing/smoke/newer-release.test.ts
+      name: through a real Host, a command whose commandId row a newer release wrote
+        is refused and its act does not run, the row unchanged
+  - text: Host.command with an unreadable row never calls act
+    test:
+      path: packages/work/tests/host.test.ts
+      name: a command with an unreadable commands row rejects with needs a newer
+        release and runs act zero times
+intent: 893ca27d3ac8
+tier: economy
+invariants:
+  - A readable row is answered from the row exactly as today
+  - No regex over the English text of the error in the code that decides; the
+    row is recognised by `unreadable`
+  - A stored row is never rewritten
+outOfScope:
+  - Reading a newer release's row
+  - Other tables (claims, item_ids are i-132)
+  - Any new key in a stored record
+id: i-148

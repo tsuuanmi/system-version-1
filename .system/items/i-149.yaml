@@ -1,0 +1,97 @@
+title: A rerun of system update that finishes a pending install check marks
+  itself the live updater
+goal: "Item i-92 lets `system update` on the commit that is already current
+  finish a pending install check whose updater is dead. Today that rerun does it
+  without changing the Install record: `packages/install/bin/update.mjs` (`if
+  (pending && !updateAlive(stored))`) calls `finishInstallCheck` and the record
+  on disk keeps the DEAD `updatePid` of the killed update. The Host's guard is
+  only `finishPending`'s `if (updateAlive(record, alive)) return 0`, so a Host
+  that starts (or restarts) while the rerun waits for its install-check Work
+  sees a pending record whose updater is dead and runs `system update
+  --finish-pending`, which submits a SECOND install-check Work. Two afterInstall
+  runs at once is what i-92 says must not happen; when one passes and the other
+  fails, one side removes the record while the other switches `current` back to
+  the previous release and writes `installCheck: { verdict: 'failed' }`, so the
+  end state depends on which finishes last. The likeliest way in: `system
+  update` is killed during the drain (the longest wait), the operator reruns it
+  before the old Host has drained, and the new Host starts during the rerun. The
+  smoke test `packages/testing/smoke/pending-install-check.test.ts` only covers
+  `hostFirst: true` (the Host starts before the rerun), which is why this passes
+  today. Wanted behaviour: while a rerun finishes the check, the Install record
+  names the rerun's own pid as `updatePid`, so `finishPending` of a Host that
+  starts then returns 0 and leaves the check to the rerun (exactly as it does
+  for a live first updater). Cases: (a) rerun then Host: exactly one
+  install-check Work exists, whatever the verdict; (b) the rerun passes: the
+  record is removed and `current` stays; (c) the rerun's check fails: `current`
+  is switched back, the record keeps `installCheck.verdict: failed`; (d) the
+  rerun is killed too: its pid is dead, so a Host that starts afterwards
+  finishes the check as before (i-92); (e) two reruns at once: the update lock
+  of i-91 already refuses the second, unchanged. The key `updatePid` already
+  exists in the record and is written by `save` and by the switch, so no new key
+  is added and the previous release reads the record unchanged. The previous
+  release's rerun on the current commit with a pending check only logged and did
+  nothing, so no earlier behaviour is kept for this branch."
+anchors:
+  - path: packages/install/bin/update.mjs
+    excerpt: "      if (pending && !updateAlive(stored)) {"
+  - path: packages/install/bin/update.mjs
+    excerpt: "  if (updateAlive(record, alive)) return 0"
+  - path: packages/install/bin/update.mjs
+    excerpt: "      record = { ...record, ...fields, updatePid: process.pid }"
+  - path: packages/testing/smoke/pending-install-check.test.ts
+    excerpt: "    if (hostFirst) setPid(process.pid)"
+files:
+  - path: packages/install/bin/update.mjs
+    why: the rerun branch writes updatePid of its own process into the Install
+      record before finishInstallCheck
+  - path: packages/install/tests/update.test.ts
+    why: "unit test: during the rerun's install-check submit the record on disk
+      names the rerun's pid"
+  - path: packages/testing/smoke/pending-install-check.test.ts
+    why: a scenario in which the rerun starts BEFORE the Host starts and exactly one
+      install-check Work exists
+tests:
+  - path: packages/install/tests/update.test.ts
+    name: a rerun that finishes a pending install check of a dead updater records
+      its own pid while the check runs
+    redFirst: true
+  - path: packages/testing/smoke/pending-install-check.test.ts
+    name: "a Host that starts while a rerun of the update finishes the install check
+      leaves the check to the rerun: one install-check Work"
+    redFirst: true
+entry: packages/testing/smoke/pending-install-check.test.ts
+doneWhen:
+  - text: With a pending record whose updatePid is dead, `current` on the commit and
+      the rerun's install-check submit in flight, the record on disk has
+      `updatePid === process.pid` (the test's fake run reads the record file
+      during `work submit ... install-check.yaml`)
+    test:
+      path: packages/install/tests/update.test.ts
+      name: a rerun that finishes a pending install check of a dead updater records
+        its own pid while the check runs
+  - text: "A real Host started while the rerun waits for its check does not submit a
+      second install-check Work: `work list` shows exactly one Work of workflow
+      install-check, and the rerun's exit code and the record follow its
+      verdict"
+    test:
+      path: packages/testing/smoke/pending-install-check.test.ts
+      name: "a Host that starts while a rerun of the update finishes the install check
+        leaves the check to the rerun: one install-check Work"
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - "This is on the update path: it is rehearsed by hand before merge (`node
+    --test packages/install/tests/upgrade-rehearsal.test.ts`), not only by the
+    Item's checks"
+  - "No new key in the Install record: only the existing `updatePid` is written,
+    with the same meaning"
+  - A live first updater is still left alone by the Host (the existing hostFirst
+    scenario passes unchanged)
+  - No total-time limit and no sleep added to make the smoke test pass; wait for
+    a condition
+outOfScope:
+  - Making `--finish-pending` take the update lock (the second interleaving of
+    the review, an operator decision)
+  - The release branch fetched by the update
+  - Changing how `isAlive` judges a pid
+id: i-149

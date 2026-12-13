@@ -1,0 +1,66 @@
+title: An error thrown while a setup check starts is a setup failure, not a
+  Worker that threw
+goal: "Found by review on dev at 68a20f0c. In `attemptSetup`,
+  `mkdtempSync(join(root, 'system-setup-'))` and `runCheck(...)` sit outside any
+  catch that turns a throw into `{ failed }`. `runCheck` calls `confine`, which
+  throws `SandboxRefused('the sandbox layer cannot start: the sandbox service
+  (the sandbox-local row) is not mounted')` when the getter the verifiers plugin
+  always passes (`const sandbox = () => ctx.get('sandbox')`) answers nothing.
+  The rejection travels through `runAttempt` (try/finally, no catch) to
+  `executeWorker`, which records `the Worker threw: ...` with `failure: { kind:
+  'adapter', cause: 'worker-threw' }`, so the reason says the Worker threw when
+  no Worker ran. Wanted behaviour: any error thrown inside the setup (directory
+  creation, the sandbox refusal, a spawn error) returns `{ failed: { check,
+  reason, fields } }` with the check's name (the checks file when no check had
+  started) and the error's message in the reason, so the Attempt ends as
+  `toolchain`/`setup` with `setup check <name> failed before the Worker started:
+  <message>`; the scratch directory is still removed. A stop (the signal
+  aborted) stays a stop, not a failure. A passing setup and a failing check:
+  unchanged. Two calls at once: each has its own scratch. What the release
+  before did: it had no setup checks, so there is nothing earlier to keep. This
+  Item follows those that change the same function."
+anchors:
+  - path: packages/verifiers/src/attempt-setup.ts
+    excerpt: "    const scratch = mkdtempSync(join(root, 'system-setup-'))"
+  - path: packages/verifiers/src/attempt-setup.ts
+    excerpt: "        const out = await runCheck(deps, check, worktree, '', scratch,
+      false)"
+  - path: packages/verifiers/src/confine.ts
+    excerpt: "  if (!confiner) throw new SandboxRefused('the sandbox layer cannot
+      start: the sandbox service (the sandbox-local row) is not mounted')"
+  - path: packages/work/src/worker-attempt.ts
+    excerpt: "        reason: `the Worker threw: ${(error as Error).message}`,"
+files:
+  - path: packages/verifiers/src/attempt-setup.ts
+    why: a throw inside the setup becomes a failed result
+  - path: packages/verifiers/tests/verifiers.test.ts
+    why: pins the result with a sandbox getter that answers nothing
+tests:
+  - path: packages/verifiers/tests/verifiers.test.ts
+    name: attemptSetup with no sandbox mounted returns failed with the refusal and
+      does not reject
+    redFirst: true
+entryNone: a Host built from a profile always mounts the sandbox row the
+  verifiers plugin asks for, so no CLI, Host or MCP call can make the getter
+  answer nothing; the test calls the exported attemptSetup with a getter that
+  returns undefined, the case the real getter has when the row is absent
+doneWhen:
+  - text: "`attemptSetup({ sandbox: () => undefined, ... })(worktree, {})` on a
+      worktree with one setup check resolves to `{ failed: { check, reason } }`
+      whose reason holds the refusal message, and does not reject"
+    test:
+      path: packages/verifiers/tests/verifiers.test.ts
+      name: attemptSetup with no sandbox mounted returns failed with the refusal and
+        does not reject
+after:
+  - i-156
+intent: 893ca27d3ac8
+tier: economy
+invariants:
+  - "No pattern over error text: the failure is made from the caught error's
+    message as given"
+  - A stop by the signal is not turned into a setup failure
+outOfScope:
+  - Skipping setup when no sandbox is mounted
+  - Changing confine
+id: i-157

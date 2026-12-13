@@ -1,0 +1,87 @@
+title: tasks/get and tasks/cancel answer -32603, not 'no task', while the Host
+  is upgrading
+goal: "Found by the front review (2026-12-13). i-121 made tasks/get answer
+  -32603 (poll again) when the Host does not answer and -32602 `no task <id>`
+  only when it answered and refused. The test for a refusal is `answeredRefusal`
+  in `packages/mcp/src/mcp.ts`, true for every `RpcError`. But `hello` answers
+  `RpcError(UPGRADING)` (-32002, `packages/host-protocol/src/index.ts`) while
+  the Host drains for an upgrade, and `connectHello` rethrows it once the
+  connect retry is over and `keepTrying` says no; `forwarded` -> `link` ->
+  `failed` -> `explain` returns that `RpcError` unchanged. So `tasks/get` for a
+  running Work, during `system update` of a Host with a long attempt, answers
+  -32602 `no task <id>` and the Tasks client stops polling a live Work;
+  `tasks/cancel` does the same (`if (error instanceof RpcError) return
+  refuse(-32602, ...)`), so a cancel is reported as an unknown task and is not
+  sent. The CLI already counts UPGRADING as 'did not answer' (`hostDidNotAnswer`
+  in `packages/host-protocol/src/client.ts`). Wanted behaviour, by case: (1) an
+  error for which `hostDidNotAnswer` is true (NotRunning, NotAnswering,
+  `RpcError` with code UPGRADING, of this process's class or another release's
+  same-named class) is -32603 with the message, in both `tasks/get` and
+  `tasks/cancel`; (2) any other `RpcError` (the Host answered and refused:
+  unknown Work) stays -32602 `no task <id>: ...`; (3) any other error stays
+  -32603. Two polls at once are independent. Previous release: -32602 for
+  UPGRADING; a Work that existed read as no task."
+anchors:
+  - path: packages/mcp/src/mcp.ts
+    excerpt: "      if (answeredRefusal(error)) return refuse(-32602, `no task
+      ${taskId}: ${(error as Error).message}`)"
+  - path: packages/mcp/src/mcp.ts
+    excerpt: "        if (error instanceof RpcError) return refuse(-32602, `no task
+      ${taskId}: ${error.message}`)"
+  - path: packages/host-protocol/src/index.ts
+    excerpt: "      const upgrading = error instanceof RpcError && error.code ===
+      UPGRADING"
+  - path: packages/host-protocol/src/client.ts
+    excerpt: "export const hostDidNotAnswer = (error: unknown): boolean =>
+      isNotRunning(error) || isNotAnswering(error) || (isRpcError(error) &&
+      error.code === UPGRADING)"
+files:
+  - path: packages/mcp/src/mcp.ts
+    why: answeredRefusal excludes hostDidNotAnswer errors, and tasks/cancel uses the
+      same test instead of a bare instanceof RpcError
+  - path: packages/mcp/tests/mcp.test.ts
+    why: "an open that rejects with RpcError(UPGRADING): tasks/get and tasks/cancel
+      answer -32603; an unknown-Work refusal stays -32602"
+  - path: packages/testing/smoke/mcp-2026.test.ts
+    why: "through a real Host: tasks/get and tasks/cancel of an unknown Work still
+      answer -32602"
+tests:
+  - path: packages/mcp/tests/mcp.test.ts
+    name: tasks/get and tasks/cancel answer -32603 when the Host answers UPGRADING,
+      and -32602 for a refusal
+    redFirst: true
+  - path: packages/testing/smoke/mcp-2026.test.ts
+    name: "mcptask-2: through a real Host, tasks/cancel of a running Work's task
+      cancels the Work and acknowledges; for an ended Work it acknowledges and
+      changes nothing; an unknown ID gets -32602"
+entryNone: an UPGRADING answer to hello needs a Host that is draining for other
+  code with the retry over; the smoke tests cannot hold a Host in that state
+  without a second release (the mcp-update smoke does that but takes minutes).
+  The test gives createMcpServer an `open` that rejects with
+  RpcError(UPGRADING), the one call the front makes; the real-Host smoke test
+  named keeps the -32602 case
+doneWhen:
+  - text: With an `open` rejecting `RpcError(UPGRADING)`, `tasks/get` and
+      `tasks/cancel` answer error code -32603, not -32602
+    test:
+      path: packages/mcp/tests/mcp.test.ts
+      name: tasks/get and tasks/cancel answer -32603 when the Host answers UPGRADING,
+        and -32602 for a refusal
+  - text: An unknown Work through a real Host still answers -32602 `no task`
+    test:
+      path: packages/testing/smoke/mcp-2026.test.ts
+      name: "mcptask-2: through a real Host, tasks/cancel of a running Work's task
+        cancels the Work and acknowledges; for an ended Work it acknowledges and
+        changes nothing; an unknown ID gets -32602"
+intent: 893ca27d3ac8
+tier: economy
+invariants:
+  - Error classes are matched by class or code, never by message text
+  - A terminal task status is never answered for a Host that did not answer
+  - Another release's same-named error class counts as the same
+outOfScope:
+  - Resending writes after a restart
+  - Other MCP tools' error text
+id: i-154
+after:
+  - i-146
