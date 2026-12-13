@@ -102,3 +102,28 @@ test('an Artifact a newer release wrote is named by ID in `unreadable`, and the 
   assert.deepEqual(report.unreadable, [`sha256:${'a'.repeat(64)}`])
   assert.ok(report.problems.some((p) => p.includes('sha256:aaaa') && p.includes('newer release')))
 })
+
+test('a Work naming an Artifact a newer release wrote is not told its Artifact is not stored', async () => {
+  const { artifacts } = memoryArtifacts(NOTE)
+  const newerId = `sha256:${'b'.repeat(64)}`
+  const wrapped = Object.assign(Object.create(artifacts), {
+    get: (id: string) => (id === newerId ? { state: 'unreadable', id, message: 'newer' } : artifacts.get(id)),
+  }) as typeof artifacts
+  const works = memoryWorkTable()
+  works.rows.set('work:new', record('work:new', [{ type: 'terminal', seq: 1, at: 'now', outcome: 'succeeded', reason: 'ok', results: { change: newerId } }]))
+  const report = await checkStore({
+    works,
+    artifacts: wrapped,
+    newerArtifacts: [{ id: newerId, kind: 'unreadable', details: 'does not read at envelope.kind' }],
+  })
+  assert.equal(report.ok, false)
+  assert.deepEqual(report.unreadable, [newerId])
+  assert.ok(report.problems.some((p) => p.includes(`Artifact ${newerId}`) && p.includes('newer release')))
+  assert.deepEqual(
+    report.problems.filter((p) => p.includes('work:new') && p.includes(newerId)),
+    [],
+  )
+  works.rows.set('work:gone', record('work:gone', [{ type: 'terminal', seq: 1, at: 'now', outcome: 'succeeded', reason: 'ok', results: { change: GONE } }]))
+  const again = await checkStore({ works, artifacts: wrapped })
+  assert.ok(again.problems.some((p) => p.includes('work:gone') && p.includes('is not stored')))
+})
