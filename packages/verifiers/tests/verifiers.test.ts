@@ -5,9 +5,9 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, readdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import type { Spawner } from '@system/attempt'
 import type { Artifacts } from '@system/artifacts/contract'
@@ -2844,4 +2844,19 @@ test('attemptSetup gives a setup check the checkEnv and the writable cache, and 
 
   assert.deepEqual(await setup(repo('checks:\n  - name: unit\n    run: "true"\n    setup: false\n'), {}), { ran: [] })
   assert.deepEqual(await setup(repo(), {}), { ran: [] })
+})
+
+test('attemptSetup with no sandbox mounted returns failed with the refusal and does not reject', async () => {
+  const setup = attemptSetup({ spawner: processSpawner, sandbox: () => undefined })
+  const worktree = repo('checks:\n  - name: sync\n    run: echo hi > hi.txt\n    setup: true\n')
+  const got = await setup(worktree, {})
+  assert.ok('failed' in got)
+  assert.equal(got.failed.check, 'sync')
+  assert.match(got.failed.reason, /sandbox service/)
+  assert.ok(!existsSync(join(worktree, 'hi.txt')))
+  assert.deepEqual(
+    readdirSync(dirname(worktree)).filter((name) => name.startsWith('system-setup-')),
+    [],
+    'the scratch is removed',
+  )
 })

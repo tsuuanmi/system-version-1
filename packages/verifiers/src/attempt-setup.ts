@@ -44,9 +44,11 @@ export function attemptSetup({ spawner, now = Date.now, checkEnv = {}, checkWrit
     if ('error' in bindings) return fail(CHECKS_FILE, bindings.error)
     // The scratch (HOME) lies in the Attempt's own directory, the Sandbox's writable root, which holds the worktree: a root elsewhere would leave the worktree unbound.
     const root = dirname(worktree)
-    const scratch = mkdtempSync(join(root, 'system-setup-'))
     const stopped = new Set<number>()
+    let scratch: string | undefined
+    let current = CHECKS_FILE
     try {
+      scratch = mkdtempSync(join(root, 'system-setup-'))
       let deps
       try {
         deps = checkRunDeps({
@@ -69,6 +71,7 @@ export function attemptSetup({ spawner, now = Date.now, checkEnv = {}, checkWrit
       const ran: string[] = []
       for (const check of setup) {
         if (signal?.aborted) return fail(check.name, `${check.name} (stopped)`)
+        current = check.name
         const out = await runCheck(deps, check, worktree, '', scratch, false)
         // A stop (cancel, time limit, stall) ended the check's process: the result is the stop, not the check's exit.
         if (signal?.aborted) return fail(check.name, `${check.name} (stopped)`)
@@ -76,8 +79,11 @@ export function attemptSetup({ spawner, now = Date.now, checkEnv = {}, checkWrit
         ran.push(check.name)
       }
       return { ran }
+    } catch (error) {
+      // An error thrown while a check starts (scratch, sandbox refusal, spawn) is a setup failure; a stop stays a stop.
+      return fail(current, signal?.aborted ? `${current} (stopped)` : (error as Error).message)
     } finally {
-      rmSync(scratch, { recursive: true, force: true })
+      if (scratch) rmSync(scratch, { recursive: true, force: true })
     }
   }
 }
