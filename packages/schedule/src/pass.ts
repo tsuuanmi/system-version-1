@@ -9,7 +9,7 @@ import { CLOCKS, countedFailedWorks, dshHomeFromEnv, factsOf } from '@system/wor
 import type { WorkRecord } from '@system/work'
 import { errorLine, explain, type HostClient } from '@system/host-protocol/client'
 import { namedPaths, parseStatusItems, trackedFiles, type ParsedStatusItem, type StatusItems } from './candidates.ts'
-import { prepareWork, runAndMaybeRetry, skipReason, type ItemCarryResult } from './carry.ts'
+import { claimAndSubmit, prepareWork, runAndMaybeRetry, skipReason, type ItemCarryResult } from './carry.ts'
 import { heldWorks, type HeldWork } from './held.ts'
 import type { ItemsIo } from './io.ts'
 import { acquirePassLock } from './lock.ts'
@@ -276,8 +276,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                     item.itemLine,
                     failed.length ? factsOf(failed.at(-1)!).failedVerdict : undefined,
                   )
-                  await host.call('item.claim', { repository: item.repository, item: item.id, who: me })
-                  firstWorkId = await submit()
+                  firstWorkId = await claimAndSubmit(host, { repository: item.repository, item: item.id, who: me }, item.kind === 'claimed', submit)
                 } catch (error) {
                   if (isHostDown(error)) throw error
                   const reason = singleLine(error instanceof Error ? error.message : String(error))

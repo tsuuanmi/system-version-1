@@ -223,3 +223,31 @@ test('a Pass whose first Item cannot be resubmitted records it failed and still 
   assert.match(report, /- m-1: Item m-1 needs Anchors/)
   assert.equal(lines(sent).length, 1, ran.stderr)
 })
+
+test('a Pass whose submit is refused leaves the Item unclaimed', { timeout: 180_000 }, async () => {
+  await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
+  const repo = repository('refused', 'r-1', 'Refused submit')
+  // task.new accepts the Item, but work.submit refuses a Workflow whose verifier no plugin provides, after the Pass took the Claim.
+  writeFileSync(
+    join(repo, 'workflows', 'develop.yaml'),
+    stringify({
+      schema: 'system.workflow/v1',
+      id: 'develop',
+      version: 1,
+      steps: [
+        { id: 'implement', capabilities: ['repo.write', 'develop.implement', 'tier.standard'], inputs: { task: '$work.input' }, outputs: ['change'] },
+        { id: 'check', dependsOn: ['implement'], verify: { capability: 'no.such.verifier', subject: '$steps.implement.change', criteria: 'x-v1' } },
+      ],
+    }),
+  )
+  gitIn(repo, ['add', '.'])
+  gitIn(repo, ['commit', '--quiet', '-m', 'workflow nobody can verify'])
+  const ran = system(['items', 'carry', '--schedule', schedule('refused', repo)])
+  assert.match(ran.stderr, /r-1 failed:/, ran.stderr)
+  const status = JSON.parse(cli.run(['status', '--json', '--repo', repo, '--item', 'r-1']).stdout) as {
+    items: { id: string; state: string; claimedBy?: string }[]
+  }
+  const item = status.items.find((i) => i.id === 'r-1')!
+  assert.equal(item.claimedBy, undefined)
+  assert.equal(item.state, 'todo')
+})
