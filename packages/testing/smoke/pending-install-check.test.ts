@@ -29,8 +29,10 @@ async function scenario(
     c2: string
     link: () => string | undefined
     rerun: () => Promise<number | null>
+    running: Promise<number | null> | undefined
+    works: () => string[]
   }) => Promise<void>,
-  { hostFirst = false }: { hostFirst?: boolean } = {},
+  { hostFirst = false, rerunFirst = false }: { hostFirst?: boolean; rerunFirst?: boolean } = {},
 ) {
   const base = mkdtempSync('/tmp/sm-pic-')
   const home = join(base, 'home')
@@ -98,15 +100,7 @@ async function scenario(
     }
     // With hostFirst the Host starts while an updater is alive (this test), so it leaves the check; the updater then dies.
     if (hostFirst) setPid(process.pid)
-    // Nobody is left to verify: the unit (here, the test) just starts the Host on `current`.
-    const host = await cli.start()
-    if (hostFirst) {
-      await new Promise((resolve) => setTimeout(resolve, 3000))
-      assert.ok(existsSync(recordFile), 'the Host ran the check of a live updater')
-      const dead = spawn(process.execPath, ['-e', '0'])
-      await new Promise((resolve) => dead.on('exit', resolve))
-      setPid(dead.pid!)
-    }
+    let rerunPid: number | undefined
     const rerun = () =>
       new Promise<number | null>((resolve) => {
         const again = spawn(
@@ -121,10 +115,36 @@ async function scenario(
           ],
           { env: cli.env, stdio: 'ignore' },
         )
+        rerunPid = again.pid
         again.on('exit', (code) => resolve(code))
       })
+    // Nobody is left to verify: the unit (here, the test) just starts the Host on `current`.
+    // With rerunFirst the rerun finishes the check of the dead updater before the Host starts, so it must name itself in the record.
+    const running = rerunFirst ? rerun() : undefined
+    if (running)
+      await until(
+        'the rerun to name itself in the Install record',
+        () => rerunPid !== undefined && JSON.parse(readFileSync(recordFile, 'utf8')).updatePid === rerunPid,
+      )
+    const host = await cli.start()
+    if (hostFirst) {
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+      assert.ok(existsSync(recordFile), 'the Host ran the check of a live updater')
+      const dead = spawn(process.execPath, ['-e', '0'])
+      await new Promise((resolve) => dead.on('exit', resolve))
+      setPid(dead.pid!)
+    }
     await check({
       rerun,
+      running,
+      // `work list` names the pinned spec, not the Workflow, so the install-check Works are the ones whose step is `install` (the release check Work of the killed update is another).
+      works: () =>
+        cli
+          .run(['work', 'list'])
+          .stdout.split('\n')
+          .filter(Boolean)
+          .map((line) => line.split(' ')[0]!)
+          .filter((id) => cli.run(['work', 'show', id]).stdout.includes('"stepId": "install"')),
       base,
       stderr: () => host.stderr(),
       c1,
@@ -199,6 +219,32 @@ describe('pending install check', { concurrency: true }, () => {
         assert.equal(JSON.parse(readFileSync(join(base, 'pending-install-check.json'), 'utf8')).installCheck.verdict, 'failed')
       },
       { hostFirst: true },
+    )
+  })
+
+  test('a Host that starts while a rerun of the update finishes the install check leaves the check to the rerun: one install-check Work', {
+    timeout: 300_000,
+  }, async () => {
+    await scenario(
+      'true',
+      async ({ base, c2, link, running, works }) => {
+        assert.equal(await running, 0)
+        assert.equal(works().length, 1)
+        assert.ok(!existsSync(join(base, 'pending-install-check.json')))
+        assert.equal(link(), `releases/${c2}`)
+      },
+      { rerunFirst: true },
+    )
+    await scenario(
+      'false',
+      async ({ base, c1, link, running, stderr }) => {
+        assert.equal(await running, 1)
+        // A failed check switches back and the Host upgrades away (no Works to list); its log shows it ran no check of its own.
+        assert.doesNotMatch(stderr(), /verifying the install of/)
+        assert.equal(link(), `releases/${c1}`)
+        assert.equal(JSON.parse(readFileSync(join(base, 'pending-install-check.json'), 'utf8')).installCheck.verdict, 'failed')
+      },
+      { rerunFirst: true },
     )
   })
 })

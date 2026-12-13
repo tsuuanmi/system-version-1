@@ -257,6 +257,23 @@ test('the commit already current is nothing to do', async () => {
   assert.ok(!m.ran.some((line) => line.includes('corepack') || line.includes('task new')))
 })
 
+test('a rerun that finishes a pending install check of a dead updater records its own pid while the check runs', async () => {
+  const m = machine({ current: SHA })
+  m.written.set(
+    `/i/${PENDING}`,
+    JSON.stringify({ commit: SHA, previous: `releases/${OLD}`, task: 'sha256:task', workflow: '/i/install-check.yaml', updatePid: 2 ** 22 + 1 }),
+  )
+  const seen: unknown[] = []
+  const run = m.deps.run
+  m.deps.run = async (command: string, args: string[], cwd?: string) => {
+    if (args.includes('work') && args.some((a) => a.endsWith('install-check.yaml'))) seen.push(JSON.parse(m.written.get(`/i/${PENDING}`)!).updatePid)
+    return run(command, args, cwd)
+  }
+  assert.equal(await update(m.deps), 0)
+  assert.deepEqual(seen, [process.pid])
+  assert.equal(m.written.has(`/i/${PENDING}`), false)
+})
+
 test('the first install makes current and says how to start the Host, without asking one', async () => {
   const m = machine()
   assert.equal(await update(m.deps), 0)
