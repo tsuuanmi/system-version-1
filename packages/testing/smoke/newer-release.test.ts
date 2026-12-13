@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, test } from 'node:test'
 import { stringify } from 'yaml'
-import { systemCli } from '../support/cli.ts'
+import { fakeAgent, systemCli } from '../support/cli.ts'
 import { withFakes } from '../support/fakes.ts'
 import { mergedWork } from '../support/records.ts'
 import { connectMcp } from '../support/mcp.ts'
@@ -23,7 +23,26 @@ const until = async (what: string, ok: () => boolean) => {
 
 before(async () => {
   assert.equal(cli.run(['init']).status, 0)
-  writeFileSync(join(home, 'profiles', 'system', 'cordis.patch.yml'), withFakes({ workers: ['repo.write'] }))
+  // One real-runtime Account that can start (a stub command and a stored token), so a Pass can carry a Ready Item.
+  const accounts = `- id: runtime-cli
+  config:
+    $patch: replace
+    accounts:
+      - ref: claude-code/1
+        runtime: claude-code
+        capabilities: [develop.implement]
+        command: ${fakeAgent}
+        tokenRef: CLAUDE_CODE_OAUTH_TOKEN
+`
+  writeFileSync(
+    join(home, 'profiles', 'system', 'cordis.patch.yml'),
+    accounts +
+      withFakes({
+        workers: ['repo.write', 'develop.implement', 'tier.standard'],
+        verifiers: ['code.required-checks'],
+        effects: ['git.publish'],
+      }),
+  )
   // the Host has not run yet, so the table does not exist: start once to create the unit, then stop
   await cli.start({ env: held })
   await cli.stop()
@@ -36,6 +55,7 @@ before(async () => {
   put.run('work:newevent', JSON.stringify(event))
   open.close()
   await cli.start({ env: held })
+  assert.equal(cli.run(['credentials', 'set', 'CLAUDE_CODE_OAUTH_TOKEN'], { input: 'fake-token\n', terminal: true }).status, 0)
 })
 
 after(async () => {
@@ -142,6 +162,45 @@ test('through a real Host, an Item whose Work a newer release wrote is doing, a 
   }
   assert.equal(row(workId), frozenText, 'the stored record is unchanged')
   assert.ok(!cli.run(['work', 'list']).stdout.includes(workId), 'a frozen Work has no work list row')
+})
+
+test('a Pass skips an Item whose Work a newer release wrote and carries the next Ready Item', { timeout: 180_000 }, async () => {
+  const ready = realpathSync(mkdtempSync(join(home, 'ready-')))
+  const git = (...args: string[]) => gitIn(ready, args)
+  git('init', '-q', '-b', 'dev')
+  writeFileSync(join(ready, 'README.md'), 'Aim: smoke test\n')
+  mkdirSync(join(ready, '.system', 'items'), { recursive: true })
+  mkdirSync(join(ready, 'workflows'), { recursive: true })
+  writeFileSync(
+    join(ready, '.system', 'items', 'r-1.yaml'),
+    stringify({
+      id: 'r-1',
+      title: 'Ready',
+      goal: 'Carry out r-1',
+      anchors: [{ path: 'README.md', excerpt: 'Aim:' }],
+      files: [{ path: 'README.md', why: 'smoke test' }],
+      tests: [{ path: 'tests/r-1.test.ts', name: 'r-1' }],
+      entryNone: 'smoke test',
+      doneWhen: [{ text: 'it passes' }],
+    }),
+  )
+  git('add', '.')
+  git('commit', '-qm', 'init')
+  const file = join(home, 'newer.yaml')
+  writeFileSync(file, `kind: items\nrepositories: [${project}, ${ready}]\nat: daily\n`)
+  const ran = cli.run(['items', 'carry', '--schedule', file], { env: { SYSTEM_SCHEDULE_NOTIFY_COMMAND: 'true' } })
+  const reportText = cli.run(['artifact', 'cat', ran.stdout.trim()]).stdout
+  // The stub Worker changes nothing, so r-1 ends `succeeded` (not merged), which the Pass counts as not carried to a merge: only the
+  // newer-release skip must not add an error, and the Pass must reach r-1 at all.
+  assert.doesNotMatch(ran.stderr, /failed|cannot|no Work/, ran.stderr)
+  assert.match(reportText, /\| r-1 \|.*\| succeeded \|/, reportText)
+  assert.match(ran.stderr, new RegExp(`skipping p-2: ${workId} needs a newer release`))
+  const works = JSON.parse(cli.run(['work', 'list', '--json']).stdout) as { item?: string }[]
+  assert.ok(
+    works.some((w) => w.item === 'r-1'),
+    'the Ready Item was carried',
+  )
+  assert.equal(row(workId), frozenText, 'the stored record is unchanged')
 })
 
 test('through a real Host, force lifts the freeze of an Item whose Work a newer release wrote for a Work submit and for an item claim', {
