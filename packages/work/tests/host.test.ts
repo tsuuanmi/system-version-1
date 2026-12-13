@@ -289,8 +289,37 @@ test('a refusal is remembered: the same retry again gives the same error, a diff
   const args = { caller, reason: 'again', commandId: 'retry-1' }
   const first = await host.retry(id, args).catch((error: Error) => error)
   assert.match((first as Error).message, /only failed, cancelled or held Work is retried/)
-  assert.equal(await host.retry(id, args).catch((error: Error) => error), first)
+  assert.notEqual(await host.retry(id, args).catch((error: Error) => error), first, 'a refusal that began nothing is decided again')
+  await assert.rejects(host.retry(id, { ...args, reason: 'other' }), /only failed, cancelled or held Work is retried/, 'nothing is remembered to differ from')
+  await host.close()
+})
+
+test('a refusal that began nothing is not remembered: the same commandId is decided again, one that had begun keeps its failure', async () => {
+  const f = fixture()
+  const host = await f.startHost(newHome())
+  const { id } = await host.submit(f.admission('brainstorm.yaml'))
+  const args = { caller, reason: 'again', commandId: 'retry-2' }
+  await assert.rejects(host.retry(id, args), /only failed, cancelled or held Work is retried/)
+  assert.equal(((await host.cancel(id, { caller, reason: 'stop' })) as unknown as WorkRecord).state.status, 'cancelled')
+  assert.equal((await host.retry(id, args)).state.status, 'succeeded', 'the cause is gone, so the same commandId runs')
+  assert.equal((await host.retry(id, args)).state.status, 'succeeded', 'a result is remembered')
   await assert.rejects(host.retry(id, { ...args, reason: 'other' }), /different arguments/)
+  await assert.rejects(host.retry(id, { ...args, reason: 'other' }), /different arguments/)
+
+  const once = (host as unknown as { once(c: object, act: (c: unknown, begin: () => void) => Promise<unknown>): Promise<unknown> }).once.bind(host)
+  let tries = 0
+  const began = async (_: unknown, begin: () => void) => {
+    tries++
+    begin()
+    throw new Error('after begin')
+  }
+  const joined = [once({ commandId: 'b-1', op: 'x', args: {} }, began)]
+  joined.push(once({ commandId: 'b-1', op: 'x', args: {} }, began))
+  const [one, two] = await Promise.allSettled(joined)
+  assert.equal((one as PromiseRejectedResult).reason, (two as PromiseRejectedResult).reason, 'a joiner gets the same rejection')
+  await assert.rejects(once({ commandId: 'b-1', op: 'x', args: {} }, began), /after begin/)
+  await assert.rejects(once({ commandId: 'b-1', op: 'x', args: { other: 1 } }, began), /different arguments/)
+  assert.equal(tries, 1, 'a command that had begun keeps its failure')
   await host.close()
 })
 
@@ -1124,7 +1153,7 @@ test('command: a repeat returns the first result, different arguments are refuse
   await restarted.close()
 })
 
-test('command: a failed act is remembered in memory, and a failed table write rejects', async () => {
+test('command: a failed act is decided again, and a failed table write rejects', async () => {
   const f = await fixture()
   const commands = memoryCommands()
   const host = await f.startHost(newHome(), { commands: commands.table })
@@ -1135,7 +1164,7 @@ test('command: a failed act is remembered in memory, and a failed table write re
   }
   await assert.rejects(host.command('c-1', 'item.new', {}, fails), /no/)
   await assert.rejects(host.command('c-1', 'item.new', {}, fails), /no/)
-  assert.equal(tries, 1)
+  assert.equal(tries, 2, 'a refusal is not remembered (i-54)')
   assert.equal(commands.rows.size, 0)
   const broken = await f.startHost(newHome(), {
     commands: {

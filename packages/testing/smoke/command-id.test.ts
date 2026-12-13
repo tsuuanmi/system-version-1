@@ -140,3 +140,17 @@ test('a lost reply to item.new is resent with the same id and gives one Item; it
     direct.close()
   }
 })
+
+test('a refused command with a commandId runs when the cause is fixed and the same id is sent again', async () => {
+  const later = { ...item(), title: 'Anchored later', anchors: [{ path: 'later.md', excerpt: 'arrives later' }] }
+  const refused = await call('item.new', { repository: project, item: later, commandId: 'n-fixed' })
+  assert.equal(refused.failed, true, refused.text)
+  const before = itemFiles().length
+  writeFileSync(join(project, 'later.md'), 'arrives later\n')
+  gitIn(project, ['add', 'later.md'])
+  gitIn(project, ['commit', '--quiet', '-m', 'later'])
+  const made = await ok('item.new', { repository: project, item: later, commandId: 'n-fixed' })
+  assert.ok(made.id)
+  assert.equal(itemFiles().length, before + 1)
+  assert.equal((await ok('item.new', { repository: project, item: later, commandId: 'n-fixed' })).id, made.id, 'the result is remembered')
+})

@@ -341,7 +341,7 @@ export class Host {
   /**
    * i-52: do `act` once per `commandId`, for an operation that writes outside the Work record (`item.new`, `defect.add`, `defect.withdraw`,
    * `artifact.confirm`, `release.approve`). It checks and joins as `once` does; besides the memory, the first successful result is written to the
-   * `commands` table and read again after a restart. A refusal stays in memory only. When the write of the row fails after `act` succeeded, the
+   * `commands` table and read again after a restart. A refusal is not remembered (i-54). When the write of the row fails after `act` succeeded, the
    * result rejects (the act is done, but a repeat after a restart does it again).
    */
   command<T>(commandId: string | undefined, op: string, args: unknown, act: () => Promise<T>): Promise<T> {
@@ -350,14 +350,25 @@ export class Host {
     const seen = this.commands.get(commandId)
     if (seen) return this.sameCommand(commandId, seen.args, hash) ?? (seen.result() as Promise<T>)
     const row = this.commandRows?.get(commandId)
+    let acted = false
     const result: Promise<T> = row
       ? (this.sameCommand(commandId, row.args, hash) ?? Promise.resolve(row.result as T))
       : act().then(async (value) => {
+          acted = true
           await this.commandRows?.put(commandId, { args: hash, result: value })
           return value
         })
-    this.commands.set(commandId, { args: hash, result: () => result, begun: Promise.resolve() })
+    const entry: Seen = { args: hash, result: () => result, begun: Promise.resolve() }
+    this.commands.set(commandId, entry)
+    this.forgetRefusal(commandId, entry, result, () => acted)
     return result
+  }
+
+  /** i-54: a refusal of a command that began nothing is not remembered: drop `entry` when `result` rejects (the joiners already hold the rejection), so a repeat is decided again. */
+  private forgetRefusal(commandId: string, entry: Seen, result: Promise<unknown>, began: () => boolean = () => false): void {
+    result.catch(() => {
+      if (!began() && this.commands.get(commandId) === entry) this.commands.delete(commandId)
+    })
   }
 
   /** A rejection when `commandId` was used with arguments other than the ones hashed to `hash`. */
@@ -386,12 +397,18 @@ export class Host {
       return seen.result() as Promise<T>
     }
     let begin!: () => void
+    let began = false
     const begun = new Promise<void>((resolve) => {
-      begin = resolve
+      begin = () => {
+        began = true
+        resolve()
+      }
     })
     if (started) void begun.then(started)
     const result = act({ id: commandId, args: hash }, begin)
-    this.commands.set(commandId, { args: hash, result: () => result, begun })
+    const entry: Seen = { args: hash, result: () => result, begun }
+    this.commands.set(commandId, entry)
+    this.forgetRefusal(commandId, entry, result, () => began)
     return result
   }
 }
