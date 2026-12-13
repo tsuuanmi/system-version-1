@@ -299,7 +299,7 @@ export function itemStates(
       state === 'done'
         ? `done${satisfied.length && !merged.length ? ', satisfied' : ''}${isNotYetReleased(works, released) ? ', not yet released' : ''}${last ? `; last ${[last.id, finalArtifactOf(last)].filter(Boolean).join(', ')}` : ''}${outsideNote(works)}`
         : state === 'doing'
-          ? `doing: ${[...active.map((r) => doing(r, live)), ...(claim ? [`claimed by ${claim.who} since ${claim.at}`] : []), ...frozen.map((w) => `${w.id} needs a newer release`)].join(' | ')}${idle ? `; idle since ${idle}` : ''}`
+          ? `doing: ${[...active.map((r) => doing(r, live)), ...(claim ? [`claimed by ${claim.who}${claim.at ? ` since ${claim.at}` : ''}`] : []), ...frozen.map((w) => `${w.id} needs a newer release`)].join(' | ')}${idle ? `; idle since ${idle}` : ''}`
           : blocked
             ? `todo (${blockedText(blocked)})`
             : 'todo: nobody'

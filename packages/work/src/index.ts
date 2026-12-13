@@ -102,9 +102,11 @@ export const inject = ['storageDomain', 'artifacts']
 
 /** The highest `i-<n>` the Host allocated for a repository (ADR-0041), by repository identity (`repositoryIdentity`). */
 const itemIdsSchema = z.object({ n: z.number().int().nonnegative() }).strict()
-interface ItemIdsTable {
+export interface ItemIdsTable {
   get(key: string): { n: number } | undefined
   put(key: string, value: { n: number }): Promise<void>
+  /** True when the row is there but this release cannot read it: a newer release's, never replaced (i-132). */
+  unreadable(key: string): boolean
 }
 export const workDomain = defineDomain({
   name: 'system_work',
@@ -113,21 +115,30 @@ export const workDomain = defineDomain({
   tables: { work: domainTable(readStored(workRecordSchema)), claims: domainTable(readStored(claimSchema)), item_ids: domainTable(readStored(itemIdsSchema)) },
 })
 
-/** A table whose unreadable rows count as absent (the claims and the Item counts: a newer release's row is ignored, not fatal). */
-function readable(table: {
+/**
+ * A table whose unreadable rows (a newer release's) count as held (i-132): `get` and `keys` skip them, `unreadable` and `unreadableKeys` name them,
+ * `put` refuses to replace one and `delete` leaves it, so its stored bytes never change.
+ */
+export function readable(table: {
   get(key: string): unknown
   put(key: string, value: never): Promise<void>
   delete(key: string): Promise<boolean>
   keys(): IterableIterator<string>
 }) {
+  const unreadable = (key: string) => isUnreadable(table.get(key))
   return {
     get: (key: string) => {
       const value = table.get(key)
       return isUnreadable(value) ? undefined : value
     },
-    put: (key: string, value: never) => table.put(key, value),
-    delete: (key: string) => table.delete(key),
-    keys: () => [...table.keys()].filter((key) => !isUnreadable(table.get(key)))[Symbol.iterator](),
+    put: async (key: string, value: never) => {
+      if (unreadable(key)) throw new WorkError(`row ${JSON.stringify(key)} needs a newer release; it is not replaced`)
+      await table.put(key, value)
+    },
+    delete: async (key: string) => (unreadable(key) ? false : table.delete(key)),
+    keys: () => [...table.keys()].filter((key) => !unreadable(key))[Symbol.iterator](),
+    unreadable,
+    unreadableKeys: () => [...table.keys()].filter(unreadable),
   }
 }
 
@@ -333,7 +344,7 @@ export class WorkService {
     await mkdir(dirname(target), { recursive: true })
     await writeFile(target, yaml)
     const n = Number(AUTO_ID.exec(id)?.[1] ?? 0)
-    if (mode === 'new' && n > (this.storage.itemIds.get(key)?.n ?? 0)) await this.storage.itemIds.put(key, { n })
+    if (mode === 'new' && !this.storage.itemIds.unreadable(key) && n > (this.storage.itemIds.get(key)?.n ?? 0)) await this.storage.itemIds.put(key, { n })
     return { path, yaml, id, warnings: await this.overlapWarnings(status, file) }
   }
 
@@ -390,6 +401,10 @@ export class WorkService {
 
   /** The highest `n` of an `i-<n>` among the tip's Item files, the checkout's files, this repository's Works and earlier allocations. */
   private async highestItemNumber(status: Awaited<ReturnType<typeof readStatus>>, key: string): Promise<number> {
+    if (this.storage.itemIds.unreadable(key))
+      throw new WorkError(
+        'the Item counter of this repository was written by a newer release (needs a newer release); give item.new an id, or use that release',
+      )
     const ids: string[] = [...status.items.map((i) => i.id), ...(status.itemFiles?.keys() ?? [])]
     const dir = join(status.repository, '.system', 'items')
     if (existsSync(dir))
@@ -428,7 +443,7 @@ export class WorkService {
     await mkdir(dirname(target), { recursive: true })
     await writeFile(target, yaml)
     const n = Number(AUTO_ID.exec(file.id)?.[1] ?? 0)
-    if (mode === 'new' && n > (this.storage.itemIds.get(key)?.n ?? 0)) await this.storage.itemIds.put(key, { n })
+    if (mode === 'new' && !this.storage.itemIds.unreadable(key) && n > (this.storage.itemIds.get(key)?.n ?? 0)) await this.storage.itemIds.put(key, { n })
     void allocated
     return { path, yaml, id: file.id }
   }
