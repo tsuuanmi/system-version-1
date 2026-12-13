@@ -40,6 +40,8 @@ export interface HostOptions {
   table: WorkTable & { newer?(): NewerWork[] }
   /** Session claims on Items; in memory when not given. */
   claims?: ClaimTable
+  /** The first successful result of `Host.command`, kept across restarts; in memory only when not given. */
+  commands?: CommandsTable
   /** Reads a repository's STATUS.md for the Item gate; default git (a test replaces it). */
   readStatus?: GateOptions['readStatus']
   /** Whether a merge commit is in the running release of a repository, for `(released: ...)` in STATUS.md. */
@@ -55,6 +57,12 @@ export interface HostOptions {
   logger?: { error(line: string): void; warn?(line: string): void }
   /** How long a commit lane section may run before the Host logs its name; default `CLOCKS.laneQuietMs`. A warning only. */
   laneQuietMs?: number
+}
+
+/** The `commands` table (i-52): the first successful result of a command, by `commandId`; `args` is the hash of the command's arguments. */
+export interface CommandsTable {
+  get(key: string): { args: string; result: unknown } | undefined
+  put(key: string, value: { args: string; result: unknown }): Promise<void>
 }
 
 /** An option every command takes: with it, a repeat is answered, not done again. */
@@ -97,6 +105,7 @@ export class Host {
    */
   readonly slots: Slots
   private readonly commands = new Map<string, Seen>()
+  private readonly commandRows: CommandsTable | undefined
   private closed = false
   /** The Works that had an attempt marked lost when this Host started: `resume` leaves them alone; the settled ones are run by `recover`. */
   private readonly lostAtStart = new Set<string>()
@@ -105,6 +114,7 @@ export class Host {
 
   private constructor(lock: HostLock, options: HostOptions) {
     this.lock = lock
+    this.commandRows = options.commands
     this.logger = options.logger
     const sequence = commitLane()
     // A closed Host writes nothing more, even for an attempt that was still running.
@@ -329,6 +339,34 @@ export class Host {
   }
 
   /**
+   * i-52: do `act` once per `commandId`, for an operation that writes outside the Work record (`item.new`, `defect.add`, `defect.withdraw`,
+   * `artifact.confirm`, `release.approve`). It checks and joins as `once` does; besides the memory, the first successful result is written to the
+   * `commands` table and read again after a restart. A refusal stays in memory only. When the write of the row fails after `act` succeeded, the
+   * result rejects (the act is done, but a repeat after a restart does it again).
+   */
+  command<T>(commandId: string | undefined, op: string, args: unknown, act: () => Promise<T>): Promise<T> {
+    if (!commandId) return act()
+    const hash = hashDomain('system.command/v1', { op, args })
+    const seen = this.commands.get(commandId)
+    if (seen) return this.sameCommand(commandId, seen.args, hash) ?? (seen.result() as Promise<T>)
+    const row = this.commandRows?.get(commandId)
+    const result: Promise<T> = row
+      ? (this.sameCommand(commandId, row.args, hash) ?? Promise.resolve(row.result as T))
+      : act().then(async (value) => {
+          await this.commandRows?.put(commandId, { args: hash, result: value })
+          return value
+        })
+    this.commands.set(commandId, { args: hash, result: () => result, begun: Promise.resolve() })
+    return result
+  }
+
+  /** A rejection when `commandId` was used with arguments other than the ones hashed to `hash`. */
+  private sameCommand(commandId: string, was: string, hash: string): Promise<never> | undefined {
+    if (was === hash) return undefined
+    return Promise.reject(new WorkError(`commandId ${commandId} was used with different arguments; use a new commandId for a different command`))
+  }
+
+  /**
    * Do `act` once per `commandId`: a repeat joins or replays it, and different
    * arguments are refused. `started` is called when `act` says it has begun
    * driving its Work, and for a repeat when the first call had.
@@ -342,8 +380,8 @@ export class Host {
     const hash = hashDomain('system.command/v1', { op, args })
     const seen = this.commands.get(commandId)
     if (seen) {
-      if (seen.args !== hash)
-        return Promise.reject(new WorkError(`commandId ${commandId} was used with different arguments; use a new commandId for a different command`))
+      const refused = this.sameCommand(commandId, seen.args, hash)
+      if (refused) return refused
       if (started) void seen.begun.then(started)
       return seen.result() as Promise<T>
     }

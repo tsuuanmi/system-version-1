@@ -245,6 +245,13 @@ lost attempts are all Worker attempts confirmed gone by `settle()`, with no effe
 [the Host](../../docs/architecture/host.md#start-stop-and-recovery)); any other waits for an explicit `run` or
 `retry`. Unlike `WorkController.run` on its own, which dispatches a lost attempt again at once.
 
+`Host.command(commandId, op, args, act)` gives the same once-per-`commandId` guarantee to the five operations that write outside a
+Work record: `item.new`, `defect.add`, `defect.withdraw`, `artifact.confirm` and `release.approve` (the hashed arguments are the
+params without `commandId`, plus the caller's `operatorId`). Besides the memory, its first successful result is one row
+`{ args, result }` of the `commands` table of the `system_work` domain, read again after a restart. The table grows one row per
+such write and is never pruned. A refusal is kept in memory only. If the row's write fails after the act succeeded, the result
+rejects: the act is done but a repeat after a restart would do it again (a small window). `item.claim` and `item.release` stay in memory only.
+
 ### Scheduling and slots
 
 A `drive` dispatches every ready step (pending, every `dependsOn` succeeded) whose Account routing chooses has a free

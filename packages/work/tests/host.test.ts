@@ -1077,3 +1077,78 @@ test('i-13: an after-Item done by a merge adds nothing, a given Artifact is not 
     seed.cleanup()
   }
 })
+
+/** A `commands` table in memory, shared by two Hosts to stand for a restart. */
+function memoryCommands() {
+  const rows = new Map<string, { args: string; result: unknown }>()
+  return {
+    rows,
+    table: {
+      get: (key: string) => rows.get(key),
+      put: async (key: string, value: { args: string; result: unknown }) => {
+        rows.set(key, value)
+      },
+    },
+  }
+}
+
+test('command: a repeat returns the first result, different arguments are refused, the result survives a restart', async () => {
+  const f = await fixture()
+  const commands = memoryCommands()
+  const home = newHome()
+  const host = await f.startHost(home, { commands: commands.table })
+  let done = 0
+  const act = async () => ({ n: ++done })
+  const first = await host.command('c-1', 'item.new', { a: 1 }, act)
+  assert.deepEqual(await host.command('c-1', 'item.new', { a: 1 }, act), first)
+  assert.equal(done, 1)
+  await assert.rejects(host.command('c-1', 'item.new', { a: 2 }, act), /commandId c-1 .* different arguments/)
+  assert.equal((await host.command('c-2', 'item.new', { a: 1 }, act)).n, 2, 'two ids with equal content are two commands')
+  // an in-flight repeat joins
+  let release!: () => void
+  const slow = () => new Promise<{ n: number }>((go) => (release = () => go({ n: ++done })))
+  const one = host.command('c-3', 'item.new', {}, slow)
+  const two = host.command('c-3', 'item.new', {}, slow)
+  await turn()
+  release()
+  assert.deepEqual(await two, await one)
+  assert.equal(done, 3)
+  assert.deepEqual([...commands.rows.keys()], ['c-1', 'c-2', 'c-3'])
+  await host.close()
+
+  const restarted = await f.startHost(home, { commands: commands.table })
+  assert.deepEqual(await restarted.command('c-1', 'item.new', { a: 1 }, act), first)
+  assert.equal(done, 3, 'the act did not run again after the restart')
+  await assert.rejects(restarted.command('c-1', 'item.new', { a: 2 }, act), /different arguments/)
+  await assert.rejects(restarted.command('c-1', 'defect.add', { a: 1 }, act), /different arguments/)
+  await restarted.close()
+})
+
+test('command: a failed act is remembered in memory, and a failed table write rejects', async () => {
+  const f = await fixture()
+  const commands = memoryCommands()
+  const host = await f.startHost(newHome(), { commands: commands.table })
+  let tries = 0
+  const fails = async () => {
+    tries++
+    throw new Error('no')
+  }
+  await assert.rejects(host.command('c-1', 'item.new', {}, fails), /no/)
+  await assert.rejects(host.command('c-1', 'item.new', {}, fails), /no/)
+  assert.equal(tries, 1)
+  assert.equal(commands.rows.size, 0)
+  const broken = await f.startHost(newHome(), {
+    commands: {
+      get: () => undefined,
+      put: async () => {
+        throw new Error('disk full')
+      },
+    },
+  })
+  await assert.rejects(
+    broken.command('c-2', 'item.new', {}, async () => 1),
+    /disk full/,
+  )
+  await host.close()
+  await broken.close()
+})

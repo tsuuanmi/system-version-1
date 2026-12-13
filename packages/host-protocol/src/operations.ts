@@ -387,10 +387,13 @@ export function operations(services: Services) {
       summary:
         "Store a `release-approval@1` Artifact: the Operator approves the commit of `dev` (7 to 40 hex characters) for release: `{ approval }`, the Artifact ID. A caller session may then release that commit also when it touches what is not delegated; `work.report` does not list it in `releaseViolations`. Only a human caller, on the operator socket; the CLI sends it as `system release approve <commit>` after its terminal confirmation, and `system mcp` as a tool (channel `mcp`) when the profile's `approval.releaseApprove` is on and the client is in `approval.clients`.",
       params: z.object({ commit: z.string().regex(/^[0-9a-fA-F]{7,40}$/), commandId }).strict(),
-      handler(_host, p, caller) {
+      handler(host, { commandId, ...p }, caller) {
         if (caller.type !== 'human') throw new RpcError(NOT_ALLOWED, 'release.approve: needs a human caller')
         mcpAllowed('release.approve', 'releaseApprove', caller)
-        return services.operatorRecords.add('approval', { commit: p.commit.toLowerCase() }, caller)
+        const commit = p.commit.toLowerCase()
+        return host.command(commandId, 'release.approve', { commit, operatorId: caller.operatorId }, () =>
+          services.operatorRecords.add('approval', { commit }, caller),
+        )
       },
     }),
     'task.new': row({
@@ -474,7 +477,8 @@ export function operations(services: Services) {
           commandId,
         })
         .strict(),
-      handler: (_host, { commandId: _id, ...p }, caller) => services.operatorRecords.add('confirmation', p, caller),
+      handler: (host, { commandId, ...p }, caller) =>
+        host.command(commandId, 'artifact.confirm', { ...p, operatorId: caller.operatorId }, () => services.operatorRecords.add('confirmation', p, caller)),
     }),
     'defect.add': row({
       authority: 'caller',
@@ -495,7 +499,8 @@ export function operations(services: Services) {
           commandId,
         })
         .strict(),
-      handler: (_host, { commandId: _id, ...p }, caller) => services.operatorRecords.add('defect', p, caller),
+      handler: (host, { commandId, ...p }, caller) =>
+        host.command(commandId, 'defect.add', { ...p, operatorId: caller.operatorId }, () => services.operatorRecords.add('defect', p, caller)),
     }),
     'defect.list': row({
       read: true,
@@ -522,7 +527,8 @@ export function operations(services: Services) {
           commandId,
         })
         .strict(),
-      handler: (_host, { commandId: _id, ...p }, caller) => services.operatorRecords.add('withdrawal', p, caller),
+      handler: (host, { commandId, ...p }, caller) =>
+        host.command(commandId, 'defect.withdraw', { ...p, operatorId: caller.operatorId }, () => services.operatorRecords.add('withdrawal', p, caller)),
     }),
     status: row({
       read: true,
@@ -633,7 +639,8 @@ export function operations(services: Services) {
       summary:
         "Write a new Item file `.system/items/<id>.yaml` (ADR-0033, ADR-0041) into the repository's checkout: `item` is checked against `item@1` (a refusal names each field) and its Anchors at the tip of the integration branch (fetched now). Leave `id` out: the Host gives the Item `i-<n>`, one more than the highest the repository has had, and never gives one twice. Returns `{ path, yaml, id, warnings }`. `warnings` is an array of strings, empty when there is nothing to say: one for each other Item that is not done, names a path that `item.files` also names, and is not before or after this one through `after`; it names that Item's ID and the shared paths. It never refuses and adds no `after`. An `id` you give is kept; it is refused when it exists (as a file), and a hand-picked `i-<n>` raises the count to at least `n`. It commits and pushes nothing: the caller commits it, and the repository check checks it.",
       params: z.object({ repository: z.string().min(1), item: newItemSchema, commandId }).strict(),
-      handler: (_host, p) => services.writeItem(p.repository, p.item, 'new'),
+      handler: (host, { commandId, ...p }, caller) =>
+        host.command(commandId, 'item.new', { ...p, operatorId: caller.operatorId }, () => services.writeItem(p.repository, p.item, 'new')),
     }),
     'item.update': row({
       authority: 'caller',
