@@ -466,6 +466,8 @@ async function upgrade({
       // A pending check whose updater is gone is finished here, as the Host does (Item i-92); a live updater finishes its own.
       if (pending && !updateAlive(stored)) {
         log(`${commit.slice(0, 12)} is already current; its install check is pending and its update is gone: finishing it`)
+        // Item i-149: this rerun is the live updater now, so a Host that starts while the check runs leaves it to us (finishPending).
+        writeInstallRecord({ write }, install, { ...stored, updatePid: process.pid })
         return (await finishInstallCheck({ install, run, read, write, remove, exists, switchLink, log, sleep, now, waitMs })) ? 0 : 1
       }
       log(
