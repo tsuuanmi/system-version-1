@@ -37,20 +37,11 @@ import { isDone, statusContext, worksIndex } from './status.ts'
 import { claimSchema, workRecordSchema } from './record.ts'
 import { Capabilities } from './registry.ts'
 import type { ResolvedSpec } from './workflow.ts'
+import { anchorProblemsOfFiles } from './tip-anchors.ts'
 
 /** The Anchor rule over an `item@1` file at `commit` of the repository at `top`. */
 async function anchorProblemsAt(top: string, commit: string, file: ItemFile): Promise<string[]> {
-  const files = new Map<string, string | undefined>()
-  const paths = [...new Set([...file.anchors.map((a) => a.path), ...file.files.filter((f) => !f.new).map((f) => f.path)])]
-  for (const path of paths) files.set(path, await readAt(top, commit, path))
-  const entryText = await readAt(top, commit, '.system/repository.yaml')
-  let entryTests: string[] = []
-  try {
-    entryTests = entryText === undefined ? [] : parseRepositoryConfig(entryText).entryTests
-  } catch {
-    // a file this release cannot read turns rule 4 off; the repository's own config read has already refused an invalid one
-  }
-  return itemFileAnchorProblems(file, (path) => files.get(path), entryTests)
+  return (await anchorProblemsOfFiles(top, commit, [file]))[0]!
 }
 
 /** What other packages import from `@system/work` (everything else is reached through `@system/work/contract` or stays inside the row). */

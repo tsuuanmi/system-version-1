@@ -4,8 +4,7 @@
  * release-holds map once per read and derives the Items and the Ready count from one shared context (`statusContext`). Per request:
  * nothing is kept between reads except the process's answers of `releaseHolds` (`releaseMap`).
  */
-import { readManyAt } from '@system/git'
-import { checkAnchors } from './anchors.ts'
+import { anchorProblemsOfFiles, type TipReaders } from './tip-anchors.ts'
 import { readStatus, type StatusFile } from './gate.ts'
 import { DEFAULT_CLAIM_IDLE_DAYS, repositoryConfig } from './repository.ts'
 import type { LiveAttempt } from './live.ts'
@@ -28,18 +27,15 @@ export interface ProjectStatusOptions {
   newer?: NewerWork[]
   /** The Items that come after themselves; default `cyclic`. A test counts the calls. */
   cyclic?: (items: Item[]) => Set<string>
-}
-
-/** The Anchors an Item rests on: its file's. */
-function anchorsOf(status: StatusFile, item: Item): { path: string; excerpt: string }[] {
-  return status.itemFiles?.get(item.id)?.anchors ?? []
+  /** The git reads of the stale check; default `@system/git`. A test counts the calls. */
+  readers?: TipReaders
 }
 
 /**
  * Flag what `itemStates` cannot see: a `todo` Item whose Anchor no longer holds at the tip `status` was read at is `stale`, and a Claim
  * with no Work for `claimIdleDays` (`.system/repository.yaml`) is idle. Report only, nothing is ended or deleted. A repository that cannot be read here flags nothing.
  */
-async function flagged(status: StatusFile, items: ItemState[], now: number): Promise<ItemState[]> {
+async function flagged(status: StatusFile, items: ItemState[], now: number, readers?: TipReaders): Promise<ItemState[]> {
   if (!items.some((i) => i.state === 'todo' || i.claimedBy)) return items
   let idleMs = DEFAULT_CLAIM_IDLE_DAYS * 86_400_000
   try {
@@ -47,19 +43,21 @@ async function flagged(status: StatusFile, items: ItemState[], now: number): Pro
   } catch {
     // an unreadable config keeps the default
   }
-  const listedById = new Map(status.items.map((i) => [i.id, i]))
-  const anchorsById = new Map<string, ReturnType<typeof anchorsOf>>()
-  for (const item of items) {
-    const listed = item.state === 'todo' ? listedById.get(item.id) : undefined
-    if (listed) anchorsById.set(item.id, anchorsOf(status, listed))
-  }
-  // every distinct Anchor path of every todo Item, read together at the one tip; a tip git cannot read flags nothing
-  const paths = [...new Set([...anchorsById.values()].flatMap((anchors) => anchors.map((a) => a.path)))]
-  let texts: Map<string, string | undefined> | undefined
-  if (paths.length) {
+  // the whole Anchor rule `task.new` applies, over every todo Item's file at the one tip; a tip git cannot read flags nothing
+  const files = new Map(
+    items.filter((i) => i.state === 'todo').flatMap((i) => (status.itemFiles?.get(i.id) ? [[i.id, status.itemFiles.get(i.id)!] as const] : [])),
+  )
+  const ids = [...files.keys()]
+  let problemsById: Map<string, string[]> | undefined
+  if (ids.length) {
     try {
-      const read = await readManyAt(status.repository, status.commit, paths)
-      texts = new Map(paths.map((path, i) => [path, read[i]]))
+      const found = await anchorProblemsOfFiles(
+        status.repository,
+        status.commit,
+        ids.map((id) => files.get(id)!),
+        readers,
+      )
+      problemsById = new Map(ids.map((id, i) => [id, found[i]!]))
     } catch {
       // a tip git cannot read: no Item is flagged
     }
@@ -67,11 +65,8 @@ async function flagged(status: StatusFile, items: ItemState[], now: number): Pro
   const out: ItemState[] = []
   for (const item of items) {
     let next = item
-    const anchors = anchorsById.get(item.id)
-    if (anchors?.length && texts) {
-      const problems = checkAnchors(anchors, (path) => texts.get(path), '')
-      if (problems.length) next = { ...item, line: `${item.line}; stale: ${problems.join('; ')}`, stale: true, staleReason: problems }
-    }
+    const problems = problemsById?.get(item.id)
+    if (problems?.length) next = { ...item, line: `${item.line}; stale: ${problems.join('; ')}`, stale: true, staleReason: problems }
     if (item.claimedBy && item.since !== undefined && now - Date.parse(item.since) > idleMs)
       next = { ...next, line: `${next.line}; claim idle`, idleClaim: true }
     out.push(next)
@@ -101,7 +96,7 @@ export async function projectStatus(repository: string, options: ProjectStatusOp
   const status = await read(repository)
   const released = await releaseMap(status, records, releaseHolds)
   const context = statusContext(status, records, cyclic, newer)
-  const items = await flagged(status, itemStates(status, status.repository, records, live, filter, claims, released, context), Date.now())
+  const items = await flagged(status, itemStates(status, status.repository, records, live, filter, claims, released, context), Date.now(), options.readers)
   return {
     repository: status.repository,
     items,

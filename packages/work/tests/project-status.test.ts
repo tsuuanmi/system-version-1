@@ -8,6 +8,7 @@ import { makeRepo } from '../../testing/support/repo.ts'
 import type { WorkRecord } from '../src/record.ts'
 import { mergedWork } from '../../testing/support/records.ts'
 import { projectStatus } from '../src/project-status.ts'
+import { anchorProblemsOfFiles } from '../src/tip-anchors.ts'
 import { cyclic, type Item } from '../src/item.ts'
 
 const REPO = '/repo/a'
@@ -163,4 +164,75 @@ test('status starts the same number of git processes for the Anchors of 3 todo I
   assert.deepEqual(few.stale, ['i-1'])
   assert.deepEqual(many.stale, ['i-1'])
   assert.equal(many.starts, few.starts)
+})
+
+const filed = (id: string, anchorPath: string, files: { path: string; new?: boolean }[]) =>
+  [
+    `id: ${id}`,
+    `title: T ${id}`,
+    `goal: Do ${id}`,
+    'anchors:',
+    `  - path: ${anchorPath}`,
+    '    excerpt: const a = 1',
+    'files:',
+    ...files.flatMap((f) => [`  - path: ${f.path}`, '    why: w', ...(f.new ? ['    new: true'] : [])]),
+    'tests: []',
+    'entryNone: none',
+    'doneWhen: []',
+    '',
+  ].join('\n')
+
+test('a todo Item whose files[] names a path missing at the tip is stale, with the reason task.new gives', async () => {
+  const r = makeRepo({
+    branch: 'dev',
+    files: {
+      'src/a.ts': 'const a = 1\n',
+      '.system/items/i-1.yaml': filed('i-1', 'src/a.ts', [{ path: 'src/gone.ts' }]),
+      '.system/items/i-2.yaml': filed('i-2', 'src/a.ts', [{ path: 'src/a.ts' }, { path: 'src/created.ts', new: true }]),
+    },
+  })
+  try {
+    const result = await projectStatus(r.dir, { records: [] })
+    assert.deepEqual(
+      result.items.filter((i) => i.stale).map((i) => i.id),
+      ['i-1'],
+    )
+    assert.deepEqual(result.items.find((i) => i.id === 'i-1')!.staleReason, ['path `src/gone.ts` is missing (mark it new: true for a file to create)'])
+  } finally {
+    rmSync(dirname(r.dir), { recursive: true, force: true })
+  }
+})
+
+test('the stale check lists the tip once and reads a path two Items anchor once', async () => {
+  const names = Array.from({ length: 10 }, (_, i) => ({ path: `src/f${i}.ts` }))
+  const files: Record<string, string> = {
+    'src/a.ts': 'const a = 1\n',
+    '.system/items/i-1.yaml': filed('i-1', 'src/a.ts', names.slice(0, 5)),
+    '.system/items/i-2.yaml': filed('i-2', 'src/a.ts', names.slice(5)),
+  }
+  for (const n of names) files[n.path] = 'x\n'
+  const r = makeRepo({ branch: 'dev', files })
+  try {
+    const trees: string[] = []
+    const reads: string[][] = []
+    const readers = {
+      listTree: async (repo: string, rev: string) => {
+        trees.push(rev)
+        return (await import('@system/git')).listTree(repo, rev)
+      },
+      readManyAt: async (repo: string, rev: string, paths: string[]) => {
+        reads.push(paths)
+        return (await import('@system/git')).readManyAt(repo, rev, paths)
+      },
+    }
+    const result = await projectStatus(r.dir, { records: [], readers })
+    assert.equal(result.items.filter((i) => i.stale).length, 0)
+    assert.equal(trees.length, 1)
+    assert.equal(reads.length, 1)
+    assert.equal(reads[0]!.filter((p) => p === 'src/a.ts').length, 1)
+    assert.ok(!reads[0]!.includes('src/f0.ts'), 'a files[] path is known from the listing, not read')
+    assert.deepEqual(await anchorProblemsOfFiles(r.dir, 'HEAD', [], readers), [])
+  } finally {
+    rmSync(dirname(r.dir), { recursive: true, force: true })
+  }
 })
