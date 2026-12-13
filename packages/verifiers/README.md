@@ -309,11 +309,11 @@ A named path, a credential included, is readable by every check, and checks have
 approved, and they read the install's `current` link and ask the Host on its socket, which the Sandbox hides. Its `HOME`
 is its scratch directory.
 
-### `research.citation-check` (version 8)
+### `research.citation-check` (version 9)
 
 - **Accepts:** `file` (the Worker's `sources` output).
 - **Criteria:** `citation-criteria@1`: at least 1 source, quotes of at least 8 characters, 20 s fetch timeout, 2 MiB per
-  page, and `minConfirmedRatio` (0 to 1, default 0.5), plus `minWordMatch` (0.8) for `citations-v2` to `citations-v5`.
+  page, and `minConfirmedRatio` (0 to 1, default 0.5), plus `minWordMatch` (0.8) for `citations-v2` to `citations-v6`.
   **`citations-v1` (exact match) was removed on 2026-11-16:** asking for it refuses the Work at admission, naming the
   known criteria; criteria already pinned to it (or to any name but v2, v3 and v4, or without `minWordMatch`) give an
   `error` verdict, never a pass, so a Work pinned to v1 cannot be retried. `work replay` reads events only and keeps
@@ -366,6 +366,11 @@ is its scratch directory.
 - **`citations-v5`** (verifier version 7; v4 is unchanged; the Research Workflows use v5): v4, except that a readable
   source whose quote has a word share of 0 (none of its words found in order nearby) gives `fail`, naming the source,
   whatever the ratio. An unreadable source counts neither way; a partial match below `minWordMatch` stays unconfirmed.
+- **`citations-v6`** (verifier version 9; v2 to v5 are unchanged; no bundled Workflow pins it yet): v5, except that a
+  source is unreadable (`readable: false`, status kept, `error` names the media type or `HTTP 302 without Location`)
+  when its response media type is present, parsed and not text-like (`text/*`, `application/xhtml+xml`,
+  `application/json`, `application/xml`, any `+xml` or `+json`; a PDF is not read), or when its status is 300 to 399
+  and it has no `Location`. A missing or unparseable Content-Type stays readable.
   - HTTP 4xx/5xx or a fetch error makes a source unreadable: neither confirmed nor wrong. The ratio is over the readable
     sources; with none readable the verdict is `inconclusive`.
   - **Verdicts:** `fail` for a malformed file or an incomplete report; `pass` when the confirmed ratio of the readable
