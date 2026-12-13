@@ -169,8 +169,17 @@ export interface ApprovalPolicy {
   accounts: boolean
   /** The names (`clientInfo`) of the MCP clients that see the tools. */
   clients: string[]
+  /** Whether the client asks the person at every call of `approval.decide`, `work.verifyAgain` and `release.approve` (ADR-0045, temporary). */
+  confirm: boolean
 }
-export const DEFAULT_APPROVAL: ApprovalPolicy = { heldWork: true, verifyAgain: true, releaseApprove: true, accounts: true, clients: ['claude-code'] }
+export const DEFAULT_APPROVAL: ApprovalPolicy = {
+  heldWork: true,
+  verifyAgain: true,
+  releaseApprove: true,
+  accounts: true,
+  clients: ['claude-code'],
+  confirm: true,
+}
 export const Config: Schema<Config> = Schema.object({
   stallMinutes: Schema.number()
     .min(0)
@@ -192,6 +201,9 @@ export const Config: Schema<Config> = Schema.object({
       .default(true)
       .description('Whether an Account may be rechecked or signed in remotely through `system mcp` (`workers.recheck`, `workers.loginRemote`).'),
     clients: Schema.array(Schema.string()).default(['claude-code']).description('Names of the MCP clients (their `clientInfo`) that see the approval tools.'),
+    confirm: Schema.boolean()
+      .default(true)
+      .description('Whether the client asks the person at every call of `approval.decide`, `work.verifyAgain` and `release.approve` (ADR-0045; temporary).'),
   })
     .default(DEFAULT_APPROVAL)
     .description('Approvals through `system mcp` (ADR-0036).'),

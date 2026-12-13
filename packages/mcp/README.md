@@ -98,6 +98,9 @@ ADR-0038): each does what an operator command does after its terminal confirmati
   sends `tools/list_changed`, so the client lists again with no `/mcp reconnect`. A refusal by policy sends nothing.
 - **A person confirms each call.** Each tool carries `_meta["anthropic/requiresUserInteraction"]`, so Claude Code asks
   the person at every call, in every permission mode; a client that cannot ask (`claude -p`, `dontAsk`) denies it.
+  With the profile's `approval.confirm: false` (ADR-0045, temporary) `approval.decide`, `work.verifyAgain` and
+  `release.approve` are listed without the key; `workers.recheck` and `workers.loginRemote` keep it. A Host that gives no
+  `confirm` reads as true.
 - **Sent and recorded as a human's.** A call goes over the Operator socket as a `human` caller with channel `mcp`, the
   client's name and version; the record keeps the channel (records written before it read as `terminal`).
 - **The Host decides.** The Host refuses an `mcp`-channel call the policy does not allow, whatever this server listed.

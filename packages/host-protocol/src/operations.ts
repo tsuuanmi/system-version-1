@@ -69,14 +69,14 @@ export interface Services {
   }
   workers(): Promise<{ registered: string[]; accounts: { ref: string; quota?: QuotaReading }[] }>
   /** The profile's policy for Approvals through `system mcp` (ADR-0036); the defaults without it. */
-  approvalPolicy?(): { heldWork: boolean; verifyAgain: boolean; releaseApprove: boolean; accounts: boolean; clients: string[] }
+  approvalPolicy?(): { heldWork: boolean; verifyAgain: boolean; releaseApprove: boolean; accounts: boolean; clients: string[]; confirm: boolean }
   /** Whether `commit` is in the running release of `repository`: false when it is not, undefined when unknown. */
   releaseHolds?(repository: string, commit: string): Promise<boolean | undefined>
 }
 
 /** The policy of `services`, or the defaults of ADR-0036 decision 3 when it gives none. */
 const approvalPolicy = (services: Services) =>
-  services.approvalPolicy?.() ?? { heldWork: true, verifyAgain: true, releaseApprove: true, accounts: true, clients: ['claude-code'] }
+  services.approvalPolicy?.() ?? { heldWork: true, verifyAgain: true, releaseApprove: true, accounts: true, clients: ['claude-code'], confirm: true }
 
 /** The sentence of the summaries that name `dev`, `main`, `m/<name>` and `origin`: written once. */
 const BRANCH_DEFAULTS =
@@ -377,7 +377,7 @@ export function operations(services: Services) {
         clients: z.array(z.string()),
       }),
       summary:
-        "The profile's policy for Approvals given through `system mcp` (ADR-0036): `{ heldWork, verifyAgain, releaseApprove, accounts, clients }`, the switch of each kind and the names of the clients that see the tools. `system mcp` reads it to decide what it lists; it is not an MCP tool.",
+        "The profile's policy for Approvals given through `system mcp` (ADR-0036): `{ heldWork, verifyAgain, releaseApprove, accounts, clients, confirm }`, the switch of each kind, the names of the clients that see the tools and whether the client asks the person at each call (ADR-0045). `system mcp` reads it to decide what it lists; it is not an MCP tool.",
       params: z.object({}).strict(),
       handler: () => approvalPolicy(services),
     }),
