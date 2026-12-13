@@ -248,3 +248,33 @@ test('through a real Host, an unreadable claim row holds its Item and an unreada
   assert.equal((check.prepare('SELECT value FROM u_system_work_claims WHERE key = ?').get(`${repo3}\np-3`) as { value: string }).value, claimText)
   check.close()
 })
+
+test('a Host starts on a home whose Artifact envelope holds a key it does not know, and doctor --store names the Artifact', { timeout: 180_000 }, async () => {
+  await cli.start({ env: held })
+  const file = join(home, 'annotated.txt')
+  writeFileSync(file, 'a file the next release annotates\n')
+  const put = cli.run(['artifact', 'put', file, '--classification', 'public'])
+  assert.equal(put.status, 0, put.stdout + put.stderr)
+  const id = put.stdout.match(/sha256:[0-9a-f]{64}/)![0]
+  await cli.stop()
+  const open = new DatabaseSync(join(home, 'system', 'state.sqlite'))
+  const table = (open.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'u_system_artifacts%'").get() as { name: string }).name
+  const text = (open.prepare(`SELECT value FROM ${table} WHERE key = ?`).get(id) as { value: string }).value
+  const future = JSON.parse(text) as { envelope: Record<string, unknown> }
+  future.envelope.futureKey = 1
+  const written = JSON.stringify(future)
+  open.prepare(`UPDATE ${table} SET value = ? WHERE key = ?`).run(written, id)
+  open.close()
+  await cli.start({ env: held })
+  const ran = cli.run(['doctor', '--store'])
+  assert.equal(ran.status, 1, ran.stdout + ran.stderr)
+  assert.ok(ran.stdout.includes(id), ran.stdout)
+  const json = JSON.parse(cli.run(['doctor', '--store', '--json']).stdout) as { unreadable: string[] }
+  assert.ok(json.unreadable.includes(id))
+  assert.equal(cli.run(['artifact', 'show', id]).status, 0, 'the Artifact still reads')
+  assert.equal(cli.run(['work', 'list']).status, 0, 'a Work that does not name it still runs')
+  await cli.stop()
+  const check = new DatabaseSync(join(home, 'system', 'state.sqlite'))
+  assert.equal((check.prepare(`SELECT value FROM ${table} WHERE key = ?`).get(id) as { value: string }).value, written, 'the stored envelope is unchanged')
+  check.close()
+})

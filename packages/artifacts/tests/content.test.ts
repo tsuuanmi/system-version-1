@@ -47,7 +47,7 @@ test('content reads the parsed content of an Artifact of the kind; undefined whe
 test('content throws when the kind of the stored Artifact is not registered or the stored content no longer fits its schema', async () => {
   const { artifacts, records } = store()
   const stored = await artifacts.put(note('x'))
-  const record = records.get(stored.id)!
+  const record = records.rows.get(stored.id)!
   await records.put(stored.id, { ...record, envelope: { ...record.envelope, content: { text: 1 } } })
   assert.throws(
     () => artifacts.content(stored.id, 'note'),

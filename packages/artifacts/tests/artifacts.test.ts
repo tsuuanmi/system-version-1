@@ -8,7 +8,8 @@ import { test } from 'node:test'
 import { z } from 'zod'
 import { memoryBlobStore, memoryRecordTable } from '../../testing/support/memory.ts'
 import { Artifacts, ArtifactError, type PutContent } from '../src/artifacts.ts'
-import { artifactId } from '../src/envelope.ts'
+import { artifactId, recordSchema, type ArtifactRecord } from '../src/envelope.ts'
+import { readStored } from '../src/tolerant.ts'
 
 let clock = 0
 const now = () => new Date(Date.UTC(2026, 10, 5, 0, 0, clock++)).toISOString()
@@ -214,4 +215,46 @@ test('registerKind returns a disposer that removes the kind so it can be registe
   await artifacts.put({ kind: 'ephemeral', schemaVersion: 1, content: { n: 1 }, classification: 'public', producer: worker })
   disposeAgain!()
   await refusedWith('unknown-kind', () => artifacts.put({ kind: 'ephemeral', schemaVersion: 1, content: { n: 2 }, classification: 'public', producer: worker }))
+})
+
+test('an envelope with an extra key reads without it and is not rewritten; one with a wrong type is unreadable and does not stop the table', async () => {
+  const { artifacts, records } = store()
+  const first = await artifacts.put(note('one'))
+  const second = await artifacts.put(note('two'))
+  const stored = records.rows.get(first.id)!
+  const bytes = JSON.stringify(stored)
+  // what DSH's `open` does with a row: read it with `readStored`
+  const read = (raw: unknown) => readStored(recordSchema).parse(raw) as ArtifactRecord
+  records.rows.set(first.id, read({ ...JSON.parse(bytes), future: 1 }))
+  records.rows.set(second.id, read({ ...JSON.parse(JSON.stringify(records.rows.get(second.id))), envelope: { ...second, kind: 7 } }))
+
+  const got = artifacts.get(first.id)
+  assert.equal(got.state, 'stored')
+  assert.equal(got.state === 'stored' && got.envelope.id, first.id)
+  const bad = artifacts.get(second.id)
+  assert.equal(bad.state, 'unreadable')
+  assert.match(bad.state === 'unreadable' ? bad.message : '', new RegExp(`${second.id}.*needs a newer release`))
+  assert.deepEqual(artifacts.ids(), [first.id])
+  assert.deepEqual(
+    artifacts
+      .newer()
+      .map((n) => [n.id, n.kind])
+      .sort(),
+    [
+      [first.id, 'dropped-keys'],
+      [second.id, 'unreadable'],
+    ].sort(),
+  )
+  assert.deepEqual(await artifacts.verify(first.id), { bytes: 0, blob: false })
+
+  // an occurrence is never appended to a record read with a dropped key, and a stored envelope is never rewritten
+  const before = records.rows.get(first.id)
+  await refusedWith('newer-release', () => artifacts.put(note('one')))
+  await refusedWith('newer-release', () => artifacts.put(note('two')))
+  assert.equal(records.rows.get(first.id), before)
+  assert.equal(artifacts.content(first.id, 'note') !== undefined, true)
+  assert.throws(
+    () => artifacts.content(second.id, 'note'),
+    (e: unknown) => e instanceof ArtifactError && e.code === 'newer-release',
+  )
 })

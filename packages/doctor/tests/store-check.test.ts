@@ -90,3 +90,15 @@ test('a Work a newer release wrote is named by ID in `unreadable`, and the rest 
   const clean = await checkStore({ works: memoryWorkTable(), artifacts })
   assert.deepEqual([clean.ok, clean.unreadable], [true, []])
 })
+
+test('an Artifact a newer release wrote is named by ID in `unreadable`, and the rest is still walked', async () => {
+  const { artifacts } = memoryArtifacts(NOTE)
+  const report = await checkStore({
+    works: memoryWorkTable(),
+    artifacts,
+    newerArtifacts: [{ id: `sha256:${'a'.repeat(64)}`, kind: 'unreadable', details: 'does not read at envelope.kind' }],
+  })
+  assert.equal(report.ok, false)
+  assert.deepEqual(report.unreadable, [`sha256:${'a'.repeat(64)}`])
+  assert.ok(report.problems.some((p) => p.includes('sha256:aaaa') && p.includes('newer release')))
+})
