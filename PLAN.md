@@ -138,7 +138,7 @@ The trial of ADR-0044 decision 6 (2026-12-12): `review` and `maintain` with one 
 
 The Workflow `research-source` is retired (operator, 2026-12-07; 11 Works, the last on 2026-11-30): it needed `web.search` and `repo.read` together, which no Account had once `web.search` belonged to the web Runtime alone (superseded 2026-12-12 above: a Claude Code Account now has both, but the Workflow stays retired, as its questions are served better by `critique`); questions about a repository's source go to `critique` (critique-1) and web questions to `research`.
 
-The `system items migrate` command, `migrateItems` and `migrateStatus` are retired (operator, Item i-28): the migration to Item files is done, nothing else called them, and `plan.yaml` now proposes Item YAML only (a base without a tracked `.system/items/` is refused); the stored `status-lines` criteria of earlier plan Works are still decoded by `packages/verifiers/src/pinned-item-lines.ts`.
+The `system items migrate` command, `migrateItems` and `migrateStatus` are retired (operator, Item i-28): the migration to Item files is done, nothing else called them, and `plan.yaml` now proposes Item YAML only (a base without a tracked `.system/items/` is refused); the stored `status-lines` criteria of earlier plan Works still parse, but `packages/verifiers/src/pinned-item-lines.ts` is deleted (Item i-142): the controller refuses their pin `plan.items-check@1` against version 2 before `verify` runs, so nothing reached the decoder.
 
 `ProviderErrorKind` values `conversation_lost`, `input_dropped`, `reconciliation_failed`, `internal`, `egress_denied` and `worker_changed` are deleted (`wfail-4`): ported from System 1, nothing raises them.
 
