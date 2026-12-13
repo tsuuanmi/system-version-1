@@ -51,7 +51,7 @@ Each pass is independent and re-enterable. A pass holds a per-repository lock un
 kernel when the process exits), so an overlapping start is not a failure: it exits 0 at once and sends nothing to the
 notifier. After a killed pass, the next pass reads the Claims and Works left in `status`, adopts any running Work, and
 submits nothing twice. A pass claims as `scheduled/<schedule name>` (`scheduled/pass` without a Schedule) and adopts
-only Claims with that `who`; an Item claimed by anyone else is skipped, saying so.
+only Claims with that `who`; an Item claimed by anyone else is skipped, saying so. A Claim the pass took is released when the Host refuses the Item's Work; a Claim already held stays.
 The schedule name is the file name without `.yaml`; one with a character outside letters, digits, `.`, `_` and `-` fails the Schedule (a Pass and `--check`) before any Item is read or Task stored.
 
 ## Schedules
