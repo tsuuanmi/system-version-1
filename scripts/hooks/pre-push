@@ -31,9 +31,10 @@ while read -r _local_ref local_sha remote_ref _remote_sha; do
   check 'python3 scripts/docs.py check' python3 scripts/docs.py check
   # With the base, the Anchor rule (ADR-0029, Item cistatus-1) judges the lines the push adds, as the `items` check does.
   check 'node packages/work/bin/check-items.ts' env SYSTEM_CHECK_BASE=origin/dev "$bin/node" packages/work/bin/check-items.ts
-  check 'corepack pnpm typecheck' "$bin/corepack" pnpm typecheck
-  # Refresh lib before unit-affected so tests that spawn lib/bin.js never run stale code (Item i-138).
+  # Build first: the typecheck reads the packages' built declarations (lib/*.d.ts) and the unit tests spawn lib/bin.js, so a stale lib
+  # would fail the one and hang or fool the other (Item i-138).
   check 'corepack pnpm build' "$bin/corepack" pnpm build
+  check 'corepack pnpm typecheck' "$bin/corepack" pnpm typecheck
   # Only the packages the push affects since origin/dev (Items ckt-4, ckt-11), every package when origin/dev is missing. `corepack pnpm test` runs in the checks step.
   check 'unit-affected' "$bin/node" "$here/../unit-affected.ts" --base origin/dev --head "$local_sha" </dev/null
   # eslint on the same selection: a hand push skips the pull_request tier, where the `lint` check runs, so a lint failure would show first at release.
