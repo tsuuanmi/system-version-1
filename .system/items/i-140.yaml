@@ -1,0 +1,145 @@
+title: A check's output signature never calls two different failures alike (i-38
+  review)
+goal: >-
+  Found by the trial review of i-38 (work:3267ad62, and the four-Worker review
+  work:a455a70b agreed on part 1), checked on dev. i-38's invariant is that a
+  wrong signature only downgrades the verdict to `load`, never claims
+  `base-broken`. Two ways the signature says "alike" for failures that differ:
+
+
+  (1) `runCheck` joins all of stdout and then all of stderr and
+  `outputSignature` keeps the last 20 lines of that, so a check that writes 20
+  or more identical lines to stderr (pnpm warnings, a stack trace) and its real
+  failure to stdout gets the same signature on the change and on the base,
+  whatever stdout says. The comment above the join says the opposite ("the last
+  20 lines are of both").
+
+
+  (2) `outputSignature` removes every digit, so `# fail 3` on the base and `#
+  fail 5` on the change (a change that breaks more tests on an already red base)
+  are alike and the Work is labelled `base-broken`, which tells the operator at
+  the approval that the change is not to blame.
+
+
+  Wanted behaviour: the signature of a run covers the last 20 lines of stdout
+  and the last 20 lines of stderr, each on its own (an empty stream contributes
+  nothing, and a stream's trailing newline does not cost a line); the run's
+  directories (cwd, home, scratch) are still removed, longest first; digits are
+  kept. Cases by name: stderr of 25 identical lines with stdouts that differ:
+  not alike; stdout of exactly 20 lines whose first line differs: not alike; `#
+  fail 3` against `# fail 5`: not alike; the same text under two different
+  scratch directories: alike. A difference that only a PID or a duration makes
+  now falls back to `load`, the safe direction i-38 allows; the i-38 smoke's
+  check must therefore print a stable line (drop `$$` from its echo) and keep
+  proving `base-broken` through a real Host. The signature stays in memory only
+  (check-run@1 and failure@1 unchanged).
+
+
+  (3) Done when 3 of i-38 ("not counted as a failed Work of its Item") is pinned
+  by nothing: a held Work is never counted whatever its cause, and the path
+  where the cause matters, an operator deny that turns the Work failed, has no
+  test. Add a test that a failed Work whose verdict failure is `{ kind: 'check',
+  check, cause: 'base-broken' }` is not a change failure (`isChangeFailure`
+  false) while the same Work with `cause` absent is.
+
+
+  (4) Two comments still describe `load` as the only Outside verdict:
+  `packages/work/src/outside.ts` line 4 and the `load` entry of the doc block in
+  `packages/work/src/failure.ts`; each names `cause: 'base-broken'` on `kind:
+  'check'`.
+anchors:
+  - path: packages/verifiers/src/check-run.ts
+    excerpt: return createHash('sha256').update(text.replace(/[0-9]/g,
+      '')).digest('hex')
+  - path: packages/verifiers/src/check-run.ts
+    excerpt: let text = output.split('\n').slice(-20).join('\n')
+  - path: packages/verifiers/src/check-run.ts
+    excerpt:
+      "// Kept in memory only (check-run@1 is unchanged): the stdout then the
+      stderr, each without its trailing newline, so the last 20 lines are of
+      both."
+  - path: packages/verifiers/src/check-run.ts
+    excerpt: "signature: outputSignature(output, [cwd, home, scratch]),"
+  - path: packages/verifiers/src/check-plan.ts
+    excerpt: "const failsAlike = (runs: readonly RunFacts[]): boolean =>"
+  - path: packages/testing/smoke/failure-kinds.test.ts
+    excerpt: No module named encodings at $PWD $HOME $$
+  - path: packages/testing/smoke/failure-kinds.test.ts
+    excerpt: 'test("i-38: through a real Host, a Work whose check fails the same
+      way on its base is reported as base-broken and does not count toward the
+      Item''s failed Works", async () => {'
+  - path: packages/work/src/failures.ts
+    excerpt: "export function isChangeFailure(record: WorkRecord): boolean {"
+  - path: packages/work/tests/failures.test.ts
+    excerpt: "test('classify places a cause per failure: change, Outside,
+      unrecorded, unknown; isChangeFailure reads it', () => {"
+  - path: packages/work/src/outside.ts
+    excerpt:
+      A verdict is Outside only when its Verifier says `load` (the base fails
+      the check too).
+  - path: packages/work/src/failure.ts
+    excerpt: "`load`: the base fails"
+files:
+  - path: packages/verifiers/src/check-run.ts
+    why: per-stream tails, digits kept, the comment
+  - path: packages/verifiers/tests/check-run.test.ts
+    why: the named cases of outputSignature through runCheck
+    new: true
+  - path: packages/testing/smoke/failure-kinds.test.ts
+    why: the i-38 smoke prints a stable line
+  - path: packages/work/tests/failures.test.ts
+    why: a denied base-broken Work is not a change failure
+  - path: packages/work/src/outside.ts
+    why: comment
+  - path: packages/work/src/failure.ts
+    why: doc block
+tests:
+  - path: packages/verifiers/tests/check-run.test.ts
+    name:
+      two runs whose outputs differ only under 20 lines of the other stream, or
+      only in a count, do not fail alike; the same text under two scratch
+      directories does
+    redFirst: true
+  - path: packages/work/tests/failures.test.ts
+    name:
+      a failed Work whose check failure is base-broken is not a change failure;
+      the same Work without the cause is
+    redFirst: false
+  - path: packages/testing/smoke/failure-kinds.test.ts
+    name:
+      "i-38: through a real Host, a Work whose check fails the same way on its
+      base is reported as base-broken and does not count toward the Item's
+      failed Works"
+entryNone: the signature is in memory only and no CLI, MCP or Host output shows
+  it; the i-38 smoke through a real Host still proves base-broken end to end,
+  and the new cases run through runCheck with a real spawner
+doneWhen:
+  - text: The new runCheck test fails on dev for the stderr-window and the count
+      cases and passes after the change; the i-38 smoke still passes through a
+      real Host.
+    test:
+      path: packages/verifiers/tests/check-run.test.ts
+      name:
+        two runs whose outputs differ only under 20 lines of the other stream, or
+        only in a count, do not fail alike; the same text under two scratch
+        directories does
+  - text:
+      The isChangeFailure test passes; it pins behaviour the code already has,
+      so it is not red first and the result says so.
+    test:
+      path: packages/work/tests/failures.test.ts
+      name:
+        a failed Work whose check failure is base-broken is not a change failure;
+        the same Work without the cause is
+  - text: The checks of .system/checks.yaml pass, among them format.
+intent: 48af0843e439
+tier: standard
+invariants:
+  - check-run@1, failure@1 and every stored record are unchanged; no new key
+  - A signature that is wrongly different still only gives `load`
+  - The four-run rule of decide (check-plan.ts) is unchanged
+outOfScope:
+  - i-133's check-output blobs
+  - Whether a rollback to the release before i-38 may count a denied base-broken
+    Work (an N-1 question the review left to the operator)
+id: i-140
