@@ -32,6 +32,10 @@ const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/pdf' })
     return res.end('%PDF-1.4 System verifies citations exactly')
   }
+  if (req.url === '/big') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return res.end('<script>'.concat('var a = 1;\\n'.repeat(300000), '</script><p>System verifies citations exactly.</p>'))
+  }
   if (req.url === '/multiple') {
     res.writeHead(300)
     return res.end()
@@ -531,6 +535,28 @@ describe('verify', { concurrency: true }, () => {
     assert.deepEqual(
       (evidence.envelope.content.results as { readable: boolean }[]).map((r) => r.readable),
       [true, false, false],
+    )
+  })
+
+  test('cite6-2: through a real Host, a research citation step pinned to citations-v6 passes one good source beside a 3 MB page whose quote is after the cut, listed as unreadable', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      researchPinned('citations-v6'),
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:cite2=${site}/big`),
+    ])
+    assert.equal(ran.status, 0, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'pass', JSON.stringify(record))
+    const verdict = await artifact(verified.verdictId!)
+    assert.match(String(verdict.envelope.content.reason), /unreadable, not counted: s2 /)
+    const evidence = await artifact(verified.evidence![0]!)
+    assert.deepEqual(
+      (evidence.envelope.content.results as { readable: boolean }[]).map((r) => r.readable),
+      [true, false],
     )
   })
 
