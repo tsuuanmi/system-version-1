@@ -73,11 +73,18 @@ function fakes(script: { base: (Set<string> | undefined)[]; again?: Record<strin
   }
 }
 
-test('decide: the base passes the failed check: go on with `fail` and a note, no re-run', async () => {
-  const f = fakes({ base: [new Set()] })
+test('i-43: decide: the base passes the failed check, so the change runs once more; a pass is flaky and a second failure is `fail`, with no third run', async () => {
+  const f = fakes({ base: [new Set()], again: {} })
   const d = await decide({ failedOnChange: fail('test'), base: 'b1', ...f })
-  assert.deepEqual(d, { kind: 'go-on', failed: ['test (exit 1)'], baseNote: ' (test: the change broke it, the base passes)' })
-  assert.deepEqual(f.calls, ['base test'])
+  assert.ok(d.kind === 'go-on' && d.failed.length === 0 && d.flaky?.checks.join() === 'test' && d.flaky.note.includes('test (exit 1)'), JSON.stringify(d))
+  assert.deepEqual(f.calls, ['base test', 'change test'])
+  const g = fakes({ base: [new Set()], again: { test: 'test (exit 2)' } })
+  assert.deepEqual(await decide({ failedOnChange: fail('test'), base: 'b1', ...g }), {
+    kind: 'go-on',
+    failed: ['test (exit 2)'],
+    baseNote: ' (test: the change broke it, the base passes)',
+  })
+  assert.deepEqual(g.calls, ['base test', 'change test'])
 })
 
 test('decide: the base fails only some: the note names each, no re-run', async () => {

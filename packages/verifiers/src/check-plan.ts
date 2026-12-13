@@ -101,7 +101,8 @@ export type Decision =
 /**
  * A check the change fails is run again on the base (PROP-0007 / df-25): when the base fails it too, the change is not to blame. When every
  * failing check fails on the base too, the failing checks run once more (sc-13), on the change and then on the base: the evidence is
- * change, base, change, base. The re-run passing gives the ordinary verdict (flaky); the base passing now, `fail`; still failing on both, `inconclusive`.
+ * change, base, change, base. When the base passes every failing check they run once more on the change (i-43: change, base, change): a pass is flaky,
+ * a second failure `fail`. The re-run passing gives the ordinary verdict (flaky); the base passing now, `fail`; still failing on both, `inconclusive`.
  */
 export async function decide({ failedOnChange, base, runBase, rerunChange, factsOf, overBound }: DecideInput): Promise<Decision> {
   const failedNames = failedOnChange.map((f) => f.name)
@@ -110,7 +111,19 @@ export async function decide({ failedOnChange, base, runBase, rerunChange, facts
   let flaky: { checks: string[]; note: string } | undefined
   const baseFailed = await runBase(failedNames)
   if (baseFailed && !failedNames.every((name) => baseFailed.has(name))) {
+    // The base passes some or all of them.
     baseNote = ` (${failedNames.map((name) => (baseFailed.has(name) ? `${name}: the base fails it too` : `${name}: the change broke it, the base passes`)).join('; ')})`
+  }
+  if (baseFailed && failedNames.every((name) => !baseFailed.has(name))) {
+    // i-43: the base passes every failed check: run them once more on the change (change, base, change), never a third time.
+    const firstFailed = failed.join('; ')
+    const again = await rerunChange(failedNames)
+    const still = failedNames.filter((name) => again.get(name))
+    if (!still.length) {
+      flaky = { checks: failedNames, note: verifierRerunReason(failedNames, firstFailed) }
+      failed = []
+      baseNote = ''
+    } else failed = still.map((name) => again.get(name)!)
   }
   if (baseFailed && failedNames.every((name) => baseFailed.has(name))) {
     // Inconclusive: run the failing checks once more, on the change and then on the base, before the verdict holds the Work (sc-13).

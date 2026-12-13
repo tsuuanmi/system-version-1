@@ -97,6 +97,9 @@ may still be running: run it again or `system work list`. Its exits are in the
 ## A check the base fails too
 
 A required check that fails on a change is run again on its base commit. When
+the base passes every failed check, the change runs them once more (i-43): a pass
+is `pass` with `flaky` (the first run stays in the evidence), a second failure
+is `fail`; never a third run. When
 the base fails it too, the failing checks are run once more on the change and on
 the base (sc-13), because a loaded machine fails checks the change did not
 break: a pass on the change's re-run gives `pass`, a pass on the base's gives
