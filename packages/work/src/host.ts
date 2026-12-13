@@ -63,6 +63,8 @@ export interface HostOptions {
 export interface CommandsTable {
   get(key: string): { args: string; result: unknown } | undefined
   put(key: string, value: { args: string; result: unknown }): Promise<void>
+  /** i-148: the row is stored but this release cannot read it (a newer release's): the command is refused. */
+  unreadable?(key: string): boolean
 }
 
 /** An option every command takes: with it, a repeat is answered, not done again. */
@@ -349,6 +351,9 @@ export class Host {
     const hash = hashDomain('system.command/v1', { op, args })
     const seen = this.commands.get(commandId)
     if (seen) return this.sameCommand(commandId, seen.args, hash) ?? (seen.result() as Promise<T>)
+    // i-148: an unreadable row counts as held: refuse before `act`, and remember nothing (an update forward answers from the row).
+    if (this.commandRows?.unreadable?.(commandId))
+      return Promise.reject(new WorkError(`row ${JSON.stringify(commandId)} needs a newer release; it is not replaced`))
     const row = this.commandRows?.get(commandId)
     let acted = false
     const result: Promise<T> = row

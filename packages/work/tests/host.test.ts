@@ -1153,6 +1153,35 @@ test('command: a repeat returns the first result, different arguments are refuse
   await restarted.close()
 })
 
+test('a command with an unreadable commands row rejects with needs a newer release and runs act zero times', async () => {
+  const f = await fixture()
+  const stored = new Map<string, { args: string; result: unknown } | 'unreadable'>([['c-1', 'unreadable']])
+  const table = {
+    get: (key: string) => {
+      const row = stored.get(key)
+      return row === 'unreadable' ? undefined : row
+    },
+    unreadable: (key: string) => stored.get(key) === 'unreadable',
+    put: async (key: string, value: { args: string; result: unknown }) => {
+      stored.set(key, value)
+    },
+  }
+  const host = await f.startHost(newHome(), { commands: table })
+  let ran = 0
+  const act = async () => {
+    ran++
+    return 1
+  }
+  const both = await Promise.allSettled([host.command('c-1', 'defect.add', {}, act), host.command('c-1', 'defect.add', {}, act)])
+  for (const r of both) assert.ok(r.status === 'rejected' && /needs a newer release/.test(String(r.reason)), JSON.stringify(r))
+  await assert.rejects(host.command('c-1', 'item.new', { a: 1 }, act), /needs a newer release/)
+  assert.equal(ran, 0)
+  stored.delete('c-1') // an update forward: the same commandId is decided again, not remembered as refused
+  assert.equal(await host.command('c-1', 'defect.add', {}, act), 1)
+  assert.equal(ran, 1)
+  await host.close()
+})
+
 test('command: a failed act is decided again, and a failed table write rejects', async () => {
   const f = await fixture()
   const commands = memoryCommands()
