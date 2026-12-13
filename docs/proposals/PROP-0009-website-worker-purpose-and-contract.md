@@ -4,7 +4,7 @@ type: proposal
 status: proposed
 created: 2026-12-13
 summary: Define Website Workers as a standard ask-and-observe AI capability, reusing existing Responses-shaped contracts.
-related: [PROP-0008, ADR-0003, ADR-0018, ADR-0026]
+related: [PROP-0008, PROP-0010, ADR-0003, ADR-0018, ADR-0026]
 ---
 
 # Website Worker: purpose and standard request/response
@@ -14,6 +14,9 @@ This document defines *why* Website Workers matter and the narrow contract
 System should preserve when using one locally or through a remote runner.
 The related [remote execution proposal](PROP-0008-remote-worker-execution.md)
 covers placement, transport, failure recovery and security decisions.
+The separate [scheduled research and daily synthesis proposal](PROP-0010-scheduled-website-research.md)
+explores reusing this same interface for operator-authorized fixed Work cycles,
+Artifact-backed insights and a daily review digest; it does not change runtime behavior.
 
 ## Product purpose
 
