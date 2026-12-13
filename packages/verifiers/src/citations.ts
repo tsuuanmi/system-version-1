@@ -613,14 +613,16 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
           producer,
         })
       ).id
-      const result = (verdict: VerifyResult['verdict'], reason: string): VerifyResult => ({
+      /** A verdict that is not a pass records why as `check: citations` and a cause code, so the report places it as a failure of the change. */
+      const result = (verdict: VerifyResult['verdict'], reason: string, cause?: string): VerifyResult => ({
+        ...(cause ? { failure: { kind: 'check', check: 'citations', cause } } : {}),
         verdict,
         reason,
         subject: request.subject,
         criteria: request.criteria,
         evidence: [evidence],
       })
-      if (problems.length) return result('fail', `the sources file is not acceptable: ${problems.join('; ')}`)
+      if (problems.length) return result('fail', `the sources file is not acceptable: ${problems.join('; ')}`, 'sources-file')
       const percent = (r: CheckResult) => `${Math.round((r.wordRatio ?? 0) * 100)}%`
       const unreadable = results.filter((r) => !r.readable).map((r) => `${r.id} (${r.error ?? `HTTP ${r.status}`})`)
       const wrong = counted.filter((r) => !r.found).map((r) => `${r.id} (HTTP ${r.status}, ${percent(r)} of the quote's words, needs ${loose * 100}%)`)
@@ -631,10 +633,14 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
       if (isV5) {
         const empty = counted.filter((r) => (r.wordRatio ?? 0) === 0)
         if (empty.length)
-          return result('fail', `a readable source holds none of its quote's words: ${empty.map((r) => `${r.id} (HTTP ${r.status}, 0%)`).join(', ')}; ${tally}`)
+          return result(
+            'fail',
+            `a readable source holds none of its quote's words: ${empty.map((r) => `${r.id} (HTTP ${r.status}, 0%)`).join(', ')}; ${tally}`,
+            'no-quote-words',
+          )
       }
-      if (confirmedRatio === undefined) return result('inconclusive', `no source could be read: ${unreadable.join(', ')}`)
-      if (confirmedRatio < minConfirmedRatio) return result('inconclusive', `${tally}; ${note}`)
+      if (confirmedRatio === undefined) return result('inconclusive', `no source could be read: ${unreadable.join(', ')}`, 'unreadable')
+      if (confirmedRatio < minConfirmedRatio) return result('inconclusive', `${tally}; ${note}`, 'below-ratio')
       return result('pass', note ? `${tally}; ${note}` : `all ${counted.length} quote(s) found at their URLs`)
     },
   }
