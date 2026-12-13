@@ -94,7 +94,7 @@ function harness(
   const verdicts: string[] = []
   capabilities.registerWorker({
     ref: 'fake',
-    capabilities: ['repo.write', 'develop.implement', 'research', 'web.search', 'tier.standard', 'tier.economy'],
+    capabilities: ['repo.write', 'develop.implement', 'research', 'web.search', 'tier.standard', 'tier.economy', 'tier.frontier'],
     async run(request) {
       calls.push(request)
       const outputs = Object.fromEntries(
@@ -250,26 +250,20 @@ test('a step declared mayBeEmpty passes an unchanged tree on instead of failing'
   assert.equal(done.state.steps.implement!.state, 'succeeded')
 })
 
-test('a changed tree still passes, and a read-only scout with an unchanged checkout still succeeds', async () => {
-  const changed: Harness = harness({
-    worker: treeWorker(
-      () => changed,
-      () => false,
-    ),
-  })
-  assert.equal((await runFixture(changed, 'develop.yaml')).state.status, 'succeeded')
-  const scouts: Harness = harness({
-    worker: treeWorker(
-      () => scouts,
-      (slot) => slot === 'checkout',
-    ),
-  })
-  const spec = resolve(parseWorkflow(fixture('maintain.yaml')), scouts.capabilities.available(), fixture)
-  const scouting = spec.steps.filter((s) => 'outputs' in s && s.outputs[0] === 'checkout')
-  assert.ok(scouting.length >= 4)
-  const admitted = await scouts.controller.admit({ spec, input: await input(scouts), caller, source: { kind: 'workflow-file', path: 'maintain.yaml' } })
-  const done = await scouts.controller.run(admitted.id)
-  for (const s of scouting) assert.equal(done.state.steps[s.id]!.state, 'succeeded', s.id)
+test('a changed tree still passes, in develop.yaml and in maintain.yaml with one frontier implement step', async () => {
+  for (const file of ['develop.yaml', 'maintain.yaml']) {
+    const changed: Harness = harness({
+      worker: treeWorker(
+        () => changed,
+        () => false,
+      ),
+    })
+    const spec = resolve(parseWorkflow(fixture(file)), changed.capabilities.available(), fixture)
+    assert.equal(spec.steps.filter((s) => 'outputs' in s && s.outputs.includes('checkout')).length, 0, file)
+    const admitted = await changed.controller.admit({ spec, input: await input(changed), caller, source: { kind: 'workflow-file', path: file } })
+    const done = await changed.controller.run(admitted.id)
+    assert.equal(done.state.steps.implement!.state, 'succeeded', file)
+  }
 })
 
 test('plan.yaml run by a read-only Worker produces an items output', async () => {
@@ -1831,15 +1825,14 @@ test('research-lanes: a failing citations reopens synthesis and no other step', 
   assert.equal(reopened.length, 1)
 })
 
-test('review: the four findings run on three Providers and summary is among the Work outputs', async () => {
+test('review: one Worker writes summary, and the Work replays', async () => {
   const h = lanesHarness(new Set())
-  const worker = (ref: string, provider: string, capabilities: string[]): WorkerPort => ({
-    ref,
-    provider,
-    capabilities,
+  h.capabilities.registerWorker({
+    ref: 'claude-code/8',
+    provider: 'anthropic',
+    capabilities: ['critique.synthesis', 'repo.read', 'tier.frontier'],
     async run(request) {
-      h.dispatched.push({ stepId: request.stepId, ref })
-      h.calls.push(request)
+      h.dispatched.push({ stepId: request.stepId, ref: 'claude-code/8' })
       const outputs = Object.fromEntries(
         request.outputs.map((slot) => {
           const out = id(`${request.attemptId}/${slot}`)
@@ -1850,27 +1843,13 @@ test('review: the four findings run on three Providers and summary is among the 
       return { status: 'succeeded', outputs }
     },
   })
-  h.capabilities.registerWorker(worker('claude-code/9', 'anthropic', ['critique.finding', 'repo.read', 'tier.standard']))
-  h.capabilities.registerWorker(worker('codex/9', 'openai', ['critique.finding', 'repo.read', 'tier.standard']))
-  h.capabilities.registerWorker(worker('gemini/9', 'google', ['critique.finding', 'repo.read', 'tier.standard']))
-  h.capabilities.registerWorker(worker('claude-code/8', 'anthropic', ['critique.synthesis', 'repo.read', 'tier.frontier']))
   const done = await runFixture(h, 'review.yaml')
   assert.equal(done.state.status, 'succeeded')
-  const finds = h.dispatched.filter((d) => d.stepId.startsWith('find-'))
-  assert.equal(finds.length, 4)
-  const providers = new Set(finds.map((d) => (d.ref.startsWith('claude') ? 'a' : d.ref.startsWith('codex') ? 'o' : 'g')))
-  assert.equal(providers.size, 3)
-  assert.ok(done.state.steps.synthesis!.outputs.summary)
-  const received = h.calls.find((c) => c.stepId === 'synthesis')?.inputs ?? {}
-  for (const [name, step] of [
-    ['findings-correctness', 'find-correctness'],
-    ['findings-design', 'find-design'],
-    ['findings-tests', 'find-tests'],
-    ['findings-risk', 'find-risk'],
-  ] as const) {
-    assert.equal(received[name], done.state.steps[step]!.outputs.findings, name)
-  }
-  assert.equal(new Set(['findings-correctness', 'findings-design', 'findings-tests', 'findings-risk'].map((n) => received[n])).size, 4)
+  assert.deepEqual(
+    h.dispatched.map((d) => d.stepId),
+    ['review'],
+  )
+  assert.ok(done.state.steps.review!.outputs.summary)
   assert.equal(h.controller.replay(done.id).matches, true)
 })
 
