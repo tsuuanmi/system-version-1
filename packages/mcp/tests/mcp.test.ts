@@ -647,7 +647,14 @@ test('alog-2: an MCP tool result over 32 KiB is cut with a marker; artifact.cat 
   assert.deepEqual(Buffer.from((await call(client, 'artifact.cat', { id, offset: bytes.length - 5 })).value.data, 'base64'), bytes.subarray(bytes.length - 5))
 
   // A result over the bound that is not cut by its own tool is cut by the MCP server, with a marker line.
-  const raw = (await client.callTool({ name: 'artifact.cat', arguments: { id, maxBytes: 60_000 } })) as { isError?: boolean; content: { text: string }[] }
+  const raw = (await client.callTool({ name: 'artifact.cat', arguments: { id, maxBytes: 60_000 } })) as {
+    isError?: boolean
+    structuredContent?: unknown
+    content: { text: string }[]
+  }
+  // A cut result is an error result with the cut text and no structuredContent; an uncut one keeps its structuredContent.
+  assert.equal(raw.isError, true)
+  assert.equal(raw.structuredContent, undefined)
   const text = raw.content[0]!.text
   assert.ok(Buffer.byteLength(text) < BOUND + 512, `${Buffer.byteLength(text)} bytes`)
   const marker = text.split('\n').at(-1)!
@@ -664,7 +671,8 @@ test('alog-2: an MCP tool result over 32 KiB is cut with a marker; artifact.cat 
   // The cancel and the retry each record their reason as an event, and the retried Work runs to its end.
   const ok = async (name: string, args: Record<string, unknown>) => {
     const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] }
-    assert.notEqual(r.isError, true, r.content[0]!.text.slice(0, 300))
+    // A reply over the bound is cut, and an error result then; the call itself was made.
+    if (r.isError) assert.match(r.content[0]!.text.split('\n').at(-1)!, /^\[cut: /, r.content[0]!.text.slice(0, 300))
   }
   await ok('work.cancel', { workId, reason })
   await ok('work.retry', { workId, step: 'task', reason })
@@ -689,7 +697,7 @@ test('alog-2: an MCP tool result over 32 KiB is cut with a marker; artifact.cat 
   const fullTrace = await (human1.call('work.trace', { workId }) as Promise<any>)
   assert.ok(JSON.stringify(fullTrace).length > BOUND, 'the fixture trace is over the bound')
   const rawTrace = (await client.callTool({ name: 'work.trace', arguments: { workId } })) as { isError?: boolean; content: { text: string }[] }
-  assert.notEqual(rawTrace.isError, true)
+  assert.equal(rawTrace.isError, true)
   const traceText = rawTrace.content[0]!.text
   assert.ok(Buffer.byteLength(traceText) < BOUND + 512, `${Buffer.byteLength(traceText)} bytes`)
   assert.match(traceText.split('\n').at(-1)!, /\[cut: the result is \d+ bytes/)

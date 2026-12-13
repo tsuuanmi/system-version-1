@@ -215,7 +215,9 @@ exits or execs with stdout bytes queued.
 ### Result bounds
 
 A tool result over 32 KiB (`RESULT_BOUND`) is cut at the bound with a marker line giving its full size and the call
-that returns the rest; the Host and the CLI keep everything. `artifact.cat` through MCP reads 24,000 bytes unless
+that returns the rest; the Host and the CLI keep everything. A cut result is an error result (`isError: true`) with the cut text
+and no `structuredContent`, which is whole or absent (the SDK client does not check an error result against the `outputSchema`);
+a result within the bound has `structuredContent` and no `isError`. `artifact.cat` through MCP reads 24,000 bytes unless
 `maxBytes` says otherwise, and its `offset` and `maxBytes` read the rest. A `work.show` result (also as a resource)
 drops its oldest events first and reports `omittedEvents` and a note; `work.events` returns them. The marker for
 `work.events` says to call it again with `after` set to the last `seq` read; for `work.trace`, to read the log or
