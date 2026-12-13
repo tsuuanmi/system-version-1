@@ -8,6 +8,8 @@ import { stringify } from 'yaml'
 import { systemCli } from '../support/cli.ts'
 import { withFakes } from '../support/fakes.ts'
 import { mergedWork } from '../support/records.ts'
+import { connectMcp } from '../support/mcp.ts'
+import { entryOf, repo } from '../support/cli.ts'
 import { gitIn } from '../support/repo.ts'
 
 const cli = systemCli('system-newer-release')
@@ -140,6 +142,33 @@ test('through a real Host, an Item whose Work a newer release wrote is doing, a 
   }
   assert.equal(row(workId), frozenText, 'the stored record is unchanged')
   assert.ok(!cli.run(['work', 'list']).stdout.includes(workId), 'a frozen Work has no work list row')
+})
+
+test('through a real Host, force lifts the freeze of an Item whose Work a newer release wrote for a Work submit and for an item claim', {
+  timeout: 180_000,
+}, async () => {
+  const claim = async (force?: boolean) => {
+    const { client } = await connectMcp({ args: [entryOf(repo), 'mcp'], env: cli.env as Record<string, string>, name: 'newer' })
+    try {
+      const result = (await client.callTool({ name: 'item.claim', arguments: { repository: project, item: 'p-2', ...(force ? { force } : {}) } })) as {
+        isError?: boolean
+        content: { text: string }[]
+      }
+      return { isError: result.isError === true, text: result.content[0]!.text }
+    } finally {
+      await client.close()
+    }
+  }
+  const refused = await claim()
+  assert.equal(refused.isError, true, refused.text)
+  assert.match(refused.text, new RegExp(`Work ${workId}.*needs a newer release.*\\(--force\\)`))
+  const made = await claim(true)
+  assert.equal(made.isError, false, made.text)
+  assert.equal((JSON.parse(made.text) as { item: string }).item, 'p-2')
+  const submitted = cli.run(['work', 'submit', '--capability', 'repo.write', '--input', task, '--no-run', '--force'])
+  assert.equal(submitted.status, 0, submitted.stderr)
+  assert.equal(row(workId), frozenText, 'the stored record is unchanged')
+  cli.run(['work', 'cancel', submitted.stdout.trim().split('\n')[0]!])
 })
 
 test('after the store is readable again the Host resumes the Work that was frozen', { timeout: 180_000 }, async () => {
