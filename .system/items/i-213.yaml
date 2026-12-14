@@ -1,0 +1,62 @@
+title: A web Account's second tab never ends the open stage although its page loaded
+goal: "Diagnose and fix: on web/gemini/3, whose Chrome runs on a Machine
+  (ADR-0040), the second of two attempts that share one Chrome stayed in the
+  open stage for the whole load backstop (1800 s) although its page had loaded.
+  Evidence of work:cc296818-6cea-5f8a-9a0a-86da986f601e (attempt:92214126):
+  stages launch ok 17 ms, then open failed after 1800004 ms with 'page.goto:
+  Timeout 1800000ms exceeded.'; its snapshot's url is
+  https://gemini.google.com/app (the request was
+  https://gemini.google.com/app?hl=en), and a screenshot of the Machine's
+  display at the same time shows the Gemini app drawn with an empty composer.
+  work:0ba39a01 hung the same way; work:1efe91b0, also a second concurrent tab,
+  failed at once with 'page.goto: net::ERR_ABORTED at
+  https://gemini.google.com/app?hl=en' (seen twice before on the Host's own
+  Accounts). Five Works that did not overlap passed in 16-47 s. A spike of two
+  concurrent gotos of the same URL in a fresh, signed-out profile over the same
+  ssh pipe passed 5 rounds out of 5, so the transport alone does not explain it;
+  the signed-in app's own navigation (it drops ?hl=en) racing Playwright's goto
+  is the leading suspect, not proven. The open stage is
+  `packages/runtime-web/src/turn.ts`: \"await staged('open', () =>
+  navigated(port.signal, () => page.goto(web.url, { waitUntil:
+  'domcontentloaded' })))\" and its only clock is the backstop
+  `packages/runtime-web/src/config.ts`: \"export const navigationMs = (web:
+  Pick<WebConfig, 'timeouts'>): number => clockMs(web, 'loadBackstop')\". Find
+  the cause with a reproduction on a fake Site (a page that replaces its own URL
+  during load while another tab of the same Chrome loads, or whatever the
+  reproduction shows), then make the open stage end when the tab has reached the
+  Site's page, and fail at once (not after the backstop) when the navigation was
+  superseded and the page did not reach the Site. Under 'no petty failures' a
+  stall is judged by no progress; do not add a new total-time limit. If the
+  cause cannot be reproduced, write what was ruled out in the Item's result and
+  stop without a speculative fix. (intent: 689539cb2730)"
+anchors:
+  - path: packages/runtime-web/src/turn.ts
+    excerpt: "await staged('open', () => navigated(port.signal, () =>
+      page.goto(web.url, { waitUntil: 'domcontentloaded' })))"
+  - path: packages/runtime-web/src/config.ts
+    excerpt: "export const navigationMs = (web: Pick<WebConfig, 'timeouts'>): number
+      => clockMs(web, 'loadBackstop')"
+files:
+  - path: packages/runtime-web/src/turn.ts
+    why: the open stage
+  - path: packages/runtime-web/src/driver/procedures.ts
+    why: "navigated(): how a goto's rejection becomes a failure"
+  - path: packages/testing/smoke/web-machine.test.ts
+    why: "the reproduction through a real Host: two attempts of one Machine Account
+      at once"
+tests:
+  - path: packages/testing/smoke/web-machine.test.ts
+    name: two attempts of one Machine Account at once, on a page that replaces its
+      own URL while loading, both leave the open stage
+    redFirst: true
+entry: packages/testing/smoke/web-machine.test.ts
+doneWhen:
+  - text: The new test, two attempts of one Account sharing a Chrome on a fake Site
+      that reproduces the race, fails before the fix (one attempt stays in the
+      open stage) and passes after it; the other web tests pass.
+tier: frontier
+outOfScope:
+  - Raising maxConcurrentAttempts of web/gemini/3 back to 2 (the operator does
+    that after the fix is released)
+  - A new total-time limit
+id: i-213
