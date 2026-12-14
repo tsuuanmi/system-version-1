@@ -806,3 +806,35 @@ test('launchBounded: a failed install ends the attempt with its own message and 
   )
   assert.equal(launches, 0)
 })
+
+test("a session made after a dispose during a sign-in is busy with the sign-in's reason until the sign-in's release", async () => {
+  const options = (name: string) => ({
+    web: { profileDir: join(root, name), timeouts: { ...TIMEOUT_DEFAULTS } },
+    subprocess: realSubprocess(),
+    display: async (): Promise<Display> => ({ display: ':stand-in', pid: 0, env: {}, stop: async () => {} }),
+    launcher: async () => new FakeContext() as unknown as BrowserContext,
+  })
+  const a = sessionOf(options('signin-profile'))
+  const release = await a.reserve('a sign-in is running')
+  await a.dispose()
+  const b = sessionOf(options('signin-profile'))
+  assert.notEqual(b, a)
+  assert.equal(b.busy(), 'a sign-in is running')
+  await assert.rejects(b.tab(), /a sign-in is running/)
+  await assert.rejects(b.reserve('another'), /already/)
+  // Two reloads in a row: the third session is busy too.
+  await b.dispose()
+  const c = sessionOf(options('signin-profile'))
+  assert.equal(c.busy(), 'a sign-in is running')
+  release()
+  assert.equal(c.busy(), undefined)
+  const tab = await c.tab()
+  tab.check()
+  await tab.release()
+  // A sign-in that ended before the reload changes nothing.
+  const d = sessionOf(options('signin-profile'))
+  const done = await d.reserve('second sign-in')
+  done()
+  await d.dispose()
+  assert.equal(sessionOf(options('signin-profile')).busy(), undefined)
+})
