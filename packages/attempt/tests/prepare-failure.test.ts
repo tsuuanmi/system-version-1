@@ -16,7 +16,7 @@ import { runAttempt, type Dependencies, type Reopen } from '../src/index.ts'
 const root = mkdtempSync(join(tmpdir(), 'system-prepfail-'))
 after(() => rmSync(root, { recursive: true, force: true }))
 const executor = { ref: 'x/y', account: 'y', command: 'x', version: '1' }
-const repository = makeRepo({ tmp: root, files: { 'pnpm-lock.yaml': 'lock: 1\n', 'a.txt': 'a' } }).dir
+const repository = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'pnpm-lock.yaml': 'lock: 1\n', 'a.txt': 'a' } }).dir
 
 async function setup(name: string, signal: AbortSignal, previous = false) {
   const { artifacts } = memoryArtifacts({ ...TASK_KIND, content: taskSchema }, { ...GIT_TREE_KIND, content: gitTreeSchema })

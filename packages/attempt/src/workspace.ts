@@ -21,7 +21,7 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } f
 import { join } from 'node:path'
 import type { Artifacts, Envelope } from '@system/artifacts/contract'
 import { readSafe, type RefusalCause } from './safe-read.ts'
-import { linkDependencies, type Dependencies } from './dependencies.ts'
+import { isIntegrated, linkDependencies, type Dependencies } from './dependencies.ts'
 import { addWorktree, captureTree, git, removeWorktree } from '@system/git'
 import type { Conversation, GitTreeContent, Task, WorkerRequest } from '@system/work'
 import { CONVERSATION_KIND, GIT_TREE_KIND, TASK_KIND, writesRepository, pin } from '@system/work/contract'
@@ -141,7 +141,7 @@ export async function prepare(
     }
     if (ws.base) {
       await addWorktree(ws.base.repository, ws.work, ws.base.commit)
-      if (dependencies) ws.dependencies = await linkDependencies(ws.work, dependencies, signal)
+      if (dependencies && (await isIntegrated(ws.base.repository, ws.base.commit))) ws.dependencies = await linkDependencies(ws.work, dependencies, signal)
       if (carried && ws.base.repository === carried.repository && (names[0] === 'base' || fromTask) && reopen) {
         const entry = ws.listed.find((i) => i.name === carried!.name)!
         entry.where = await reopen.carried(ws, carried.commit)

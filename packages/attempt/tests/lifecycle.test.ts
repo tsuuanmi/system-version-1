@@ -386,7 +386,7 @@ async function setupAttempt() {
   const { makeRepo } = await import('../../testing/support/repo.ts')
   const { GIT_TREE_KIND, TASK_KIND, gitTreeSchema, snapshot, taskSchema } = await import('@system/work')
   const { memoryArtifacts: memory } = await import('../../testing/support/memory.ts')
-  const repository = makeRepo({ tmp: root, files: { 'pnpm-lock.yaml': 'lock: 1\n', 'a.txt': 'a' } }).dir
+  const repository = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'pnpm-lock.yaml': 'lock: 1\n', 'a.txt': 'a' } }).dir
   const attempt = async (
     setup: NonNullable<Parameters<typeof runAttempt>[0]['setup']> | undefined,
     extra: Partial<Parameters<typeof runAttempt>[0]> = {},
