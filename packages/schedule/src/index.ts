@@ -2,4 +2,4 @@
 export { carryItem } from './carry.ts'
 export { carryPass } from './pass.ts'
 export { carrySchedule } from './scheduled.ts'
-export { parseSchedule, readSchedule, type ItemsSchedule } from './schedule.ts'
+export { parseSchedule, readSchedule, type ItemsSchedule, type WorkSchedule } from './schedule.ts'

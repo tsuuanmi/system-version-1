@@ -1546,10 +1546,10 @@ test('sch-4: --schedule reads the Schedule file: its repositories in order and m
     for (const extra of [['--repo', a], ['--max-parallel', '2'], ['a-1']]) {
       await assert.rejects(system(['items', 'carry', '--schedule', file, ...extra], host, home), /--schedule is a pass of its own/)
     }
-    writeFileSync(file, 'kind: work\nat: daily\n')
+    writeFileSync(file, 'kind: work\nworkflow: research\nquestions: [why]\nat: daily\n')
     const refused = await system(['items', 'carry', '--schedule', file], host, home)
     assert.equal(refused.code, 1)
-    assert.match(refused.err, /kind: work is not built yet/)
+    assert.match(refused.err, /kind: work firing is not built yet/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
     rmSync(home, { recursive: true, force: true })

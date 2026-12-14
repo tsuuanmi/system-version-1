@@ -62,9 +62,12 @@ Schedule) is a file `~/.system/schedules/<name>.yaml` (under `SYSTEM_INSTALL` wh
 
 | Key | Meaning |
 | --- | --- |
-| `kind` | `items`: carry the Ready Items of `repositories`. `kind: work` parses and is refused as not built yet. |
+| `kind` | `items`: carry the Ready Items of `repositories`. `work`: ask `questions` of one `workflow` (firing it is not built yet: the Pass fails with that cause, and `--check` is refused, a work Schedule has no check). |
 | `repositories` | Absolute paths (or `~/...`), in the order the pass reads them. |
 | `at` | One or more systemd calendar expressions (a string or a list); each is checked with `systemd-analyze calendar` when that is on the `PATH`. |
+| `workflow` | `kind: work` only, required: the name of the Workflow. |
+| `repository` | `kind: work` only, optional: an absolute path (or `~/...`). |
+| `questions` | `kind: work` only, required: a non-empty list of non-empty strings. |
 | `maxParallel` | Optional: the most Works the pass runs at once. |
 | `checkAt` | Optional: one calendar expression, the time of the check before a pass (below). |
 
