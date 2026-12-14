@@ -120,9 +120,10 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
           forward()
         }, limit)
   let stalled = false
+  let turnEnded = false
   let stallTimer: NodeJS.Timeout | undefined
   const activity = () => {
-    if (o.stallMs === undefined || stalled || stopper.signal.aborted) return
+    if (o.stallMs === undefined || stalled || turnEnded || stopper.signal.aborted) return
     clearTimeout(stallTimer)
     stallTimer = setTimeout(() => {
       stalled = true
@@ -172,6 +173,10 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
       }
     }
     outcome ??= await o.turn(ctx)
+    // The clocks measure the Worker's turn, not the Host's capture after it.
+    turnEnded = true
+    clearTimeout(timer)
+    clearTimeout(stallTimer)
     const captured = outcome.captured ?? (o.files === false ? undefined : await capture(o.artifacts, ws, request, o.ref))
     const partial = { ...captured?.outputs, ...outcome.partial }
     const kept = captured || Object.keys(partial).length ? { partial } : {}

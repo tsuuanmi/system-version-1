@@ -481,3 +481,36 @@ test('a read-only tree left under the attempt home does not turn a succeeded att
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('a capture that outlasts the time limit and the stall clock after the turn ended does not turn a finished attempt into a timeout', async () => {
+  const { artifacts } = memoryArtifacts()
+  const slow = new Proxy(artifacts, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      return typeof value === 'function' && String(key).startsWith('put')
+        ? async (...args: unknown[]) => (await new Promise((r) => setTimeout(r, 150)), value.apply(target, args))
+        : typeof value === 'function'
+          ? value.bind(target)
+          : value
+    },
+  })
+  const req = request(['report'])
+  const result = await runAttempt({
+    artifacts: slow,
+    ref: 'x/y',
+    executor,
+    request: req,
+    dir: join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_')),
+    timeoutMs: 50,
+    stallMs: 50,
+    cancelReason: 'cancelled; stopped',
+    log: () => 'log\n',
+    turn: async (ctx) => {
+      writeFileSync(join(ctx.ws.outputs, 'report'), 'done')
+      ctx.activity()
+      return { usage: { input: 1, output: 1 } } as never
+    },
+  })
+  assert.equal(result.status, 'succeeded', result.reason)
+  assert.ok(result.outputs.report)
+})
