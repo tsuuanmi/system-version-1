@@ -27,6 +27,22 @@ function repo() {
   return { dir: r.dir, base: r.git('rev-parse', 'HEAD') }
 }
 
+test('readAt and readManyAt return a committed file larger than 16 MiB', async () => {
+  const { dir } = repo()
+  try {
+    const big = 'x'.repeat(17 * 1024 * 1024)
+    writeFileSync(join(dir, 'big1.txt'), big)
+    writeFileSync(join(dir, 'big2.txt'), big + 'y')
+    sh(dir, 'add', '.')
+    sh(dir, 'commit', '-qm', 'big')
+    assert.equal(await readAt(dir, 'HEAD', 'big1.txt'), big)
+    assert.equal(readAtSync(dir, 'HEAD', 'big1.txt'), big)
+    assert.deepEqual(await readManyAt(dir, 'HEAD', ['big1.txt', 'big2.txt']), [big, big + 'y'])
+  } finally {
+    rmSync(dirname(dir), { recursive: true, force: true })
+  }
+})
+
 test('git runs in a directory and names the failure', async () => {
   const { dir, base } = repo()
   try {
