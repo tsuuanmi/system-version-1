@@ -108,6 +108,8 @@ export interface Binding {
 }
 
 /** The bindings a Site cannot do without; every other binding is optional and the Procedures work around its absence. */
+/** The optional element of a stream error shown in the conversation itself, in no answer (ChatGPT's map has it; a map without it never ends a wait on one). */
+const STREAM_ERROR = 'thread.stream-error'
 const REQUIRED = new Set(['auth.signedIn', 'composer.clear', 'composer.insert', 'composer.send'])
 
 /** Every id of the map that the Procedures use: the site, modes, answer and attach sections and `auth`, `composer` and `model`. */
@@ -670,6 +672,8 @@ export class Procedures {
         if (container && answer.error && (await engine.stateIn(answer.error, container))) {
           return failed('site error: the answer did not load', { kind: 'site-error', retryable: true, turns })
         }
+        if (!container && turns === baseline.turns && (await this.streamErrorAfterPrompt(baseline)))
+          return failed('site error: the answer did not load', { kind: 'site-error', retryable: true, turns })
         if (map.states[map.auth.challenge] && (await engine.state(map.auth.challenge)))
           return failed('the site shows a challenge', { kind: 'challenge', turns })
         if (map.states[map.auth.errorPage] && (await engine.state(map.auth.errorPage)))
@@ -749,6 +753,32 @@ export class Procedures {
   /** Whether the page is still loading (or being replaced): the page's own readiness, never a wait on it. */
   private async loading(): Promise<boolean> {
     return this.page.evaluate(() => document.readyState !== 'complete').catch(() => true)
+  }
+
+  /**
+   * The site's stream error shown in the conversation after the newest user turn of this send, with no assistant turn: the
+   * optional element `${STREAM_ERROR}` of the map (older maps have none). An error above the newest user turn is an old one.
+   */
+  private async streamErrorAfterPrompt(baseline: Baseline): Promise<boolean> {
+    const { engine, map } = this
+    if (!map.elements?.[STREAM_ERROR]) return false
+    if ((await engine.count(map.answer.userTurn!).catch(() => 0)) <= baseline.userTurns) return false
+    const error = await engine.resolve(STREAM_ERROR, 0).catch(() => undefined)
+    const user = await engine.resolve(map.answer.userTurn!, 0).catch(() => undefined)
+    if (!error || !user) return false
+    const errors = error.locator.filter({ visible: true })
+    if ((await errors.count().catch(() => 0)) === 0) return false
+    const handle = await user.locator
+      .filter({ visible: true })
+      .last()
+      .elementHandle({ timeout: 1000 })
+      .catch(() => null)
+    if (!handle) return false
+    // Document order: the user's heading precedes the error (the error follows it).
+    return errors
+      .last()
+      .evaluate((el, heading) => Boolean(heading.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING), handle)
+      .catch(() => false)
   }
 
   /** The newest turn's answer element: the matched turn, or its parent when the map says so. */
