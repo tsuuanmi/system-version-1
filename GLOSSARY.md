@@ -241,6 +241,8 @@ _Avoid_: self-check, pre-verify, local check
 An external change a Workflow makes to the world, such as merging a commit,
 done by an effect step only after every required Verdict on the exact subject
 is pass; recorded as intended, then as observed, and never retried blindly.
+A Worker's prompt to a model (CLI or web) is an attempt of a Worker step, not
+an Effect.
 _Avoid_: side effect, action, deploy
 
 **Hold**:

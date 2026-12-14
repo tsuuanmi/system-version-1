@@ -58,8 +58,9 @@ vocabulary. Changes to this repository are checked by
   Research, with domain differences in Worker adapters, task definitions and
   verification policies. No domain-specific controller branch.
 - **Authority and effects:** no Worker or community plugin silently expands
-  authority. Unknown side effects cannot be blindly retried. Plugin unload
-  with in-flight work requires a safe drain/hold/reconciliation path.
+  authority. An Effect whose outcome is unknown is never retried blindly; a
+  Worker's prompt is an attempt, not an Effect (operator, 2026-12-14). Plugin
+  unload with in-flight work requires a safe drain/hold/reconciliation path.
 - **Evidence over claims:** verification applies to the exact artifact.
   Never assert tested reliability or active plugins from configuration
   documentation alone.

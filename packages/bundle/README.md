@@ -86,7 +86,7 @@ named (exit 1). Toggling a row while Work is in flight is MVP-1.
 
 [`system-web-canary.service`](system-web-canary.service) and [`.timer`](system-web-canary.timer) are templates
 (`@NODE@`, `@REPO@`, `@PATH@`) for a systemd user timer that runs
-[`packages/runtime-web/bin/web-canary`](../../packages/runtime-web/bin/web-canary) every six hours, with a random delay
+[`packages/runtime-web/bin/web-canary`](../../packages/runtime-web/bin/web-canary) every two hours, with a random delay
 and a catch-up after downtime. They are not part of the profile and `system init` does not install them; the
 [runbook](../../docs/operations/accounts-and-workers.md#the-web-canary) says how.
 
@@ -107,7 +107,7 @@ Install scripts of DSH dependencies are denied in [`pnpm-workspace.yaml`](../../
 | [`cordis.patch.yml`](cordis.patch.yml) | the `insert` of every row above, with their config; named by `dsh.bundle.patch` in [`package.json`](package.json) |
 | [`package.json`](package.json) | the dependencies a DSH profile resolves plugins from (every row's package, and `@system/testing` for tests) and `engines.dsh` |
 | [`system-web-canary.service`](system-web-canary.service) | systemd user service template for the web canary |
-| [`system-web-canary.timer`](system-web-canary.timer) | systemd user timer template, every six hours |
+| [`system-web-canary.timer`](system-web-canary.timer) | systemd user timer template, every two hours |
 | [`tests/`](tests/README.md) | the tests below |
 
 ### Pins
