@@ -983,7 +983,7 @@ test('sch-2: re-entry after a killed pass reads Claims and Works from status and
               : '[ ] a-3 After running - todo (blocked by a-2)',
           // Held Work from killed pass -> skip, do not submit or wait
           '[ ] a-4 Held - doing: work:held step publish on claude/a since T; held: gate approval',
-          // Admitted, not running Work from killed pass -> run it, do NOT submit again
+          // Running Work with only its admission event: the Host drives it -> wait, never run, do NOT submit again
           merged.has('a-5') ? '[x] a-5 Admitted - done' : '[ ] a-5 Admitted - doing: work:adm admitted, not running since T',
         ],
         'workers.list': () => ({ registered: ['a', 'b', 'c'], accounts: [], room: { accounts: 3, free: 3, unknown: [], ready: [] } }),
@@ -1023,6 +1023,10 @@ test('sch-2: re-entry after a killed pass reads Claims and Works from status and
       {
         wait: async (id) => {
           waitedWorks.push(id)
+          if (id === 'work:adm') {
+            merged.add('a-5')
+            return workRecord(id, repo, 'a-5', 'succeeded', { merged: true, account: 'claude/a' })
+          }
           if (id === 'work:prev') {
             merged.add('a-2')
             return workRecord(id, repo, 'a-2', 'succeeded', { merged: true, account: 'claude/a' })
@@ -1035,21 +1039,16 @@ test('sch-2: re-entry after a killed pass reads Claims and Works from status and
         },
         run: async (id) => {
           ranWorks.push(id)
-          if (id === 'work:adm') {
-            merged.add('a-5')
-            return workRecord(id, repo, 'a-5', 'succeeded', { merged: true, account: 'claude/a' })
-          }
-          const item = workItem.get(id)!
-          merged.add(item)
-          return workRecord(id, repo, item, 'succeeded', { merged: true, account: 'claude/a' })
+          // The real Host refuses to run a Work it is driving (drive.ts lock); every running Work is one it drives.
+          throw new Error(`${id} is already being run`)
         },
       },
     )
 
     const res = await system(['items', 'carry', '--repo', repo], host, home)
     assert.equal(res.code, 0, res.err)
-    assert.deepEqual(waitedWorks.sort(), ['work:new-1', 'work:new-2', 'work:prev'].sort())
-    assert.deepEqual(ranWorks, ['work:adm'], 'a leftover admitted Work is started with run; submitted Works are only waited for')
+    assert.deepEqual(waitedWorks.sort(), ['work:adm', 'work:new-1', 'work:new-2', 'work:prev'].sort())
+    assert.deepEqual(ranWorks, [], 'a Pass never asks the Host to run a Work: the Host drives every running Work')
     assert.deepEqual(submittedItems.sort(), ['a-1', 'a-3'])
   } finally {
     if (prevOp === undefined) delete process.env.SYSTEM_OPERATOR_ID
