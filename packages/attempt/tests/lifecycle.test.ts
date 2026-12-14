@@ -576,3 +576,41 @@ test('a capture that makes no progress for the stall limit ends the attempt as a
   const steady = await go(slowPuts(60), ['a', 'b', 'c'])
   assert.equal(steady.status, 'succeeded', steady.reason)
 })
+
+test('a throwing teardown and a cleanup that cannot remove the directory each log one warning naming the attempt, and the result stands', async () => {
+  const secret = 'sk-secret-token-value'
+  const parent = join(root, 'warn-parent')
+  mkdirSync(parent)
+  const req = request([])
+  const lines: string[] = []
+  const dir = join(parent, 'attempt')
+  try {
+    const { result } = await run(req, async () => ({ message: 'done' }), {
+      dir,
+      files: false,
+      secrets: [secret],
+      warn: (line: string) => {
+        lines.push(line)
+        throw new Error('a throwing hook changes nothing')
+      },
+      teardown: async () => {
+        chmodSync(parent, 0o555)
+        throw new Error(`teardown broke with ${secret}`)
+      },
+    } as Partial<Parameters<typeof runAttempt>[0]>)
+    assert.equal(result.status, 'succeeded')
+    assert.equal(result.message, 'done')
+  } finally {
+    chmodSync(parent, 0o755)
+  }
+  assert.equal(lines.length, 2, lines.join('\n'))
+  assert.ok(lines[0]!.includes(req.attemptId) && lines[0]!.includes('teardown broke with'))
+  assert.ok(lines[1]!.includes(req.attemptId))
+  assert.ok(lines.every((l) => !l.includes(secret)))
+
+  const ok: string[] = []
+  await run(request([]), async () => ({}), { files: false, warn: (l: string) => ok.push(l), teardown: async () => {} } as Partial<
+    Parameters<typeof runAttempt>[0]
+  >)
+  assert.deepEqual(ok, [])
+})

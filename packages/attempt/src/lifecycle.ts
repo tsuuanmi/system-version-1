@@ -91,6 +91,8 @@ interface AttemptOptions {
   settle?: (result: Omit<WorkerResult, 'executor' | 'log' | 'prompt'>) => Promise<Record<string, string> | void>
   /** Runs last, before the workspace is cleaned, whatever happened. */
   teardown?: () => Promise<void>
+  /** Receives one line for each teardown or cleanup failure that is swallowed (the attempt named, secrets masked); none logs nothing. */
+  warn?: (line: string) => void
   /** A sandboxed attempt's cache of the base's built `node_modules` (dependencies.ts). */
   dependencies?: Dependencies
   /** How a reopened step's inputs are laid out (the Runtime's; see `Reopen`); none lays out neither failure files nor a carried change. */
@@ -305,11 +307,18 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     clearTimeout(stallTimer)
     request.signal.removeEventListener('abort', forward)
     // A teardown or cleanup that fails never replaces the result (or the error) the attempt already has.
+    const warn = (what: string, error: unknown) => {
+      try {
+        o.warn?.(redactString(`attempt ${request.attemptId}: ${what}: ${error instanceof Error ? error.message : String(error)}`, o.secrets))
+      } catch {
+        // a hook that throws changes nothing
+      }
+    }
     try {
       await o.teardown?.()
-    } catch {
-      // see above
+    } catch (error) {
+      warn('teardown failed', error)
     }
-    if (ws) await cleanup(ws)
+    if (ws) await cleanup(ws, warn)
   }
 }

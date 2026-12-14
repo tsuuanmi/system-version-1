@@ -291,12 +291,13 @@ export function restoreWrite(dir: string): void {
  * Remove the worktree registration and the attempt directory. Best-effort after write permission is restored under the directory
  * (a Go module cache is read-only by design): what still cannot be removed stays and is not an error, so the attempt's result stands.
  */
-export async function cleanup(ws: Workspace): Promise<void> {
+export async function cleanup(ws: Workspace, warn?: (what: string, error: unknown) => void): Promise<void> {
   restoreWrite(ws.root)
-  if (ws.base) await removeWorktree(ws.base.repository, ws.work).catch(() => undefined)
+  if (ws.base) await removeWorktree(ws.base.repository, ws.work).catch((error) => warn?.('worktree removal failed', error))
   try {
     rmSync(ws.root, { recursive: true, force: true })
-  } catch {
-    // A leftover is not a failure of the attempt.
+  } catch (error) {
+    // A leftover is not a failure of the attempt: it is reported to the caller's hook.
+    warn?.('directory removal failed', error)
   }
 }

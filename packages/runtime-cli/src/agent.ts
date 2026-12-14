@@ -114,6 +114,8 @@ export interface AgentWorkerOptions {
   host?: SandboxHost
   /** The operator's data paths per repository (the row's `attemptData`): an Attempt whose base is that repository gets the variables, and the paths read-only. */
   attemptData?: Record<string, Record<string, string>>
+  /** The row's logger: a swallowed teardown or cleanup failure of an attempt is one warning line. */
+  logger?: { warn(format: string, ...args: unknown[]): void }
 }
 
 /** The entry of `attemptData` for the Attempt's base repository; none for another repository or for no base. */
@@ -195,6 +197,7 @@ async function attempt(
   {
     graceMs = CLOCKS.attemptGraceMs,
     drainMs = CLOCKS.drainMs,
+    logger,
     sandbox = () => undefined,
     attemptSetup = () => undefined,
     host = realHost(),
@@ -221,6 +224,7 @@ async function attempt(
   const run = () =>
     runAttempt({
       secrets,
+      ...(logger ? { warn: (line: string) => logger.warn('%s', line) } : {}),
       ...(account.sandbox ? { dependencies: { cache: join(dirname(attemptsDir), 'node-modules-cache') } } : {}),
       artifacts,
       ref: account.ref,
