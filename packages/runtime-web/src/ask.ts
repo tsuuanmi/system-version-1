@@ -44,7 +44,8 @@ export interface AskRequest {
  * showed its own error in place of the app or the answer (retryable later). `ui_drift`: the page no longer matches the
  * UI map. `attach_failed`: the Site did not take the pasted text. `invalid_request`: the request itself (a Site
  * the Account is not on, a model the Site does not offer, a prompt over the Site's size). `send_unknown`: the prompt
- * may have been sent and nothing shows it; it is never sent again. `browser_failed`: Chrome did not start, or ended.
+ * may have been sent and nothing shows it; it is not sent again on the same page; the step runs
+ * again on another Account (ADR-0031). `browser_failed`: Chrome did not start, or ended.
  * `failed`: anything else.
  */
 export type AskErrorCode =
