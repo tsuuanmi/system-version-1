@@ -11,7 +11,7 @@ import { createQuotaCache } from '../quota.ts'
 import { readCodexQuota } from '../quota/codex.ts'
 import { baseEnv, type Invocation, type Parsed } from '../runtimes.ts'
 import { applyFinalResult, FINAL_RESULT_SCHEMA } from './final-result.ts'
-import { readCodexAccountId } from '../identity.ts'
+import { readCodexAccountId, readCodexEmail } from '../identity.ts'
 import { vendorFailure } from '../vendor-text.ts'
 import type { CliAdapter, InvocationInput, ParseOptions } from './types.ts'
 
@@ -208,6 +208,7 @@ export const codex: CliAdapter = {
   progress,
   summarize,
   accountId: readCodexAccountId,
+  email: readCodexEmail,
   async register({ account, resolved, command, subprocess, home, quota }) {
     const dir = account.codexHome ?? `codex/${account.ref.split('/')[1] ?? 'default'}`
     const codexHome = (resolved.codexHome = isAbsolute(dir) ? dir : home(dir))
@@ -215,6 +216,7 @@ export const codex: CliAdapter = {
     return {
       quota: createQuotaCache({ ...quota, read: () => readCodexQuota({ subprocess, command, codexHome, now: quota.now, timeoutMs: quota.readIdleMs }) }),
       providerAccount: readCodexAccountId(codexHome),
+      home: codexHome,
     }
   },
 }

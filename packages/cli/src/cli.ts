@@ -67,12 +67,13 @@ interface RecheckView {
   detail: string
 }
 
-/** An account's note, label and provider account ID (never a credential), for the end of its line; a web account has no provider account. */
+/** An account's note, label, provider account ID and email (never a credential), for the end of its line; a web account has no provider account. */
 function identityOf(a: WorkersView['accounts'][number]): string {
   const parts = [
     ...(a.note ? [a.note] : []),
     ...(a.label ? [`label: ${a.label}`] : []),
     ...(a.runtime === 'web' ? [] : [`provider account: ${a.providerAccount ?? 'unknown'}`]),
+    ...(a.email ? [`email: ${a.email}`] : []),
   ]
   return parts.length ? ` [${parts.join(', ')}]` : ''
 }
@@ -127,6 +128,7 @@ interface WorkersView {
     label?: string
     note?: string
     providerAccount?: string
+    email?: string
     available: boolean
     reason: string
     version?: string

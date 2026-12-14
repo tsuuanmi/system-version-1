@@ -25,6 +25,8 @@ export interface AccountStatus {
   note?: string
   /** The provider's own account ID (never a token); absent while unknown, and for a web account. */
   providerAccount?: string
+  /** The email the account is signed in with, read from its files when the view is built (display only, never stored); absent when unknown. */
+  email?: string
   available: boolean
   reason: string
   command?: string
