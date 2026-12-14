@@ -68,6 +68,14 @@ test('a work Schedule keeps workflow, repository, questions in order and every a
   for (const [text, message] of bad) assert.throws(() => parseSchedule(text, { calendar: ok }), message, text)
 })
 
+test('a work Schedule whose questions use {base} without repository is refused', () => {
+  assert.throws(
+    () => parseSchedule('kind: work\nworkflow: w\nquestions: [a, "at {base}"]\nat: daily\n', { calendar: ok }),
+    (e: Error) => e.message.includes('{base}') && e.message.includes('repository'),
+  )
+  assert.equal(parseSchedule('kind: work\nworkflow: w\nrepository: /r\nquestions: ["at {base}"]\nat: daily\n', { calendar: ok }).kind, 'work')
+})
+
 test('a malformed Schedule is refused with what is wrong', () => {
   const bad: [string, RegExp][] = [
     ['- a', /mapping/],

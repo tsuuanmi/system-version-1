@@ -113,10 +113,19 @@ export async function fireWorkSchedule(host: HostClient, schedule: WorkSchedule,
     }
     const workflow = readWorkflowFile(bundledWorkflowPath(schedule.workflow))
     const index = position.next % schedule.questions.length
-    const created = await call('task.new', {
-      instructions: schedule.questions[index]!,
-      ...(schedule.repository ? { repository: schedule.repository } : {}),
-    })
+    const question = schedule.questions[index]!
+    const repository = schedule.repository ? { repository: schedule.repository } : {}
+    let created = await call('task.new', { instructions: question, ...repository })
+    if (question.includes('{base}')) {
+      // The first Task learns the base (the freshly fetched tip). The stored one is made again from that very commit as `ref`
+      // (an explicit commit is used as it is, never moved), so its recorded base and the SHA in its text are one commit.
+      if (!created.base) throw new Error(`task.new returned no base for ${schedule.repository}, so {base} cannot be filled`)
+      // `base` is the Artifact ID of a `git-tree@1` (one commit and its tree); its commit is the SHA.
+      const shown = (await call('artifact.show', { id: created.base })) as { envelope?: { content?: { commit?: unknown } } }
+      const commit = shown.envelope?.content?.commit
+      if (typeof commit !== 'string' || !/^[0-9a-f]{40}$/.test(commit)) throw new Error(`the base ${created.base} names no commit`)
+      created = await call('task.new', { instructions: question.replaceAll('{base}', commit), ref: commit, ...repository })
+    }
     const submitted = await call('work.submit', { ...workflow, input: created.task, run: true })
     writePosition(file, { next: index + 1, work: submitted.id })
     io.out(`${JSON.stringify({ schedule: firing.name, question: index, work: submitted.id })}\n`)
