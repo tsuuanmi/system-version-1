@@ -105,3 +105,36 @@ test('work cancel during a running setup check ends the Work at once and the Wor
   assert.match((await system(['work', 'show', id])).stdout, /cancelled/)
   assert.equal(existsSync(seen), false, 'the Worker never ran')
 })
+
+test("a reopened Attempt runs the base commit's setup checks, not the ones its earlier change wrote into .system/checks.yaml", async () => {
+  rmSync(seen, { force: true })
+  // The Worker's change replaces .system/checks.yaml with a file that cannot be read, so its verify fails and the step is reopened.
+  const dir = mkdtempSync(join(home, 'repo-'))
+  git(dir, 'init', '--quiet')
+  mkdirSync(join(dir, '.system'))
+  writeFileSync(join(dir, '.system', 'checks.yaml'), 'checks:\n  - name: prepare\n    run: echo made > SETUP.txt\n    setup: true\n')
+  git(dir, 'add', '.')
+  git(dir, 'commit', '--quiet', '-m', 'base')
+  const task = (await system(['task', 'new', '--text', 'FAKE:write=.system/checks.yaml', '--repo', dir])).stdout.trim().split('\n').at(-1)!
+  const workflow = join(home, `develop-${Math.random().toString(16).slice(2)}.yaml`)
+  writeFileSync(
+    workflow,
+    readFileSync(join(repo, 'packages', 'workflows', 'develop.yaml'), 'utf8')
+      .replace('uses: integrate.yaml', 'uses: checks.yaml')
+      .replace('    with: { event: pull_request }\n', '')
+      .replace('integrate.checks, integrate.publish', 'integrate.checks'),
+  )
+  const ran = await system(['work', 'submit', '--workflow', workflow, '--input', task])
+  const record = JSON.parse((await system(['work', 'show', ran.stdout.trim()])).stdout) as { events: { type: string; stepId?: string }[] }
+  assert.ok(
+    record.events.some((e) => e.type === 'reopened' && e.stepId === 'implement'),
+    'the step was reopened',
+  )
+  assert.ok(!/"cause": ?"setup"/.test(JSON.stringify(record)), 'no setup failure')
+  const starts = readFileSync(seen, 'utf8').trim().split('\n')
+  assert.ok(starts.length >= 2, 'the Worker started again on the reopen')
+  assert.ok(
+    starts.every((line) => line === 'made'),
+    'each start found what the base setup check made',
+  )
+})

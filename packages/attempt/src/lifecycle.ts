@@ -53,11 +53,11 @@ export type Turn = (ctx: TurnContext) => Promise<TurnOutcome>
 
 /**
  * The base's setup checks (verifiers' `attemptSetup`, i-135), given as a hook so this package does not depend on it: run on the worktree
- * after `prepare` and before the turn; `{ failed }` ends the attempt before the Worker starts.
+ * after `prepare`, reading the checks at `base` (i-159) and before the turn; `{ failed }` ends the attempt before the Worker starts.
  */
 export type AttemptSetupHook = (
   worktree: string,
-  options: { signal: AbortSignal; activity: () => void },
+  options: { base: { repository: string; commit: string }; signal: AbortSignal; activity: () => void },
 ) => Promise<{ failed: { check: string; reason: string } } | object>
 
 interface AttemptOptions {
@@ -162,7 +162,7 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     if (o.setup && ws.base && !ws.dependencies) {
       // The setup is part of the attempt: its time and stall clocks are the turn's, and a cancel or limit stops it.
       activity()
-      const setup = await o.setup(ws.work, { signal: stopper.signal, activity })
+      const setup = await o.setup(ws.work, { base: ws.base, signal: stopper.signal, activity })
       activity()
       // A stop during setup (cancel, time limit, stall) is not a setup fault, and no turn starts for it: the result is the stop's.
       if (stopper.signal.aborted) outcome = {}

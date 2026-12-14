@@ -17,8 +17,8 @@ verifier contract, the verdict record or the `.system/checks.yaml` format: `@sys
 the `verdict@1`; the format is its [checks-file.ts](../work/src/checks-file.ts)). It does not publish or merge: the
 [effects](../effects/README.md) merge queue calls it.
 
-It also provides the service `attemptSetup(worktree, { signal })` (read by a caller when used, not injected): it runs the
-`setup` checks of the worktree's `.system/checks.yaml` (the same selection and `runCheck` as a verify, with the row's `checkEnv`,
+It also provides the service `attemptSetup(worktree, { base, signal })` (read by a caller when used, not injected): it runs the
+`setup` checks of `.system/checks.yaml` at the Attempt's `base` commit (`{ repository, commit }`, not the worktree's file, which a reopen has changed) in the worktree (the same selection and `runCheck` as a verify, with the row's `checkEnv`,
 `checkWritable` and Sandbox) and returns `{ ran }` or the first `{ failed: { check, reason, fields } }`; it stores no Artifact.
 
 ## Table of Contents
