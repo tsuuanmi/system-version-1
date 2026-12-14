@@ -269,7 +269,7 @@ export function mediaTypeOf(data: Buffer): string {
 }
 
 /** Give the owner write and search permission on every directory under `dir`, never following a symlink (a link is not entered or changed). */
-function restoreWrite(dir: string): void {
+export function restoreWrite(dir: string): void {
   try {
     if (!lstatSync(dir).isDirectory()) return
     chmodSync(dir, 0o700)

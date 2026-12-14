@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
@@ -627,6 +627,25 @@ test('gone removes the leftovers of a lost attempt whose process is already gone
   // A name outside attemptsDir is never reached.
   assert.equal(await worker.gone!('../../escape'), true)
   assert.ok(existsSync(attempts))
+})
+
+test('gone removes the leftovers of a lost attempt whose tree holds read-only directories', async () => {
+  const { artifacts } = memory()
+  const attempts = join(root, 'attempts-readonly')
+  const repository = repo()
+  const worker = agentWorker(account('claude-code'), artifacts, processSpawner, attempts)
+  const base = git(repository, 'rev-parse', 'HEAD').trim()
+  const dir = join(attempts, 'attempt_ro')
+  mkdirSync(dir, { recursive: true })
+  const work = join(dir, 'work')
+  git(repository, 'worktree', 'add', '--detach', '--quiet', work, base)
+  mkdirSync(join(work, 'mod', 'sub'), { recursive: true })
+  writeFileSync(join(work, 'mod', 'sub', 'f.go'), 'package x')
+  chmodSync(join(work, 'mod', 'sub'), 0o500)
+  chmodSync(join(work, 'mod'), 0o500)
+  assert.equal(await worker.gone!('attempt:ro'), true)
+  assert.equal(existsSync(dir), false)
+  assert.ok(!git(repository, 'worktree', 'list', '--porcelain').includes(work))
 })
 
 const pidFileOf = (dir: string, attemptId: string) => join(dir, `${attemptId.replace(/[^a-z0-9-]/gi, '_')}.pid`)

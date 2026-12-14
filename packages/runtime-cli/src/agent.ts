@@ -20,6 +20,7 @@ import {
   minutesToMs,
   readIdentity,
   realHost,
+  restoreWrite,
   runAttempt,
   startCommand,
   startOf,
@@ -88,6 +89,7 @@ async function removeLeftovers(attemptsDir: string, attemptId: string): Promise<
   const dir = join(attemptsDir, attemptName(attemptId))
   try {
     if (!existsSync(dir)) return
+    restoreWrite(dir)
     const work = join(dir, 'work')
     if (existsSync(join(work, '.git'))) {
       const common = (await git(work, ['rev-parse', '--path-format=absolute', '--git-common-dir']).catch(() => '')).trim()
