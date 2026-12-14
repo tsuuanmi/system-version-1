@@ -85,7 +85,7 @@ interface AttemptOptions {
   prompt?: () => string | undefined
   /** Inputs recorded on the Artifacts the lifecycle (and `ctx.put`) stores. */
   inputs?: string[]
-  /** Values masked wherever they appear in the log, the prompt, the reason and the summary: the Account's own token (Item redact-1). */
+  /** Values masked wherever they appear in the log, the prompt, the reason, the summary, the final message and the final result: the Account's own token (Item redact-1). */
   secrets?: readonly (string | undefined)[]
   /** Runs once the result is known and before the log is read: end the Runtime's resources, record what it saw; returns more partial outputs. */
   settle?: (result: Omit<WorkerResult, 'executor' | 'log' | 'prompt'>) => Promise<Record<string, string> | void>
@@ -244,6 +244,8 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     // Item redact-1: what is stored or recorded of the attempt carries no secret.
     if (result.reason !== undefined) result.reason = redactString(result.reason, o.secrets)
     if (result.summary) result.summary = redactValue(result.summary, o.secrets)
+    if (result.message !== undefined) result.message = redactString(result.message, o.secrets)
+    if (result.finalResult) result.finalResult = redactValue(result.finalResult, o.secrets)
     const more = await o.settle?.(result)
     if (more) result.partial = { ...result.partial, ...more }
     const log = await put(Buffer.from(redactLog(o.log(), o.secrets)), o.logMediaType ?? 'application/x-ndjson')
