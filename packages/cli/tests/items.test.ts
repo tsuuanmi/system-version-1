@@ -1521,7 +1521,7 @@ test('sch-3: a failing notifier is said on stderr and does not change the exit c
   }
 })
 
-test('sch-4: --schedule reads the Schedule file: its repositories in order and maxParallel; it refuses other selectors and kind: work', async () => {
+test('sch-4: --schedule reads the Schedule file: its repositories in order and maxParallel; it refuses other selectors and fires kind: work', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'system-items-sched-'))
   const home = mkdtempSync(join(tmpdir(), 'system-items-home-'))
   try {
@@ -1547,9 +1547,10 @@ test('sch-4: --schedule reads the Schedule file: its repositories in order and m
       await assert.rejects(system(['items', 'carry', '--schedule', file, ...extra], host, home), /--schedule is a pass of its own/)
     }
     writeFileSync(file, 'kind: work\nworkflow: research\nquestions: [why]\nat: daily\n')
-    const refused = await system(['items', 'carry', '--schedule', file], host, home)
-    assert.equal(refused.code, 1)
-    assert.match(refused.err, /kind: work firing is not built yet/)
+    // kind: work is fired (i-198): it reaches the Host for its Task instead of being refused
+    const fired = await system(['items', 'carry', '--schedule', file], host, home)
+    assert.equal(fired.code, 1)
+    assert.match(fired.err, /task\.new/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
     rmSync(home, { recursive: true, force: true })
