@@ -29,7 +29,7 @@ import type { Caller } from '@system/work'
 import { CLOCKS } from '@system/work/contract'
 import { NotRunning, RpcError, annotationsOf, outputSchemaOf, paramsSchemaOf, structuredOf, tableOf, type Client, type Methods } from '@system/host-protocol'
 import { operations, type Services } from '@system/host-protocol/operations'
-import { explain, operatorId, repeatable, rowsOf, withCommandId, type Code, type Row } from '@system/host-protocol/client'
+import { explain, hostDidNotAnswer, operatorId, repeatable, rowsOf, withCommandId, type Code, type Row } from '@system/host-protocol/client'
 import { readWorkflowFile } from '@system/work/workflow-files'
 import { releaseEntry } from '@system/install/service'
 import { isWorkflowName } from '@system/workflows'
@@ -209,7 +209,15 @@ const CAT_PART = 24_000
 
 const sizeOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(value) ?? 'null')
 
-/** A `work.show` result over the bound without its oldest events, saying how many were left out and which call returns them. */
+/** Whether a result is a Work record (the shape `workRecord` in host-protocol gives): an `id`, an `events` array and a `state.status`. */
+function isWorkRecord(value: unknown): boolean {
+  const record = value as { id?: unknown; events?: unknown; state?: { status?: unknown } | null } | null
+  return (
+    typeof record === 'object' && record !== null && typeof record.id === 'string' && Array.isArray(record.events) && typeof record.state?.status === 'string'
+  )
+}
+
+/** A Work-record result over the bound without its oldest events, saying how many were left out and which call returns them. */
 function boundShow(record: unknown): unknown {
   const shown = record as { events?: unknown[] } | null
   if (sizeOf(record) <= RESULT_BOUND || !shown || !Array.isArray(shown.events)) return record
@@ -439,9 +447,10 @@ interface Request {
 /** What the adapter answers: a result or an error. */
 type Answer = { result: Record<string, unknown> } | { error: { code: number; message: string } }
 
-/** A refusal the Host answered: this process's RpcError, or one of another release's class (same name, as `client.ts` matches it). */
+/** A refusal the Host answered (not UPGRADING, which is a Host that did not answer): this process's RpcError, or one of another release's class (same name, as `client.ts` matches it). */
 const answeredRefusal = (error: unknown): boolean =>
-  error instanceof RpcError || (error instanceof Error && error.constructor.name === 'RpcError' && typeof (error as { code?: unknown }).code === 'number')
+  !hostDidNotAnswer(error) &&
+  (error instanceof RpcError || (error instanceof Error && error.constructor.name === 'RpcError' && typeof (error as { code?: unknown }).code === 'number'))
 
 /** The MCP Tasks extension of 2026-07-28, in `capabilities.extensions` and in a request's `clientCapabilities`. */
 const TASKS = 'io.modelcontextprotocol/tasks'
@@ -738,7 +747,8 @@ export function createMcpServer(
     name: string,
     result: unknown,
   ): { content: { type: 'text'; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean } => {
-    const shown = name === 'work.show' ? boundShow(result) : result
+    // A Work record (the result of any Work write or of work.show) is trimmed to the bound; any other result over it is cut (i-146).
+    const shown = name === 'work.show' || isWorkRecord(result) ? boundShow(result) : result
     const method = methods.get(name)
     const { text, cut } = cutText(JSON.stringify(shown) ?? 'null', name)
     if (cut) return { isError: true, content: [{ type: 'text' as const, text }] }
@@ -776,7 +786,7 @@ export function createMcpServer(
         // A Work already ended is left as it is; the next tasks/get reports its real end.
         if (status === 'running' || status === 'held') await forwarded('work.cancel', { workId: taskId, reason: 'cancelled through MCP tasks/cancel' })
       } catch (error) {
-        if (error instanceof RpcError) return refuse(-32602, `no task ${taskId}: ${error.message}`)
+        if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${(error as Error).message}`)
         return refuse(-32603, (error as Error).message)
       }
       return { result: { resultType: 'complete' } }

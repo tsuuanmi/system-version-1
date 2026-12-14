@@ -13,7 +13,7 @@ import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { Artifacts } from '@system/artifacts/contract'
 import type { Tier, WorkerPort } from '@system/work'
 import { CLOCKS, TIERS, systemPath, z, tierCapability, type Capabilities } from '@system/work/contract'
-import { subprocessSpawner, lazyVersion, type Confiner } from '@system/attempt'
+import { subprocessSpawner, lazyVersion, type AttemptSetupHook, type Confiner } from '@system/attempt'
 import { agentWorker, type Account, type AttemptBudget } from './agent.ts'
 import { adapterFor } from './adapters/index.ts'
 import type { QuotaCache, QuotaReport } from './quota.ts'
@@ -318,7 +318,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       dispose.push(
         capabilities.registerWorker({
           ...signOutOnAttempt(
-            agentWorker(resolved, artifacts, spawner, attempts, { sandbox: () => ctx.get('sandbox') as Confiner | undefined, attemptData: config.attemptData }),
+            agentWorker(resolved, artifacts, spawner, attempts, {
+              sandbox: () => ctx.get('sandbox') as Confiner | undefined,
+              attemptSetup: () => ctx.get('attemptSetup') as AttemptSetupHook | undefined,
+              attemptData: config.attemptData,
+            }),
             async (outcome, attemptId) => {
               if (outcome === 'locked') {
                 const lock = { at: Date.now(), attempt: attemptId }

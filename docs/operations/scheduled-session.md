@@ -40,8 +40,8 @@ A pass applies fixed rules:
    When a merged Item unblocks another Ready Item, the pass takes it too. A Ready Item whose line names a tracked
    path (a word of the line that `git ls-files` lists) that the line of an Item with a running Work also names waits
    until that Work has ended, and the same pass then takes it.
-4. When a Work fails, submit one more Work with the failed Work's verdict Artifact in its context. An Item that already
-   has two failed Works, is blocked, has a running or held Work, or whose line breaks the Anchor rule (`task_new` refuses it; the reason is `needs Anchors: <problems>`, ADR-0029), or whose ID a merged Work already finished (`task_new` refuses it) is skipped with the reason recorded. Only a
+4. When a Work fails, submit one more Work with the failed Work's verdict Artifact in its context. A retry the Host refuses, or a follow that rejects for another reason than a Host that is down, is that Item's `failed` result with the cause (the Works it had submitted stay listed); the pass goes on with the other Items. An Item that already
+   has two failed Works, is blocked, has a running or held Work, or whose line breaks the Anchor rule (`task_new` refuses it; the reason is `needs Anchors: <problems>`, ADR-0029), or whose ID a merged Work already finished (`task_new` refuses it), or whose Work a newer release wrote (`<workId> needs a newer release`; the Pass does not read it) is skipped with the reason recorded. A read of one Item's Works or tracked files that fails (a Host that is down aside) is that Item's `failed` result, and the Pass goes on. Only a
    Work admitted in the last 7 days that failed for a cause of the change itself counts: one whose failures are all
    Outside failures (`packages/work/src/outside.ts`) does not, and a Pass does not spend its retry on it (the Item
    waits for the next Pass). A skipped Item is in the Pass report with its two Works; a Pass that only skipped still
@@ -51,7 +51,7 @@ Each pass is independent and re-enterable. A pass holds a per-repository lock un
 kernel when the process exits), so an overlapping start is not a failure: it exits 0 at once and sends nothing to the
 notifier. After a killed pass, the next pass reads the Claims and Works left in `status`, adopts any running Work, and
 submits nothing twice. A pass claims as `scheduled/<schedule name>` (`scheduled/pass` without a Schedule) and adopts
-only Claims with that `who`; an Item claimed by anyone else is skipped, saying so.
+only Claims with that `who`; an Item claimed by anyone else is skipped, saying so. A Claim the pass took is released when the Host refuses the Item's Work; a Claim already held stays.
 The schedule name is the file name without `.yaml`; one with a character outside letters, digits, `.`, `_` and `-` fails the Schedule (a Pass and `--check`) before any Item is read or Task stored.
 
 ## Schedules

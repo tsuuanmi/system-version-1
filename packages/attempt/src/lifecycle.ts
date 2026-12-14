@@ -51,6 +51,15 @@ interface TurnOutcome {
 
 export type Turn = (ctx: TurnContext) => Promise<TurnOutcome>
 
+/**
+ * The base's setup checks (verifiers' `attemptSetup`, i-135), given as a hook so this package does not depend on it: run on the worktree
+ * after `prepare` and before the turn; `{ failed }` ends the attempt before the Worker starts.
+ */
+export type AttemptSetupHook = (
+  worktree: string,
+  options: { signal: AbortSignal; activity: () => void },
+) => Promise<{ failed: { check: string; reason: string } } | object>
+
 interface AttemptOptions {
   artifacts: Artifacts
   /** The Worker's ref: the producer of the log, and the subject of the missing-output reason. */
@@ -86,6 +95,8 @@ interface AttemptOptions {
   dependencies?: Dependencies
   /** How a reopened step's inputs are laid out (the Runtime's; see `Reopen`); none lays out neither failure files nor a carried change. */
   reopen?: Reopen
+  /** Setup checks for the worktree; absent when the Host has none. Not run for an attempt whose pnpm workspace was linked (already prepared). */
+  setup?: AttemptSetupHook
   turn: Turn
 }
 
@@ -147,7 +158,20 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
       timedOut: () => timedOut,
       put,
     }
-    const outcome = await o.turn(ctx)
+    let outcome: TurnOutcome | undefined
+    if (o.setup && ws.base && !ws.dependencies) {
+      // The setup is part of the attempt: its time and stall clocks are the turn's, and a cancel or limit stops it.
+      activity()
+      const setup = await o.setup(ws.work, { signal: stopper.signal, activity })
+      activity()
+      // A stop during setup (cancel, time limit, stall) is not a setup fault, and no turn starts for it: the result is the stop's.
+      if (stopper.signal.aborted) outcome = {}
+      else if ('failed' in setup) {
+        const { check, reason } = setup.failed as { check: string; reason: string }
+        outcome = { failure: `setup check ${check} failed before the Worker started: ${reason}`, fields: { kind: 'toolchain', check, cause: 'setup' } }
+      }
+    }
+    outcome ??= await o.turn(ctx)
     const captured = outcome.captured ?? (o.files === false ? undefined : await capture(o.artifacts, ws, request, o.ref))
     const partial = { ...captured?.outputs, ...outcome.partial }
     const kept = captured || Object.keys(partial).length ? { partial } : {}

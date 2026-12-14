@@ -25,7 +25,17 @@ const agent = { type: 'agent', operatorId: 'a1' } as const
 const workflow = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'packages', 'workflows', 'brainstorm.yaml'), 'utf8')
 /** An Item file (`item@1`) as the YAML of `.system/items/<id>.yaml` (JSON is YAML). */
 const itemFile = (id: string, title: string, after: string[] = []): string =>
-  JSON.stringify({ id, title, goal: 'g', anchors: [], files: [], tests: [], entryNone: 'x', doneWhen: [], ...(after.length ? { after } : {}) })
+  JSON.stringify({
+    id,
+    title,
+    goal: 'g',
+    anchors: [{ path: `.system/items/${id}.yaml`, excerpt: `"id":"${id}"` }],
+    files: [],
+    tests: [],
+    entryNone: 'x',
+    doneWhen: [],
+    ...(after.length ? { after } : {}),
+  })
 const b64 = (text: string) => Buffer.from(text).toString('base64')
 
 /** Services over in-memory stand-ins; what they were asked is recorded in `seen`. */
@@ -315,7 +325,16 @@ test('every method of the table round-trips over the socket', async () => {
   assert.equal(((await call('item.release', { repository: project, item: 'p-2', force: true })) as { who: string }).who, 'scheduled/daily')
   await assert.rejects(call('item.release', { repository: project, item: 'p-2' }), /no Claim/)
   // item.new and item.update take the Item as a `item@1` object, checked by the row; the Services write it.
-  const file = { id: 'p-7', title: 't', goal: 'g', anchors: [], files: [], tests: [], entryNone: 'x', doneWhen: [] }
+  const file = {
+    id: 'p-7',
+    title: 't',
+    goal: 'g',
+    anchors: [],
+    files: [],
+    tests: [],
+    entryNone: 'x',
+    doneWhen: [],
+  }
   assert.deepEqual(await call('item.new', { repository: project, item: file }), {
     path: '.system/items/p-7.yaml',
     yaml: `new:${project}:p-7\n`,

@@ -120,10 +120,13 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   at start, so it survives a restart; a `run` cut short has no
   receipt. A refusal of a command that began nothing is not remembered (i-54): the same `commandId` is decided again, so a refusal whose
   cause has gone no longer blocks it; a failure after the command began driving its Work is remembered while the Host runs.
+  A `submit` that failed after its Work record was written (i-152) is not remembered either, but its resend never writes the record again: it
+  answers with the stored Work as it is, or is refused when its arguments differ.
 - **Commands outside a Work (i-52):** `item.new`, `defect.add`, `defect.withdraw`, `artifact.confirm` and `release.approve` honour
   `commandId` through `Host.command`: same check, same refusal and same joining as above, and the first successful result is
   also kept in the `commands` table of the `system_work` domain, so a repeat after a restart gives the same `i-<n>` (one file)
-  or Artifact ID. `item.claim` and `item.release` stay in memory only.
+  or Artifact ID. A `commandId` whose row a newer release wrote (unreadable here) is refused with `needs a newer release`
+  before the act runs, and the row is left as it is (i-148). `item.claim` and `item.release` stay in memory only.
 - **Repeat after a lost connection (i-53):** each table row says how a repeat is handled: `read`; `once` (the Host honours its
   `commandId`, in memory or in the table); `idempotent` (a repeat gives the same result by content, `intent.new`, `item.update`,
   `artifact.put`, `credentials.set`; MCP `idempotentHint`). After `NotAnswering` the client and `system mcp` send again only such a
@@ -384,7 +387,8 @@ guarantees and their tests are in the table below.
    another process the right to run a step. A caller may also cancel a held Work (superseded by another); it is
    refused, naming the step, when an effect of the Work is applied or not known. Approve and deny stay human acts.
    A cancel asked of a running Work lasts only for that run: one the run did not read (it ended held) is forgotten,
-   and a later `decide` or `run` does not apply it.
+   and a later `decide` or `run` does not apply it. A drive that exits with a failure while a cancel is pending records
+   the Work cancelled (i-153) before it throws the failure.
 8. **Operator:** a Work status, actual effect outcome and reason remain explainable after recovery.
 
 The implementation is a **trusted, single-operator prototype**. These invariants address correctness and durability,

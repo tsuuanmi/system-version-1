@@ -72,6 +72,11 @@ export const CLOCK_TABLE = {
   attemptGraceMs: { ms: 30_000, kind: 'backstop', why: "how long a stopped attempt's process gets to end before it is killed" },
   attemptProgressMs: { ms: 500, kind: 'poll', why: "how often a Worker looks at the attempt's output for progress to report" },
   versionProbeGraceMs: { ms: 2_000, kind: 'backstop', why: 'the grace of a `--version` probe of a CLI before it is killed' },
+  setupOutputPollMs: {
+    ms: 500,
+    kind: 'poll',
+    why: "how often a running setup check's output is looked at for growth, which counts as activity of its Attempt",
+  },
   checkGraceMs: { ms: 5_000, kind: 'backstop', why: "the grace of a check's process after its abort signal, before it is killed" },
   // Quota readers
   quotaReadIdleMs: {

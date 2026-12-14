@@ -64,6 +64,26 @@ export async function prepareWork(
   return async () => (await host.call('work.submit', { ...workflow, input: created.task, run: true })).id
 }
 
+/**
+ * Takes the Claim of an Item and submits its Work. When the Host refuses the Work (any throw), the Claim taken here is released with the same `who`,
+ * once: its failure is dropped so the refusal stays the error. A Claim held before the call (`alreadyHeld`) is left as it was; a submit that succeeds
+ * keeps the Claim for the Work.
+ */
+export async function claimAndSubmit(
+  host: HostClient,
+  claim: { repository: string; item: string; who?: string },
+  alreadyHeld: boolean,
+  submit: () => Promise<string>,
+): Promise<string> {
+  await host.call('item.claim', claim)
+  try {
+    return await submit()
+  } catch (error) {
+    if (!alreadyHeld) await host.call('item.release', claim).catch(() => undefined)
+    throw error
+  }
+}
+
 async function submitWork(host: HostClient, repository: string, id: string, itemLine: string, priorVerdict: string | undefined): Promise<string> {
   return (await prepareWork(host, repository, id, itemLine, priorVerdict))()
 }
@@ -77,8 +97,10 @@ export async function runAndMaybeRetry(
   firstMode: 'run' | 'wait',
   priorFailedCount: number,
   includeRepository: boolean,
+  /** Filled with every Work ID as it is submitted, so a caller whose follow rejects still knows them. */
+  works: string[] = [],
 ): Promise<ItemCarryResult> {
-  const works: string[] = [firstWorkId]
+  works.push(firstWorkId)
   const ran: WorkRecord[] = []
   let outcome = 'failed'
   let priorVerdict: string | undefined
@@ -147,8 +169,9 @@ export async function carryItem(host: HostClient, id: string, repoPath: string, 
   const failed = countedFailedWorks(records, Date.now())
   if (failed.length >= 2) return skip(skipReason(id, failed))
 
-  await host.call('item.claim', { repository, item: id })
-  const firstWorkId = await submitWork(host, repository, id, itemLine, failed.length ? factsOf(failed.at(-1)!).failedVerdict : undefined)
+  const firstWorkId = await claimAndSubmit(host, { repository, item: id }, entry.claimedBy !== undefined, () =>
+    submitWork(host, repository, id, itemLine, failed.length ? factsOf(failed.at(-1)!).failedVerdict : undefined),
+  )
   const result = await runAndMaybeRetry(host, repository, id, itemLine, firstWorkId, 'wait', failed.length, false)
   const { cacheReadShare: _share, ...json } = result
   io.out(`${JSON.stringify(json)}\n`)

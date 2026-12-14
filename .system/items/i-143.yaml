@@ -1,0 +1,70 @@
+title: system update refuses a profile a plugin's own config Schema rejects,
+  before it switches
+goal: "Measured on 2026-12-13 with release f1a1d9ad: `node
+  ~/.system/current/packages/cli/lib/bin.js --patch <profile> --dump-config`
+  exited 0 for a profile with `- id: work / config: approval: { confirm: maybe
+  }` (the `work` plugin's Schema has `confirm` as a boolean). `system update`
+  relies on that same command to prove the new release composes with the Host
+  unit's profile before checking or switching
+  (`packages/install/bin/update.mjs`, Item safeup-1), so a value the new
+  release's Schema rejects (a removed key in a strict object, a changed type)
+  passes it and is found only when the new Host starts; a bad profile once kept
+  the Host down 76 minutes (2026-11-28). Wanted: the composition trial also
+  resolves every plugin's `config` through that plugin's own `Config` Schema, as
+  the Host does at start, and fails naming the plugin id and the key when one is
+  rejected; `system update` then prints that, leaves `current` where it was and
+  exits 1, as it does today for a composition failure. First find whether
+  DSH/Cordis offers a validating mode of `--dump-config` (read the installed
+  `@deepseek-ai/dsh` package; DSH is upstream and is not changed here) and use
+  it if so; otherwise System's own entry gains it. A valid profile behaves
+  exactly as today. Two updates at once are already one at a time (Item i-91's
+  lock)."
+anchors:
+  - path: packages/install/bin/update.mjs
+    excerpt: "    // Item safeup-1: prove the new release composes with the
+      installed Host unit's overlays before checking or switching."
+  - path: packages/install/bin/update.mjs
+    excerpt: "          '--dump-config',"
+  - path: packages/work/src/index.ts
+    excerpt: "  approval: Schema.object({"
+files:
+  - path: packages/install/bin/update.mjs
+    why: the trial fails on a rejected plugin config value.
+  - path: packages/cli/src/bin.ts
+    why: "only if DSH has no validating mode: the entry resolves each plugin's
+      Config when asked."
+  - path: packages/install/tests/update.test.ts
+    why: the test.
+  - path: docs/operations/releases.md
+    why: what the composition trial proves.
+tests:
+  - path: packages/install/tests/update.test.ts
+    name: "safeup-2: system update refuses a profile whose plugin config value the
+      new release's Schema rejects, naming the plugin and key, and current does
+      not move"
+    redFirst: true
+entryNone: the trial runs inside `system update` against a release directory;
+  update.test.ts drives the real `update()` with the release's entry, which is
+  how the existing safeup-1 tests reach it; a smoke test would need two built
+  releases.
+doneWhen:
+  - text: "A profile with `approval: { confirm: maybe }` in the work plugin's config
+      makes the composition trial fail naming `work` and `approval.confirm`;
+      `system update` leaves `current` and exits 1; a valid profile updates as
+      before."
+    test:
+      path: packages/install/tests/update.test.ts
+      name: "safeup-2: system update refuses a profile whose plugin config value the
+        new release's Schema rejects, naming the plugin and key, and current
+        does not move"
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - A valid profile composes and updates exactly as today.
+  - "On the update path: rehearse by hand (`node --test
+    packages/install/tests/upgrade-rehearsal.test.ts`) before merge."
+  - DSH itself is not changed.
+outOfScope:
+  - Validating a profile at `system init`.
+  - Changing any plugin's Schema.
+id: i-143

@@ -39,7 +39,7 @@ import {
 import type { FailureFields, GitTreeContent, Task, VerifyResult } from '@system/work'
 import { z } from 'zod'
 import { checkout } from './checkout.ts'
-import { SandboxRefused, envBinds, type SandboxGetter } from './confine.ts'
+import { SandboxRefused, envBinds, type EnvBind, type SandboxGetter } from './confine.ts'
 import { CHECK_LOAD_KIND, overBound, readLoadAverage, readPressure, type CheckLoad, type PressureReading } from './load-evidence.ts'
 import { decide, planChecks, wantedChecks, type RunFacts } from './check-plan.ts'
 import {
@@ -127,7 +127,7 @@ export const checkRunV2Schema = z
   .strict()
 /** What both versions of `check-run` have: the readers that need no output (reuse, `failedBefore`) read this. */
 export type CheckRun = z.infer<z.ZodObject<typeof checkRunFields>>
-/** A `check-run@1` record, the one this release writes (with its tails). */
+/** A `check-run@1` record (with its tails; `install-check.ts` still writes it). */
 export type CheckRunV1 = z.infer<typeof checkRunSchema>
 
 /** The verifiers row's `checkEnv`: variables every check is given on top of its minimal environment (Item df-2). */
@@ -157,6 +157,67 @@ export interface RequiredChecksDeps {
   procRoot?: string | undefined
 }
 
+/** The validated `checkEnv` and its variable names; throws when the row's `checkEnv` or `checkWritable` is wrong (`requiredChecks` and `attemptSetup`). */
+export function checkEnvOf(checkEnv: Record<string, string>, checkWritable: string[]): { givenEnv: Record<string, string>; extra: string[] } {
+  const given = checkEnvSchema.safeParse(checkEnv)
+  if (!given.success) throw new Error(`checkEnv is invalid: ${describeIssues(given.error)}`)
+  const givenEnv: Record<string, string> = given.data
+  const extra = Object.keys(givenEnv)
+  const notEnv = checkWritableSchema.parse(checkWritable).filter((n) => !extra.includes(n))
+  if (notEnv.length) throw new Error(`checkWritable names a variable that is not in checkEnv: ${notEnv.join(', ')}`)
+  return { givenEnv, extra }
+}
+
+type Bound = { binds: EnvBind[]; env: Record<string, string> }
+
+/** The Sandbox binds of `checkEnv` (none without a Sandbox getter), or why they cannot be made. */
+export function bindsOf(
+  givenEnv: Record<string, string>,
+  checkWritable: string[],
+  sandbox: SandboxGetter | undefined,
+): { error: string } | { bound: Bound | undefined } {
+  const missing = missingEnvPath(givenEnv)
+  if (missing) return { error: `checkEnv names a path that does not exist: ${missing} (fix the verifiers row's checkEnv)` }
+  const unwritable = sandbox ? missingWritablePath(givenEnv, checkWritable) : undefined
+  if (unwritable) return { error: `checkWritable names a path that is not an absolute path that exists: ${unwritable} (fix the verifiers row's checkEnv)` }
+  const bound = sandbox ? envBinds(givenEnv, checkWritable) : undefined
+  if (bound && 'refused' in bound)
+    return { error: `checkEnv names a path the Sandbox cannot bind (hidden, or inside a writable path): ${bound.refused} (fix the verifiers row's checkEnv)` }
+  return { bound }
+}
+
+/** The `CheckRunDeps` of a run on `worktree`: the repository's Node first on PATH, whatever the Host's PATH has (PROP-0007 decision 3); throws when it cannot be had. */
+export function checkRunDeps(o: {
+  spawner: Spawner
+  now: () => number
+  sandbox: SandboxGetter | undefined
+  givenEnv: Record<string, string>
+  extra: string[]
+  bound: Bound | undefined
+  checkBase: string
+  worktree: string
+  scratch: string
+  stopped: Set<number>
+  keyOf: CheckRunDeps['keyOf']
+}): CheckRunDeps {
+  const path = [nodeBin(o.worktree), process.env.PATH].filter(Boolean).join(':')
+  return {
+    spawner: o.spawner,
+    now: o.now,
+    sandbox: o.sandbox,
+    givenEnv: o.bound ? o.bound.env : o.givenEnv,
+    extra: o.extra,
+    binds: o.bound?.binds,
+    checkBase: o.checkBase,
+    path,
+    scratch: o.scratch,
+    node: nodeOn(path),
+    pnpmVersion: pnpmOn(path, o.scratch),
+    stopped: o.stopped,
+    keyOf: o.keyOf,
+  }
+}
+
 export function requiredChecks({
   artifacts,
   spawner,
@@ -169,12 +230,7 @@ export function requiredChecks({
   loadPressureMax,
   procRoot,
 }: RequiredChecksDeps): VerifierPort {
-  const given = checkEnvSchema.safeParse(checkEnv)
-  if (!given.success) throw new Error(`checkEnv is invalid: ${describeIssues(given.error)}`)
-  const givenEnv: Record<string, string> = given.data
-  const extra = Object.keys(givenEnv)
-  const notEnv = checkWritableSchema.parse(checkWritable).filter((n) => !extra.includes(n))
-  if (notEnv.length) throw new Error(`checkWritable names a variable that is not in checkEnv: ${notEnv.join(', ')}`)
+  const { givenEnv, extra } = checkEnvOf(checkEnv, checkWritable)
   const producer = { type: 'verifier' as const, ref: 'code.required-checks' }
   const diffNames = async (repository: string, from: string, to: string): Promise<string[]> =>
     from === to ? [] : (await git(repository, ['diff', '--name-only', '-z', '--no-renames', from, to])).split('\0').filter(Boolean)
@@ -248,18 +304,9 @@ export function requiredChecks({
     }
     const tree = merged.kind === 'merged' ? merged.tree : subjectTree
     // Item nodever-1: a configured *_HOME or *_DIR that is not there fails now, not later inside a check.
-    const missing = missingEnvPath(givenEnv)
-    if (missing) return verdict('error', `checkEnv names a path that does not exist: ${missing} (fix the verifiers row's checkEnv)`, [])
-    const unwritable = sandbox ? missingWritablePath(givenEnv, checkWritable) : undefined
-    if (unwritable)
-      return verdict('error', `checkWritable names a path that is not an absolute path that exists: ${unwritable} (fix the verifiers row's checkEnv)`, [])
-    const bound = sandbox ? envBinds(givenEnv, checkWritable) : undefined
-    if (bound && 'refused' in bound)
-      return verdict(
-        'error',
-        `checkEnv names a path the Sandbox cannot bind (hidden, or inside a writable path): ${bound.refused} (fix the verifiers row's checkEnv)`,
-        [],
-      )
+    const bindings = bindsOf(givenEnv, checkWritable, sandbox)
+    if ('error' in bindings) return verdict('error', bindings.error, [])
+    const bound = bindings.bound
     const scratch = scratchOf(request.attemptId)
     const out = await checkout(tree.repository, tree.commit, scratch)
     if ('error' in out) return verdict('error', out.error, [])
@@ -279,47 +326,42 @@ export function requiredChecks({
     /** reopen-1: per failed check, whether the base fails it too or the change broke it; set when the base was run. */
     let baseNote = ''
     try {
-      // The repository's Node first on PATH, whatever the Host's PATH has (PROP-0007 decision 3).
-      let bin: string | undefined
-      try {
-        bin = nodeBin(worktree)
-      } catch (error) {
-        return verdict('error', (error as Error).message, [])
-      }
-      const path = [bin, process.env.PATH].filter(Boolean).join(':')
-      const node = nodeOn(path)
       // What a check sees as its base (SYSTEM_CHECK_BASE): the commit the checks were pinned from, unless that is the commit under check (a release,
       // pinned from itself), when it is the parent the tree names (the running release); else unit-affected and the impact check saw no change (2026-11-30).
       const checkBase = merged.kind === 'merged' ? merged.tip : tree.commit === checks.source.commit && tree.parent ? tree.parent : checks.source.commit
+      let runDeps: CheckRunDeps
+      try {
+        runDeps = checkRunDeps({
+          spawner,
+          now,
+          sandbox,
+          givenEnv,
+          extra,
+          bound,
+          checkBase,
+          worktree,
+          scratch,
+          stopped,
+          keyOf: (check, commit) => reuse.keyOf(check, commit, checkBase),
+        })
+      } catch (error) {
+        return verdict('error', (error as Error).message, [])
+      }
+      const { path } = runDeps
       const reuse = reuseIndex(artifacts, tree.repository, {
         checks,
         extraNames: extra,
-        nodeVersion: node?.version ?? '',
+        nodeVersion: runDeps.node?.version ?? '',
         writable: checkWritable,
         sandboxed: sandbox?.() !== undefined,
         envValues: givenEnv,
         binds: bound?.binds,
       })
-      const runDeps: CheckRunDeps = {
-        spawner,
-        now,
-        sandbox,
-        givenEnv: bound ? bound.env : givenEnv,
-        extra,
-        binds: bound?.binds,
-        checkBase,
-        path,
-        scratch,
-        node,
-        pnpmVersion: pnpmOn(path, scratch),
-        stopped,
-        keyOf: (check, commit) => reuse.keyOf(check, commit, checkBase),
-      }
       /** How many checks run at once (Item chk-par-2): the pinned `parallel`, else one after another. */
       const width = checks.parallel ?? 1
       /**
        * The checks of `list` on one commit's worktree, `width` at a time once the setup checks before each have finished (`inDependencyOrder`);
-       * each `check-run@1` is stored, and returned, in list order, whatever order they finished in (one after another, each as soon as it ends).
+       * each `check-run@2` is stored, and returned, in list order, whatever order they finished in (one after another, each as soon as it ends).
        * A check that throws (a refused Sandbox) is rethrown once every check still running has ended, so none outlives its worktree.
        */
       const runChecks = async (
@@ -338,15 +380,37 @@ export function requiredChecks({
             await Promise.all(outcomes)
             throw outcome.reason
           }
-          const { run, facts, failed, fields } = outcome.value
+          const { run, tails, facts, failed, fields } = outcome.value
           factsByCheck.set(run.name, [...(factsByCheck.get(run.name) ?? []), facts])
           // Only the change's runs name its failure; the base's re-run says whether the base fails it too.
           if (commit === tree.commit) {
             if (fields) fieldsByCheck.set(run.name, fields)
             else fieldsByCheck.delete(run.name)
           }
+          // Item i-133: the blobs first, then the record that names them (a crash leaves at most an unreferenced blob); an empty tail has none.
+          const blob = async (text: string): Promise<string | undefined> =>
+            text
+              ? (
+                  await artifacts.putBytes({
+                    ...CHECK_OUTPUT_KIND,
+                    data: Buffer.from(text, 'utf8'),
+                    mediaType: 'text/plain',
+                    inputs: [request.subject, request.criteria],
+                    classification: 'local-private',
+                    producer,
+                  })
+                ).id
+              : undefined
+          const stdout = await blob(tails.stdout)
+          const stderr = await blob(tails.stderr)
           const id = (
-            await artifacts.put({ ...CHECK_RUN_KIND, content: run, inputs: [request.subject, request.criteria], classification: 'local-private', producer })
+            await artifacts.put({
+              ...CHECK_RUN_V2_KIND,
+              content: { ...run, ...(stdout ? { stdout } : {}), ...(stderr ? { stderr } : {}) },
+              inputs: [request.subject, request.criteria],
+              classification: 'local-private',
+              producer,
+            })
           ).id
           results.push({ id, ...(failed ? { failed } : {}), ms: run.durationMs })
         }

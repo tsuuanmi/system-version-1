@@ -211,6 +211,17 @@ test('an oversize frame gets -32600 and the connection is closed', async () => {
   await c.closed
 })
 
+test('an oversize call through the client rejects with RpcError -32600 and not NotRunning', async () => {
+  const { path } = await served()
+  const client = await connect(path)
+  await client.call('host.hello', { version: VERSION, caller: human })
+  const big = { data: 'x'.repeat(MAX_FRAME) }
+  const rejected = (e: any) => e instanceof RpcError && e.code === -32600 && !(e instanceof NotRunning)
+  await Promise.all([assert.rejects(client.call('host.hello', big), rejected), assert.rejects(client.call('host.hello', big), rejected)])
+  await assert.rejects(client.call('host.hello', {}), rejected)
+  client.close()
+})
+
 test('malformed JSON gets -32700 and the connection stays open', async () => {
   const { path } = await served()
   const c = raw(path)

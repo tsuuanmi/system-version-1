@@ -1153,6 +1153,35 @@ test('command: a repeat returns the first result, different arguments are refuse
   await restarted.close()
 })
 
+test('a command with an unreadable commands row rejects with needs a newer release and runs act zero times', async () => {
+  const f = await fixture()
+  const stored = new Map<string, { args: string; result: unknown } | 'unreadable'>([['c-1', 'unreadable']])
+  const table = {
+    get: (key: string) => {
+      const row = stored.get(key)
+      return row === 'unreadable' ? undefined : row
+    },
+    unreadable: (key: string) => stored.get(key) === 'unreadable',
+    put: async (key: string, value: { args: string; result: unknown }) => {
+      stored.set(key, value)
+    },
+  }
+  const host = await f.startHost(newHome(), { commands: table })
+  let ran = 0
+  const act = async () => {
+    ran++
+    return 1
+  }
+  const both = await Promise.allSettled([host.command('c-1', 'defect.add', {}, act), host.command('c-1', 'defect.add', {}, act)])
+  for (const r of both) assert.ok(r.status === 'rejected' && /needs a newer release/.test(String(r.reason)), JSON.stringify(r))
+  await assert.rejects(host.command('c-1', 'item.new', { a: 1 }, act), /needs a newer release/)
+  assert.equal(ran, 0)
+  stored.delete('c-1') // an update forward: the same commandId is decided again, not remembered as refused
+  assert.equal(await host.command('c-1', 'defect.add', {}, act), 1)
+  assert.equal(ran, 1)
+  await host.close()
+})
+
 test('command: a failed act is decided again, and a failed table write rejects', async () => {
   const f = await fixture()
   const commands = memoryCommands()
@@ -1180,4 +1209,51 @@ test('command: a failed act is decided again, and a failed table write rejects',
   )
   await host.close()
   await broken.close()
+})
+
+test('a submit resent after its claim delete failed keeps the events of the Work it already wrote', async () => {
+  const f = fixture()
+  f.specStore.taskOf = () => ({ task: { instructions: 'x', base: 'sha256:' + 'b'.repeat(64), item: 'a-1' }, repository: '/repo' }) as never
+  f.specStore.withNote = async (input) => input
+  const rows = new Map<string, never>()
+  let failures = 1
+  const claims = {
+    get: (key: string) => rows.get(key),
+    put: async () => {},
+    delete: async (key: string) => {
+      if (failures-- > 0) throw new Error('claim delete failed')
+      return rows.delete(key)
+    },
+    keys: () => rows.keys(),
+  }
+  const readStatus = async () => ({
+    repository: '/repo',
+    commit: 'c'.repeat(12),
+    ref: 'dev',
+    note: 'read dev',
+    aim: [],
+    items: [{ id: 'a-1', title: 'One', done: false }],
+    problems: [],
+  })
+  const host = await f.startHost(newHome(), { readStatus, claims })
+  const ctl = (host as unknown as { controller: WorkController }).controller
+  try {
+    const admission = { ...f.admission('brainstorm.yaml'), force: false }
+    await assert.rejects(host.submit(admission, { commandId: 'c-1' }), /claim delete failed/)
+    const [stored] = ctl.list()
+    assert.ok(stored, 'the record was written before the delete failed')
+    const ran = await host.run(stored.id)
+    assert.ok(ran.events.length > 1)
+    // 4: two resends at once answer with one record
+    const [a, b] = await Promise.all([host.submit(admission, { commandId: 'c-1' }), host.submit(admission, { commandId: 'c-1' })])
+    assert.equal(a.id, stored.id)
+    assert.equal(b.id, stored.id)
+    assert.equal(ctl.list().length, 1)
+    assert.deepEqual(ctl.get(stored.id)!.events, ran.events)
+    // 2: other arguments are refused
+    await assert.rejects(host.submit({ ...admission, force: true }, { commandId: 'c-1' }), /different arguments/)
+    assert.deepEqual(ctl.get(stored.id)!.events, ran.events)
+  } finally {
+    await host.close()
+  }
 })

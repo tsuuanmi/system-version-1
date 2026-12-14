@@ -42,7 +42,7 @@ export interface SatisfiedTestsDeps {
   commit: string
   /** The bound of one named test (the verifiers row's `namedTestTimeoutSeconds`). */
   timeoutSeconds: number
-  /** Run one check on the commit's worktree and store its `check-run@1`. */
+  /** Run one check on the commit's worktree and store its `check-run@2`. */
   runOne: (check: Check) => Promise<{ id: string; failed?: string; ms: number }>
   verdict: (v: VerifyResult['verdict'], reason: string, evidence: string[], cause?: VerifyResult['cause'], failedCheck?: string) => VerifyResult
 }

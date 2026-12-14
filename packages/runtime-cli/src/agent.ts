@@ -22,6 +22,7 @@ import {
   runAttempt,
   startCommand,
   startOf,
+  type AttemptSetupHook,
   type Confiner,
   type SandboxHost,
   type Spawner,
@@ -84,6 +85,8 @@ export interface AgentWorkerOptions {
   drainMs?: number
   /** DSH's Sandbox, asked for at each attempt of an Account whose `sandbox` is set; default none. */
   sandbox?: () => Confiner | undefined
+  /** The verifiers plugin's `attemptSetup`, asked for at each attempt: the base's setup checks run on the worktree before the Worker starts (i-135); default none. */
+  attemptSetup?: () => AttemptSetupHook | undefined
   /** The host's facts the Sandbox policy needs; a test injects them. */
   host?: SandboxHost
   /** The operator's data paths per repository (the row's `attemptData`): an Attempt whose base is that repository gets the variables, and the paths read-only. */
@@ -161,7 +164,14 @@ async function attempt(
   spawner: Spawner,
   attemptsDir: string,
   request: WorkerRequest,
-  { graceMs = CLOCKS.attemptGraceMs, drainMs = CLOCKS.drainMs, sandbox = () => undefined, host = realHost(), attemptData }: AgentWorkerOptions,
+  {
+    graceMs = CLOCKS.attemptGraceMs,
+    drainMs = CLOCKS.drainMs,
+    sandbox = () => undefined,
+    attemptSetup = () => undefined,
+    host = realHost(),
+    attemptData,
+  }: AgentWorkerOptions,
 ): Promise<WorkerResult> {
   const tier = requestedTier(request.capabilities)
   const model = tier ? account.models?.[tier] : account.models?.standard
@@ -179,6 +189,7 @@ async function attempt(
   let stdout = () => ''
   let promptText: string | undefined
   const secrets = [await account.token?.()]
+  const setup = attemptSetup()
   const run = () =>
     runAttempt({
       secrets,
@@ -193,6 +204,7 @@ async function attempt(
       cancelReason: 'cancelled; the agent was stopped',
       log: () => stdout(),
       reopen,
+      ...(setup ? { setup } : {}),
       prompt: () => promptText,
       turn: async (ctx) => {
         const { ws } = ctx

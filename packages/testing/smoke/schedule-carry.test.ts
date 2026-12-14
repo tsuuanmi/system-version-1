@@ -178,3 +178,76 @@ test('--check on a Schedule that names a repository twice counts its Ready Items
     await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
   }
 })
+
+test('a Pass whose first Item cannot be resubmitted records it failed and still carries the second Item', { timeout: 180_000 }, async () => {
+  const hold = join(home, 'resubmit-hold')
+  rmSync(hold, { force: true })
+  // The first implement run fails once; every run waits for the hold file first.
+  await cli.start({
+    env: { SYSTEM_FAKE_LOG: log, SYSTEM_FAKE_HOLD_AT: 'implement', SYSTEM_FAKE_HOLD_FILE: hold, SYSTEM_FAKE_FAIL: 'implement', SYSTEM_FAKE_FAIL_TIMES: '1' },
+  })
+  const repo = repository('resubmit', 'm-2', 'Second item')
+  const git = (...args: string[]) => gitIn(repo, args)
+  writeFileSync(join(repo, 'one.txt'), 'Anchor: here\n')
+  writeFileSync(
+    join(repo, '.system', 'items', 'm-1.yaml'),
+    stringify({
+      id: 'm-1',
+      title: 'First item',
+      goal: 'Carry out m-1',
+      anchors: [{ path: 'one.txt', excerpt: 'Anchor:' }],
+      files: [{ path: 'README.md', why: 'smoke test' }],
+      tests: [{ path: 'tests/m-1.test.ts', name: 'm-1' }],
+      entryNone: 'smoke test',
+      doneWhen: [{ text: 'it passes' }],
+    }),
+  )
+  git('add', '.')
+  git('commit', '--quiet', '-m', 'add m-1')
+  rmSync(log, { force: true })
+  rmSync(sent, { force: true })
+  const run = cli.runAsync(['items', 'carry', '--schedule', schedule('resubmit', repo)], { env: notifier })
+  for (let i = 0; i < 600 && lines(log).length === 0; i += 1) await new Promise((done) => setTimeout(done, 100))
+  assert.equal(lines(log).length, 1, run.stderr())
+  // The first Work's Anchor goes away while it waits, so the Host refuses the retry's submit.
+  writeFileSync(join(repo, 'one.txt'), 'gone\n')
+  git('commit', '--quiet', '-am', 'drop the anchor')
+  writeFileSync(hold, '')
+  const ran = await run.done
+  assert.match(ran.stderr, /m-1 failed:/)
+  assert.doesNotMatch(ran.stderr, /m-2 failed:/)
+  // The stub Worker's Work ends `succeeded`, which the Pass counts apart from merged; what matters is that m-2 ran to its end.
+  const report = cli.run(['artifact', 'cat', ran.stdout.trim()]).stdout
+  assert.match(report, /\| m-1 \|[^\n]*\| work:[0-9a-f-]+ \| failed \|/)
+  assert.match(report, /\| m-2 \|[^\n]*\| work:[0-9a-f-]+ \| succeeded \|/)
+  assert.match(report, /- m-1: Item m-1 needs Anchors/)
+  assert.equal(lines(sent).length, 1, ran.stderr)
+})
+
+test('a Pass whose submit is refused leaves the Item unclaimed', { timeout: 180_000 }, async () => {
+  await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
+  const repo = repository('refused', 'r-1', 'Refused submit')
+  // task.new accepts the Item, but work.submit refuses a Workflow whose verifier no plugin provides, after the Pass took the Claim.
+  writeFileSync(
+    join(repo, 'workflows', 'develop.yaml'),
+    stringify({
+      schema: 'system.workflow/v1',
+      id: 'develop',
+      version: 1,
+      steps: [
+        { id: 'implement', capabilities: ['repo.write', 'develop.implement', 'tier.standard'], inputs: { task: '$work.input' }, outputs: ['change'] },
+        { id: 'check', dependsOn: ['implement'], verify: { capability: 'no.such.verifier', subject: '$steps.implement.change', criteria: 'x-v1' } },
+      ],
+    }),
+  )
+  gitIn(repo, ['add', '.'])
+  gitIn(repo, ['commit', '--quiet', '-m', 'workflow nobody can verify'])
+  const ran = system(['items', 'carry', '--schedule', schedule('refused', repo)])
+  assert.match(ran.stderr, /r-1 failed:/, ran.stderr)
+  const status = JSON.parse(cli.run(['status', '--json', '--repo', repo, '--item', 'r-1']).stdout) as {
+    items: { id: string; state: string; claimedBy?: string }[]
+  }
+  const item = status.items.find((i) => i.id === 'r-1')!
+  assert.equal(item.claimedBy, undefined)
+  assert.equal(item.state, 'todo')
+})

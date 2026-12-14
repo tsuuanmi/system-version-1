@@ -17,6 +17,10 @@ verifier contract, the verdict record or the `.system/checks.yaml` format: `@sys
 the `verdict@1`; the format is its [checks-file.ts](../work/src/checks-file.ts)). It does not publish or merge: the
 [effects](../effects/README.md) merge queue calls it.
 
+It also provides the service `attemptSetup(worktree, { signal })` (read by a caller when used, not injected): it runs the
+`setup` checks of the worktree's `.system/checks.yaml` (the same selection and `runCheck` as a verify, with the row's `checkEnv`,
+`checkWritable` and Sandbox) and returns `{ ran }` or the first `{ failed: { check, reason, fields } }`; it stores no Artifact.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)
@@ -113,7 +117,7 @@ checks:
 - **Verify:** check out the exact subject commit into a fresh worktree, run each check with a minimal environment
   (`PATH`, `LANG`, a throwaway `HOME`, `CI=1`, and `SYSTEM_CHECK_BASE`, the commit the checks were pinned from, or for a
   release, pinned from itself, the running release it is a change from) through the DSH subprocess service, and store
-  one `check-run@1` evidence Artifact per check (exit, signal, timeout, duration, output tails). The checks run in that
+  one `check-run@2` evidence Artifact per check (exit, signal, timeout, duration; the two output tails are `check-output@1` text/plain blobs its `stdout` and `stderr` name, and an empty tail has neither blob nor key; `artifact cat <id>` prints the blob's text). The `afterInstall` checks of `system update` still write `check-run@1`, with the tails inline. The checks run in that
   one worktree with one `HOME`, so a later check reuses what an earlier one built (`install` and `build` once, not per
   check); name one check per part so a failure says which part failed. Without `parallel` they run one after another in
   file order; with it, see **Parallel**. `pass` when every check exits 0 and leaves nothing; `fail` when any does not or
@@ -414,6 +418,7 @@ start). So a check failure has no `test`, and its class is `change:<check>:`.
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | The row: `Config`, `apply`, registers the Artifact kinds and the three verifiers, provides `verifiers`. |
+| [`src/attempt-setup.ts`](src/attempt-setup.ts) | `attemptSetup`: a worktree's setup checks, run before a Worker starts. |
 | [`src/checks.ts`](src/checks.ts) | `code.required-checks` (`requiredChecks`), the `checks@1` and `check-run@1` kinds, `pinChecks`. |
 | [`src/check-plan.ts`](src/check-plan.ts) | `planChecks` (which checks run) and `decide` (the base and one-re-run decision, the two re-runs injected); both pure. |
 | [`src/check-reuse.ts`](src/check-reuse.ts) | `reuseIndex`: the reuse keys, one index of earlier passes per verify. |

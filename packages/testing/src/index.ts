@@ -68,6 +68,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         attemptId: request.attemptId,
       })
     ).id
+  let failures = 0
   const ending: ((report: { signedIn: boolean; detail: string }) => void)[] = []
   const workerRun = (ref: string): Parameters<Capabilities['registerWorker']>[0] => ({
     ref,
@@ -96,14 +97,19 @@ export function apply(ctx: Context, config: Config = {}): void {
     async run(request) {
       if (process.env.SYSTEM_FAKE_LOG) appendFileSync(process.env.SYSTEM_FAKE_LOG, `${request.workId} ${request.stepId} ${request.attemptId}\n`)
       if (process.env.SYSTEM_FAKE_CRASH_AT === request.stepId) process.kill(process.pid, 'SIGKILL')
-      if (process.env.SYSTEM_FAKE_FAIL === request.stepId && (!process.env.SYSTEM_FAKE_FAIL_REF || ref.split('/')[0] === process.env.SYSTEM_FAKE_FAIL_REF)) {
-        // SYSTEM_FAKE_FAIL_KIND scripts the failure fields (`failure@1`) the failed attempt carries; without it none.
-        const kind = process.env.SYSTEM_FAKE_FAIL_KIND
-        return { status: 'failed', outputs: {}, reason: 'scripted failure', ...(kind ? { failure: { kind } as FailureFields } : {}) }
-      }
       const held = process.env.SYSTEM_FAKE_HOLD_AT === request.stepId && process.env.SYSTEM_FAKE_HOLD_FILE
       if (held) {
         while (!existsSync(held) && !request.signal.aborted) await new Promise((resolve) => setTimeout(resolve, CLOCKS.holdFilePollMs))
+      }
+      if (
+        process.env.SYSTEM_FAKE_FAIL === request.stepId &&
+        failures < Number(process.env.SYSTEM_FAKE_FAIL_TIMES ?? Infinity) &&
+        (!process.env.SYSTEM_FAKE_FAIL_REF || ref.split('/')[0] === process.env.SYSTEM_FAKE_FAIL_REF)
+      ) {
+        failures += 1
+        // SYSTEM_FAKE_FAIL_KIND scripts the failure fields (`failure@1`) the failed attempt carries; without it none.
+        const kind = process.env.SYSTEM_FAKE_FAIL_KIND
+        return { status: 'failed', outputs: {}, reason: 'scripted failure', ...(kind ? { failure: { kind } as FailureFields } : {}) }
       }
       if (process.env.SYSTEM_FAKE_SLEEP_AT === request.stepId || (held && request.signal.aborted)) {
         await new Promise<void>((resolve) => {

@@ -95,6 +95,7 @@ export interface Fixture {
       logger?: HostOptions['logger']
       laneQuietMs?: number
       commands?: HostOptions['commands']
+      claims?: HostOptions['claims']
     },
   ): Promise<Host>
 }
