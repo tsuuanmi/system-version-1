@@ -40,7 +40,7 @@ and applies it. An operator configures the row in the composition.
 
 Every config field, its unit and default are described on `Config` in [src/index.ts](src/index.ts). The row in
 [`packages/bundle/cordis.patch.yml`](../bundle/cordis.patch.yml) sets `remote`, `base`, `mergeInto`, `apiUrl` and
-`tokenRef`; `apiBackstopMs` and `repository` are optional.
+`tokenRef`; `apiBackstopMs`, `mergeRounds` (default 20: how many merge rounds follow a moving base) and `repository` are optional.
 
 ```yaml
 - id: effects
