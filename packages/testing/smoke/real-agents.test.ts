@@ -131,7 +131,7 @@ test('a cancelled Claude Code attempt is taken over by Codex from its partial tr
 // cliweb-1: Claude Code's own search, with runtime-web off. Its own isolated profile, the token from CLAUDE_CODE_OAUTH_TOKEN, sandbox true.
 const realSearch = enabled && Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN)
 const isolated = systemCli('system-real-cliweb', { SYSTEM_OPERATOR_ID: 'tester' })
-test('cliweb-1: sandboxed real Claude Code searches and delivers research accepted by citations-v5 with runtime-web off', {
+test('cliweb-1: sandboxed real Claude Code searches and delivers research accepted by citations-v7 with runtime-web off', {
   skip: !realSearch && 'set SYSTEM_REAL_AGENTS=1 and CLAUDE_CODE_OAUTH_TOKEN',
   timeout: 1_800_000,
 }, async () => {

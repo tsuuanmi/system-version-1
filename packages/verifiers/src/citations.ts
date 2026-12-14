@@ -469,6 +469,25 @@ function decodeText(bytes: Buffer, contentType: string | null, html: boolean): s
 }
 
 /** Follows redirects itself (at most 10), checking every URL before the request. */
+/** Why a fetch threw, from structured fields only: Node's fetch always says `fetch failed` and keeps the cause in `cause` (a `code`, or an AggregateError's `errors`). */
+function fetchFailure(error: unknown): string {
+  const codeOf = (e: unknown): string | undefined => {
+    const code = (e as { code?: unknown } | null)?.code
+    return typeof code === 'string' && code !== '' ? code : undefined
+  }
+  const cause = (error as { cause?: unknown } | null)?.cause
+  const own = codeOf(cause)
+  if (own !== undefined) return own
+  const nested = (cause as { errors?: unknown } | null)?.errors
+  if (Array.isArray(nested)) {
+    const codes = [...new Set(nested.map(codeOf).filter((c): c is string => c !== undefined))]
+    if (codes.length > 0) return codes.join(', ')
+  }
+  const name = (error as Error | null)?.name
+  if (name === 'TimeoutError') return name
+  return (error as Error).message
+}
+
 async function fetchText(
   start: string,
   criteria: CitationCriteria,
@@ -601,7 +620,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
               ...(readable ? { wordRatio: near.ratio, passage: near.passage } : {}),
             })
           } catch (error) {
-            results.push({ id: source.id, url: source.url, status: null, found: false, error: `fetch failed: ${(error as Error).message}`, readable: false })
+            results.push({ id: source.id, url: source.url, status: null, found: false, error: `fetch failed: ${fetchFailure(error)}`, readable: false })
           }
         }
       }

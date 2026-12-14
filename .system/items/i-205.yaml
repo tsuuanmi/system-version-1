@@ -1,0 +1,48 @@
+title: Delete WorkService.place, a private method nothing calls
+goal: 'Found while checking the work research report (sha256:dd42d020, proposal
+  3) against dev: `WorkService` in packages/work/src/index.ts has a private
+  method `place(status, key, file, mode, allocated)` that repeats the body of
+  `write` (checks the file is new or exists, checks Anchors, writes the YAML,
+  raises the Item counter) and ends with `void allocated`. No code calls it:
+  `git grep -n "\.place("` over packages/ finds nothing, and `writeItem` calls
+  `this.write`. AGENTS.md: code nothing reads is deleted. Wanted: `place` is
+  removed; `write` and `writeItem` are unchanged, so `item.new` and
+  `item.update` behave exactly as before.'
+anchors:
+  - path: packages/work/src/index.ts
+    excerpt: "  private async place("
+  - path: packages/work/src/index.ts
+    excerpt: "    void allocated"
+  - path: packages/work/src/index.ts
+    excerpt: "    const run = this.writing.then(() => this.write(repository, file,
+      mode))"
+files:
+  - path: packages/work/src/index.ts
+    why: remove the unused private method `place`
+tests:
+  - path: packages/testing/smoke/items.test.ts
+    name: "itemf-5: item.new writes a valid file, refuses a bad one by field and an
+      existing ID; item.update replaces it"
+    redFirst: false
+  - path: packages/testing/smoke/items.test.ts
+    name: "i-1: item.new without an id gives i-1, then i-2; a deleted uncommitted
+      file's ID is not given again; two calls at once get different IDs"
+    redFirst: false
+entryNone: a deletion of code nothing calls changes no behaviour; the existing
+  item.new tests through a real Host must stay green
+doneWhen:
+  - text: "`place` is gone from packages/work/src/index.ts, the build and the
+      existing item.new and item.update tests pass unchanged"
+    test:
+      path: packages/testing/smoke/items.test.ts
+      name: "itemf-5: item.new writes a valid file, refuses a bad one by field and an
+        existing ID; item.update replaces it"
+workflow: maintain
+tier: economy
+invariants:
+  - item.new and item.update behave exactly as before
+outOfScope:
+  - "Atomic Item writes or a new ID allocator (the report's proposal; rejected:
+    a crash after the write is already covered because highestItemNumber reads
+    the checkout's files)"
+id: i-205

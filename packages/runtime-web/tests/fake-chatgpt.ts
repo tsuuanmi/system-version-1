@@ -142,6 +142,11 @@ export interface FakeOptions {
    * (2026-11-07): the answer holds only "This response couldn’t load", with no Copy and nothing running.
    */
   loadFailure?: boolean
+  /**
+   * The stream fails before any answer turn: the page shows, after the user's turn, a red `Error in message stream` box with a
+   * Retry button (live 2026-12-13, the DOM was not captured), and never adds an assistant turn. Retry only counts its clicks.
+   */
+  streamError?: boolean
   /** The send reaches the site, but the page shows neither the user's turn nor an answer (the acknowledgement is lost). */
   dropSend?: boolean
   /** Model radios in the model menu. */
@@ -592,6 +597,14 @@ async function send() {
         answer.before(holder)
         holder.outerHTML = '<iframe title="Deep research" src="/web-sandbox.oai/' + convId + '/' + event.research + '" style="display:block;width:960px;height:640px;border:0"></iframe>' + (options.framePills ? ${JSON.stringify(INLINE_PILLS)} : '')
       }
+      if (event.streamError) {
+        const box = document.createElement('div')
+        box.innerHTML = '<p>Error in message stream</p><button>Retry</button>'
+        box.querySelector('button').addEventListener('click', () => fetch('/_/retry', { method: 'POST' }))
+        $('log').append(box)
+        running = false
+        render()
+      }
       if (event.failed) {
         if (!started) { $('log').append(answer); started = true }
         answer.querySelector('p').textContent = 'This response couldn\u2019t load'
@@ -667,6 +680,7 @@ export class FakeChatGpt {
   pickerMissingShown = 0
   /** How many times the page's Work-mode picker was clicked: a Site check that clicked it left the Account in Work. */
   workToggles = 0
+  retryClicks = 0
   /** Device checks of a `deviceBound` session, in order: whether each passed. */
   readonly deviceChecks: boolean[] = []
   /** Sessions signed in at `/signin` and the device key each was bound to. */
@@ -713,6 +727,7 @@ export class FakeChatGpt {
       untitledReport: false,
       errorPages: 0,
       loadFailure: false,
+      streamError: false,
       dropSend: false,
       loggedOutHome: false,
       logoutFlashMs: 0,
@@ -849,6 +864,7 @@ export class FakeChatGpt {
       this.streams.add(res)
       res.write(`data: ${JSON.stringify({ conversationId: id })}\n\n`)
       await this.options.held(sent.prompt)
+      if (this.options.streamError) return void res.write(`data: ${JSON.stringify({ streamError: true })}\n\n`)
       await new Promise((resolve) => setTimeout(resolve, this.options.thinkMs))
       for (const word of answer.split(/(?<= )/)) {
         res.write(`data: ${JSON.stringify({ delta: word })}\n\n`)
@@ -869,6 +885,10 @@ export class FakeChatGpt {
         `<!doctype html><html><body><p id="bound" hidden>signed in</p><script>caches.open('device').then((c) => c.put('/device-key', new Response('${key}'))).then(() => { document.getElementById('bound').hidden = false })</script></body></html>`,
       )
       return
+    }
+    if (url.pathname === '/_/retry') {
+      if (req.method === 'POST') this.retryClicks++
+      return void res.end(String(this.retryClicks))
     }
     if (url.pathname === '/_/work-toggles') {
       if (req.method === 'POST') this.workToggles++

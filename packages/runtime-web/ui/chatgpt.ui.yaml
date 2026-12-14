@@ -236,6 +236,17 @@ elements:
     candidates:
       - { text: { en: '^This response couldn.t load' } }
       - { css: '[role="alert"]' }
+  thread.stream-error:
+    description: >-
+      The site's own error in the conversation itself, in place of any answer turn (live 2026-12-13,
+      System): after the user's turn, a red box "Error in message stream" with a Retry button, and no
+      `ChatGPT said` turn. Looked for in the thread, and only counted when it stands after the newest
+      user turn. The DOM was not captured (the snapshot's text is redacted), so the box is matched by
+      its text alone; its Retry button is never clicked. Optional: a map without it ends no wait on it.
+    scope: conversation.thread
+    cardinality: many
+    candidates:
+      - { text: { en: '^Error in message stream' } }
   answer.code:
     description: >-
       A code block's text in an answer, its rows kept (the answer's Copy loses them). Live since

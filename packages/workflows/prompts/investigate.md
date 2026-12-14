@@ -14,4 +14,11 @@ every [id] must be in "sources" and every source must be cited at least
 once. Give each id its own pair of brackets: write [s1][s2], never
 [s1, s2]. Write any other bracketed text (regexes, checkboxes, tags like
 verified or unknown) without square brackets, because the citation check
-(citations-v5) reads every bracket outside code as a source id.
+(citations-v7) reads every bracket outside code as a source id.
+
+If you are given `in/failure.json` and `in/failure-<n>-citations.txt`,
+each source they list is one the check could not confirm. Read the passage,
+then either replace the quote with a sentence copied word for word from the
+page, or replace the source with another page that holds it, or drop the
+claim and the source together (every [id] and every source must still
+match).

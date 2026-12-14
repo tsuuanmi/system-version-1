@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer as createNetServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fakeAgent, repo, systemCli } from '../support/cli.ts'
@@ -152,6 +153,15 @@ after(async () => {
   rmSync(home, { recursive: true, force: true })
 })
 
+/** A loopback port nothing listens on (port 1 is a fetch-restricted "bad port", which fails without a code). */
+const closedPort = () =>
+  new Promise<number>((resolve) => {
+    const s = createNetServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as { port: number }
+      s.close(() => resolve(port))
+    })
+  })
+
 /** The ID `task new` prints; a command that did not exit 0 fails here, with its stderr, not two calls later as an invalid input. */
 const newId = async (args: string[]) => {
   const made = await system(['task', 'new', ...args])
@@ -174,8 +184,8 @@ function researchPinned(criteria: string): string {
   const dir = mkdtempSync(join(home, 'research-'))
   const file = join(dir, 'research.yaml')
   const bundled = readFileSync(RESEARCH, 'utf8')
-  const pinned = bundled.replace('criteria: citations-v5', `criteria: ${criteria}`)
-  assert.notEqual(pinned, bundled, 'research.yaml pins citations-v5')
+  const pinned = bundled.replace(/criteria: citations-v\d+/, `criteria: ${criteria}`)
+  assert.match(bundled, /criteria: citations-v\d+/, 'research.yaml pins a citations-vN')
   // The file's relative references (prompts) keep working from its own directory.
   cpSync(join(repo, 'packages', 'workflows', 'prompts'), join(dir, 'prompts'), { recursive: true })
   writeFileSync(file, pinned)
@@ -492,6 +502,21 @@ describe('verify', { concurrency: true }, () => {
     )
   })
 
+  test('through a real Host, a citation source on a closed port is unreadable with fetch failed: ECONNREFUSED', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      RESEARCH,
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=http://127.0.0.1:${await closedPort()}/`),
+    ])
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.find((e) => e.type === 'verified' && e.stepId === 'citations')!
+    const evidence = await artifact(verified.evidence![0]!)
+    assert.equal((evidence.envelope.content.results as { error?: string }[])[0]?.error, 'fetch failed: ECONNREFUSED', JSON.stringify(evidence))
+  })
+
   test('citeaddr-1: through a real Host, a citation whose URL is on 100.100.100.200 is unreachable as an internal address', async () => {
     const ran = await system(['work', 'submit', '--workflow', RESEARCH, '--input', await task('FAKE:outputs FAKE:cite=http://100.100.100.200/x')])
     const record = await show(ran.stdout.trim())
@@ -579,7 +604,7 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(ran.status, 1, ran.stderr)
     const record = await show(ran.stdout.trim())
     assert.equal(record.state.status, 'failed', JSON.stringify(record))
-    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v5')
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v7')
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations')
     assert.equal(verified.at(-1)!.verdict, 'fail')
     const verdict = await artifact(verified.at(-1)!.verdictId!)
@@ -635,6 +660,27 @@ describe('verify', { concurrency: true }, () => {
     const reopened = record.events.filter((e) => e.type === 'reopened' && e.stepId === 'investigate')
     assert.equal(reopened.length, 1, JSON.stringify(record))
     assert.equal((reopened[0] as { failure?: string }).failure, verified[0]!.verdictId)
+  })
+
+  test('cite7-3: through a real Host, the bundled research Workflow records citations-v7 and reopens investigate once after a below-ratio fail', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      RESEARCH,
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:cite2=${site}/part FAKE:cite3=${site}/part`),
+    ])
+    assert.equal(ran.status, 1, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    assert.equal(record.state.status, 'failed', JSON.stringify(record))
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v7')
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations')
+    assert.equal(verified.length, 2, JSON.stringify(record))
+    for (const v of verified) assert.equal(v.verdict, 'fail')
+    const verdict = await artifact(verified.at(-1)!.verdictId!)
+    assert.deepEqual(verdict.envelope.content.failure, { kind: 'check', check: 'citations', cause: 'below-ratio' })
+    assert.equal(record.events.filter((e) => e.type === 'reopened' && e.stepId === 'investigate').length, 1, JSON.stringify(record))
   })
 
   test('cite7-2: through a real Host, a citations-v7 step whose only sources are unreadable stays inconclusive (unreadable)', async () => {

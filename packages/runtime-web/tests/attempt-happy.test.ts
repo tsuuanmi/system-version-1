@@ -109,6 +109,20 @@ test("the site's own error answer fails the attempt at once as a site error, and
   assert.equal(evidence.waitEnded, 'site error')
 })
 
+test('a stream error shown after the prompt with no answer turn fails the attempt at once as a site error', { skip, timeout: 60_000 }, async () => {
+  const { artifacts, result, fake } = await run({ answer: '', streamError: true }, ['report'], {
+    config: { timeouts: { load: 10, answer: 3000, stable: 0.5 } },
+  })
+  assert.equal(result.status, 'failed')
+  assert.equal(result.reason, 'site error: the answer did not load (retryable)')
+  assert.deepEqual(result.failure, { kind: 'site', cause: 'site_error' })
+  const evidence = await evidenceOf(artifacts, result)
+  assert.equal(evidence.siteError, true)
+  assert.equal(evidence.waitEnded, 'site error')
+  assert.equal(fake.retryClicks, 0, 'Retry is never clicked')
+  assert.equal(fake.sent.length, 1)
+})
+
 test('login imports cookies into the profile, checks the signed-in state and never prints a value', { skip, timeout: 60_000 }, async () => {
   const fake = await site({ requireCookie: true, answer: blocks('report') })
   const config = web(fake)

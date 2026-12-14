@@ -4,7 +4,7 @@ type: decision
 status: proposed
 date: 2026-12-10
 summary: "Proposed: the Host may run a step on another Machine it reaches over SSH - checks first, Worker attempts later; still one Host and one store, the Sandbox required on the other Machine, no server installed there, pinned host keys, code and results carried as hashed bundles, an Account signed in on the Machine it runs on, and an `ssh` exit without the command's exit code recorded as unknown. Nothing is built before the stable release."
-related: [ADR-0001, ADR-0007, ADR-0013, ADR-0014, RES-0015, RES-0047]
+related: [ADR-0001, ADR-0007, ADR-0013, ADR-0014, RES-0015, RES-0047, RES-0055]
 ---
 
 # A step may run on another Machine over SSH
@@ -40,7 +40,9 @@ frozen scope. Nothing here is implemented.
 3. **The Sandbox is required there.** A check or an attempt on another Machine runs in the Sandbox, built on that
    Machine. A Machine that cannot build it is refused when it is added, not at the first step.
 4. **No server on the other Machine.** Each step is one batch `ssh` command the Host starts and watches, as it
-   watches a local process. Nothing is installed there to stay.
+   watches a local process. Nothing is installed there to stay: that means no System server, not no browser. A web
+   Account's signed-in browser profile, and the browser while it serves attempts, live on its Machine (decision 8
+   keeps the credential there; [runtime-web](../../packages/runtime-web/README.md) keeps one profile per Account).
 5. **Pinned host keys.** The Host connects only to a host key the operator pinned, with strict checking; an unknown
    or changed key refuses the step. Host names, users and key paths come from config, never from code.
 6. **Code and results travel as hashed bundles.** The pinned commit goes over as a `git bundle`; the change comes
@@ -66,6 +68,11 @@ frozen scope. Nothing here is implemented.
 - **Sending the Account's token for each attempt:** one sign-in used from two addresses, on the report above.
 - **Attempts first:** it needs decisions 6 and 8 at once and moves the credential question to the front for a gain
   (model time is not the Host's CPU) smaller than moving the checks.
+  Exception: a web Runtime attempt moves browser CPU and memory, because its headed Chrome and Xvfb run on the
+  Host's own computer ([runtime-web](../../packages/runtime-web/README.md)), so model time is not all it moves.
+  Its order against checks is decided by a measurement taken before the first Item, not assumed: the browser
+  processes against the Host, the checks and the other processes on the Host's computer
+  ([RES-0055](../research/RES-0055-host-memory-and-spawn-cost.md) measures the Host's own memory).
 
 ## Consequences
 
@@ -77,4 +84,5 @@ frozen scope. Nothing here is implemented.
 - The Host's computer still carries the store, the Verifiers' bookkeeping and every merge; moving checks does not
   remove it as the single point of failure.
 - Open: how a Machine is named in config and checked when added, how its toolchain is kept equal to the Host's
-  (the check environment digest), and what the operator sees when a Machine is unreachable.
+  (the check environment digest), and what the operator sees when a Machine is unreachable, and how a web Account's slot and health are seen when its
+  browser is on another Machine.
