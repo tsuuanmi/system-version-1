@@ -1,7 +1,7 @@
 /**
  * A Schedule (ADR-0020 decision 6; GLOSSARY Schedule): the file `~/.system/schedules/<name>.yaml` that says
  * when a Scheduled session starts and what it carries. `kind: items` carries the Ready Items of named
- * repositories; `kind: work` is accepted by the format and refused here until the first real use exists.
+ * repositories; `kind: work` asks named questions of one Workflow (`workflow`, `repository`, `questions`, `at`); firing it is not built yet.
  * Times are systemd calendar expressions, checked with `systemd-analyze calendar` when it is on the PATH.
  */
 import { spawnSync } from 'node:child_process'
@@ -18,6 +18,14 @@ export interface ItemsSchedule {
   checkAt?: string
 }
 
+export interface WorkSchedule {
+  kind: 'work'
+  workflow: string
+  repository?: string
+  questions: string[]
+  at: string[]
+}
+
 export interface ScheduleOptions {
   /** Check one calendar expression: undefined when it is fine (or cannot be checked), else the complaint. */
   calendar?: (expression: string) => string | undefined
@@ -31,6 +39,34 @@ function checkCalendar(expression: string): string | undefined {
 }
 
 const KEYS = new Set(['kind', 'repositories', 'at', 'maxParallel', 'checkAt'])
+const WORK_KEYS = new Set(['kind', 'workflow', 'repository', 'questions', 'at'])
+
+function home(path: string): string {
+  return path === '~' || path.startsWith('~/') ? join(homedir(), path.slice(1)) : path
+}
+
+function times(value: unknown, calendar: (e: string) => string | undefined): string[] {
+  const list = typeof value === 'string' ? [value] : value
+  if (!Array.isArray(list) || list.length === 0) throw new Error('at is one or more systemd calendar expressions')
+  return list.map((entry) => expression(entry, 'at', calendar))
+}
+
+function parseWork(map: Record<string, unknown>, calendar: (e: string) => string | undefined): WorkSchedule {
+  for (const key of Object.keys(map)) if (!WORK_KEYS.has(key)) throw new Error(`unknown key ${key}`)
+  if (typeof map.workflow !== 'string' || !map.workflow.trim()) throw new Error('workflow is the name of a Workflow (a non-empty string)')
+  const q = map.questions
+  if (!Array.isArray(q) || q.length === 0 || q.some((x) => typeof x !== 'string' || !x.trim()))
+    throw new Error('questions is a non-empty list of non-empty strings')
+  const schedule: WorkSchedule = { kind: 'work', workflow: map.workflow, questions: (q as string[]).map((x) => x.trim()), at: [] }
+  if (map.repository !== undefined) {
+    if (typeof map.repository !== 'string' || !map.repository) throw new Error('repository is a path (a non-empty string)')
+    const path = home(map.repository)
+    if (!isAbsolute(path)) throw new Error(`repository: "${path}" is not an absolute path (or ~/...)`)
+    schedule.repository = path
+  }
+  schedule.at = times(map.at, calendar)
+  return schedule
+}
 
 function expression(value: unknown, field: string, calendar: (e: string) => string | undefined): string {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${field} is a systemd calendar expression (a non-empty string)`)
@@ -40,7 +76,7 @@ function expression(value: unknown, field: string, calendar: (e: string) => stri
 }
 
 /** Parse the text of a Schedule file; throws an Error that says what is wrong. */
-export function parseSchedule(text: string, options: ScheduleOptions = {}): ItemsSchedule {
+export function parseSchedule(text: string, options: ScheduleOptions = {}): ItemsSchedule | WorkSchedule {
   const calendar = options.calendar ?? checkCalendar
   let data: unknown
   try {
@@ -50,18 +86,16 @@ export function parseSchedule(text: string, options: ScheduleOptions = {}): Item
   }
   if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new Error('a Schedule is a YAML mapping')
   const map = data as Record<string, unknown>
-  if (map.kind === 'work') throw new Error('kind: work is not built yet (a Schedule carries Items: kind: items)')
-  if (map.kind !== 'items') throw new Error('kind is `items` (or `work`, not built yet)')
+  if (map.kind === 'work') return parseWork(map, calendar)
+  if (map.kind !== 'items') throw new Error('kind is `items` or `work`')
   for (const key of Object.keys(map)) if (!KEYS.has(key)) throw new Error(`unknown key ${key}`)
   const repos = map.repositories
   if (!Array.isArray(repos) || repos.length === 0 || repos.some((r) => typeof r !== 'string' || !r)) {
     throw new Error('repositories is a non-empty list of paths')
   }
-  const repositories = (repos as string[]).map((path) => (path === '~' || path.startsWith('~/') ? join(homedir(), path.slice(1)) : path))
+  const repositories = (repos as string[]).map(home)
   for (const path of repositories) if (!isAbsolute(path)) throw new Error(`repositories: "${path}" is not an absolute path (or ~/...)`)
-  const list = typeof map.at === 'string' ? [map.at] : map.at
-  if (!Array.isArray(list) || list.length === 0) throw new Error('at is one or more systemd calendar expressions')
-  const at = list.map((value) => expression(value, 'at', calendar))
+  const at = times(map.at, calendar)
   const schedule: ItemsSchedule = { kind: 'items', repositories, at }
   if (map.maxParallel !== undefined) {
     if (typeof map.maxParallel !== 'number' || !Number.isInteger(map.maxParallel) || map.maxParallel < 1) throw new Error('maxParallel is a positive integer')
@@ -72,8 +106,8 @@ export function parseSchedule(text: string, options: ScheduleOptions = {}): Item
 }
 
 /** Read and parse a Schedule file; an error names the file. */
-export function readSchedule(file: string, options: ScheduleOptions = {}): ItemsSchedule {
-  const expanded = file === '~' || file.startsWith('~/') ? join(homedir(), file.slice(1)) : file
+export function readSchedule(file: string, options: ScheduleOptions = {}): ItemsSchedule | WorkSchedule {
+  const expanded = home(file)
   let text: string
   try {
     text = readFileSync(expanded, 'utf8')

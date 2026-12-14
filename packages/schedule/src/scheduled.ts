@@ -42,6 +42,7 @@ export async function carrySchedule(host: HostClient, file: string, options: Car
     if (!SCHEDULE_NAME.test(scheduleName))
       throw new Error(`Schedule file ${basename(file)} has a name the Claim refuses: use only letters, digits, '.', '_' and '-' before .yaml`)
     const schedule = readSchedule(file)
+    if (schedule.kind === 'work') throw new Error(options.check ? 'a work Schedule has no check' : 'kind: work firing is not built yet')
     if (options.check) return await carryCheck(host, schedule.repositories, { home, now }, io)
     const waitForHostMs = options.waitForHostMs ?? positiveEnvMs('SYSTEM_SCHEDULE_HOST_WAIT_MS') ?? CLOCKS.scheduleHostWaitMs
     const waitIntervalMs = options.waitIntervalMs ?? positiveEnvMs('SYSTEM_SCHEDULE_HOST_WAIT_INTERVAL_MS')

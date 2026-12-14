@@ -226,5 +226,5 @@ Indirect consumer: nothing directly; [`@system/mcp`](../mcp/README.md) owns what
 ## Known Limitations and Deferred Work
 
 - **No unit started by `init`** — it never enables or starts the units it writes.
-- **Schedule `kind: work`** — refused as not built yet ([`@system/schedule`](../schedule/README.md)).
+- **Schedule `kind: work`** — parses and gets its timer units; firing it is not built yet ([`@system/schedule`](../schedule/README.md)).
 - **Foreground Host outside the default home** — `init` writes no unit there; run `system host` in the foreground.

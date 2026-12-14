@@ -31,8 +31,41 @@ test('`at` may be one string; maxParallel and checkAt are optional; ~ in a path 
   assert.deepEqual(s, { kind: 'items', repositories: [join(homedir(), 'w/System')], at: ['daily'] })
 })
 
-test('kind: work parses and is refused as not built yet', () => {
-  assert.throws(() => parseSchedule('kind: work\nat: daily\nworkflow: develop\ntask: x\n', { calendar: ok }), /kind: work is not built yet/)
+test('a work Schedule keeps workflow, repository, questions in order and every at; its bad keys and values are refused by name', () => {
+  const s = parseSchedule('kind: work\nworkflow: research\nrepository: ~/w/System\nquestions: [" first ", second]\nat: ["*-*-* 01:00", "*-*-* 02:00"]\n', {
+    calendar: ok,
+  })
+  assert.deepEqual(s, {
+    kind: 'work',
+    workflow: 'research',
+    repository: join(homedir(), 'w/System'),
+    questions: ['first', 'second'],
+    at: ['*-*-* 01:00', '*-*-* 02:00'],
+  })
+  assert.deepEqual(parseSchedule('kind: work\nworkflow: w\nquestions: [q]\nat: daily\n', { calendar: ok }), {
+    kind: 'work',
+    workflow: 'w',
+    questions: ['q'],
+    at: ['daily'],
+  })
+  const base = 'kind: work\nworkflow: w\nquestions: [q]\nat: daily\n'
+  const bad: [string, RegExp][] = [
+    [base + 'maxParallel: 1\n', /unknown key maxParallel/],
+    [base + 'checkAt: daily\n', /unknown key checkAt/],
+    [base + 'repositories: [/a]\n', /unknown key repositories/],
+    [base + 'task: x\n', /unknown key task/],
+    ['kind: work\nquestions: [q]\nat: daily\n', /workflow/],
+    ['kind: work\nworkflow: ""\nquestions: [q]\nat: daily\n', /workflow/],
+    ['kind: work\nworkflow: w\nat: daily\n', /questions/],
+    ['kind: work\nworkflow: w\nquestions: []\nat: daily\n', /questions/],
+    ['kind: work\nworkflow: w\nquestions: [1]\nat: daily\n', /questions/],
+    ['kind: work\nworkflow: w\nquestions: ["  "]\nat: daily\n', /questions/],
+    [base + 'repository: rel/path\n', /repository.*absolute/],
+    ['kind: work\nworkflow: w\nquestions: [q]\n', /at/],
+    ['kind: items\nrepositories: [/a]\nat: daily\nworkflow: w\n', /unknown key workflow/],
+    ['kind: items\nrepositories: [/a]\nat: daily\nquestions: [q]\n', /unknown key questions/],
+  ]
+  for (const [text, message] of bad) assert.throws(() => parseSchedule(text, { calendar: ok }), message, text)
 })
 
 test('a malformed Schedule is refused with what is wrong', () => {

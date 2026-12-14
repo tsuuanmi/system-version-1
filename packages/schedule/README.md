@@ -37,8 +37,8 @@ The package uses the Host client of `@system/host-protocol/client`.
 `~/.system/schedules/<name>.yaml`: `kind: items`, `repositories`, `at`, `maxParallel`, `checkAt` (`ItemsSchedule`; the
 keys, the units `system init` writes for it and how to enable them are in the
 [scheduled session runbook](../../docs/operations/scheduled-session.md#schedules)). `at` and `checkAt` are checked with
-`systemd-analyze calendar` when it is on the `PATH`. `kind: work` is accepted by the format and refused until the first
-real use exists.
+`systemd-analyze calendar` when it is on the `PATH`. `kind: work` (`workflow`, `repository`, `questions`, `at`; `WorkSchedule`) parses and gets its units from `at`; firing it is
+not built yet (the Pass fails with that cause) and `--check` on it is refused.
 
 ### Observable outcomes and failures
 
@@ -105,4 +105,4 @@ Indirect consumer: nothing directly; a Pass stores the Task from the Item's line
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- **Schedule `kind: work`** — refused as not built yet; a Schedule carries Items (`kind: items`).
+- **Schedule `kind: work`** — parses and gets its timer units, but firing it is not built yet.
