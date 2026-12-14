@@ -17,7 +17,7 @@ const sent = join(home, 'notified.log')
 const install = join(home, 'install')
 const code = join(home, 'code')
 const state = join(install, 'schedule-state', 'ask.json')
-const FAKES_ON = withFakes({ workers: ['repo.write'] })
+const FAKES_ON = withFakes({ workers: ['repo.write'], verifiers: ['report.check'] })
 // The stand-in Workflow: one step the fake Worker runs (held while the hold file is missing). A bundled name is found under SYSTEM_CODE.
 const WORKFLOW = 'schema: system.workflow/v1\nid: ask-test\nversion: 1\nsteps:\n  - id: task\n    capabilities: [repo.write]\n    outputs: [report]\n'
 const env = {
@@ -81,4 +81,30 @@ test('firings of a work Schedule take the questions in order and wrap, and a fir
   assert.match(skipped.stdout, new RegExp(`^\\d{4}-\\d\\d-\\d\\d ask: skipped, Work ${running} still running\\n$`))
   assert.deepEqual(works(), before)
   assert.equal(existsSync(sent), false)
+})
+
+test('a firing while the last Work is held says it is held', async () => {
+  // The Workflow ends at an operator approval: the Work is held and never moves by itself.
+  writeFileSync(hold, '')
+  writeFileSync(
+    join(code, 'packages', 'workflows', 'ask-approve.yaml'),
+    `${WORKFLOW}  - id: check\n    dependsOn: [task]\n    verify: { capability: report.check, subject: $steps.task.report, criteria: any }\n  - id: accept\n    dependsOn: [check]\n    accept: { requires: [check], approval: operator }\n`.replace(
+      'ask-test',
+      'ask-approve',
+    ),
+  )
+  const file = join(home, 'stuck.yaml')
+  writeFileSync(file, 'kind: work\nworkflow: ask-approve\nquestions: [only question]\nat: daily\n')
+  const first = fire(file)
+  assert.equal(first.status, 0, first.stderr)
+  const stuck = (JSON.parse(first.stdout) as { work: string }).work
+  for (let i = 0; i < 400 && status(stuck) === 'running'; i++) await new Promise((r) => setTimeout(r, 50))
+  assert.equal(status(stuck), 'held')
+  const before = works()
+  const position = readFileSync(join(install, 'schedule-state', 'stuck.json'), 'utf8')
+  const skipped = fire(file)
+  assert.equal(skipped.status, 0, skipped.stderr)
+  assert.match(skipped.stdout, new RegExp(`^\\d{4}-\\d\\d-\\d\\d stuck: skipped, Work ${stuck} held, needs the operator\\n$`))
+  assert.deepEqual(works(), before)
+  assert.equal(readFileSync(join(install, 'schedule-state', 'stuck.json'), 'utf8'), position)
 })
