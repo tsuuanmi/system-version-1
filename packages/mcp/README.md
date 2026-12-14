@@ -115,8 +115,8 @@ Nothing is kept in the process: each answer is read from the Host.
 | Request | Answer |
 |---|---|
 | `work.submit` offering Tasks | a task whose `taskId` is the Work ID (unguessable: the `commandId` is `mcp-<uuid>`), polled every `CLOCKS.taskPollMs` |
-| `tasks/get` | from `work.show`: running or held is `working`; succeeded or failed is `completed`, with the tool result inline and `isError` for a failed Work; cancelled is `cancelled`, with the Work's reason as `statusMessage`; a Host that does not answer is `failed` |
-| `tasks/cancel` | `work.cancel` with the reason `cancelled through MCP tasks/cancel`, then an empty acknowledgement; an ended Work is left as it is |
+| `tasks/get` | from `work.show`: running or held is `working`; succeeded or failed is `completed`, with the tool result inline and `isError` for a failed Work; cancelled is `cancelled`, with the Work's reason as `statusMessage`; a Host that does not answer is a JSON-RPC error `-32603`, so the client polls again while the Work goes on, and a Host that answered and refused is `-32602` `no task <id>` |
+| `tasks/cancel` | `work.cancel` with the reason `cancelled through MCP tasks/cancel`, then an empty acknowledgement; an ended Work is left as it is; a Host that does not answer is `-32603` and one that answered and refused is `-32602` `no task <id>`, as for `tasks/get` |
 | an unknown task ID | -32602 |
 | `tasks/*` without the extension | -32021 |
 
@@ -152,9 +152,9 @@ A session outlives `system update`:
   that release's `system mcp` once no request is open ([details](#design-concept)). A listen that asked for
   `toolsListChanged` hears `notifications/tools/list_changed`, at the exec and at every later change of the tool list.
 - **A call survives a Host restart.** A call that finds the connection closed reconnects once with the version handshake
-  and is sent again only when its repeat is idempotent: a read, or a write with a `commandId` (made here when the
-  caller gave none, so the Host answers a repeat from its receipt). Any other write reports the error and the next call
-  reconnects.
+  and is sent again only when its repeat is idempotent: a read, an `idempotent` write, or a `once` write with its `commandId` (made here when the
+  caller gave none, so the Host answers a repeat from its receipt). Any other write (for example `item.claim`, `task.new`,
+  `milestone.merge`) reports the error and the next call reconnects.
 - **Older code recovers.** When the Host refuses this process's code, `openCurrent` in
   [`@system/host-protocol/client`](../host-protocol/src/client.ts) says hello again with the client of the code under
   `$SYSTEM_CODE` (the install's `current` link, imported by its real path resolved on every call, since Node pins a
@@ -166,7 +166,7 @@ A session outlives `system update`:
 - A failed call is a tool result with `isError: true` whose text is the Host's error line; an unknown tool is
   `unknown tool <name>`.
 - A lost connection says why (the Host stopped or was restarted), so a session can tell it from a Host that never ran.
-- An unreadable resource URI is `unknown resource <uri>: a resource is system://work/<id>, system://items/<repo> or system://item/<repo>/<id>`.
+- An unreadable resource URI is `resource not found: <uri>: a resource is system://work/<id>, system://items/<repo> or system://item/<repo>/<id>` (-32602, `data.uri`).
 - `notifications/cancelled` for an open `tools/call` or `resources/read` that only reads (a row with `read`) aborts its Host call, and
   for `workers.loginWait` ends the wait as its own `cancel` does; no response is sent for that id. A write already sent is not undone or
   retried: the Host finishes and records it and only its response is not sent. An unknown or finished id changes nothing; a Task is
@@ -218,8 +218,8 @@ A tool result over 32 KiB (`RESULT_BOUND`) is cut at the bound with a marker lin
 that returns the rest; the Host and the CLI keep everything. A cut result is an error result (`isError: true`) with the cut text
 and no `structuredContent`, which is whole or absent (the SDK client does not check an error result against the `outputSchema`);
 a result within the bound has `structuredContent` and no `isError`. `artifact.cat` through MCP reads 24,000 bytes unless
-`maxBytes` says otherwise, and its `offset` and `maxBytes` read the rest. A `work.show` result (also as a resource)
-drops its oldest events first and reports `omittedEvents` and a note; `work.events` returns them. The marker for
+`maxBytes` says otherwise, and its `offset` and `maxBytes` read the rest. Any Work record (`work.show`, also as a resource, and the Work writes: `work.submit`, `work.run`, `work.retry`, `work.cancel`, `work.verifyAgain`)
+(`shownResult`) drops its oldest events first and reports `omittedEvents` and a note, and only a record that still does not fit is cut; `work.events` returns them. The marker for
 `work.events` says to call it again with `after` set to the last `seq` read; for `work.trace`, to read the log or
 check-run IDs with `artifact.cat` or run `system work trace`.
 
@@ -254,8 +254,7 @@ approval tools and their switches in `authority.test.ts`, and the replacement in
 
 - **Tools.** The caller-authority operations above, named as the table names them (shown with `_` for `.` by some
   clients), each with the operation's summary, JSON Schema of its params and `outputSchema`; and, where allowed, the
-  five approval tools, which the client confirms with the person at every call (four of the five have no
-  `outputSchema` yet; Item mcpmeta-1 adds them).
+  five approval tools, which the client confirms with the person at every call.
 - **Tasks.** A client that offers the Tasks extension gets a submitted Work as a task it can poll and cancel.
 - **Instructions.** The `server/discover` result carries `INSTRUCTIONS` ([`src/mcp.ts`](src/mcp.ts)), written so a session can
   use System from any repository without reading System's docs; it points to the context pack template of

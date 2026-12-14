@@ -154,17 +154,17 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
     the Host client over the socket is `client.ts` of `@system/host-protocol`
     (`@system/host-protocol/client`), derived from the
     operation table (one `call(method, params)`; `system mcp` uses its call policy too), `client.ts` its entry, run by
-    the `system` entry for every command but `init`, `host` and `doctor`, without
+    the `system` entry for every command but `init`, `host`, `doctor` and `update`, without
     booting DSH). `buildProgram` is its commands; `doctor` and `host` are a program of their own (`buildHostProgram`),
     run in the DSH process.
   - It reads the Workflow file (a path, or the bare name of a bundled Workflow)
     and sends its contents. A call that changes
-    something carries a fresh `commandId`, sent once more with the same one
-    after a timeout ("not answering": no sign of life from the Host for `CLOCKS.callStallMs`,
+    something carries a fresh `commandId`; only when its row is `idempotent`, or `once` with its `commandId`, it is sent once more
+    (any other write is sent once) after a timeout ("not answering": no sign of life from the Host for `CLOCKS.callStallMs`,
     10 minutes by default; the client pings with `host.alive` while a call is pending,
     so a long call on a live connection is never cut); a write never goes over the
     read-only connection a Host upgrading to other code serves reads on.
-  - Following, exit codes (0, 1, 3, 5, 69, 130), Ctrl-C detaching (or
+  - Following, exit codes (0, 1, 3, 4, 5, 69, 130), Ctrl-C detaching (or
     `--cancel-on-interrupt`) and the "not running" line are in the
     [runbook](../operations/using-system.md#following-a-work-and-detaching).
   - `approve` and `deny` keep the terminal confirmation and send
@@ -207,9 +207,9 @@ reason `signed out`: routing skips it until a later read succeeds, and a step wh
 says `signed-out` is an Outside failure with that cause.
 A Worker attempt that fails with `signed-out` (the Account's sign-in is missing, expired or refused), `toolchain` (no usable Node or pnpm in the sandbox), `adapter`
 (headless tool denial, non-JSON structured final result, or invalid model selection), or `site` (ADR-0031: the Site a
-web Worker drives failed; readers accept it before any producer writes it) is tried again
+web Worker drives failed; `failureOf` in the web Worker writes it, with the causes `send_unknown`, `site_error`, `timeout` and `network`) is tried again
 on another capable Account; when no other Account is left, the Work fails with that reason.
-A `process` failure (ADR-0031: a UI map out of step with its Site) or a `locked` failure (lockkind-1: the provider has locked or disabled the Account; readers accept it before any producer writes it) is tried again on an Account of another
+A `process` failure (ADR-0031: a UI map out of step with its Site) or a `locked` failure (lockkind-1: the provider has locked or disabled the Account; `vendorFailure` in the CLI runtime writes it, with the cause `vendor-text`) is tried again on an Account of another
 Provider (the part of the ref before `/`): every Account of the failed one's Provider is excluded from the step, and
 with none of another Provider left the Work fails and the report counts it under that cause.
 A step reopened after a retryable failure (route-1) is routed first to an Account of a Runtime
