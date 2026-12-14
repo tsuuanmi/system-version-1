@@ -322,6 +322,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
               sandbox: () => ctx.get('sandbox') as Confiner | undefined,
               attemptSetup: () => ctx.get('attemptSetup') as AttemptSetupHook | undefined,
               attemptData: config.attemptData,
+              logger: ctx.logger('system-runtime-cli'),
             }),
             async (outcome, attemptId) => {
               if (outcome === 'locked') {

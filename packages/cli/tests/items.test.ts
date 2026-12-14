@@ -918,7 +918,7 @@ test('sch-2: pass lock is gone when a process holding it is SIGKILLed', async ()
     process.execPath,
     [
       '-e',
-      `import(${JSON.stringify(itemsUrl)}).then(async ({ acquirePassLock }) => { const l = await acquirePassLock(${JSON.stringify(home)}, [${JSON.stringify(repo)}]); if ('busy' in l) process.exit(2); process.stdout.write('locked\\n'); setInterval(() => {}, 60000); })`,
+      `import(${JSON.stringify(itemsUrl)}).then(async ({ acquirePassLock }) => { const l = await acquirePassLock(${JSON.stringify(home)}, [${JSON.stringify(repo)}]); if (l.busy.length) process.exit(2); process.stdout.write('locked\\n'); setInterval(() => {}, 60000); })`,
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   )
@@ -1521,7 +1521,7 @@ test('sch-3: a failing notifier is said on stderr and does not change the exit c
   }
 })
 
-test('sch-4: --schedule reads the Schedule file: its repositories in order and maxParallel; it refuses other selectors and kind: work', async () => {
+test('sch-4: --schedule reads the Schedule file: its repositories in order and maxParallel; it refuses other selectors and fires kind: work', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'system-items-sched-'))
   const home = mkdtempSync(join(tmpdir(), 'system-items-home-'))
   try {
@@ -1546,10 +1546,11 @@ test('sch-4: --schedule reads the Schedule file: its repositories in order and m
     for (const extra of [['--repo', a], ['--max-parallel', '2'], ['a-1']]) {
       await assert.rejects(system(['items', 'carry', '--schedule', file, ...extra], host, home), /--schedule is a pass of its own/)
     }
-    writeFileSync(file, 'kind: work\nat: daily\n')
-    const refused = await system(['items', 'carry', '--schedule', file], host, home)
-    assert.equal(refused.code, 1)
-    assert.match(refused.err, /kind: work is not built yet/)
+    writeFileSync(file, 'kind: work\nworkflow: research\nquestions: [why]\nat: daily\n')
+    // kind: work is fired (i-198): it reaches the Host for its Task instead of being refused
+    const fired = await system(['items', 'carry', '--schedule', file], host, home)
+    assert.equal(fired.code, 1)
+    assert.match(fired.err, /task\.new/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
     rmSync(home, { recursive: true, force: true })

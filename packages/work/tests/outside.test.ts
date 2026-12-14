@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { FailureFields } from '../src/failure.ts'
 import { failureClass } from '../src/failures.ts'
-import { attemptCause, outsideCause, outsideNext, type OutsideRun } from '../src/outside.ts'
+import { attemptCause, outsideCause, outsideHoldFailure, outsideHoldReason, outsideNext, type OutsideRun } from '../src/outside.ts'
 import type { WorkEvent } from '../src/record.ts'
 
 const outsideRun = (events: readonly WorkEvent[], stepId: string): { count: number } & Partial<OutsideRun> =>
@@ -180,4 +180,19 @@ test('i-40: a check failure with cause unstable on a verdict is an Outside cause
   const failure = { kind: 'check', check: 'unit', cause: 'unstable' } as const
   assert.equal(outsideCause(failure, 'verdict'), 'unstable')
   assert.equal(failureClass({ kind: 'verdict', failure, outside: 'unstable' }), 'unstable')
+})
+
+test('adapter failures in a row extend the run and hold at OUTSIDE_HOLD; the other account-retryable causes still end it', () => {
+  const adapter = (reason = 'no output') => attached(reason, { kind: 'adapter' })
+  assert.deepEqual(outsideRun(seq([adapter(), adapter(), adapter('last')]), 'task'), { count: 3, cause: 'adapter', reason: 'last' })
+  assert.deepEqual(outsideHoldFailure({ count: 3, cause: 'adapter', reason: 'x' }), { kind: 'adapter' })
+  assert.match(outsideHoldReason('task', { count: 3, cause: 'adapter', reason: 'x' }), /last cause: adapter/)
+  for (const kind of ['signed-out', 'toolchain', 'site', 'process', 'locked'] as const) {
+    assert.equal(outsideRun(seq([adapter(), adapter(), attached('x', { kind })]), 'task').count, 0, kind)
+  }
+  assert.equal(outsideRun(seq([adapter(), adapter(), attached('x', { kind: 'check', check: 'unit' })]), 'task').count, 0, 'another failure ends it')
+  assert.equal(outsideRun(seq([adapter(), adapter(), finished('succeeded')]), 'task').count, 0, 'a success ends it')
+  assert.equal(outsideRun(seq([adapter(), adapter(), { type: 'skipped', stepId: 'task' }]), 'task').count, 0, 'a skip ends it')
+  assert.equal(outsideRun(seq([adapter(), adapter(), { type: 'reopened', stepId: 'task', reason: 'r', automatic: true }]), 'task').count, 0)
+  assert.equal(outsideRun(seq([adapter(), lost('other'), adapter()]), 'task').count, 2, 'another step does not reset')
 })

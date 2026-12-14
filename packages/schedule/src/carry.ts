@@ -5,9 +5,10 @@
  */
 import { resolve } from 'node:path'
 import type { WorkRecord } from '@system/work'
-import { countedFailedWorks, factsOf, isChangeFailure } from '@system/work/contract'
+import { countedFailedWorks, dshHomeFromEnv, factsOf, isChangeFailure } from '@system/work/contract'
 import type { HostClient } from '@system/host-protocol/client'
 import { readWorkflowFile } from '@system/work/workflow-files'
+import { acquirePassLock } from './lock.ts'
 import { docsToKeepInStep } from './docs-in-step.ts'
 import type { ItemsIo } from './io.ts'
 import { sameRepository } from './repository.ts'
@@ -145,8 +146,22 @@ export async function runAndMaybeRetry(
  * Prints one JSON record (`item`, `works`, `outcome`, `account`, `tokens`, `cost`) on stdout and
  * returns 0 only when the Item ended merged or held.
  */
-export async function carryItem(host: HostClient, id: string, repoPath: string, io: ItemsIo): Promise<number> {
+export async function carryItem(host: HostClient, id: string, repoPath: string, io: ItemsIo, home: string = dshHomeFromEnv()): Promise<number> {
   const repository = resolve(repoPath)
+  // The Pass lock of this repository: a Pass or another `carry <id>` on it excludes this one, as two Passes exclude each other.
+  const lock = await acquirePassLock(home, [repository])
+  try {
+    if (lock.busy.length > 0) {
+      for (const repo of lock.busy) io.err(`another pass is already running for ${repo}\n`)
+      return 0
+    }
+    return await carryLockedItem(host, id, repository, io)
+  } finally {
+    await lock.release()
+  }
+}
+
+async function carryLockedItem(host: HostClient, id: string, repository: string, io: ItemsIo): Promise<number> {
   const entry = (await host.call('status.items', { repository, item: id })).items.find((i) => i.id === id)
   const skip = (reason: string): number => {
     io.err(`skipping ${id}: ${reason}\n`)

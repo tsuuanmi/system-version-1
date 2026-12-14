@@ -1,0 +1,97 @@
+title: Three adapter failures in a row on one step hold the Work like quota and
+  attach failures do
+goal: "Intent c8daab689223 (decision 5). `outsideNext`
+  (packages/work/src/outside.ts) extends the Outside run on an `attempt-lost`,
+  on a `limited` observation (`quota`) and on a failed attempt whose
+  `outsideCause(event.failure)` is `attach`; every other observed event returns
+  `undefined`, which ends the run. So a failed attempt whose failure kind is
+  `adapter` (the Runtime's CLI could not run the attempt: a denied headless
+  action, a bad structured result, a bad model, no output) resets the run, and a
+  step whose Worker fails with an adapter fault every time is dispatched again
+  without end instead of being held at `OUTSIDE_HOLD` (3) as `quota`, `restart`
+  and `attach` are (`nextMove` in packages/work/src/next-move.ts finishes the
+  Work `held` when `run.count >= OUTSIDE_HOLD`). Wanted: an observed failed
+  attempt with outside cause `adapter` extends the run with `more('adapter',
+  event.reason ?? '')`, so three in a row hold the Work with `outsideHoldReason`
+  naming the cause `adapter`; the hold's failure fields carry `{ kind: 'adapter'
+  }` (as `outsideHoldFailure` does for quota, restart and attach, so the report
+  places the held Work under adapter). Only `adapter` changes: `signed-out`,
+  `toolchain`, `site`, `process` and `locked` (the other account-retryable
+  causes, which go to another Account or Provider and are not counted by a
+  Pass's two-failed-Works rule) keep ending the run exactly as today, and the
+  tests of those stay as they are. A succeeded attempt, a human's retry or
+  Approval, a skip, a verdict and a `reopened` event still end the run; an
+  adapter failure followed by a different failure ends it as before. Two Works
+  at once keep their own runs (the run is per step state). The check to make
+  first: a retryable adapter failure on a step with `retry.onFail` can be
+  answered by an automatic `reopened` event, and `reopened` ends the run
+  (`outsideNext`), so the Worker confirms through the real Host that three
+  adapter failures in a row do reach the hold in the bundled `develop` and
+  `brainstorm` Workflows, and if an automatic reopen resets the run, keeps the
+  count across an automatic reopen of the same step for the adapter case only.
+  Before this change an adapter failure never held a Work."
+anchors:
+  - path: packages/work/src/outside.ts
+    excerpt: "        ? more('attach', event.reason ?? '')"
+  - path: packages/work/src/outside.ts
+    excerpt: export const OUTSIDE_HOLD = 3
+  - path: packages/work/src/outside.ts
+    excerpt: "  run.cause === 'quota' || run.cause === 'restart' || run.cause ===
+      'attach' ? { kind: run.cause } : undefined"
+  - path: packages/work/tests/next-move.test.ts
+    excerpt: "test('next: Outside failures in a row at OUTSIDE_HOLD hold the Work;
+      below it the step is dispatched', () => {"
+  - path: packages/testing/smoke/failure-kinds.test.ts
+    excerpt: "test('i-46: through a real Host, a Worker that ends with no output is
+      recorded with a failure and counted under the Outside cause adapter',
+      async () => {"
+files:
+  - path: packages/work/src/outside.ts
+    why: an adapter failure extends the run; the hold's failure carries adapter
+  - path: packages/work/tests/outside.test.ts
+    why: three adapter failures count 3 with cause adapter; signed-out, toolchain,
+      site, process and locked still reset the run
+  - path: packages/testing/smoke/failure-kinds.test.ts
+    why: through a real Host a Worker that fails with an adapter fault three times
+      in a row ends the Work held, naming adapter
+tests:
+  - path: packages/work/tests/outside.test.ts
+    name: adapter failures in a row extend the run and hold at OUTSIDE_HOLD; the
+      other account-retryable causes still end it
+    redFirst: true
+  - path: packages/testing/smoke/failure-kinds.test.ts
+    name: "i-46: through a real Host, a Worker that ends with no output three times
+      in a row holds the Work under the cause adapter"
+    redFirst: true
+entry: "packages/testing/smoke/failure-kinds.test.ts: the fake agent of the
+  existing i-46 test (no FAKE:outputs marker, so it ends its turn and writes no
+  declared output) through a real Host, `work submit` then `work show` / `work
+  report`"
+doneWhen:
+  - text: "`outsideNext` counts consecutive observed adapter failures (count 3,
+      cause adapter) and every other account-retryable cause, a success, a skip
+      and a reopen still end the run"
+    test:
+      path: packages/work/tests/outside.test.ts
+      name: adapter failures in a row extend the run and hold at OUTSIDE_HOLD; the
+        other account-retryable causes still end it
+  - text: Through a real Host, a Worker that fails with an adapter fault on every
+      attempt leaves the Work held after three attempts, with failure kind
+      adapter, instead of dispatching again
+    test:
+      path: packages/testing/smoke/failure-kinds.test.ts
+      name: "i-46: through a real Host, a Worker that ends with no output three times
+        in a row holds the Work under the cause adapter"
+intent: c8daab689223
+tier: standard
+invariants:
+  - Only the adapter cause changes; signed-out, toolchain, site, process and
+    locked are untouched
+  - The cause is read from the failure's fields, never from the reason text
+  - OUTSIDE_HOLD stays a single constant of 3
+  - "No new key in a stored record: adapter is an existing failure kind"
+outOfScope:
+  - Changing which Account a retry goes to
+  - The Pass's two-failed-Works rule
+  - Releasing a held Work (the operator's retry is unchanged)
+id: i-201

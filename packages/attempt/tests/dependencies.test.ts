@@ -16,9 +16,12 @@ import { cleanup, prepare } from '../src/index.ts'
 const root = mkdtempSync(join(tmpdir(), 'system-deps-'))
 after(() => rmSync(root, { recursive: true, force: true }))
 
+/** A repository whose commit is on the remote's integration branch (`dev`, the default), as last fetched. */
 function repo(lock: string): string {
   return makeRepo({
     tmp: root,
+    branch: 'dev',
+    remote: true,
     files: {
       'pnpm-lock.yaml': lock,
       '.gitignore': 'node_modules/\n',
@@ -82,6 +85,28 @@ test('two Attempts on one base install no package the second time; their worktre
   } finally {
     await cleanup(first)
     await cleanup(second)
+  }
+})
+
+test("an Attempt on a commit that is not on the remote's integration branch installs nothing and links no node_modules", async () => {
+  installs = 0
+  const cache = join(root, 'cache-unmerged')
+  const r = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'pnpm-lock.yaml': 'lock: 9\n', '.gitignore': 'node_modules/\n' } })
+  r.commit('unmerged', { 'a.txt': 'x' }) // not pushed
+  const noRemote = makeRepo({ tmp: root, branch: 'dev', files: { 'pnpm-lock.yaml': 'lock: 9\n' } })
+  for (const [name, dir] of [
+    ['unmerged', r.dir],
+    ['noremote', noRemote.dir],
+  ] as const) {
+    const ws = await attempt(dir, name, cache)
+    try {
+      assert.equal(installs, 0)
+      assert.equal(ws.dependencies, undefined)
+      assert.equal(existsSync(join(ws.work, 'node_modules')), false)
+      assert.equal(existsSync(cache), false)
+    } finally {
+      await cleanup(ws)
+    }
   }
 })
 

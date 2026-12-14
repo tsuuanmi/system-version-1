@@ -12,7 +12,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { constants, homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { MIN_NODE, hostCommand, installEntry, installRoot, nodeChoice, supervise } from '@system/install/service'
+import { MIN_NODE, hostCommand, installEntry, installProfile, installRoot, nodeChoice, supervise } from '@system/install/service'
 import { remoteUrl } from './remote-url.ts'
 
 const PROFILE = 'system'
@@ -214,5 +214,9 @@ else if (args.includes('--check-config')) {
       }),
     )
   }
-  await finish(await dsh(['--profile', PROFILE, ...args]))
+  // The doctor boots as the Host's unit does (`--patch <install>/profile.yml`, see init.ts), unless the operator gave a patch of their own.
+  const profile = installProfile(repo, existsSync)
+  const withProfile =
+    args[0] === 'doctor' && profile !== undefined && existsSync(profile) && !args.some((arg) => arg === '--patch' || arg.startsWith('--patch='))
+  await finish(await dsh(['--profile', PROFILE, ...(withProfile ? ['--patch', profile] : []), ...args]))
 }

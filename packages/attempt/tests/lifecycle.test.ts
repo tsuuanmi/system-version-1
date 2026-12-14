@@ -386,7 +386,7 @@ async function setupAttempt() {
   const { makeRepo } = await import('../../testing/support/repo.ts')
   const { GIT_TREE_KIND, TASK_KIND, gitTreeSchema, snapshot, taskSchema } = await import('@system/work')
   const { memoryArtifacts: memory } = await import('../../testing/support/memory.ts')
-  const repository = makeRepo({ tmp: root, files: { 'pnpm-lock.yaml': 'lock: 1\n', 'a.txt': 'a' } }).dir
+  const repository = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'pnpm-lock.yaml': 'lock: 1\n', 'a.txt': 'a' } }).dir
   const attempt = async (
     setup: NonNullable<Parameters<typeof runAttempt>[0]['setup']> | undefined,
     extra: Partial<Parameters<typeof runAttempt>[0]> = {},
@@ -524,7 +524,7 @@ test('a capture that outlasts the time limit and the stall clock after the turn 
     request: req,
     dir: join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_')),
     timeoutMs: 50,
-    stallMs: 50,
+    stallMs: 400,
     cancelReason: 'cancelled; stopped',
     log: () => 'log\n',
     turn: async (ctx) => {
@@ -535,4 +535,82 @@ test('a capture that outlasts the time limit and the stall clock after the turn 
   })
   assert.equal(result.status, 'succeeded', result.reason)
   assert.ok(result.outputs.report)
+})
+
+test('a capture that makes no progress for the stall limit ends the attempt as a stall, and one that keeps storing outputs is not cut', async () => {
+  const slowPuts = (ms: number | 'never') => {
+    const { artifacts } = memoryArtifacts()
+    return new Proxy(artifacts, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target)
+        return typeof value === 'function' && String(key).startsWith('put')
+          ? (...args: unknown[]) => (ms === 'never' ? new Promise(() => {}) : new Promise((r) => setTimeout(r, ms)).then(() => value.apply(target, args)))
+          : typeof value === 'function'
+            ? value.bind(target)
+            : value
+      },
+    })
+  }
+  const go = (artifacts: ReturnType<typeof slowPuts>, outputs: string[]) => {
+    const req = request(outputs)
+    return runAttempt({
+      artifacts,
+      ref: 'x/y',
+      executor,
+      request: req,
+      dir: join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_')),
+      stallMs: 100,
+      cancelReason: 'cancelled; stopped',
+      log: () => 'log\n',
+      turn: async (ctx) => {
+        for (const slot of outputs) writeFileSync(join(ctx.ws.outputs, slot), 'done')
+        ctx.activity()
+        return { usage: { input: 1, output: 1 } } as never
+      },
+    })
+  }
+  const hung = await go(slowPuts('never'), ['report'])
+  assert.equal(hung.status, 'failed')
+  assert.match(hung.reason!, /^attempt stalled: no output for /)
+  assert.equal(hung.failure?.kind, 'timeout')
+  const steady = await go(slowPuts(60), ['a', 'b', 'c'])
+  assert.equal(steady.status, 'succeeded', steady.reason)
+})
+
+test('a throwing teardown and a cleanup that cannot remove the directory each log one warning naming the attempt, and the result stands', async () => {
+  const secret = 'sk-secret-token-value'
+  const parent = join(root, 'warn-parent')
+  mkdirSync(parent)
+  const req = request([])
+  const lines: string[] = []
+  const dir = join(parent, 'attempt')
+  try {
+    const { result } = await run(req, async () => ({ message: 'done' }), {
+      dir,
+      files: false,
+      secrets: [secret],
+      warn: (line: string) => {
+        lines.push(line)
+        throw new Error('a throwing hook changes nothing')
+      },
+      teardown: async () => {
+        chmodSync(parent, 0o555)
+        throw new Error(`teardown broke with ${secret}`)
+      },
+    } as Partial<Parameters<typeof runAttempt>[0]>)
+    assert.equal(result.status, 'succeeded')
+    assert.equal(result.message, 'done')
+  } finally {
+    chmodSync(parent, 0o755)
+  }
+  assert.equal(lines.length, 2, lines.join('\n'))
+  assert.ok(lines[0]!.includes(req.attemptId) && lines[0]!.includes('teardown broke with'))
+  assert.ok(lines[1]!.includes(req.attemptId))
+  assert.ok(lines.every((l) => !l.includes(secret)))
+
+  const ok: string[] = []
+  await run(request([]), async () => ({}), { files: false, warn: (l: string) => ok.push(l), teardown: async () => {} } as Partial<
+    Parameters<typeof runAttempt>[0]
+  >)
+  assert.deepEqual(ok, [])
 })

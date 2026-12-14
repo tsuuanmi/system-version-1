@@ -91,6 +91,8 @@ interface AttemptOptions {
   settle?: (result: Omit<WorkerResult, 'executor' | 'log' | 'prompt'>) => Promise<Record<string, string> | void>
   /** Runs last, before the workspace is cleaned, whatever happened. */
   teardown?: () => Promise<void>
+  /** Receives one line for each teardown or cleanup failure that is swallowed (the attempt named, secrets masked); none logs nothing. */
+  warn?: (line: string) => void
   /** A sandboxed attempt's cache of the base's built `node_modules` (dependencies.ts). */
   dependencies?: Dependencies
   /** How a reopened step's inputs are laid out (the Runtime's; see `Reopen`); none lays out neither failure files nor a carried change. */
@@ -102,6 +104,8 @@ interface AttemptOptions {
 
 /** An account's profile value in minutes (`attemptTimeoutMinutes`, `attemptStallMinutes`) as the lifecycle's milliseconds; none stays none. */
 export const minutesToMs = (minutes: number | undefined): number | undefined => (minutes === undefined ? undefined : minutes * 60_000)
+
+const STALL = Symbol('stall')
 
 export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
   const { request } = o
@@ -120,19 +124,33 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
           forward()
         }, limit)
   let stalled = false
-  let turnEnded = false
+  // After the turn only the time limit is off: the stall clock goes on over capture, settle and the puts (i-195).
+  let post = false
+  let abandoned = false
+  let abandon: () => void = () => {}
+  const gate = new Promise<typeof STALL>((resolve) => (abandon = () => resolve(STALL)))
   let stallTimer: NodeJS.Timeout | undefined
   const activity = () => {
-    if (o.stallMs === undefined || stalled || turnEnded || stopper.signal.aborted) return
+    if (o.stallMs === undefined || abandoned) return
+    if (!post && (stalled || stopper.signal.aborted)) return
     clearTimeout(stallTimer)
     stallTimer = setTimeout(() => {
       stalled = true
       forward()
+      if (post) {
+        abandoned = true
+        abandon()
+      }
     }, o.stallMs)
   }
+  // Wait for a call of the Host's own, giving it up when the stall clock fires; a late outcome of the given-up call is ignored.
+  const guard = <T>(call: Promise<T>): Promise<T | typeof STALL> => {
+    call.catch(() => {})
+    return Promise.race([call, gate])
+  }
   const producer = { type: 'worker' as const, ref: o.ref }
-  const put = async (data: Uint8Array, mediaType: string) =>
-    (
+  const put = async (data: Uint8Array, mediaType: string) => {
+    const id = (
       await o.artifacts.putBytes({
         kind: 'file',
         schemaVersion: 1,
@@ -145,6 +163,9 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
         attemptId: request.attemptId,
       })
     ).id
+    activity()
+    return id
+  }
   let ws: Workspace | undefined
   try {
     ws = await prepare(o.artifacts, request, o.dir, o.dependencies, o.reopen, stopper.signal)
@@ -173,11 +194,22 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
       }
     }
     outcome ??= await o.turn(ctx)
-    // The clocks measure the Worker's turn, not the Host's capture after it.
-    turnEnded = true
+    // The time limit measures the Worker's turn, not the Host's capture after it; the stall clock restarts and goes on.
+    post = true
     clearTimeout(timer)
     clearTimeout(stallTimer)
-    const captured = outcome.captured ?? (o.files === false ? undefined : await capture(o.artifacts, ws, request, o.ref))
+    activity()
+    let captured = outcome.captured
+    if (!captured && o.files !== false) {
+      const stored: Record<string, string> = {}
+      const done = await guard(
+        capture(o.artifacts, ws, request, o.ref, (slot, id) => {
+          stored[slot] = id
+          activity()
+        }),
+      )
+      captured = done === STALL ? { outputs: stored, missing: [] } : done
+    }
     const partial = { ...captured?.outputs, ...outcome.partial }
     const kept = captured || Object.keys(partial).length ? { partial } : {}
     // A stopped turn's output is incomplete, so its usage is unknown rather than a partial count.
@@ -246,22 +278,47 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     if (result.summary) result.summary = redactValue(result.summary, o.secrets)
     if (result.message !== undefined) result.message = redactString(result.message, o.secrets)
     if (result.finalResult) result.finalResult = redactValue(result.finalResult, o.secrets)
-    const more = await o.settle?.(result)
-    if (more) result.partial = { ...result.partial, ...more }
-    const log = await put(Buffer.from(redactLog(o.log(), o.secrets)), o.logMediaType ?? 'application/x-ndjson')
-    const rawPrompt = o.prompt?.()
-    const prompt = rawPrompt !== undefined ? await put(Buffer.from(redactLog(rawPrompt, o.secrets)), 'text/plain') : undefined
+    // A stall after the turn ends the attempt as a stall, whatever the result was; a cancel stays a cancel.
+    const stall = () => {
+      if (abandoned && !request.signal.aborted && !stoppedFor) {
+        result = { ...stopped(`attempt stalled: no output for ${o.stallMs! / 60_000} minutes`, 'failed'), failure: { kind: 'timeout' } }
+        result.partial = { ...captured?.outputs, ...outcome.partial }
+      }
+    }
+    let log: string | undefined
+    let prompt: string | undefined
+    if (!abandoned) {
+      const more = o.settle ? await guard(o.settle(result)) : undefined
+      if (more && more !== STALL) result.partial = { ...result.partial, ...more }
+      if (!abandoned) {
+        const l = await guard(put(Buffer.from(redactLog(o.log(), o.secrets)), o.logMediaType ?? 'application/x-ndjson'))
+        if (l !== STALL) log = l
+      }
+      const rawPrompt = o.prompt?.()
+      if (!abandoned && rawPrompt !== undefined) {
+        const pr = await guard(put(Buffer.from(redactLog(rawPrompt, o.secrets)), 'text/plain'))
+        if (pr !== STALL) prompt = pr
+      }
+    }
+    stall()
     return { ...result, log, ...(prompt ? { prompt } : {}), executor: o.executor }
   } finally {
     clearTimeout(timer)
     clearTimeout(stallTimer)
     request.signal.removeEventListener('abort', forward)
     // A teardown or cleanup that fails never replaces the result (or the error) the attempt already has.
+    const warn = (what: string, error: unknown) => {
+      try {
+        o.warn?.(redactString(`attempt ${request.attemptId}: ${what}: ${error instanceof Error ? error.message : String(error)}`, o.secrets))
+      } catch {
+        // a hook that throws changes nothing
+      }
+    }
     try {
       await o.teardown?.()
-    } catch {
-      // see above
+    } catch (error) {
+      warn('teardown failed', error)
     }
-    if (ws) await cleanup(ws)
+    if (ws) await cleanup(ws, warn)
   }
 }

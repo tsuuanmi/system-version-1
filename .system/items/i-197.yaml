@@ -1,0 +1,79 @@
+title: A reopened step after a failing citation check reads each unconfirmed
+  source's nearest passage
+goal: "Today a research step reopened after a failing `citations` verdict
+  (research.yaml `retry.onFail`) gets the verdict as `in/failure.json` (its
+  reason line and evidence IDs) and, through `writeFailingChecks` in
+  `packages/runtime-cli/src/reopen.ts`, one `in/failure-<n>-<check>.txt` per
+  failing `check-run` evidence Artifact. Its evidence is a `citation-check`
+  Artifact (written by `citationCheck` in packages/verifiers/src/citations.ts:
+  `results[]` with `id`, `url`, `status`, `found`, `readable`, `wordRatio`,
+  `passage`, `error`); `writeFailingChecks` reads each evidence id with kind
+  `check-run` and `continue`s past any other kind, so the Worker never sees
+  `passage`, the nearest text on the page, and must guess what the page says.
+  Wanted: when a failing verdict's evidence includes a `citation-check`
+  Artifact, the reopened Worker gets `in/failure-<n>-citations.txt` (n
+  continuing the numbering of the check-run files), listed in the prompt by name
+  `failure-<n>` like the others, holding for every result that is readable and
+  not found: the source id, url, HTTP status, the word share as a percent, and
+  the passage verbatim; and for every unreadable result its id, url and `error`
+  or status (so the Worker replaces the source). A result that was found is not
+  listed. A `check-run` evidence file is written as before, in the same order.
+  File size is bounded by `checkSize` as for the check files (a passage is
+  short; a file over the bound is refused the same way). A missing or
+  non-`citation-check` evidence Artifact is skipped, never failing the Attempt's
+  preparation. Both research Workflows and every Runtime that runs a reopened
+  step through `agentWorker` get it; nothing else changes. Previous release: it
+  wrote no such file, so a Worker from either release reads `failure.json`
+  unchanged."
+anchors:
+  - path: packages/runtime-cli/src/reopen.ts
+    excerpt: "    if (!run) continue"
+  - path: packages/runtime-cli/src/reopen.ts
+    excerpt: "  failure: (artifacts, ws, envelope) => writeFailingChecks(artifacts,
+      ws, artifacts.requireContent<{ evidence?: string[] }>(envelope.id,
+      'verdict')),"
+  - path: packages/attempt/src/workspace.ts
+    excerpt: "        if (name === 'failure' && envelope.kind === 'verdict') await
+      reopen?.failure(artifacts, ws, envelope)"
+  - path: packages/runtime-cli/tests/agent.test.ts
+    excerpt: test('a reopen after a failing check-run@2 writes its tails from the
+      blobs into in/failure-1', async () => {
+files:
+  - path: packages/runtime-cli/src/reopen.ts
+    why: "also write a failure file for a `citation-check` evidence Artifact: its
+      unconfirmed readable results with the passage, and its unreadable results"
+  - path: packages/runtime-cli/tests/agent.test.ts
+    why: a reopen after a failing citation-check evidence lists the passage in
+      in/failure-1-citations.txt and keeps check-run files
+  - path: packages/runtime-cli/README.md
+    why: the reopen paragraph names the citation file beside the check files, if it
+      describes them
+tests:
+  - path: packages/runtime-cli/tests/agent.test.ts
+    name: a reopen after a failing citation-check writes each unconfirmed source's
+      passage into in/failure-1-citations.txt
+    redFirst: true
+entryNone: the file is read only by a real agent in its sandbox (the stand-in
+  Worker cannot show its inputs), so no CLI, Host or MCP call can observe it;
+  the test calls `prepare` of @system/attempt with the exported `reopen` of
+  @system/runtime-cli, which are what `agentWorker` passes to `runAttempt`
+doneWhen:
+  - text: Preparing a reopened Attempt whose failure verdict has a citation-check
+      evidence with one found source and one readable unconfirmed source writes
+      `in/failure-1-citations.txt` naming only the unconfirmed one, with its
+      url, status, percent and passage verbatim, and lists it as `failure-1`
+    test:
+      path: packages/runtime-cli/tests/agent.test.ts
+      name: a reopen after a failing citation-check writes each unconfirmed source's
+        passage into in/failure-1-citations.txt
+intent: c8daab689223
+tier: standard
+invariants:
+  - The existing check-run failure files keep their names and contents
+  - No regex over English text; the evidence is read by its kind and typed fields
+  - Preparation never fails for a missing evidence Artifact
+outOfScope:
+  - citations-v7 and any Workflow change
+  - The web Runtime
+  - Changing the citation-check evidence content
+id: i-197

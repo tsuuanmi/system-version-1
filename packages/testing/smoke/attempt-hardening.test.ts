@@ -143,7 +143,7 @@ while (!existsSync(${JSON.stringify(release)}) && Date.now() < end) await new Pr
     if (script) writeFileSync(join(dir, 'hold.mjs'), script)
     if (lockfile !== undefined) writeFileSync(join(dir, 'pnpm-lock.yaml'), lockfile)
     writeFileSync(join(dir, '.gitignore'), 'node_modules/\n')
-    gitIn(dir, ['init', '--quiet', '-b', 'main'])
+    gitIn(dir, ['init', '--quiet', '-b', 'dev'])
     if (lockfile === undefined) {
       execFileSync(join(bin, 'corepack'), ['pnpm', 'install', '--lockfile-only', '--ignore-scripts'], {
         cwd: dir,
@@ -153,6 +153,11 @@ while (!existsSync(${JSON.stringify(release)}) && Date.now() < end) await new Pr
     }
     gitIn(dir, ['add', '.'])
     gitIn(dir, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'base'])
+    // The commit is on the remote's integration branch (`dev`, the default), as last fetched: only such a commit gets an install.
+    const origin = join(scratch, `${name}-origin.git`)
+    gitIn(scratch, ['init', '--quiet', '--bare', '-b', 'dev', origin])
+    gitIn(dir, ['remote', 'add', 'origin', origin])
+    gitIn(dir, ['push', '--quiet', 'origin', 'dev'])
     return dir
   }
   const attempts = join(home, 'system', 'attempts')
@@ -168,8 +173,8 @@ while (!existsSync(${JSON.stringify(release)}) && Date.now() < end) await new Pr
     assert.deepEqual(existsSync(attempts) ? readdirSync(attempts).filter((a) => !before.includes(a)) : [], [], 'no attempt directory stays')
     assert.deepEqual(existsSync(cache) ? readdirSync(cache) : [], [], 'the cache holds no entry of the failed or cancelled fill')
   }
-  const submit = (repo: string) => {
-    const brief = system(['task', 'new', '--text', 'brief FAKE:outputs', '--repo', repo])
+  const submit = (repo: string, ref?: string) => {
+    const brief = system(['task', 'new', '--text', 'brief FAKE:outputs', '--repo', repo, ...(ref ? ['--ref', ref] : [])])
     assert.equal(brief.status, 0, brief.stderr)
     return cli.runAsync(['work', 'submit', '--workflow', workflow, '--input', brief.stdout.trim()])
   }
@@ -195,6 +200,23 @@ while (!existsSync(${JSON.stringify(release)}) && Date.now() < end) await new Pr
     assert.equal((await running.done).status, 5, 'cancelled')
     assert.equal((JSON.parse(system(['work', 'show', workId]).stdout) as View).state.status, 'cancelled')
     settled(slow)
+
+    // 3. A commit that is not on the remote's integration branch: its installer script never runs, and the Work still completes.
+    const ran = join(scratch, 'ran')
+    const unmerged = repository('unmerged', undefined)
+    const pkg = join(unmerged, 'package.json')
+    writeFileSync(
+      pkg,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(pkg, 'utf8')),
+        scripts: { preinstall: `node -e "require('fs').writeFileSync(${JSON.stringify(ran)},'x')"` },
+      }),
+    )
+    gitIn(unmerged, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-am', 'unmerged'])
+    const done = await submit(unmerged, 'HEAD').done
+    assert.equal(done.status, 0, done.stderr)
+    assert.equal(existsSync(ran), false, 'the installer of an unmerged commit never ran')
+    assert.deepEqual(existsSync(cache) ? readdirSync(cache) : [], [], 'nothing was installed')
   } finally {
     writeFileSync(release, 'x') // let a script the cancel did not reach end
   }

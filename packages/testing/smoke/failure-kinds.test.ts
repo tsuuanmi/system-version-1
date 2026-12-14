@@ -349,3 +349,51 @@ test('i-46: through a real Host, a Worker that ends with no output is recorded w
     rmSync(emptyCli.home, { recursive: true, force: true })
   }
 })
+
+test('i-46: through a real Host, a Worker that ends with no output three times in a row holds the Work under the cause adapter', async () => {
+  const emptyCli = systemCli('system-failure-kinds-adapter-hold')
+  const system = (args: string[]) => emptyCli.run(args)
+  try {
+    assert.equal(system(['init']).status, 0)
+    writeFileSync(
+      join(emptyCli.home, 'profiles', 'system', 'cordis.patch.yml'),
+      `- id: runtime-cli
+  config:
+    $patch: replace
+    accounts:
+${[1, 2, 3, 4]
+  .map(
+    (n) => `      - ref: claude-code/${n}
+        runtime: claude-code
+        capabilities: [brainstorm.idea, brainstorm.synthesis]
+        command: ${fakeAgent}
+        tokenRef: CLAUDE_CODE_OAUTH_TOKEN
+        maxConcurrentAttempts: 6
+`,
+  )
+  .join('')}`,
+    )
+    await emptyCli.start()
+    assert.equal(emptyCli.run(['credentials', 'set', 'CLAUDE_CODE_OAUTH_TOKEN'], { input: 'fake\n', terminal: true }).status, 0)
+    await emptyCli.start()
+    // No FAKE:outputs: the fake agent ends its turn and writes none of the declared output files, on every Account.
+    const task = system(['task', 'new', '--text', 'How should System schedule Work?']).stdout.trim().split('\n').at(-1)!
+    const ran = system(['work', 'submit', '--workflow', join(repo, 'packages', 'workflows', 'brainstorm.yaml'), '--input', task])
+    const log = JSON.parse(system(['work', 'show', ran.stdout.trim().split('\n')[0]!]).stdout) as {
+      events: { type: string; stepId?: string; status?: string; outcome?: string; failure?: { kind?: string } }[]
+    }
+    // Two steps run at once and each keeps its own run: three adapter failures on each, then the hold.
+    for (const stepId of ['idea-a', 'idea-b'])
+      assert.equal(
+        log.events.filter((e) => e.type === 'observed' && e.stepId === stepId && e.status === 'failed' && e.failure?.kind === 'adapter').length,
+        3,
+        stepId,
+      )
+    const end = log.events.findLast((e) => e.type === 'terminal')
+    assert.equal(end?.outcome, 'held', ran.stdout)
+    assert.deepEqual(end?.failure, { kind: 'adapter' })
+  } finally {
+    await emptyCli.stop()
+    rmSync(emptyCli.home, { recursive: true, force: true })
+  }
+})

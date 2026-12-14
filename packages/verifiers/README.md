@@ -317,13 +317,13 @@ A named path, a credential included, is readable by every check, and checks have
 approved, and they read the install's `current` link and ask the Host on its socket, which the Sandbox hides. Its `HOME`
 is its scratch directory.
 
-### `research.citation-check` (version 9)
+### `research.citation-check` (version 10)
 
 - **Accepts:** `file` (the Worker's `sources` output).
 - **Criteria:** `citation-criteria@1`: at least 1 source, quotes of at least 8 characters, 20 s fetch timeout, 2 MiB per
-  page, and `minConfirmedRatio` (0 to 1, default 0.5), plus `minWordMatch` (0.8) for `citations-v2` to `citations-v6`.
+  page, and `minConfirmedRatio` (0 to 1, default 0.5), plus `minWordMatch` (0.8) for `citations-v2` to `citations-v7`.
   **`citations-v1` (exact match) was removed on 2026-11-16:** asking for it refuses the Work at admission, naming the
-  known criteria; criteria already pinned to it (or to any name but v2 to v6, or without `minWordMatch`) give an
+  known criteria; criteria already pinned to it (or to any name but v2 to v7, or without `minWordMatch`) give an
   `error` verdict, never a pass, so a Work pinned to v1 cannot be retried. `work replay` reads events only and keeps
   working.
 - **Format:** `{"answered": "full"|"partial"|"none", "sources": [{"id", "url", "quote", "claims": [..]}]}` (`answered`
@@ -379,10 +379,11 @@ is its scratch directory.
   when its response media type is present, parsed and not text-like (`text/*`, `application/xhtml+xml`,
   `application/json`, `application/xml`, any `+xml` or `+json`; a PDF is not read), or when its status is 300 to 399
   and it has no `Location`. A missing or unparseable Content-Type stays readable. A body longer than `maxBytes` is cut there, and a source whose quote is not confirmed in the part read is unreadable (`error`: `page cut at <maxBytes> bytes`); a quote confirmed in the part read stays confirmed. The page text is decoded with the charset the response names (a byte order mark, else the `charset` of Content-Type, else for HTML a `<meta>` charset in the first 1024 bytes, else UTF-8; an unknown label reads as UTF-8), and `contentHash` stays the hash of the raw bytes. Entities decode in one pass (numeric ones and the common named ones), and a quote is normalised as text, never as markup: its `<...>` is kept, for the minimum length and for matching.
+- **`citations-v7`** (verifier version 10; v2 to v6 are unchanged; no bundled Workflow pins it yet): v6, except that with at least one readable source and a confirmed ratio below `minConfirmedRatio` the verdict is `fail` (cause `below-ratio`, same reason) instead of `inconclusive`, so the Workflow's retry reopens the Worker. With no readable source it stays `inconclusive` (`unreadable`).
   - HTTP 4xx/5xx or a fetch error makes a source unreadable: neither confirmed nor wrong. The ratio is over the readable
     sources; with none readable the verdict is `inconclusive`.
   - **Verdicts:** `fail` for a malformed file or an incomplete report; `pass` when the confirmed ratio of the readable
-    sources is at least `minConfirmedRatio`; else `inconclusive`.
+    sources is at least `minConfirmedRatio`; else `inconclusive` (`fail` below the ratio from `citations-v7`).
 
 ### `plan.items-check` (version 2)
 

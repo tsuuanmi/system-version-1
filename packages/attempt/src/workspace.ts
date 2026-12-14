@@ -21,7 +21,7 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } f
 import { join } from 'node:path'
 import type { Artifacts, Envelope } from '@system/artifacts/contract'
 import { readSafe, type RefusalCause } from './safe-read.ts'
-import { linkDependencies, type Dependencies } from './dependencies.ts'
+import { isIntegrated, linkDependencies, type Dependencies } from './dependencies.ts'
 import { addWorktree, captureTree, git, removeWorktree } from '@system/git'
 import type { Conversation, GitTreeContent, Task, WorkerRequest } from '@system/work'
 import { CONVERSATION_KIND, GIT_TREE_KIND, TASK_KIND, writesRepository, pin } from '@system/work/contract'
@@ -141,7 +141,7 @@ export async function prepare(
     }
     if (ws.base) {
       await addWorktree(ws.base.repository, ws.work, ws.base.commit)
-      if (dependencies) ws.dependencies = await linkDependencies(ws.work, dependencies, signal)
+      if (dependencies && (await isIntegrated(ws.base.repository, ws.base.commit))) ws.dependencies = await linkDependencies(ws.work, dependencies, signal)
       if (carried && ws.base.repository === carried.repository && (names[0] === 'base' || fromTask) && reopen) {
         const entry = ws.listed.find((i) => i.name === carried!.name)!
         entry.where = await reopen.carried(ws, carried.commit)
@@ -222,7 +222,13 @@ function commitMessage(ws: Workspace, request: WorkerRequest, slot: string): str
 }
 
 /** Capture what the attempt produced; partial captures keep whatever exists. */
-export async function capture(artifacts: Artifacts, ws: Workspace, request: WorkerRequest, producer: string): Promise<Captured> {
+export async function capture(
+  artifacts: Artifacts,
+  ws: Workspace,
+  request: WorkerRequest,
+  producer: string,
+  onStored?: (slot: string, id: string) => void,
+): Promise<Captured> {
   const tree = treeSlot(ws, request)
   const outputs: Record<string, string> = {}
   const missing: string[] = []
@@ -241,6 +247,7 @@ export async function capture(artifacts: Artifacts, ws: Workspace, request: Work
       const captured = await captureTree(ws.base!.repository, ws.work, ws.base!.commit, commitMessage(ws, request, slot), ws.carried)
       await pin(captured.repository, captured.commit)
       outputs[slot] = (await artifacts.put({ ...GIT_TREE_KIND, ...common, content: captured, subject: { type: 'git-commit', ref: captured.commit } })).id
+      onStored?.(slot, outputs[slot]!)
       continue
     }
     const read = readSafe(ws.outputs, slot)
@@ -255,6 +262,7 @@ export async function capture(artifacts: Artifacts, ws: Workspace, request: Work
       continue
     }
     outputs[slot] = (await artifacts.putBytes({ kind: 'file', schemaVersion: 1, ...common, data, mediaType: mediaTypeOf(data) })).id
+    onStored?.(slot, outputs[slot]!)
   }
   return { outputs, missing, empty, ...(refused.length ? { refused } : {}) }
 }
@@ -269,7 +277,7 @@ export function mediaTypeOf(data: Buffer): string {
 }
 
 /** Give the owner write and search permission on every directory under `dir`, never following a symlink (a link is not entered or changed). */
-function restoreWrite(dir: string): void {
+export function restoreWrite(dir: string): void {
   try {
     if (!lstatSync(dir).isDirectory()) return
     chmodSync(dir, 0o700)
@@ -283,12 +291,13 @@ function restoreWrite(dir: string): void {
  * Remove the worktree registration and the attempt directory. Best-effort after write permission is restored under the directory
  * (a Go module cache is read-only by design): what still cannot be removed stays and is not an error, so the attempt's result stands.
  */
-export async function cleanup(ws: Workspace): Promise<void> {
+export async function cleanup(ws: Workspace, warn?: (what: string, error: unknown) => void): Promise<void> {
   restoreWrite(ws.root)
-  if (ws.base) await removeWorktree(ws.base.repository, ws.work).catch(() => undefined)
+  if (ws.base) await removeWorktree(ws.base.repository, ws.work).catch((error) => warn?.('worktree removal failed', error))
   try {
     rmSync(ws.root, { recursive: true, force: true })
-  } catch {
-    // A leftover is not a failure of the attempt.
+  } catch (error) {
+    // A leftover is not a failure of the attempt: it is reported to the caller's hook.
+    warn?.('directory removal failed', error)
   }
 }

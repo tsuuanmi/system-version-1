@@ -1,0 +1,99 @@
+title: A Pass carries the repositories whose lock is free and skips only the
+  ones another Pass holds
+goal: "Today `carryPass` (packages/schedule/src/pass.ts) calls
+  `acquirePassLock(home, repos)`, which binds one lock per repository but
+  returns `{ busy }` as soon as ANY of its repositories is held, and the Pass
+  then prints `another pass is already running for <repo>` and returns 0 without
+  carrying anything. So a Schedule that names repositories A and B does nothing
+  for B while another Pass (a long one on A) holds A: one long Pass stops the
+  firing of every other Schedule that shares even one repository, though B is
+  free. (The lock itself is already per canonical repository: the abstract
+  socket name in `passLockName` hashes the repository; only the all-or-nothing
+  return is the defect.) Wanted behaviour: a Pass takes the lock of each
+  repository it carries, one by one; a repository whose lock another Pass holds
+  is left out of this Pass (one stderr line `another pass is already running for
+  <repo>` per such repository, the same words as today), and the Pass carries
+  the free ones as it carries them today (status read, claims, Works, report,
+  notifier line). Cases: (1) every repository of the Pass is held by another
+  Pass: the same as today (the stderr line for each, nothing carried, nothing
+  notified, exit 0); (2) none held: unchanged; (3) some held: the free
+  repositories are carried, the held ones are not read, claimed or reported,
+  exit code decided by the carried ones only; (4) two Passes started at once
+  over overlapping repositories: each repository is carried by exactly one of
+  them, never both, and no Item is claimed or submitted twice; (5) a repository
+  named twice in a Pass is still one lock; (6) the locks are released when the
+  Pass ends, including a held-Host or error exit, and the kernel releases them
+  when the process is SIGKILLed. A Pass still adopts the running Works of its
+  (free) repositories' Items without submitting twice. The release before had
+  the all-or-nothing return, so a Pass whose repositories are all free or all
+  held behaves as it does now."
+anchors:
+  - path: packages/schedule/src/pass.ts
+    excerpt: "  const lock = await acquirePassLock(home, repos)"
+  - path: packages/schedule/src/pass.ts
+    excerpt: "    io.err(`another pass is already running for ${lock.busy}\\n`)"
+  - path: packages/schedule/src/lock.ts
+    excerpt: "      if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE')
+      return { busy: repo }"
+  - path: packages/cli/tests/items.test.ts
+    excerpt: "      assert.match(pass2.err, /already running/i)"
+files:
+  - path: packages/schedule/src/lock.ts
+    why: acquirePassLock keeps the locks it got and reports the held repositories
+      instead of releasing all and returning the first busy one
+  - path: packages/schedule/src/pass.ts
+    why: the Pass carries only the repositories whose lock it holds, says which ones
+      it left out, and exits 0 as today when it holds none
+  - path: packages/cli/tests/items.test.ts
+    why: the sch-2 lock tests that call acquirePassLock or match the busy result
+      follow the new return shape
+  - path: packages/testing/smoke/schedule-carry.test.ts
+    why: "smoke through the real CLI: a Pass over two repositories while another
+      process holds one carries the other"
+  - path: packages/schedule/README.md
+    why: the lock row says a Pass skips only the repositories another Pass holds
+tests:
+  - path: packages/testing/smoke/schedule-carry.test.ts
+    name: a Pass over two repositories, one of them held by another Pass, carries
+      the free one and names the held one
+    redFirst: true
+  - path: packages/testing/smoke/schedule-carry.test.ts
+    name: a Pass whose repositories are all held by another Pass carries nothing and
+      exits 0
+    redFirst: false
+entry: "packages/testing/smoke/schedule-carry.test.ts: `system items carry
+  --repo A --repo B` through the real CLI and a real Host, while a second
+  process holds the lock of A with `acquirePassLock` (as the sch-2 SIGKILL test
+  does)"
+doneWhen:
+  - text: with the lock of repository A held by another process, `system items carry
+      --repo A --repo B` carries the Ready Item of B (its Work is submitted and
+      ends), does not touch A, prints `another pass is already running for <A>`
+      on stderr and exits 0
+    test:
+      path: packages/testing/smoke/schedule-carry.test.ts
+      name: a Pass over two repositories, one of them held by another Pass, carries
+        the free one and names the held one
+  - text: with the locks of all its repositories held, the Pass prints the stderr
+      line for each, carries nothing and exits 0, as before
+    test:
+      path: packages/testing/smoke/schedule-carry.test.ts
+      name: a Pass whose repositories are all held by another Pass carries nothing and
+        exits 0
+intent: c8daab689223
+tier: standard
+invariants:
+  - "One Pass at a time per repository, held by the kernel (abstract Unix
+    socket): killed process, lock gone"
+  - The overlap message keeps its words `another pass is already running for
+    <repo>` and exit code 0 when nothing is carried
+  - No Item is claimed or submitted twice when two Passes overlap
+  - A Pass still adopts running Works of its repositories' Items left by a
+    killed Pass
+  - "No hardcoded names or paths: the lock name still comes from the home and
+    the canonical repository"
+outOfScope:
+  - "`system items carry <id>` (a separate Item takes the lock there)"
+  - The `--check` path
+  - Any change to how Items are chosen or ordered
+id: i-188
