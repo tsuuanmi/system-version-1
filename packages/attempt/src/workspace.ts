@@ -222,7 +222,13 @@ function commitMessage(ws: Workspace, request: WorkerRequest, slot: string): str
 }
 
 /** Capture what the attempt produced; partial captures keep whatever exists. */
-export async function capture(artifacts: Artifacts, ws: Workspace, request: WorkerRequest, producer: string): Promise<Captured> {
+export async function capture(
+  artifacts: Artifacts,
+  ws: Workspace,
+  request: WorkerRequest,
+  producer: string,
+  onStored?: (slot: string, id: string) => void,
+): Promise<Captured> {
   const tree = treeSlot(ws, request)
   const outputs: Record<string, string> = {}
   const missing: string[] = []
@@ -241,6 +247,7 @@ export async function capture(artifacts: Artifacts, ws: Workspace, request: Work
       const captured = await captureTree(ws.base!.repository, ws.work, ws.base!.commit, commitMessage(ws, request, slot), ws.carried)
       await pin(captured.repository, captured.commit)
       outputs[slot] = (await artifacts.put({ ...GIT_TREE_KIND, ...common, content: captured, subject: { type: 'git-commit', ref: captured.commit } })).id
+      onStored?.(slot, outputs[slot]!)
       continue
     }
     const read = readSafe(ws.outputs, slot)
@@ -255,6 +262,7 @@ export async function capture(artifacts: Artifacts, ws: Workspace, request: Work
       continue
     }
     outputs[slot] = (await artifacts.putBytes({ kind: 'file', schemaVersion: 1, ...common, data, mediaType: mediaTypeOf(data) })).id
+    onStored?.(slot, outputs[slot]!)
   }
   return { outputs, missing, empty, ...(refused.length ? { refused } : {}) }
 }
