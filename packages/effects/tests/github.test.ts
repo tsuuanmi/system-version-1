@@ -12,6 +12,7 @@ import type { Artifacts } from '@system/artifacts/contract'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { git, gitIn, makeRepo } from '../../testing/support/repo.ts'
 import { GIT_TREE_KIND, gitTreeSchema, pin, snapshot, type EffectIntent, type EffectOutcome } from '@system/work'
+import { git as runGit } from '@system/git'
 import { githubPublisher, type PublishConfig } from '../src/github.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'system-effects-'))
@@ -731,6 +732,48 @@ test('merge: main moving while the merge is checked is caught by the lease; the 
   assert.equal(outcome.state, 'applied', outcome.reason)
   assert.equal(checked.length, 2, 'checked again on the tip that moved')
   assert.equal(checked[1]!.parent, git(other, 'rev-parse', 'HEAD').trim())
+  assert.equal(remoteRef('main'), outcome.detail.mergeCommit)
+})
+
+test('merge: a push that landed but reported an error in the last round is applied, not failed as kept moving', async () => {
+  fresh()
+  const artifacts = store()
+  const { work, run, bare, remoteRef } = setup()
+  run('checkout', '--quiet', '--detach', 'HEAD~1')
+  writeFileSync(join(work, 'MINE.md'), 'mine\n')
+  run('add', '.')
+  run('commit', '--quiet', '-m', 'mine')
+  const mine = await subjectOf(artifacts, work)
+  const other = mkdtempSync(join(root, 'other-'))
+  gitIn(root, ['clone', '--quiet', '-b', 'main', `file://${bare}`, other])
+  const commitOther = (file: string) => {
+    writeFileSync(join(other, file), `${file}\n`)
+    for (const args of [
+      ['add', '.'],
+      ['commit', '--quiet', '-m', file],
+      ['push', '--quiet', 'origin', 'HEAD:main'],
+    ])
+      git(other, ...args)
+  }
+  commitOther('AHEAD.md')
+  let pushes = 0
+  // Rounds 0 and 1: others move main first, so the lease fails. Round 2: the push lands, then git reports an error.
+  const wrapped: typeof runGit = async (dir, args, ...rest) => {
+    if (args[0] !== 'push' || !args.some((a) => a.endsWith(':refs/heads/main'))) return runGit(dir, args, ...rest)
+    const round = pushes++
+    if (round < 2) commitOther(`MOVED-${round}.md`)
+    const out = await runGit(dir, args, ...rest)
+    if (round === 2) throw new Error('connection reset after the remote updated the ref')
+    return out
+  }
+  const publisher = githubPublisher(
+    artifacts,
+    { token: async () => undefined, git: wrapped, check: async () => ({ verdict: 'pass', reason: 'all checks passed', evidence: [] }) },
+    mergeConfig(),
+  )
+  const outcome = await publisher.apply(intent(mine, merging))
+  assert.equal(pushes, 3)
+  assert.equal(outcome.state, 'applied', outcome.reason)
   assert.equal(remoteRef('main'), outcome.detail.mergeCommit)
 })
 
