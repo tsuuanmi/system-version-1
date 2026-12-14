@@ -270,13 +270,14 @@ exec 3<&0 4>&1 1>&2 0</dev/null
 mkdir -p "$(dirname "$profile")" && mkdir -p -m 700 "$profile" && chmod 700 "$profile" || exit 70
 exec 9>>"$lock" || exit 70
 flock -n -E ${LOCK_HELD} 9 || exit ${LOCK_HELD}
+rm -f "$lock.display"
 # Chrome's profile socket lives under this directory, and a socket path may be 107 bytes at most: a long TMPDIR gives way to /tmp.
 base=$TMPDIR
 { [ -n "$base" ] && [ "$(printf %s "$base" | wc -c)" -le 40 ]; } || base=/tmp
 tmp=$(mktemp -d "$base/system-chrome.XXXXXX") || exit 70
 xvfb=
 trap 'exit 143' TERM HUP INT
-trap '[ -z "$xvfb" ] || kill "$xvfb" 2>/dev/null; rm -rf "$tmp"' EXIT
+trap '[ -z "$xvfb" ] || kill "$xvfb" 2>/dev/null; rm -rf "$tmp" "$lock.display"' EXIT
 printf %s "$auth" | base64 -d > "$tmp/Xauthority" || exit 70
 Xvfb -displayfd 8 -auth "$tmp/Xauthority" -nolisten tcp -screen 0 1440x1000x24 3<&- 4<&- 8>"$tmp/display" &
 xvfb=$!
@@ -284,11 +285,63 @@ while [ ! -s "$tmp/display" ]; do
   kill -0 "$xvfb" 2>/dev/null || exit 71
   sleep 0.05
 done
+# Where a sign-in's VNC server finds this display: its number, then the directory of its authority file.
+printf '%s\n%s\n' "$(cat "$tmp/display")" "$tmp" > "$lock.display"
 rm -f "$profile/SingletonLock" "$profile/SingletonCookie" "$profile/SingletonSocket"
 rm -rf "$profile/Default/Sessions"
 DISPLAY=":$(cat "$tmp/display")" XAUTHORITY="$tmp/Xauthority" TMPDIR="$tmp" "$chrome" "$@" --user-data-dir="$profile"
 exit $?
 `
+
+/**
+ * The VNC server of a sign-in, on the display of the Machine's Chrome (published beside the lock file by the Chrome command): one
+ * `x11vnc -inetd` per connection, RFB on the stdin and stdout of the `ssh` command, so no port opens. `x11vnc -inetd` needs a socket
+ * on its stdin, and sshd gives a command pipes: `perl` (perl-base, on every Debian and Ubuntu) makes a socket pair and copies between it
+ * and its own stdio, and ends x11vnc when the stream ends. The command holds the lock file open (no flock), so ending the holders of the
+ * lock ends it too.
+ */
+const VNC = String.raw`
+lock=$1 bridge=$2
+command -v perl >/dev/null 2>&1 || { echo 'perl is not installed on the machine (apt install perl-base)' >&2; exit 72; }
+exec 9>>"$lock" || exit 70
+{ read -r number && read -r tmp; } < "$lock.display" || { echo 'the Account has no Chrome running on the machine' >&2; exit 71; }
+exec perl -e "$bridge" x11vnc -inetd -display ":$number" -auth "$tmp/Xauthority" -shared -nopw -quiet
+`
+
+/** The perl program of `VNC`: x11vnc on one end of a socket pair, this process's stdin and stdout on the other. */
+const VNC_BRIDGE = String.raw`
+use Socket;
+$SIG{PIPE} = 'IGNORE';
+socketpair(my $s, my $c, AF_UNIX, SOCK_STREAM, PF_UNSPEC) or die "socketpair: $!";
+my $pid = fork();
+defined $pid or die "fork: $!";
+if (!$pid) {
+  close $s;
+  open(STDIN, "<&", $c) or exit 126;
+  open(STDOUT, ">&", $c) or exit 126;
+  exec @ARGV;
+  exit 127;
+}
+close $c;
+sub put { my ($h, $d) = @_; while (length $d) { my $n = syswrite($h, $d); defined $n or return 0; substr($d, 0, $n) = ""; } 1 }
+my $buf;
+while (1) {
+  my $r = "";
+  vec($r, 0, 1) = 1;
+  vec($r, fileno($s), 1) = 1;
+  select($r, undef, undef, undef) > 0 or last;
+  if (vec($r, fileno($s), 1)) { my $n = sysread($s, $buf, 65536); $n or last; put(\*STDOUT, $buf) or last; }
+  if (vec($r, 0, 1)) { my $n = sysread(STDIN, $buf, 65536); $n or last; put($s, $buf) or last; }
+}
+kill "TERM", $pid;
+waitpid($pid, 0);
+`
+
+/** The `ssh` command that runs one VNC server of the Account's display on the Machine; its stdin and stdout are the RFB stream. */
+export function vncCommand(machine: MachineSettings): string[] {
+  const [program, ...options] = sshArgv(machine.ssh)
+  return [program!, ...options, ['sh', '-c', VNC, 'sh', machine.lock, VNC_BRIDGE].map(shQuote).join(' ')]
+}
 
 /** The Chrome of one launch on a Machine: Patchright runs `launch`'s wrapper as its Chrome, and the wrapper is the one `ssh` command. */
 export interface MachineBrowser {

@@ -256,7 +256,6 @@ export function apply(ctx: Context, config: Config = {}): void {
   const failed = new Map<string, string>()
   const login = async (ref: string, cookies: string | undefined): Promise<SignInReport> => {
     const { web, site, session } = account(ref)
-    if (web.machine) throw new Error(`${ref} runs its browser on machine ${web.machine.name}; a sign-in on a Machine is not available yet`)
     // A sign-in runs its own Chrome on the profile, where a person can see it: no attempt has a tab meanwhile.
     const release = await session.reserve(`a sign-in of ${ref} is running`)
     try {
@@ -267,7 +266,6 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
   const loginRemote = async (ref: string): Promise<RemoteSignIn> => {
     const { web, site, session: browser } = account(ref)
-    if (web.machine) throw new Error(`${ref} runs its browser on machine ${web.machine.name}; a sign-in on a Machine is not available yet`)
     if (remotes.has(ref))
       throw new Error(`a remote sign-in of ${ref} is already running: finish it, or cancel it (system workers login ${ref} --remote, then Ctrl-C)`)
     const release = await browser.reserve(`a remote sign-in of ${ref} is running`)

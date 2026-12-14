@@ -14,7 +14,7 @@ it drives that Chrome over a pipe carried by one `ssh` command, so nothing on th
 code runs there. Only a web Account can use a Machine; checks and CLI attempts cannot yet.
 
 What the Machine needs: a user of its own (its home holds the profiles and the lock's Chrome and nothing else), `sshd`,
-`Xvfb`, `x11vnc`, `flock` (util-linux) and `dpkg-deb`, and `curl` (or `wget`) with `sha256sum` when Chrome is not there yet. The
+`Xvfb`, `x11vnc`, `flock` (util-linux), `dpkg-deb` and, for a sign-in, `perl`, and `curl` (or `wget`) with `sha256sum` when Chrome is not there yet. The
 Machine's own Chrome is never used: the lock's Chrome ([chrome.lock.json](../../packages/runtime-web/chrome.lock.json)) is
 unpacked under the Machine's home, because a newer Chrome upgrades a profile for good.
 
@@ -116,4 +116,18 @@ until the Account is `available`. An agent follows these steps in order and stop
   may run again. The Account's slot stays taken until the Machine's flock can be taken (the Host asks over `ssh`).
 - A link that drops without closing leaves the Machine's Chrome running until its `sshd` notices (`ClientAliveInterval` on the Machine);
   the flock probe, not the drop, frees the slot.
-- A sign-in on a Machine, moving a profile between Machines and checks or CLI attempts on a Machine are not available yet.
+- Moving a profile between Machines and checks or CLI attempts on a Machine are not available yet.
+
+## Signing in an Account on a Machine
+
+The same commands as for a local Account ([the web account](accounts-and-workers.md#the-web-account)); they take the whole browser and are
+refused while an attempt of the Account runs, and the Account's profile is the Machine's.
+
+- `system workers login <ref> --remote`: Xvfb, the lock's Chrome and `x11vnc -inetd` run on the Machine under the profile's flock; the
+  VNC stream is carried on the stdin and stdout of an `ssh` command, and noVNC is served on the Host, so the tunnel and the address
+  are the ones the command prints for a local Account. Save, Cancel, expiry and the browser closing end everything on the Machine
+  and the flock is free again; an `ssh` that drops ends the sign-in as not signed in, and the Account stays as it was. `x11vnc -inetd`
+  needs a socket and `sshd` gives pipes, so the Machine also needs `perl` (perl-base, installed on Debian and Ubuntu).
+- `system workers login <ref> --cookies <file>`: the file is read on the Host and never copied to the Machine; only the cookies reach the
+  Machine's Chrome, over the CDP pipe of its `ssh` command. A sign-in by hand in a window (neither flag) needs a display on this
+  computer and is refused for a Machine's Account.

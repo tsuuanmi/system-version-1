@@ -144,7 +144,8 @@ test('a Machine missing x11vnc refuses its Account and system workers names the 
 test('a lock file held on the Machine refuses the launch, and the Work fails as an adapter failure of the browser', { skip, timeout: 120_000 }, async () => {
   const lockFile = join(machineHome('good'), 'web', 'chatgpt', 'remote.lock')
   mkdirSync(join(lockFile, '..'), { recursive: true })
-  const holder = spawn('flock', [lockFile, 'sleep', '600'], { stdio: 'ignore' })
+  // A group of its own: `flock` forks its command, and the `sleep` must end with it or it holds the lock for the tests after this one.
+  const holder = spawn('flock', [lockFile, 'sleep', '600'], { stdio: 'ignore', detached: true })
   try {
     // Held once a second flock cannot take it (the exit code 1 of `flock -n`).
     while (spawnSync('flock', ['-n', lockFile, 'true']).status !== 1) await new Promise((resolve) => setTimeout(resolve, 50))
@@ -156,6 +157,97 @@ test('a lock file held on the Machine refuses the launch, and the Work fails as 
     assert.match(shown, /is held by a running Chrome/)
     assert.deepEqual(record.events.find((e) => e.type === 'observed' && e.failure)?.failure, { kind: 'adapter', cause: 'browser_failed' })
   } finally {
-    holder.kill('SIGKILL')
+    process.kill(-holder.pid!, 'SIGKILL')
   }
+})
+
+/** What the Machine runs now: the command lines of this computer's processes (the Machine is a directory of it). */
+const running = (match: RegExp): string[] =>
+  spawnSync('ps', ['-eo', 'args'], { encoding: 'utf8' })
+    .stdout.split('\n')
+    .filter((line) => match.test(line))
+const lockFree = (name: string, account: string) =>
+  spawnSync('flock', ['-n', join(machineHome(name), 'web', 'chatgpt', `${account}.lock`), 'true']).status === 0
+
+/** Logging in is a human's: a pseudo-terminal (ADR-0011). */
+const human = (args: string[]) => cli.run(args, { terminal: true })
+
+test("through a real Host, workers.loginRemote on a Machine's Account serves noVNC on the Host while Xvfb, Chrome and x11vnc run through the ssh stand-in, and Save leaves nothing running there", {
+  skip,
+  timeout: 180_000,
+}, async () => {
+  assert.match(await workerLine('web/chatgpt/remote'), /available/)
+  const before = calls().length
+  const signIn = cli.runAsync(['workers', 'login', 'web/chatgpt/remote', '--remote'], { terminal: true })
+  try {
+    let url: string | undefined
+    for (const end = Date.now() + 90_000; !url && Date.now() < end; ) {
+      url = /(http:\/\/127\.0\.0\.1:\d+\/[A-Za-z0-9_-]{43}\/)/.exec(signIn.stdout())?.[1]
+      if (!url) await new Promise((r) => setTimeout(r, 100))
+    }
+    assert.ok(url, signIn.stdout() + signIn.stderr())
+    assert.equal((await fetch(url)).status, 200)
+    // The viewer's stream is the VNC server of the Machine, carried on the stdio of an ssh command.
+    let ws!: WebSocket
+    const banner = await new Promise<string>((resolve, reject) => {
+      ws = new WebSocket(`${url!.replace(/^http/, 'ws')}websockify`)
+      ws.binaryType = 'arraybuffer'
+      ws.onmessage = (event) => {
+        resolve(Buffer.from(event.data as ArrayBuffer).toString('latin1'))
+      }
+      ws.onerror = () => reject(new Error('the viewer stream failed'))
+      setTimeout(() => reject(new Error(`no RFB banner in 30 s\n${signIn.stdout()}${signIn.stderr()}`)), 30_000)
+    })
+    assert.match(banner, /^RFB 003\.\d{3}/)
+    const mine = calls()
+      .slice(before)
+      .filter((c) => c.host === 'good.test')
+    assert.ok(mine.some((c) => c.command.includes('--remote-debugging-pipe')))
+    assert.ok(mine.some((c) => c.command.includes('x11vnc') && c.command.includes('-inetd')))
+    assert.doesNotMatch(mine.map((c) => c.command).join('\n'), /--remote-debugging-port/)
+    assert.ok(running(/^Xvfb .*system-chrome\./).length > 0, 'Xvfb runs on the Machine')
+    assert.ok(
+      running(new RegExp(`^\\S*chrome\\S* .*--user-data-dir=${join(machineHome('good'), 'web', 'chatgpt', 'remote')}`)).length > 0,
+      "the Machine's Chrome runs",
+    )
+    assert.ok(!lockFree('good', 'remote'), 'the profile lock is held while the sign-in runs')
+    // Nothing listens on a port of the Machine: no x11vnc or Chrome has a TCP listener.
+    assert.ok(running(/^\S*x11vnc -inetd /).length > 0, 'x11vnc runs on the Machine while the viewer is connected')
+    assert.doesNotMatch(running(/^\S*x11vnc /).join('\n'), /-rfbport|-listen/)
+    ws.close()
+    assert.equal((await fetch(`${url}save`, { method: 'POST', headers: { origin: new URL(url).origin } })).status, 200)
+    const ended = await signIn.done
+    assert.equal(ended.status, 0, ended.stdout + ended.stderr)
+    assert.match(ended.stdout, /web\/chatgpt\/remote: signed in/)
+    assert.ok(lockFree('good', 'remote'), 'the lock is free after Save')
+    assert.deepEqual(running(/^(Xvfb|\S*chrome\S*) .*system-chrome\./), [])
+    assert.deepEqual(running(/^(\S*x11vnc -inetd|perl -e )/), [])
+  } finally {
+    signIn.child.kill('SIGKILL')
+  }
+})
+
+test("through a real Host, workers.login with a cookie file signs in a Machine's Account without copying the file to the Machine", {
+  skip,
+  timeout: 180_000,
+}, () => {
+  const dir = mkdtempSync(join(home, 'cookies-'))
+  const file = join(dir, 'cookies.json')
+  writeFileSync(file, JSON.stringify([{ name: 'session', value: 'SECRET-COOKIE-VALUE', domain: '.chatgpt.com', path: '/', secure: true }]))
+  const before = calls().length
+  const ran = human(['workers', 'login', 'web/chatgpt/remote', '--cookies', file])
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr)
+  assert.match(ran.stdout, /imported 1 cookie\(s\)/)
+  assert.match(ran.stdout, /web\/chatgpt\/remote: signed in/)
+  assert.doesNotMatch(ran.stdout + ran.stderr, /SECRET-COOKIE-VALUE/)
+  const sent = calls().slice(before)
+  assert.ok(
+    sent.some((c) => c.host === 'good.test' && c.command.includes('--remote-debugging-pipe')),
+    'Chrome was launched on the Machine',
+  )
+  // The cookie file is not on the Machine, and its content is in no ssh command line: only the pipe carried the cookies.
+  assert.doesNotMatch(sent.map((c) => c.command).join('\n'), /SECRET-COOKIE-VALUE|cookies\.json/)
+  assert.equal(spawnSync('grep', ['-rl', 'cookies.json', machineHome('good')]).status, 1)
+  assert.ok(lockFree('good', 'remote'))
+  assert.deepEqual(running(/^(Xvfb|\S*chrome\S*) .*system-chrome\./), [])
 })
