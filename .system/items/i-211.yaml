@@ -1,0 +1,70 @@
+title: Machine tests pass on a computer without x11vnc (release ef0eaf3 CI failed)
+goal: "The Machine tests of i-207..i-209 pass on the Host, where x11vnc is
+  installed, and fail in GitHub CI (release PR #1364, unit and web jobs), where
+  it is not: the probe needs x11vnc, and fake-ssh runs the probe against this
+  computer's own PATH, so every Machine there is 'not ready: x11vnc is not
+  installed' and each Machine Account is unavailable. A test must not depend on
+  a tool the computer happens to have. A test that only needs the probe to pass
+  gives the Machine a stand-in x11vnc (an executable on the remote PATH the ssh
+  stand-in gives) when the real one is not on PATH; a test that really runs
+  x11vnc (workers.loginRemote on a Machine) skips where neither x11vnc nor
+  x0vncserver is on PATH, with that reason, as
+  `packages/runtime-web/tests/remote-login.test.ts`: \"const skipVnc = skip ||
+  (vnc ? false : 'neither x11vnc nor x0vncserver is on PATH\" does. Failing in
+  CI: `packages/runtime-web/tests/machine.unit.test.ts`: \"test(\\\"the probe
+  passes a Machine with every tool and the lock's Chrome in place\" and
+  \"test('the probe names each gap with the command that fixes it'\" (its
+  `assert.doesNotMatch(reason ?? '', /x11vnc/)`), and in
+  `packages/testing/smoke/web-machine.test.ts` every test at and after
+  \"test('through a real Host, an Account with a machine answers a research step
+  on the fake Site with its Chrome started by the ssh stand-in'\" whose Account
+  must be available. The probe's own requirement (x11vnc on a real Machine) does
+  not change. The stand-in is chosen by the test, not by the probe or fake-ssh
+  guessing: `packages/testing/support/fake-ssh.mjs`: \"FAKE_SSH_LACKING  JSON\"
+  shows how the ssh stand-in already takes per-host tool settings from the
+  environment; a matching per-host 'provided' setting, or a directory the test
+  prepends, are both fine. Red first: run the two files with x11vnc removed from
+  PATH (FAKE_SSH_LACKING for every host, or a PATH without it) and see them fail
+  before the fix. (intent: 689539cb2730)"
+anchors:
+  - path: packages/runtime-web/tests/remote-login.test.ts
+    excerpt: "const skipVnc = skip || (vnc ? false : 'neither x11vnc nor x0vncserver
+      is on PATH"
+  - path: packages/runtime-web/tests/machine.unit.test.ts
+    excerpt: test('the probe names each gap with the command that fixes it'
+  - path: packages/runtime-web/tests/machine.unit.test.ts
+    excerpt: assert.doesNotMatch(reason ?? '', /x11vnc/)
+  - path: packages/testing/smoke/web-machine.test.ts
+    excerpt: test('through a real Host, an Account with a machine answers a research
+      step on the fake Site with its Chrome started by the ssh stand-in'
+  - path: packages/testing/support/fake-ssh.mjs
+    excerpt: FAKE_SSH_LACKING  JSON
+files:
+  - path: packages/testing/support/fake-ssh.mjs
+    why: if the stand-in tools are given per host here, document the new environment
+      setting in its header
+  - path: packages/runtime-web/tests/machine.unit.test.ts
+    why: the probe tests give the Machine a stand-in x11vnc when none is on PATH
+  - path: packages/testing/smoke/web-machine.test.ts
+    why: Machines whose Accounts must be available get a stand-in x11vnc; the
+      loginRemote test skips without a VNC server
+tests:
+  - path: packages/runtime-web/tests/machine.unit.test.ts
+    name: the probe passes a Machine with every tool and the lock's Chrome in place,
+      and names the profile paths of the layout of chrome.ts
+    redFirst: true
+  - path: packages/testing/smoke/web-machine.test.ts
+    name: through a real Host, an Account with a machine answers a research step on
+      the fake Site with its Chrome started by the ssh stand-in
+    redFirst: true
+entry: packages/testing/smoke/web-machine.test.ts
+doneWhen:
+  - text: With no x11vnc on PATH (e.g. PATH stripped of it), machine.unit.test.ts
+      passes and web-machine.test.ts passes except the loginRemote test, which
+      is skipped naming the missing VNC server; with x11vnc on PATH all of them
+      run and pass as before.
+tier: standard
+outOfScope:
+  - Installing x11vnc in GitHub CI
+  - Changing what the probe requires of a real Machine
+id: i-211

@@ -11,6 +11,7 @@ import { after, before, test } from 'node:test'
 import { TIMEOUT_DEFAULTS } from '../src/config.ts'
 import { machineChromePath, machineSettings, probeMachine, shQuote, sshArgv, sshLink } from '../src/machine.ts'
 import { CHROME_LOCK } from '../src/chrome.ts'
+import { standInX11vncDir } from '../../testing/support/stand-in-x11vnc.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'system-machine-'))
 const saved = { ...process.env }
@@ -31,7 +32,9 @@ before(() => {
   chmodSync(join(root, 'bin', 'ssh'), 0o755)
   writeFileSync(ssh.identityFile, 'key')
   writeFileSync(ssh.knownHostsFile, '')
-  process.env.PATH = `${join(root, 'bin')}:${process.env.PATH}`
+  // The probe needs x11vnc on the Machine's PATH, which is this computer's: a runner without it gets a stand-in.
+  const standIn = standInX11vncDir()
+  process.env.PATH = `${join(root, 'bin')}:${standIn ? `${standIn}:` : ''}${process.env.PATH}`
 })
 
 /** A Machine home that holds the lock's Chrome, so the probe has nothing to fetch. */
