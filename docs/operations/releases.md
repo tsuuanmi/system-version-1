@@ -52,7 +52,8 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   composition with the overlays read from the unit `system init` wrote (`node <entry> --patch <overlay> --dump-config`,
   where `<entry>` is the `bin` field of the release's `packages/cli/package.json`) and then `--check-config`, which
   resolves every plugin's `config` through that plugin's own `Config` Schema as the Host does at start (DSH's dump does
-  not validate); when either exits non-zero, it prints
+  not validate; it skips a plugin that is disabled, whose `config` holds an expression (`!!js`), or whose module cannot
+  be loaded); when either exits non-zero, it prints
   its output, leaves `current` where it was and exits 1;
 - it checks that commit by a Work, `packages/workflows/verify.yaml` on a task whose
   base is the commit, and prints the Work ID: the evidence, bound to the exact
@@ -67,9 +68,9 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   releases; the first install checks the whole commit. When the release that runs now knows the
   criteria `repo-checks-release-v1`, the check is of the event `release` (a check's `on:`), by a
   workflow `update` writes; otherwise `verify.yaml` (event `pull_request`).
-  This repository's release check runs `upgrade` and `install-guide`, which a Work's
-  checks step does not run; the merge into `dev` (`merge_group`) runs them too, so the
-  release check reuses those passes for the same tree (inst-4,
+  This repository's release check runs `upgrade` and `install-guide`, both
+  `on: [merge_group, release]` with `paths`: a Work's checks step runs them when their `paths` select its files (a
+  change to be merged is also checked on `merge_group`), and the release check reuses a pass for the same tree (inst-4,
   [ADR-0014](../decisions/ADR-0014-checks-in-tiers-by-event.md)); a
   failure there leaves `current` where it was, and `system work report` counts it as a
   late-caught defect;
@@ -93,7 +94,7 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   PATH, and prints the Work ID (a Verdict bound to the commit). When one fails
   it switches `current` back to the release before, asks the Host to run it, and
   names the failed check. A `git show` of that file that ends non-zero stops the
-  update with status 1 and `current` unchanged. Releases other than the current one and the one
+  update and `update --to` alike with status 1 and `current` unchanged. Releases other than the current one and the one
   before are removed;
 - `~/.system/pending-install-check.json` is the Install record
   ([GLOSSARY](../../GLOSSARY.md)): from the first step it names the commit and
@@ -107,9 +108,10 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   passed starts no second release check Work. Another commit's record is
   replaced, and an Install that finishes removes it;
 - the switch first adds to the record the release before, the workflow and
-  `installCheck: pending`; a passed check removes the record, and a failed one
-  or a Host that does not come up switches `current` back and keeps the record
-  without them. When `system update` is killed after the switch (the Host may
+  `installCheck: pending`; a passed check removes the record; a failed check
+  switches `current` back and keeps the record with `installCheck: { work, verdict: 'failed' }` and without
+  `previous` and `workflow`; a Host that does not come up switches `current` back and clears `previous`, `workflow`
+  and `installCheck` (the record keeps the steps that passed). When `system update` is killed after the switch (the Host may
   wait a long time for a running attempt), the Host that starts on that release
   finds the pending check for its own commit and runs
   `system update --finish-pending` itself: the same check and the same switch
