@@ -29,8 +29,8 @@ does (`serveHost`).
 ## Use this package
 
 `@system/host-protocol/client` (`src/client.ts`) is the Host client: `hostClient` over an `open` of a connection, one `call(method, params)` per row of the table with one
-call policy (reads over the session or a read-only one, writes with a `commandId` sent again once after
-`NotAnswering`, and an `operator` row on its own connection to the operator socket), `openCurrent`, `caller`, `explain`
+call policy (reads over the session or a read-only one, a write sent again once after
+`NotAnswering` only when its row is `idempotent`, or `once` with its `commandId` (any other write is sent once), and an `operator` row on its own connection to the operator socket), `openCurrent`, `caller`, `explain`
 and `errorLine`.
 
 ```ts
@@ -92,12 +92,13 @@ await serving.stop()                                // server, then the Host cor
   `operations(services)` (`src/operations.ts`) builds the rows of the Work
   operations; `Services` is what they need besides the `Host`: Artifacts,
   credentials and the Workers view; `system host` brings the DSH-backed ones.
-- **Receipts.** `work.submit`, `work.run`, `work.retry` (and `work.verifyAgain`), `work.cancel`,
-  `approval.decide`, `item.claim` and `item.release` take an optional `commandId`, which the Host core turns
-  into a receipt: the same call again answers from the record, and the same
-  `commandId` with other params is refused. The other mutating rows
-  accept a `commandId` too, so a client sends every write the same way, but
-  they store by content (or set a value), so a repeat gives the same result and no receipt is kept.
+- **Receipts.** A row marked `once` (for example `work.submit`, `work.run`, `work.retry`, `work.verifyAgain`, `work.cancel`,
+  `approval.decide`, `release.approve`, `artifact.confirm`, `defect.add`, `item.new`) takes an optional `commandId`, which the
+  Host core turns into a receipt: the same call again answers from the record, and the same `commandId` with other params is
+  refused. `item.claim` and `item.release` also keep one, through `host.claim` and `host.release`, but are not marked `once`.
+  A row marked `idempotent` (for example `intent.new`, `item.update`, `artifact.put`, `credentials.set`) accepts a `commandId`
+  too, so a client sends every write the same way, but it stores by content, so a repeat gives the same result and no receipt
+  is kept. Any other write is not repeat-safe.
 - **Long calls.** `work.run`, `work.retry` and `approval.decide` answer as soon
   as the Work is held and being driven (a refusal before that, such as another
   run holding the Work, is the answer), and `work.submit` runs the Work it admits the same way unless `run` is false
