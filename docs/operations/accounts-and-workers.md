@@ -91,6 +91,12 @@ and `system status`.
 Account refs and labels, and the refusal of two accounts on one provider account, are in the
 [agents README](../../packages/runtime-cli/README.md#account-identity).
 
+`system workers` also shows `email: <address>` for a CLI Account, read from its own files each time the view is built and
+never stored; it is display only, and the provider account ID and the refusal above do not use it. Codex: the `email` claim
+of `tokens.id_token` in `auth.json` (decoded, not verified). Antigravity: `id_token_email` of
+`.gemini/antigravity-cli/antigravity-oauth-token` (two Accounts on one `agyHome` show the same email). Claude Code:
+`oauthAccount.emailAddress` of `.claude.json`, when present. Only that one field is read; a missing file or field shows no email.
+
 **Renaming an Account.** Wait until no Work runs (nothing is stopped for it), then:
 
 1. Edit the `ref` in `~/.system/profile.yml`.
@@ -317,6 +323,8 @@ The `review` Workflow needs one Role, `critique.synthesis`, on an Account of the
 
 The ref is `web/<site>/<name>` with `<site>` equal to the entry's `site`, which picks the shipped UI map and the Site's
 defaults (an unknown site is refused with the list of Sites; the shipped ones are in [ui/README.md](../../packages/runtime-web/ui/README.md)).
+
+An Account's browser may run on another computer over ssh (`machine:` on the Account, `machines` on the row): [Adding a Machine](machines.md); a signed-in profile follows a changed `machine:` with `system workers move <ref>` ([moving a profile](machines.md#moving-an-accounts-profile)).
 
 With the row off there are no web Accounts: `system workers` lists none, and `system workers login`
 or `recheck` of a web ref says it is not registered. The row reads no other row's config.

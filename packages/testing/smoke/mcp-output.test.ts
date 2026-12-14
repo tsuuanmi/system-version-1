@@ -102,6 +102,13 @@ test('mcpmeta-1: through a real Host, every listed tool has a title, an outputSc
     const names = tools.map((t) => t.name)
     for (const approval of ['approval.decide', 'work.verifyAgain', 'release.approve', 'workers.recheck', 'workers.loginRemote'])
       assert.ok(names.includes(approval), `${approval} is not listed`)
+    // A profile is a credential: its move is the operator's, never a tool.
+    assert.ok(!names.includes('workers.move'), 'workers.move is not a tool')
+    const called = await approver.callTool({ name: 'workers.move', arguments: { ref: 'web/chatgpt/none' } }).then(
+      (r) => r.isError === true,
+      () => true,
+    )
+    assert.ok(called, 'the Host refuses workers.move over mcp')
     for (const tool of tools) {
       const hints = tool.annotations
       assert.ok(typeof tool.title === 'string' && tool.title.length > 0, `${tool.name} has no title`)

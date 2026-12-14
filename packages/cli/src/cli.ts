@@ -61,18 +61,28 @@ interface LoginView {
   skipped?: number
 }
 
+interface MoveView {
+  moved: boolean
+  ref: string
+  from: string
+  to: string
+  sha256: string
+  kept: string
+}
+
 interface RecheckView {
   ready: boolean
   state: string
   detail: string
 }
 
-/** An account's note, label and provider account ID (never a credential), for the end of its line; a web account has no provider account. */
+/** An account's note, label, provider account ID and email (never a credential), for the end of its line; a web account has no provider account. */
 function identityOf(a: WorkersView['accounts'][number]): string {
   const parts = [
     ...(a.note ? [a.note] : []),
     ...(a.label ? [`label: ${a.label}`] : []),
     ...(a.runtime === 'web' ? [] : [`provider account: ${a.providerAccount ?? 'unknown'}`]),
+    ...(a.email ? [`email: ${a.email}`] : []),
   ]
   return parts.length ? ` [${parts.join(', ')}]` : ''
 }
@@ -127,6 +137,7 @@ interface WorkersView {
     label?: string
     note?: string
     providerAccount?: string
+    email?: string
     available: boolean
     reason: string
     version?: string
@@ -383,6 +394,19 @@ export function buildProgram(
         const report = (await host.call('workers.recheck', { ref })) as RecheckView
         io.out(`${ref}: ${report.ready ? 'ready' : `not ready (${report.state})`}: ${report.detail}\n`)
         return report.ready ? 0 : 1
+      })
+    })
+  workers
+    .command('move <ref>')
+    .description(
+      "move a web account's browser profile to the place its config names (its machine:, or this computer): packed, sent over ssh, checked by sha256 at both ends; the old copy is renamed <name>.moved-<time>, not deleted; refused while the account works; with --json (an option of system workers) the report is one JSON object; operators only",
+    )
+    .action((ref: string, _options: object, command: { optsWithGlobals(): { json?: boolean } }) => {
+      select(async () => {
+        const report = (await host.call('workers.move', { ref })) as MoveView
+        if (command.optsWithGlobals().json) io.out(`${JSON.stringify(report)}\n`)
+        else io.out(`${ref}: moved from ${report.from} to ${report.to} (sha256 ${report.sha256}); the old copy is kept at ${report.kept}\n`)
+        return report.moved ? 0 : 1
       })
     })
   const task = program.command('task').description('task inputs for Work')

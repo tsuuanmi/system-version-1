@@ -6,6 +6,7 @@ import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type { AttemptSummary, FailureFields, Progress } from '@system/work'
 import { jsonEvents, unknownSummary } from '../attempt-summary.ts'
 import { exclusiveHome } from '../exclusive-home.ts'
+import { readAntigravityEmail } from '../identity.ts'
 import { vendorFailure } from '../vendor-text.ts'
 import { baseEnv, type Invocation, type Parsed } from '../runtimes.ts'
 import { applyFinalResult, FINAL_RESULT_SCHEMA } from './final-result.ts'
@@ -224,14 +225,15 @@ export const antigravity: CliAdapter = {
   parse,
   progress,
   summarize,
-  // System never reads the token: `agy` does, from the Account's home.
+  // System never reads the token: `agy` does, from the Account's home. It reads this one field of the token file for display, the `id_token_email`.
   accountId: () => undefined,
+  email: readAntigravityEmail,
   // No quota reader: System runs `agy` for an attempt only (agyusage-1). The Account's reading is "no quota reader"; a limit or a sign-out is found by an attempt.
   // `quotaGroup` is still accepted (profiles of the previous release name it) and nothing reads it.
   async register({ account, resolved, home }) {
     const dir = account.agyHome ?? `antigravity/${account.ref.split('/')[1] ?? 'default'}`
     const agyHome = (resolved.agyHome = isAbsolute(dir) ? dir : home(dir))
     if (!existsSync(join(agyHome, ...CONFIG, TOKEN))) throw new Error(`no login in ${agyHome} (HOME=${agyHome} agy, then sign in)`)
-    return {}
+    return { home: agyHome }
   },
 }

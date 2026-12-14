@@ -297,6 +297,28 @@ test('duplicate provider account IDs refuse the later account, while unreadable 
   assert.match(out.stdout, /codex\/x3\s+available/)
 })
 
+test('workers shows the email of a Codex Account from its id_token, and no token', async () => {
+  const payload = Buffer.from(JSON.stringify({ email: 'operator@example.com', sub: 'SECRET-SUB' })).toString('base64url')
+  const idToken = `SECRET-HEAD.${payload}.SECRET-SIG`
+  const dir = join(home, 'system', 'codex', 'mail')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'auth.json'), JSON.stringify({ tokens: { account_id: 'mail-account', id_token: idToken, access_token: 'SECRET-ACCESS' } }))
+  writeFileSync(
+    join(home, 'profiles', 'system', 'cordis.patch.yml'),
+    `- id: runtime-cli\n  config:\n    $patch: replace\n    accounts:\n      - {ref: codex/mail, runtime: codex, capabilities: [repo.write], command: ${fakeAgent}, codexHome: codex/mail}\n`,
+  )
+  await cli.start()
+  const out = system(['workers'])
+  assert.equal(out.status, 0, out.stderr)
+  assert.match(out.stdout, /codex\/mail[^\n]*provider account: mail-account, email: operator@example\.com\]/)
+  assert.doesNotMatch(out.stdout, /SECRET|sub/)
+  const json = system(['workers', '--json'])
+  assert.equal(json.status, 0, json.stderr)
+  const view = JSON.parse(json.stdout) as { accounts: { ref: string; email?: string }[] }
+  assert.equal(view.accounts.find((a) => a.ref === 'codex/mail')?.email, 'operator@example.com')
+  assert.doesNotMatch(json.stdout, /SECRET|"sub"/)
+})
+
 async function readableQuotaAccount() {
   const codexHome = fakeCodexHome(join(home, 'quota-home'), 'quota-provider')
   const fake = fakeQuotaCli(join(home, 'quota-cli'), {

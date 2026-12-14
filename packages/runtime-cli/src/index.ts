@@ -193,10 +193,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (out?.digest !== undefined && (await digestOf(ref)) !== out.digest) signedOut.delete(ref)
   }
   // The Account's view as its Runtime tells it: a refused or registering one included; its version is asked apart (`versions`).
+  const emailHomes = new Map<string, { adapter: NonNullable<ReturnType<typeof adapterFor>>; dir: string }>()
   const statusOf = async (status: AccountStatus): Promise<AccountStatus> => {
-    if (locks.has(status.ref)) return { ...status, available: false, reason: LOCKED_REASON }
+    const home = emailHomes.get(status.ref)
+    const email = home?.adapter.email(home.dir)
+    const live = email ? { ...status, email } : { ...status }
+    if (locks.has(status.ref)) return { ...live, available: false, reason: LOCKED_REASON }
     await dropIfCredentialChanged(status.ref)
-    return signedOut.has(status.ref) ? { ...status, available: false, reason: SIGNED_OUT_REASON } : { ...status }
+    return signedOut.has(status.ref) ? { ...live, available: false, reason: SIGNED_OUT_REASON } : live
   }
   const quotas = new Map<string, QuotaCache>()
   // lockkind-3: Accounts the provider locked, read from the stored `lock` table once the domain is open; only `recheck` below clears one (lockkind-4).
@@ -299,7 +303,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         quota: (fresh) => quota(account.ref, { fresh }),
       }
       // The adapter checks the credential and sets the Account's hooks; the provider's account ID comes from the account's own files: unknown leaves it registered; a known one registers once.
-      const { quota: cache, providerAccount: id } = await adapter.register({
+      const {
+        quota: cache,
+        providerAccount: id,
+        home: identityHome,
+      } = await adapter.register({
         account,
         resolved,
         command,
@@ -313,6 +321,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (cache) quotas.set(account.ref, cache)
       const key = id && `${account.runtime}:${id}`
       if (id) status.providerAccount = id
+      if (identityHome) emailHomes.set(account.ref, { adapter, dir: identityHome })
       if (key && seen.has(key))
         throw new Error(`provider account ${id} is already registered as ${seen.get(key)}; two refs on one account would count its quota twice`)
       dispose.push(

@@ -1,0 +1,116 @@
+title: system workers shows the email each CLI Account is signed in with
+goal: "Asked by the operator on 2026-12-14: they forget which provider account
+  each Account's home is signed in to (antigravity/2 had to be re-signed in, and
+  nothing showed which Google account `a2` holds). Today `system workers` prints
+  `[provider account: <id or unknown>]` (packages/cli/src/cli.ts `identityOf`):
+  a Codex `account_id` UUID, a Claude Code `oauthAccount.accountUuid` (unknown
+  on this machine: the Accounts use a setup-token, and `.claude.json` has no
+  `oauthAccount`), and nothing for Antigravity, whose adapter has `accountId: ()
+  => undefined` and says `System never reads the token`. Wanted: each CLI
+  Account's view (`workers.list`, so `system workers` and `--json`) gains an
+  optional `email` read from the Account's own files, and the line shows `email:
+  <address>` beside the provider account. Sources, each reading only that one
+  field and never returning, logging or storing any other (as
+  packages/runtime-cli/src/identity.ts does): Codex, the `email` claim of the
+  JWT payload in `<codexHome>/auth.json` `tokens.id_token` (base64url-decoded,
+  not verified: it is shown, never trusted for a decision); Antigravity, the
+  top-level `id_token_email` of
+  `<agyHome>/.gemini/antigravity-cli/antigravity-oauth-token` (change the
+  adapter's comment: System reads this one field of the file and still never the
+  token); Claude Code, `oauthAccount.emailAddress` of `.claude.json` when
+  present, else none. The email is read when the view is built, not only at
+  registration, so a sign-in done since the Host started shows without a
+  restart. A missing file, bad JSON, a bad JWT or a missing claim gives no
+  `email` and never an error. The email is display only: the provider account ID
+  and the refusal of two Accounts on one provider account (`provider account
+  <id> is already registered`) are unchanged, and two Antigravity Accounts
+  sharing one `agyHome` both show the same email. `email` is not written to any
+  stored record (the view is built live); the `--json` view only gains an
+  optional key. Web Accounts are out of scope (their sign-in lives in a browser
+  profile; a separate Item)."
+anchors:
+  - path: packages/cli/src/cli.ts
+    excerpt: "    ...(a.runtime === 'web' ? [] : [`provider account:
+      ${a.providerAccount ?? 'unknown'}`]),"
+  - path: packages/runtime-cli/src/identity.ts
+    excerpt: "/** Codex: `<codexHome>/auth.json` `tokens.account_id`. */"
+  - path: packages/runtime-cli/src/adapters/antigravity.ts
+    excerpt: "  // System never reads the token: `agy` does, from the Account's home."
+  - path: packages/runtime-cli/src/index.ts
+    excerpt: "        throw new Error(`provider account ${id} is already registered
+      as ${seen.get(key)}; two refs on one account would count its quota
+      twice`)"
+  - path: packages/testing/smoke/agents.test.ts
+    excerpt: test('workers lists an Account with its label and provider account, and
+      no secret', () => {
+  - path: packages/runtime-cli/tests/identity.test.ts
+    excerpt: "const readCodexAccountId = (dir: string) =>
+      adapterFor('codex')!.accountId(dir)"
+files:
+  - path: packages/runtime-cli/src/identity.ts
+    why: "readers of the email: Codex id_token claim, Antigravity id_token_email,
+      Claude Code oauthAccount.emailAddress; one field each, never throw"
+  - path: packages/runtime-cli/src/adapters/antigravity.ts
+    why: the email reader of the agyHome; the comment says only that field is read
+  - path: packages/runtime-cli/src/index.ts
+    why: the Account's view carries `email`, read when the view is built
+  - path: packages/runtime-cli/src/service.ts
+    why: the optional `email` of an account's status
+  - path: packages/cli/src/cli.ts
+    why: "`identityOf` adds `email: <address>`; the WorkersView type gains it"
+  - path: packages/cli/README.md
+    why: the `system workers` row names the email
+  - path: docs/operations/accounts-and-workers.md
+    why: say where each email comes from and that it is display only
+  - path: packages/runtime-cli/tests/identity.test.ts
+    why: "each reader: present, missing file, bad JSON, bad JWT, missing claim; no
+      other field returned"
+  - path: packages/testing/smoke/agents.test.ts
+    why: through a real Host, the fake Codex Account's line shows its email and no
+      token
+tests:
+  - path: packages/testing/smoke/agents.test.ts
+    name: workers shows the email of a Codex Account from its id_token, and no token
+    redFirst: true
+  - path: packages/runtime-cli/tests/identity.test.ts
+    name: the email readers return the one email field or undefined, never another
+      field
+    redFirst: true
+  - path: packages/testing/smoke/agents.test.ts
+    name: workers lists an Account with its label and provider account, and no secret
+  - path: packages/testing/smoke/agents.test.ts
+    name: duplicate provider account IDs refuse the later account, while unreadable
+      IDs remain registered
+entry: system workers against a real Host whose fake Codex Account's auth.json
+  holds an id_token with an email claim (packages/testing/smoke/agents.test.ts);
+  the line shows that email and no token text
+doneWhen:
+  - text: "Through a real Host, `system workers` shows `email: <address>` on a Codex
+      Account whose id_token carries it, `--json` has the same `email`, and no
+      token or other claim appears"
+    test:
+      path: packages/testing/smoke/agents.test.ts
+      name: workers shows the email of a Codex Account from its id_token, and no token
+  - text: Each reader (Codex, Antigravity, Claude Code) returns its email or
+      undefined for a missing file, bad JSON, bad JWT or missing claim, and
+      never another field
+    test:
+      path: packages/runtime-cli/tests/identity.test.ts
+      name: the email readers return the one email field or undefined, never another
+        field
+  - text: The duplicate provider account refusal is unchanged
+    test:
+      path: packages/testing/smoke/agents.test.ts
+      name: duplicate provider account IDs refuse the later account, while unreadable
+        IDs remain registered
+tier: standard
+invariants:
+  - No token, refresh token or other claim is returned, logged or stored
+  - The provider account ID and its duplicate refusal are unchanged
+  - No key is added to a stored record or a profile schema
+  - "No regex over CLI text: the sources are JSON fields"
+outOfScope:
+  - Web Accounts (ChatGPT, Gemini)
+  - Running `claude auth status` or any provider command to find an email
+  - Verifying the JWT signature
+id: i-210

@@ -8,7 +8,7 @@ import { jsonEvents, unknownSummary } from '../attempt-summary.ts'
 import { createQuotaCache, type QuotaEvent } from '../quota.ts'
 import { probeClaudeQuota, quotaFromRateLimitEvent, readClaudeQuota } from '../quota/claude-code.ts'
 import { baseEnv, type Invocation, type Parsed } from '../runtimes.ts'
-import { readClaudeAccountId } from '../identity.ts'
+import { readClaudeAccountId, readClaudeEmail } from '../identity.ts'
 import { vendorFailure } from '../vendor-text.ts'
 import { applyFinalResult, FINAL_RESULT_SCHEMA } from './final-result.ts'
 import type { CliAdapter, InvocationInput, ParseOptions } from './types.ts'
@@ -300,6 +300,7 @@ export const claudeCode: CliAdapter = {
   summarize,
   rateLimitEvents,
   accountId: readClaudeAccountId,
+  email: readClaudeEmail,
   async register({ account, resolved, command, subprocess, credentials, home, quota, observations, logger }) {
     const ref = credentialRef(account.tokenRef ?? 'CLAUDE_CODE_OAUTH_TOKEN')
     if (!(await credentials.describe(ref)).configured) throw new Error(`token ${ref} is not configured (system credentials set ${ref})`)
@@ -335,6 +336,6 @@ export const claudeCode: CliAdapter = {
       },
     })
     resolved.onRateLimit = (events) => cache.observe(events)
-    return { quota: cache, providerAccount: readClaudeAccountId(claudeHome) }
+    return { quota: cache, providerAccount: readClaudeAccountId(claudeHome), home: claudeHome }
   },
 }

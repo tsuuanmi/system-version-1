@@ -45,7 +45,7 @@ export interface AskRequest {
  * UI map. `attach_failed`: the Site did not take the pasted text. `invalid_request`: the request itself (a Site
  * the Account is not on, a model the Site does not offer, a prompt over the Site's size). `send_unknown`: the prompt
  * may have been sent and nothing shows it; it is not sent again on the same page; the step runs
- * again on another Account (ADR-0031). `browser_failed`: Chrome did not start, or ended.
+ * again on another Account (ADR-0031). `browser_failed`: Chrome did not start, or ended. `machine_link`: the `ssh` to the Machine the Chrome runs on ended, and the Chrome with it.
  * `failed`: anything else.
  */
 export type AskErrorCode =
@@ -59,6 +59,7 @@ export type AskErrorCode =
   | 'invalid_request'
   | 'send_unknown'
   | 'browser_failed'
+  | 'machine_link'
   | 'failed'
 
 export interface AskError {

@@ -1,0 +1,153 @@
+title: A web Account's browser runs on another Machine over ssh
+goal: >-
+  ADR-0040 (accepted 2026-12-14, PR #1356) lets a web Account's Chrome run on
+  another Machine. Today every browser is local:
+  `packages/runtime-web/src/session.ts` starts its display with startXvfb and
+  Chrome with `launch`, which calls Patchright's launchPersistentContext on a
+  local profile, and register refuses an Account when this computer has no Xvfb.
+  Add Machines to the `runtime-web` row:
+
+
+  - **Config.** A row-level `machines` list, each with `name`, `ssh: {host,
+  user, port?, identityFile, knownHostsFile}` and `home`, the directory of its
+  profiles and browsers on the Machine. An optional `machine: <name>` on an
+  Account. The `ssh` program is found on PATH, never at a fixed path. An Account
+  with no `machine` behaves exactly as today. Every existing key keeps its
+  meaning.
+
+  - **Register.** For an Account with a `machine`, run one `ssh` probe with `-o
+  BatchMode=yes -o StrictHostKeyChecking=yes -o
+  UserKnownHostsFile=<knownHostsFile>`. Its output is JSON, never English text
+  read back. It checks: Xvfb, x11vnc, flock, dpkg-deb, and the lock's Chrome
+  under `<home>/browsers/google-chrome/<version>` (the same layout as chrome.ts
+  managedRoot), held to the lock's sha256 when the probe unpacks it. A gap
+  refuses the Account with a reason that names the gap and the command that
+  fixes it, shown by `system workers`. That is how an operator or an agent
+  checks a Machine.
+
+  - **Launch.** A session of such an Account starts its Xvfb and Chrome with ONE
+  `ssh` command. Patchright drives that Chrome over `--remote-debugging-pipe`,
+  with file descriptors 3 and 4 carried on the command's stdin and stdout.
+  Nothing listens on a TCP port on the Machine. The spike recorded in ADR-0040's
+  Context did this with an executablePath wrapper that runs `ssh ... 'chrome ...
+  3<&0 4>&1 1>&2 0</dev/null' <&3 >&4`.
+
+  - **Profile and lock.** The profile lives at `<home>/web/<site>/<name>` on the
+  Machine. The command holds `flock` on a lock file beside the profile for as
+  long as anything it started lives. A held lock refuses the launch, like a held
+  profile today. Chrome's SingletonLock is removed only while that flock is
+  held.
+
+  - **Lost link.** When the `ssh` ends, the session's Chrome is dead, and its
+  open tabs fail as an Outside failure: kind `adapter`, cause `machine-link`
+  (failure.ts cause is a free string, so no schema change). `gone` probes the
+  Machine over `ssh` and is true only when that flock can be taken. `end` ends
+  only the processes holding the lock file.
+
+  - **Docs.** Write the operations page an agent follows to add a Machine: make
+  a key, ssh-copy-id, the one sudo step (x11vnc and a user of its own), the
+  config row, then `system workers` until the Account is registered.
+anchors:
+  - path: packages/runtime-web/src/index.ts
+    excerpt: if (!findXvfb()) throw new Error(XVFB_MISSING)
+  - path: packages/runtime-web/src/index.ts
+    excerpt: "accounts: Schema.array(accountSchema).default([])"
+  - path: packages/runtime-web/src/session.ts
+    excerpt: this.options.launcher ?? launch,
+  - path: packages/runtime-web/src/launch.ts
+    excerpt: return chromium.launchPersistentContext(web.profileDir, {
+  - path: packages/runtime-web/src/launch.ts
+    excerpt: const holder = profileHolder(web.profileDir, holderOptions)
+  - path: packages/runtime-web/src/worker.ts
+    excerpt: "gone: async () => session.foreignHolder() === undefined,"
+  - path: packages/runtime-web/src/worker.ts
+    excerpt: "if (error.code === 'browser_failed' || (error.code === 'timeout' &&
+      error.stage === 'launch')) return { kind: 'adapter', cause: error.code }"
+  - path: packages/work/src/failure.ts
+    excerpt: "cause: z.string().optional(),"
+  - path: packages/runtime-web/src/chrome.ts
+    excerpt: "const managedRoot = (dir: string, lock: ChromeLock): string =>
+      join(dir, 'google-chrome', lock.version)"
+files:
+  - path: packages/runtime-web/src/index.ts
+    why: the `machines` config, `machine` on an Account, and the register probe and
+      its refusals
+  - path: packages/runtime-web/src/machine.ts
+    why: the ssh argv from config, the JSON probe, the launch command, gone and end
+      over ssh
+    new: true
+  - path: packages/runtime-web/src/session.ts
+    why: a session of a Machine's Account launches through it
+  - path: packages/runtime-web/src/launch.ts
+    why: the launch takes an executablePath that carries the pipe over ssh
+  - path: packages/runtime-web/src/worker.ts
+    why: gone, end and the `machine-link` cause
+  - path: packages/testing/support/fake-ssh.mjs
+    why: an `ssh` stand-in on PATH that runs the remote command locally, so tests
+      need no second computer
+    new: true
+  - path: packages/testing/smoke/web-machine.test.ts
+    why: the entry test through a real Host
+    new: true
+  - path: docs/operations/machines.md
+    why: how an operator or an agent adds a Machine
+    new: true
+  - path: packages/runtime-web/README.md
+    why: the Machine settings and one link to the operations page
+  - path: GLOSSARY.md
+    why: Machine is no longer only proposed
+tests:
+  - path: packages/testing/smoke/web-machine.test.ts
+    name: through a real Host, an Account with a machine answers a research step on
+      the fake Site with its Chrome started by the ssh stand-in
+    redFirst: true
+  - path: packages/testing/smoke/web-machine.test.ts
+    name: a Machine missing x11vnc refuses its Account and system workers names the
+      gap and its fix
+    redFirst: true
+  - path: packages/runtime-web/tests/session.unit.test.ts
+    name: the ssh of a Machine's session ending fails its open tabs as adapter
+      machine-link, and gone stays false until the Machine's flock can be taken
+    redFirst: true
+  - path: packages/runtime-web/tests/profile-lock.unit.test.ts
+    name: existing local profile-lock tests stay green unchanged
+    redFirst: false
+entry: packages/testing/smoke/web-machine.test.ts
+doneWhen:
+  - text: An Account with `machine:` runs a research attempt whose Chrome is started
+      by one `ssh` command and is driven over the pipe; no TCP port is opened
+      for CDP
+    test:
+      path: packages/testing/smoke/web-machine.test.ts
+      name: through a real Host, an Account with a machine answers a research step on
+        the fake Site with its Chrome started by the ssh stand-in
+  - text: A Machine that fails the probe refuses its Account with a reason that
+      names each gap and its fix
+    test:
+      path: packages/testing/smoke/web-machine.test.ts
+      name: a Machine missing x11vnc refuses its Account and system workers names the
+        gap and its fix
+  - text: A lost ssh fails the attempt as an Outside failure (kind adapter, cause
+      machine-link), and the slot is freed only once the Machine's flock is free
+    test:
+      path: packages/runtime-web/tests/session.unit.test.ts
+      name: the ssh of a Machine's session ending fails its open tabs as adapter
+        machine-link, and gone stays false until the Machine's flock can be
+        taken
+  - text: docs/operations/machines.md lets an agent add a Machine. No address, user
+      or company is named in the repository
+intent: 689539cb2730
+branch: m/web-machine
+tier: frontier
+invariants:
+  - An Account without `machine` launches exactly as before; the local
+    profile-lock rules are unchanged
+  - The row stays disabled by default
+  - Every ssh call uses BatchMode and StrictHostKeyChecking=yes with the
+    configured known_hosts; host, user and key come only from config
+outOfScope:
+  - Moving a profile between Machines (its own Item)
+  - Sign-in on a Machine through x11vnc (its own Item)
+  - Checks or CLI attempts on a Machine
+  - A cap of browsers per Machine
+id: i-207

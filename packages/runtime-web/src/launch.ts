@@ -291,16 +291,23 @@ export const launch = async (web: LaunchConfig, display: Display, proc: ProcRead
   await prepareProfile(web.profileDir, holderOptions)
   // `ensured`: the caller installed the Chrome already, off the launch clock (`launchBounded`).
   const chrome = ensured ?? (await ensureChrome(web.executablePath, web.managedDir))
-  return chromium.launchPersistentContext(web.profileDir, {
-    executablePath: chrome.path,
+  return launchContext(web.profileDir, chrome.path, { ...process.env, ...display.env, TMPDIR: chromeTmpdir() } as Record<string, string>, launchTimeoutMs(web))
+}
+
+/**
+ * Patchright's launch of the headed Chrome `executablePath` on `userDataDir` with `env`. On a Machine the `executablePath` is the
+ * wrapper that runs Chrome over `ssh` and carries the CDP pipe on its stdin and stdout (machine.ts).
+ */
+export const launchContext = (userDataDir: string, executablePath: string, env: Record<string, string>, timeout: number): Promise<BrowserContext> =>
+  chromium.launchPersistentContext(userDataDir, {
+    executablePath,
     headless: false,
-    env: { ...process.env, ...display.env, TMPDIR: chromeTmpdir() } as Record<string, string>,
+    env,
     viewport: null,
     ignoreDefaultArgs: IGNORED_DEFAULT_ARGS,
     args: ['--restore-last-session', '--disable-background-mode', ...CHROME_ARGS],
-    timeout: launchTimeoutMs(web),
+    timeout,
   })
-}
 
 /** The start time of the process `pid` now, to tell it from a process that later gets the same pid; undefined when /proc cannot say. */
 export function startTimeOf(pid: number): string | undefined {
@@ -366,7 +373,9 @@ export interface LaunchedBrowser {
  * Chrome running: the process that took the profile's lock since the launch began is killed only when this process
  * started it (its parent is this process) and its command line names this profile. A context that comes up late is closed.
  * `ensure` installs the Chrome first, off the launch clock: the install keeps its own stall rule, a failed install
- * ends the attempt with its own message, and the clock bounds only the launch.
+ * ends the attempt with its own message, and the clock bounds only the launch. `holder` says which local process is the
+ * Chrome (default: the one the profile's lock names); for a Machine's Chrome it is the `ssh` wrapper, which is killed with its
+ * group when a launch fails, since the profile's lock is on the Machine.
  */
 export async function launchBounded(
   launcher: typeof launch,
@@ -374,9 +383,11 @@ export async function launchBounded(
   display: Display,
   proc: ProcReader = defaultProc,
   ensure?: typeof ensureChrome,
+  holder?: () => number | undefined,
 ): Promise<LaunchedBrowser> {
   const chrome = await ensure?.(web.executablePath, web.managedDir)
-  const before = profileLockPid(web.profileDir)
+  const holderPid = holder ?? (() => profileLockPid(web.profileDir))
+  const before = holderPid()
   const started = launcher(web, display, undefined, chrome)
   let timer: NodeJS.Timeout | undefined
   const gaveUp = new Promise<never>((_, reject) => {
@@ -387,11 +398,13 @@ export async function launchBounded(
   })
   try {
     const context = await Promise.race([started, gaveUp])
-    const pid = profileLockPid(web.profileDir)
+    const pid = holderPid()
     const start = pid === undefined ? undefined : startTimeOf(pid)
     return { context, pid, start }
   } catch (error) {
-    const lock = lockOf(web.profileDir)
+    const wrapper = holder?.()
+    if (wrapper !== undefined && parentOf(wrapper) === process.pid) proc.kill(wrapper)
+    const lock = holder ? undefined : lockOf(web.profileDir)
     if (lock !== undefined && lock.host === hostname() && lock.pid !== before && parentOf(lock.pid) === process.pid) {
       const args = proc.cmdline(lock.pid)
       if (

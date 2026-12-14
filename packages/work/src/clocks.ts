@@ -149,6 +149,12 @@ export const CLOCK_TABLE = {
     kind: 'stall',
     why: 'a fetch of the managed Chrome that receives no byte for this long is given up on; one that still receives is never cut',
   },
+  machineConnectMs: { ms: 60_000, kind: 'backstop', why: 'how long an `ssh` to a Machine may take to connect (`ConnectTimeout`) before it fails' },
+  machineLinkStallMs: {
+    ms: 90_000,
+    kind: 'stall',
+    why: 'an `ssh` to a Machine that gets no answer to its keepalives for this long is dropped (`ServerAliveInterval` x 3); a link that answers is never cut',
+  },
   toolProbeBackstopMs: { ms: 30_000, kind: 'backstop', why: "how long a `<tool> --version` probe (a check's pnpm, the browser) may take before it is killed" },
   checkBackstopMs: { ms: 20_000, kind: 'backstop', why: "time past a check's `timeoutSeconds` before the abort signal ends a `timeout` that itself hangs" },
   checkKillAfterMs: { ms: 10_000, kind: 'backstop', why: '`timeout -k`: time after the interrupt before a check still running is killed' },

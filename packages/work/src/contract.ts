@@ -34,6 +34,7 @@ export type {
   SignInReport,
   RemoteSignIn,
   RecheckReport,
+  MoveReport,
   VerifierPort,
   EffectPort,
 } from './registry.ts'
