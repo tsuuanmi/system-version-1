@@ -311,6 +311,8 @@ tests through a real Host. The real-site test is `SYSTEM_REAL_WEB=1 node --test 
 <a id="further-exploration"></a>
 ## Further Exploration
 
+- [Website Worker purpose and Responses-shaped contract](../../docs/proposals/PROP-0009-website-worker-purpose-and-contract.md): **proposed** scope as an extra AI capability/quota source, separate from the current implementation.
+- [Topic-driven Website research](../../docs/proposals/PROP-0010-scheduled-website-research.md): **proposed** Research Topics, standalone capture Records and Artifacts **without creating Works**, plus optional externally scheduled synthesis. A non-Work Capture gateway and Topic index do not exist today.
 - [ADR-0026](../../docs/decisions/ADR-0026-website-workers-are-a-ui-map-and-a-tab.md): Website Workers are a UI map and a
   tab.
 - [ADR-0018](../../docs/decisions/ADR-0018-runtimes-plug-into-the-worker-registry.md): Runtimes plug into the Worker
