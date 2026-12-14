@@ -126,8 +126,8 @@ and execution in
   ([`packages/work/src/kinds.ts`](../../packages/work/src/kinds.ts)) via
   `settleVerdict` and `putVerdict`, with `inputs: [subject, criteria, ...evidence]`
   and `subject: { type: 'artifact', ref: subject }`. For `code.required-checks`,
-  `evidence` names `check-run@1` Artifacts (plus the merged `git-tree@1` first
-  when `merge: true`).
+  `evidence` names `check-run@2` Artifacts (plus the merged `git-tree@1` first
+  when `merge: true`, and a `check-load@1` when `loadPressureMax` is set).
 - **Fail closed:** `askVerifier` refuses (`error` in the controller, `hold` in
   the merge queue) if the enabled verifier's `ref` or `version` differs from the
   admission pin, or `error` if the subject kind is not in `verifier.accepts` or
@@ -148,7 +148,7 @@ and execution in
 The four registered verifiers—`code.required-checks` (criteria
 `repo-checks-v1`, `repo-checks-v2`, `repo-checks-release-v1`,
 `satisfied-tests-v1`), `release.install-check` (`install-check-v1`),
-`research.citation-check` (`citations-v2` through `citations-v5`; `citations-v1`
+`research.citation-check` (`citations-v2` through `citations-v6`; `citations-v1`
 was removed), and `plan.items-check` (`plan-items-v1`)—are documented in
 [`@system/verifiers`](../../packages/verifiers/README.md). Brainstorm may
 succeed with no verifier (Artifact delivery only). `research.citation-check`

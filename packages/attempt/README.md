@@ -38,7 +38,7 @@ Import it from `runtime-cli`, `runtime-web` or `verifiers`; [index.ts](src/index
 only its
 turn; the lifecycle prepares the workspace, applies the optional time and stall limits, maps a cancel, stores the
 redacted log and
-prompt as Artifacts and captures the declared outputs.
+prompt as Artifacts and captures the declared outputs. When the Attempt has a base and its pnpm workspace was not linked, the `setup` hook (`AttemptSetupHook`) runs on the worktree after `prepare` and before the turn; `{ failed }` ends the Attempt before the Worker starts with `{ kind: 'toolchain', check, cause: 'setup' }`, and its time and stall clocks are the turn's.
 
 ### Workspace
 
