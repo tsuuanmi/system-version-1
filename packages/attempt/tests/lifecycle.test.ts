@@ -3,7 +3,7 @@
  * with a stand-in turn in place of a Runtime.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -458,4 +458,26 @@ test('a stop during a setup that does not itself react to the signal starts no t
   const ignored = await attempt(async () => (late.abort(), { ran: [] }), {}, late.signal)
   assert.equal(ignored.result.status, 'cancelled')
   assert.deepEqual(ignored.order, ['setup'], 'no turn after a stop in setup')
+})
+
+test('a read-only tree left under the attempt home does not turn a succeeded attempt into a rejection and is removed', async () => {
+  const req = request(['report'])
+  const dir = join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_'))
+  const mod = join(dir, 'home', 'go', 'pkg', 'mod')
+  try {
+    const { result } = await run(req, async (ctx) => {
+      writeFileSync(join(ctx.ws.outputs, 'report'), 'done')
+      mkdirSync(mod, { recursive: true })
+      writeFileSync(join(mod, 'f'), 'x')
+      chmodSync(mod, 0o555)
+      return {}
+    })
+    assert.equal(result.status, 'succeeded', result.reason)
+    assert.ok(result.outputs.report)
+    assert.equal(existsSync(dir), false, 'the attempt directory is gone')
+  } finally {
+    // The fixture removes itself whatever the code under test did.
+    if (existsSync(mod)) chmodSync(mod, 0o755)
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

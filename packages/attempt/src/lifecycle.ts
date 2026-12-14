@@ -249,7 +249,12 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     clearTimeout(timer)
     clearTimeout(stallTimer)
     request.signal.removeEventListener('abort', forward)
-    await o.teardown?.()
+    // A teardown or cleanup that fails never replaces the result (or the error) the attempt already has.
+    try {
+      await o.teardown?.()
+    } catch {
+      // see above
+    }
     if (ws) await cleanup(ws)
   }
 }

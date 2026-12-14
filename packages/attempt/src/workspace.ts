@@ -17,7 +17,7 @@
  * a conversation as its manifest and part files, any other Artifact as its
  * bytes or its JSON content. Each listing names the file's Artifact ID and kind.
  */
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Artifacts, Envelope } from '@system/artifacts/contract'
 import { readSafe, type RefusalCause } from './safe-read.ts'
@@ -267,8 +267,27 @@ export function mediaTypeOf(data: Buffer): string {
   }
 }
 
-/** Remove the worktree registration and the attempt directory. */
+/** Give the owner write and search permission on every directory under `dir`, never following a symlink (a link is not entered or changed). */
+function restoreWrite(dir: string): void {
+  try {
+    if (!lstatSync(dir).isDirectory()) return
+    chmodSync(dir, 0o700)
+    for (const name of readdirSync(dir)) restoreWrite(join(dir, name))
+  } catch {
+    // Not ours to change or already gone: the removal below leaves it.
+  }
+}
+
+/**
+ * Remove the worktree registration and the attempt directory. Best-effort after write permission is restored under the directory
+ * (a Go module cache is read-only by design): what still cannot be removed stays and is not an error, so the attempt's result stands.
+ */
 export async function cleanup(ws: Workspace): Promise<void> {
-  if (ws.base) await removeWorktree(ws.base.repository, ws.work)
-  rmSync(ws.root, { recursive: true, force: true })
+  restoreWrite(ws.root)
+  if (ws.base) await removeWorktree(ws.base.repository, ws.work).catch(() => undefined)
+  try {
+    rmSync(ws.root, { recursive: true, force: true })
+  } catch {
+    // A leftover is not a failure of the attempt.
+  }
 }
