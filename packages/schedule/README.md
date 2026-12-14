@@ -65,7 +65,7 @@ exit 1. `carryItem` prints one JSON record and exits 0 only when the Item ended 
 | [`src/workflow-choice.ts`](src/workflow-choice.ts) | The Workflow an Item's line names and the Accounts that can run it |
 | [`src/candidates.ts`](src/candidates.ts) | Which Items a Pass may take, and the paths each names |
 | [`src/pass.ts`](src/pass.ts) | `carryPass`, the loop over iterations with slots, the `work.show` cache and the Host wait |
-| [`src/lock.ts`](src/lock.ts) | `acquirePassLock`, the one-Pass-per-repository lock |
+| [`src/lock.ts`](src/lock.ts) | `acquirePassLock`, the one-Pass-per-repository lock; a Pass skips only the repositories another Pass holds |
 | [`src/report.ts`](src/report.ts) | The pass report Markdown and the notifier line |
 | [`src/held.ts`](src/held.ts) | Held Works and how they are worded |
 | [`src/notify.ts`](src/notify.ts) | `notifyPass` |

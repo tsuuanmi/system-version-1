@@ -13,10 +13,16 @@ function passLockName(home: string, canonicalRepository: string): string {
   return `\0system-carry:${createHash('sha256').update(`${systemDir}\0${canonicalRepository}`).digest('hex')}`
 }
 
-export async function acquirePassLock(home: string, repositories: string[]): Promise<{ release(): Promise<void> } | { busy: string }> {
+/**
+ * Takes the lock of each canonical repository, one by one. A repository whose lock another Pass holds is reported in `busy`
+ * (the Pass leaves it out); the locks taken stay held in `held` until `release`.
+ */
+export async function acquirePassLock(home: string, repositories: string[]): Promise<{ held: string[]; busy: string[]; release(): Promise<void> }> {
   if (process.platform !== 'linux') throw new Error(`the pass lock needs Linux abstract Unix sockets; this is ${process.platform}`)
   const sorted = [...new Set(repositories.map(canonicalRepo))].sort()
   const servers: Server[] = []
+  const held: string[] = []
+  const busy: string[] = []
   const release = async () => {
     await Promise.all(
       servers.map(
@@ -35,11 +41,15 @@ export async function acquirePassLock(home: string, repositories: string[]): Pro
         server.listen({ path: passLockName(home, repo) }, bound)
       })
       servers.push(server)
+      held.push(repo)
     } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') {
+        busy.push(repo)
+        continue
+      }
       await release()
-      if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') return { busy: repo }
       throw error
     }
   }
-  return { release }
+  return { held, busy, release }
 }

@@ -44,20 +44,23 @@ export interface CarryPassOptions {
  */
 export async function carryPass(host: HostClient, repoPaths: string[], options: CarryPassOptions, io: ItemsIo): Promise<number> {
   const seenCanon = new Set<string>()
-  const repos: string[] = []
+  const requested: string[] = []
   for (const raw of repoPaths.length ? repoPaths : ['.']) {
     const resolved = resolve(raw)
     const canon = canonicalRepo(resolved)
     if (seenCanon.has(canon)) continue
     seenCanon.add(canon)
-    repos.push(resolved)
+    requested.push(resolved)
   }
 
   const home = options.home ?? dshHomeFromEnv()
   const nowMs = () => (options.now ?? (() => new Date()))().getTime()
-  const lock = await acquirePassLock(home, repos)
-  if ('busy' in lock) {
-    io.err(`another pass is already running for ${lock.busy}\n`)
+  const lock = await acquirePassLock(home, requested)
+  for (const repo of lock.busy) io.err(`another pass is already running for ${repo}\n`)
+  const heldRepos = new Set(lock.held)
+  const repos = requested.filter((repo) => heldRepos.has(canonicalRepo(repo)))
+  if (repos.length === 0) {
+    await lock.release()
     return 0
   }
 
