@@ -36,8 +36,12 @@ const files = {
 
 const installBase = (): string => process.env.SYSTEM_INSTALL || join(homedir(), '.system')
 
-/** Run a command with its output shown and kept; resolves its status and output. */
-function capture(
+/**
+ * Run a command and keep its stdout for the caller (update.mjs reads it); resolves its status and output.
+ * Only the build steps (`corepack pnpm install` / `pnpm build`) show their output, on stderr so stdout stays clean:
+ * the output of a query (git, systemctl, the System CLI) is not written to the terminal.
+ */
+export function capture(
   command: string,
   args: string[],
   env: NodeJS.ProcessEnv,
@@ -49,7 +53,7 @@ function capture(
     let stdout = ''
     child.stdout.on('data', (data) => {
       stdout += data
-      process.stdout.write(data)
+      if (basename(command) === 'corepack') process.stderr.write(data)
     })
     child.on('error', (error) => done({ status: 127, stdout: `${error.message}\n` }))
     child.on('exit', (code) => done({ status: code ?? 1, stdout }))
