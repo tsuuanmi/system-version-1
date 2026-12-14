@@ -1,7 +1,7 @@
 /**
  * A Schedule (ADR-0020 decision 6; GLOSSARY Schedule): the file `~/.system/schedules/<name>.yaml` that says
  * when a Scheduled session starts and what it carries. `kind: items` carries the Ready Items of named
- * repositories; `kind: work` asks named questions of one Workflow (`workflow`, `repository`, `questions`, `at`); firing it is not built yet.
+ * repositories; `kind: work` asks named questions of one Workflow (`workflow`, `repository`, `questions`, `at`); `system items carry --schedule` fires it (i-198).
  * Times are systemd calendar expressions, checked with `systemd-analyze calendar` when it is on the PATH.
  */
 import { spawnSync } from 'node:child_process'

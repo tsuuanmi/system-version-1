@@ -69,7 +69,8 @@ function writePosition(file: string, position: Position): void {
 export async function fireWorkSchedule(host: HostClient, schedule: WorkSchedule, firing: WorkFiring, io: ItemsIo): Promise<number> {
   const date = firing.now().toISOString().slice(0, 10)
   const file = join(firing.install, 'schedule-state', `${firing.name}.json`)
-  const skipped = (id: string) => io.out(`${date} ${firing.name}: skipped, Work ${id} still running\n`)
+  const skipped = (id: string, status: 'running' | 'held') =>
+    io.out(`${date} ${firing.name}: skipped, Work ${id} ${status === 'held' ? 'held, needs the operator' : 'still running'}\n`)
   const lock = await acquirePassLock(firing.home, [join(firing.install, 'schedule-state', `${firing.name}.lock`)])
   try {
     if (lock.busy.length) {
@@ -102,7 +103,7 @@ export async function fireWorkSchedule(host: HostClient, schedule: WorkSchedule,
       try {
         const record = await call('work.show', { workId: position.work })
         if (record.state.status === 'running' || record.state.status === 'held') {
-          skipped(position.work)
+          skipped(position.work, record.state.status)
           return 0
         }
       } catch (error) {

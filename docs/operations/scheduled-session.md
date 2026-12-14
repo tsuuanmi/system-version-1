@@ -106,7 +106,7 @@ Item and merges nothing; read the report with `system work show <id>`.
 
 The position is the file `<install>/schedule-state/<name>.json` (`{ next, work? }`; `SYSTEM_INSTALL` or `~/.system`), written
 atomically after the submit, so a submit the Host refuses leaves it and the next firing retries the same question. While the
-Work in `work` is running or held, a firing prints `<date> <name>: skipped, Work <id> still running`, changes nothing and exits 0
+Work in `work` is running or held, a firing prints `<date> <name>: skipped, Work <id> still running` or, for a held one, `<date> <name>: skipped, Work <id> held, needs the operator`, changes nothing and exits 0
 (so does a firing while another one holds the lock). A Work that ended in any state, or one the Host does not know, does not skip.
 A Host that does not answer within the Pass's wait, an unknown Workflow or a state file that is not JSON of that shape fails the
 firing as a Pass fails (stderr, one notifier line, exit 1); a corrupt state file is kept, never reset.
