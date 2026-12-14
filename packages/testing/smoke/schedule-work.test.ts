@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { systemCli } from '../support/cli.ts'
+import { makeRepo } from '../support/repo.ts'
 import { withFakes } from '../support/fakes.ts'
 
 const cli = systemCli('system-schedule-work', { SYSTEM_OPERATOR_ID: 'tester' })
@@ -107,4 +108,26 @@ test('a firing while the last Work is held says it is held', async () => {
   assert.match(skipped.stdout, new RegExp(`^\\d{4}-\\d\\d-\\d\\d stuck: skipped, Work ${stuck} held, needs the operator\\n$`))
   assert.deepEqual(works(), before)
   assert.equal(readFileSync(join(install, 'schedule-state', 'stuck.json'), 'utf8'), position)
+})
+
+test("a question with {base} is stored with the full SHA of the Task's base commit", async () => {
+  const origin = makeRepo({ files: { 'README.md': 'x\n' }, remote: true, tmp: home })
+  const tip = origin.git('rev-parse', 'HEAD')
+  writeFileSync(hold, '')
+  const file = join(home, 'pinned.yaml')
+  writeFileSync(file, `kind: work\nworkflow: ask-test\nrepository: ${origin.dir}\nquestions: ["read /{base}/a and /{base}/b", "plain {x}"]\nat: daily\n`)
+  for (const expected of ['read /{base}/a and /{base}/b', 'plain {x}']) {
+    const res = fire(file)
+    assert.equal(res.status, 0, res.stderr)
+    const id = (JSON.parse(res.stdout) as { work: string }).work
+    const text = question(id).instructions
+    assert.equal(text, expected.replaceAll('{base}', tip))
+    assert.match(tip, /^[0-9a-f]{40}$/)
+    const events = (JSON.parse(cli.run(['work', 'show', id]).stdout) as { events: { input?: string }[] }).events
+    const task = events.find((e) => e.input)!.input!
+    const content = (JSON.parse(cli.run(['artifact', 'show', task]).stdout) as { envelope: { content: { base?: unknown } } }).envelope.content
+    const base = (JSON.parse(cli.run(['artifact', 'show', String(content.base)]).stdout) as { envelope: { content: { commit: string } } }).envelope.content
+    assert.equal(base.commit, tip)
+    for (let i = 0; i < 200 && status(id) === 'running'; i++) await new Promise((r) => setTimeout(r, 50))
+  }
 })

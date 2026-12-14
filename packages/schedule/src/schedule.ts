@@ -64,6 +64,8 @@ function parseWork(map: Record<string, unknown>, calendar: (e: string) => string
     if (!isAbsolute(path)) throw new Error(`repository: "${path}" is not an absolute path (or ~/...)`)
     schedule.repository = path
   }
+  if (!schedule.repository && schedule.questions.some((x) => x.includes('{base}')))
+    throw new Error("questions use {base}, the commit of the Task's base, so the Schedule needs a repository")
   schedule.at = times(map.at, calendar)
   return schedule
 }
