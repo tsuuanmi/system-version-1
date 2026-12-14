@@ -193,6 +193,36 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
   /** ckt-7: the branch an intent publishes against: its `base` param (a milestone branch) or the configured base. */
   const baseOf = (params: EffectIntent['params']): string => (typeof params.base === 'string' ? params.base : config.base)
 
+  /** A remote on exactly github.com: its `owner/name` and whether it is https. Any other host, or a URL that does not parse, is none. */
+  function githubRemote(url: string): { slug: string; https: boolean } | undefined {
+    let host: string
+    let path: string
+    let https = false
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+      // A URL with a scheme (git-clone URLS section), parsed by the WHATWG parser.
+      let parsed: URL
+      try {
+        parsed = new URL(url)
+      } catch {
+        return undefined
+      }
+      host = parsed.hostname
+      path = parsed.pathname
+      https = parsed.protocol === 'https:'
+    } else {
+      // The scp-like form `[user@]host:path`, which git takes when no `/` comes before the first `:`.
+      const colon = url.indexOf(':')
+      if (colon < 0 || url.slice(0, colon).includes('/')) return undefined
+      host = url.slice(url.lastIndexOf('@', colon) + 1, colon)
+      path = url.slice(colon + 1)
+    }
+    if (host.toLowerCase() !== 'github.com') return undefined
+    const parts = path.split('/').filter(Boolean)
+    if (parts.length !== 2) return undefined
+    const name = parts[1]!.endsWith('.git') ? parts[1]!.slice(0, -4) : parts[1]!
+    return name ? { slug: `${parts[0]}/${name}`, https } : undefined
+  }
+
   async function target(intent: EffectIntent) {
     const tree = treeOf(intent.subject)
     // ckt-7: a `base` param is a Batch branch of the subject repository (its `.system/repository.yaml` names the prefix).
@@ -202,13 +232,14 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
     }
     const url = (await git(tree.repository, ['remote', 'get-url', config.remote])).trim()
     // ADR-0043: GitHub is the forge when `repository` is set or the remote is on github.com; any other remote has none.
-    const github = config.repository ?? /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/.exec(url)?.[1]
+    const remote = githubRemote(url)
+    const github = remote ? (config.repository ?? remote.slug) : config.repository
     const forge: Forge = github ? 'github' : 'none'
     const slug = github ?? withoutUserinfo(url)
     // The token is GitHub's: it never goes to another host.
     const token = forge === 'github' ? await deps.token() : undefined
     const env: Record<string, string> =
-      token && url.startsWith('https://')
+      token && remote?.https
         ? {
             GIT_CONFIG_COUNT: '1',
             GIT_CONFIG_KEY_0: 'http.extraHeader',
