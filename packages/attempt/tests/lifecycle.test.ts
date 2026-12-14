@@ -524,7 +524,7 @@ test('a capture that outlasts the time limit and the stall clock after the turn 
     request: req,
     dir: join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_')),
     timeoutMs: 50,
-    stallMs: 50,
+    stallMs: 400,
     cancelReason: 'cancelled; stopped',
     log: () => 'log\n',
     turn: async (ctx) => {
@@ -535,4 +535,44 @@ test('a capture that outlasts the time limit and the stall clock after the turn 
   })
   assert.equal(result.status, 'succeeded', result.reason)
   assert.ok(result.outputs.report)
+})
+
+test('a capture that makes no progress for the stall limit ends the attempt as a stall, and one that keeps storing outputs is not cut', async () => {
+  const slowPuts = (ms: number | 'never') => {
+    const { artifacts } = memoryArtifacts()
+    return new Proxy(artifacts, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target)
+        return typeof value === 'function' && String(key).startsWith('put')
+          ? (...args: unknown[]) => (ms === 'never' ? new Promise(() => {}) : new Promise((r) => setTimeout(r, ms)).then(() => value.apply(target, args)))
+          : typeof value === 'function'
+            ? value.bind(target)
+            : value
+      },
+    })
+  }
+  const go = (artifacts: ReturnType<typeof slowPuts>, outputs: string[]) => {
+    const req = request(outputs)
+    return runAttempt({
+      artifacts,
+      ref: 'x/y',
+      executor,
+      request: req,
+      dir: join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_')),
+      stallMs: 100,
+      cancelReason: 'cancelled; stopped',
+      log: () => 'log\n',
+      turn: async (ctx) => {
+        for (const slot of outputs) writeFileSync(join(ctx.ws.outputs, slot), 'done')
+        ctx.activity()
+        return { usage: { input: 1, output: 1 } } as never
+      },
+    })
+  }
+  const hung = await go(slowPuts('never'), ['report'])
+  assert.equal(hung.status, 'failed')
+  assert.match(hung.reason!, /^attempt stalled: no output for /)
+  assert.equal(hung.failure?.kind, 'timeout')
+  const steady = await go(slowPuts(60), ['a', 'b', 'c'])
+  assert.equal(steady.status, 'succeeded', steady.reason)
 })
