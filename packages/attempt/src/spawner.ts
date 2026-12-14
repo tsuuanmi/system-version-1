@@ -43,7 +43,8 @@ export function subprocessSpawner(subprocess: SubprocessRuntime): Spawner {
 export function lazyVersion(subprocess: SubprocessRuntime, command: string): () => Promise<string> {
   let asked: Promise<string> | undefined
   return () => {
-    asked ??= (async () => {
+    // A probe that read nothing is not kept: the next call asks again.
+    const probe = (asked ??= (async () => {
       try {
         const handle = subprocess.spawn({
           argv: [command, '--version'],
@@ -57,7 +58,10 @@ export function lazyVersion(subprocess: SubprocessRuntime, command: string): () 
         // A managed Chrome that is not installed yet has no version to report.
         return ''
       }
-    })()
-    return asked
+    })())
+    void probe.then((text) => {
+      if (text === '' && asked === probe) asked = undefined
+    })
+    return probe
   }
 }
