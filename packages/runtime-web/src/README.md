@@ -10,6 +10,7 @@
 - [sites.ts](sites.ts) — the Site registry: the shipped UI maps and the files of the row's `sites`; nothing names a Site.
 - [session.ts](session.ts) — `BrowserSession`: one Chrome and one private Xvfb per Account, a tab per attempt, one composing at a time, a sign-in reserving the whole browser.
 - [launch.ts](launch.ts) — Chrome on a profile: prepared profile, headed launch, the profile's lock, killing only a Chrome this process started.
+- [machine.ts](machine.ts) — an Account's browser on another Machine: the `ssh` argv from config, the JSON probe and its refusals, the one `ssh` command that starts Xvfb and Chrome and carries the CDP pipe, and the flock's `free` and `end`.
 - [chrome.ts](chrome.ts) — which Chrome (`chromePath`, `CHROME_PATH`, a recent system one on `PATH`, the pinned managed one) and its install on first use.
 - [display.ts](display.ts) — the private Xvfb every browser runs on, `findXvfb` and `findVnc`.
 - [login.ts](login.ts) — sign-in: cookie import, or by hand in a window; the signed-in check.

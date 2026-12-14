@@ -3,6 +3,7 @@
  * Every clock is a number of seconds with a generous default; the UI map's `settings` hold the Site's own.
  */
 import { fileSettings, homeUrl, type UiMap } from './driver/index.ts'
+import type { MachineSettings } from './machine.ts'
 
 export interface WebConfig {
   /** The Chrome user-data directory: the signed-in session. Owner-only; never shared. */
@@ -39,6 +40,8 @@ export interface WebConfig {
    * means an output may have been cut short (WW5c).
    */
   maxOutsideChars: number
+  /** The Machine the Account's Chrome runs on (ADR-0040); absent, it runs on this computer, on `profileDir`. */
+  machine?: MachineSettings
 }
 
 /** The clocks of an account that sets none, in seconds: generous, because a wait that sees progress is not cut while it continues. */
@@ -69,7 +72,7 @@ export const launchTimeoutMs = (web: Pick<WebConfig, 'timeouts'>): number => clo
 export const navigationMs = (web: Pick<WebConfig, 'timeouts'>): number => clockMs(web, 'loadBackstop')
 
 /** What a launch of Chrome, and the session that owns it, read of an Account's settings. */
-export type LaunchConfig = Pick<WebConfig, 'profileDir' | 'executablePath' | 'managedDir' | 'timeouts' | 'keepChromeSeconds'>
+export type LaunchConfig = Pick<WebConfig, 'profileDir' | 'executablePath' | 'managedDir' | 'timeouts' | 'keepChromeSeconds' | 'machine'>
 
 /** The settings of an Account that sets none: the Site's home (its map's `site`), a temporary chat when the Site has one. */
 export function webDefaults(profileDir: string, map: UiMap): WebConfig {

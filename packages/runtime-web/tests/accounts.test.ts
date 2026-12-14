@@ -329,3 +329,33 @@ test('an Account on a Site whose map sets `answerStableMs: 0` is accepted: the m
     ['web/fake-other/zero'],
   )
 })
+
+test('an Account whose machine is not in the row, or whose machine is malformed, is refused with that reason, and an Account without machine is as before', () => {
+  const { listings, workers } = mount(
+    [
+      { ref: 'web/chatgpt/a' },
+      { ref: 'web/chatgpt/b', machine: 'nowhere' },
+      { ref: 'web/chatgpt/c', machine: 'bad' },
+      { ref: 'web/chatgpt/d', machine: 'twin' },
+      { ref: 'web/chatgpt/e', machine: 'rel' },
+    ],
+    {
+      machines: [
+        { name: 'bad', ssh: { host: 'h', user: 'u', port: 70000, identityFile: 'k', knownHostsFile: 'kh' }, home: '/home/u/system' },
+        { name: 'rel', ssh: { host: 'h', user: 'u', identityFile: 'k', knownHostsFile: 'kh' }, home: 'relative' },
+        { name: 'twin', ssh: { host: 'h', user: 'u', identityFile: 'k', knownHostsFile: 'kh' }, home: '/home/u/system' },
+        { name: 'twin', ssh: { host: 'h', user: 'u', identityFile: 'k', knownHostsFile: 'kh' }, home: '/home/u/system' },
+      ],
+    },
+  )
+  const [plain, nowhere, bad, twin, rel] = reasons(listings)
+  assert.equal(plain, 'registered')
+  assert.match(nowhere!, /the machine nowhere is not in the row's machines; they are: bad, rel, twin/)
+  assert.match(bad!, /ssh\.port is 70000/)
+  assert.match(twin!, /the machine twin is given twice/)
+  assert.match(rel!, /home is relative; it is an absolute directory/)
+  assert.deepEqual(
+    workers.map((w) => w.ref),
+    ['web/chatgpt/a'],
+  )
+})

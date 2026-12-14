@@ -66,6 +66,7 @@ export function failureOf(error: AskError): FailureFields | undefined {
   if (error.code === 'signed_out') return { kind: 'signed-out', cause: 'reauth_required' }
   if (error.code === 'challenge') return { kind: 'signed-out', cause: 'challenge' }
   if (error.code === 'send_unknown' || error.code === 'site_error') return { kind: 'site', cause: error.code }
+  if (error.code === 'machine_link') return { kind: 'adapter', cause: 'machine-link' }
   if (error.code === 'browser_failed' || (error.code === 'timeout' && error.stage === 'launch')) return { kind: 'adapter', cause: error.code }
   if (error.code === 'timeout') return { kind: 'site', cause: error.code }
   if (error.code === 'ui_drift' || error.code === 'invalid_request') return { kind: 'process', cause: error.code }
@@ -100,8 +101,10 @@ export function webWorker(account: WebAccount, artifacts: Artifacts, attemptsDir
       },
       version: account.version,
       run: (request) => webAttempt({ ...account, session }, artifacts, attemptsDir, request),
-      // A lost attempt's browser is gone once no Chrome but this process's own holds the profile.
-      gone: async () => session.foreignHolder() === undefined,
+      // A lost attempt's browser is gone once no Chrome but this process's own holds the profile; on a Machine, once its flock can be taken.
+      gone: () => session.gone(),
+      // Only a Machine's lock file names what to end: the processes that hold it (a local Chrome is ended by its identity, which is not kept).
+      ...(account.web.machine ? { end: () => session.endHolders() } : {}),
     },
     unavailable,
   )

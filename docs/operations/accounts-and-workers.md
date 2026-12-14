@@ -324,6 +324,8 @@ The `review` Workflow needs one Role, `critique.synthesis`, on an Account of the
 The ref is `web/<site>/<name>` with `<site>` equal to the entry's `site`, which picks the shipped UI map and the Site's
 defaults (an unknown site is refused with the list of Sites; the shipped ones are in [ui/README.md](../../packages/runtime-web/ui/README.md)).
 
+An Account's browser may run on another computer over ssh (`machine:` on the Account, `machines` on the row): [Adding a Machine](machines.md).
+
 With the row off there are no web Accounts: `system workers` lists none, and `system workers login`
 or `recheck` of a web ref says it is not registered. The row reads no other row's config.
 

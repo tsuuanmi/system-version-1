@@ -10,12 +10,13 @@ import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { lazyVersion } from '@system/attempt'
 import type { Artifacts } from '@system/artifacts/contract'
 import { systemPath, TIERS, type Capabilities, type RemoteSignIn, type SignInReport, type SignInStep, type WorkerStatus } from '@system/work/contract'
-import { discoverChrome } from './chrome.ts'
+import { CHROME_LOCK, discoverChrome } from './chrome.ts'
 import { CLOCKS, webDefaults, type WebConfig } from './config.ts'
 import { XVFB_MISSING, findXvfb } from './display.ts'
 import type { PowerTier } from './driver/index.ts'
 import { AccountHealth, HEALTH_DEFAULTS, type HealthSettings } from './health.ts'
 import { webLogin } from './login.ts'
+import { machineChromePath, machineSettings, probeMachine, type SshSettings } from './machine.ts'
 import { recheck, type RecheckReport } from './recheck.ts'
 import { startRemoteLogin, type RemoteSession } from './remote-login.ts'
 import { sessionOf, type BrowserSession } from './session.ts'
@@ -66,6 +67,16 @@ export interface WebAccountSettings {
   keepChromeSeconds?: number
 }
 
+/** Another computer a web Account's browser may run on (ADR-0040): reached only over `ssh`, with the host, user and key given here. */
+export interface MachineConfig {
+  /** What an Account's `machine` names. */
+  name: string
+  /** The `ssh` call: the key and the pinned host keys are files, relative to $DSH_HOME/system unless absolute. */
+  ssh: SshSettings
+  /** The directory on the Machine (absolute) that holds the profiles (`web/<site>/<name>`), their lock files and the lock's Chrome (`browsers/`). */
+  home: string
+}
+
 export interface AccountConfig extends WebAccountSettings {
   /** `web/<site>/<name>`. */
   ref: string
@@ -74,6 +85,8 @@ export interface AccountConfig extends WebAccountSettings {
   capabilities: string[]
   /** Free text for people; shown in `system workers`. */
   label?: string
+  /** The `name` of one of the row's `machines`: the Account's Chrome and its display run there, over `ssh` (no `profileDir` or `chromePath`: they are on the Machine). Absent, they run on this computer. */
+  machine?: string
   /** Wall-clock limit of one attempt, in minutes; overrides the row's. */
   attemptTimeoutMinutes?: number
   /** How many attempts run at once on the Account, each in a tab of its one Chrome; overrides the row's. */
@@ -91,6 +104,8 @@ export interface Config {
   keepChromeSeconds?: number
   /** UI map files of more Sites, or of a shipped Site's id to replace it: paths relative to $DSH_HOME/system unless absolute, each named `<site>.ui.yaml` (or `.ui.json`). Read when the row starts. */
   sites?: string[]
+  /** The other computers Accounts may run their browsers on (`machine:` of an Account); the Machine is probed once when the row starts. */
+  machines?: MachineConfig[]
   accounts?: AccountConfig[]
 }
 
@@ -101,6 +116,7 @@ const accountSchema = Schema.object({
     .required()
     .description('Workflow roles and capabilities granted to this account beyond the web runtime abilities and map tiers.'),
   label: Schema.string().description('Human-readable label shown for this account in system workers.'),
+  machine: Schema.string().description('Name of one of the row machines: the Chrome of this account runs there over ssh; absent, on this computer.'),
   attemptTimeoutMinutes: Schema.number().description('Optional wall-clock backstop in minutes for one attempt on this account, overriding the row setting.'),
   maxConcurrentAttempts: Schema.number().description(
     'Maximum concurrent attempts for this account, each in a tab of its one Chrome, overriding the row setting.',
@@ -124,6 +140,21 @@ const accountSchema = Schema.object({
     'Seconds the Chrome of this account stays up with no tab open before it is ended, overriding the row setting; 0 ends it with its last tab.',
   ),
 })
+const machineSchema = Schema.object({
+  name: Schema.string().required().description('The name an account gives in its machine key.'),
+  ssh: Schema.object({
+    host: Schema.string().required().description('Host name or address of the machine.'),
+    user: Schema.string().required().description('The user of the machine that owns the profiles and browsers (a user of its own).'),
+    port: Schema.number().description('The ssh port (default: the ssh default).'),
+    identityFile: Schema.string().required().description('The private key, relative to $DSH_HOME/system unless absolute; only this key is offered.'),
+    knownHostsFile: Schema.string()
+      .required()
+      .description('The pinned host keys, relative to $DSH_HOME/system unless absolute; a host not in it, or with another key, is refused.'),
+  })
+    .required()
+    .description('How to reach the machine over ssh: every call uses BatchMode and strict host-key checking.'),
+  home: Schema.string().required().description('Absolute directory on the machine holding web/<site>/<name> profiles, their lock files and browsers/.'),
+})
 export const Config: Schema<Config> = Schema.object({
   attemptTimeoutMinutes: Schema.number().description('Optional row-wide wall-clock backstop in minutes for one web attempt (none by default).'),
   maxConcurrentAttempts: Schema.number().description('Row-wide maximum number of concurrent attempts per account (default 1).'),
@@ -134,6 +165,11 @@ export const Config: Schema<Config> = Schema.object({
     .default(undefined as never)
     .description(
       'UI map files of additional sites, or replacing a shipped one of the same id; relative to $DSH_HOME/system unless absolute. Read when the row starts.',
+    ),
+  machines: Schema.array(machineSchema)
+    .default(undefined as never)
+    .description(
+      'Other computers whose accounts run their browser there over ssh; each is probed when the row starts and refuses its accounts with the gaps it has.',
     ),
   accounts: Schema.array(accountSchema).default([]).description('Configured web worker accounts owned and registered by this row.'),
 }) as Schema<Config>
@@ -172,9 +208,33 @@ export function apply(ctx: Context, config: Config = {}): void {
     process.stderr.write(`system host: runtime-web: ${line}\n`)
   }
   const disposers = new Set<() => void>()
+  let closed = false
+  // The Machines of the row by name: their ssh settings with the files made absolute, or why one cannot be used.
+  const machines = new Map<string, { name: string; ssh: SshSettings; home: string } | string>()
+  for (const machine of config.machines ?? []) {
+    const file = (path: string) => (isAbsolute(path) ? path : systemPath(ctx, path))
+    const problem = machines.has(machine.name)
+      ? `the machine ${machine.name} is given twice`
+      : !machine.name || !machine.ssh?.host || !machine.ssh.user || !machine.ssh.identityFile || !machine.ssh.knownHostsFile
+        ? `the machine ${machine.name} needs a name, ssh.host, ssh.user, ssh.identityFile and ssh.knownHostsFile`
+        : machine.ssh.port !== undefined && !(Number.isInteger(machine.ssh.port) && machine.ssh.port >= 1 && machine.ssh.port <= 65535)
+          ? `the machine ${machine.name}: ssh.port is ${machine.ssh.port}; it must be a port number`
+          : !machine.home?.startsWith('/')
+            ? `the machine ${machine.name}: home is ${machine.home}; it is an absolute directory on the machine`
+            : undefined
+    machines.set(
+      machine.name,
+      problem ?? {
+        name: machine.name,
+        home: machine.home,
+        ssh: { ...machine.ssh, identityFile: file(machine.ssh.identityFile), knownHostsFile: file(machine.ssh.knownHostsFile) },
+      },
+    )
+  }
   const remotes = new Map<string, RemoteSession>()
   ctx.effect(
     () => () => {
+      closed = true
       for (const dispose of [...disposers]) dispose()
     },
     'web worker registrations',
@@ -196,6 +256,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   const failed = new Map<string, string>()
   const login = async (ref: string, cookies: string | undefined): Promise<SignInReport> => {
     const { web, site, session } = account(ref)
+    if (web.machine) throw new Error(`${ref} runs its browser on machine ${web.machine.name}; a sign-in on a Machine is not available yet`)
     // A sign-in runs its own Chrome on the profile, where a person can see it: no attempt has a tab meanwhile.
     const release = await session.reserve(`a sign-in of ${ref} is running`)
     try {
@@ -206,6 +267,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
   const loginRemote = async (ref: string): Promise<RemoteSignIn> => {
     const { web, site, session: browser } = account(ref)
+    if (web.machine) throw new Error(`${ref} runs its browser on machine ${web.machine.name}; a sign-in on a Machine is not available yet`)
     if (remotes.has(ref))
       throw new Error(`a remote sign-in of ${ref} is already running: finish it, or cancel it (system workers login ${ref} --remote, then Ctrl-C)`)
     const release = await browser.reserve(`a remote sign-in of ${ref} is running`)
@@ -263,14 +325,25 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (!(TIERS as readonly string[]).includes(tier)) throw new Error(`models.${tier} is not a tier; the tiers are ${TIERS.join(', ')}`)
     const name = entry.ref.split('/')[2] ?? 'default'
     const system = systemPath(ctx)
-    if (!findXvfb()) throw new Error(XVFB_MISSING)
+    // An Account with a `machine` runs its Chrome and display there; its profile and Chrome are the Machine's (the probe checked them), and this computer's own
+    // directory of the Account only keeps its health record.
+    const where = entry.machine === undefined ? undefined : machines.get(entry.machine)
+    if (entry.machine !== undefined && where === undefined)
+      throw new Error(`the machine ${entry.machine} is not in the row's machines; they are: ${[...machines.keys()].join(', ') || 'none'}`)
+    if (typeof where === 'string') throw new Error(where)
+    if (where && (entry.chromePath !== undefined || entry.profileDir !== undefined))
+      throw new Error(
+        `profileDir and chromePath name places on this computer; an Account on machine ${where.name} has its profile and Chrome under the machine's home`,
+      )
+    if (!where && !findXvfb()) throw new Error(XVFB_MISSING)
     const browsers = systemPath(ctx, 'browsers')
     const chromePath = entry.chromePath
-    const command = discoverChrome(chromePath, { managedDir: browsers }).path
+    const command = where ? machineChromePath(where.home) : discoverChrome(chromePath, { managedDir: browsers }).path
     const profile = entry.profileDir ?? join(system, 'web', site.id, name)
     const defaults = webDefaults(isAbsolute(profile) ? profile : systemPath(ctx, profile), site.map)
     const web: WebConfig = {
       ...defaults,
+      ...(where ? { machine: machineSettings(where, site.id, name) } : {}),
       ...(chromePath ? { executablePath: chromePath } : {}),
       managedDir: browsers,
       keepChromeSeconds,
@@ -302,7 +375,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     const healthSettings: HealthSettings = { cooldownSeconds, driftFailures }
     // The Account's state lives in its directory, beside the profile, and survives a restart.
     const health = new AccountHealth(web.profileDir, entry.ref, { log, settings: healthSettings })
-    const version = lazyVersion(subprocess, command)
+    // A Machine's Chrome is the lock's, whose version is known without running it.
+    const version = where ? async () => `Google Chrome ${CHROME_LOCK.version}` : lazyVersion(subprocess, command)
     const offered = [...new Set([...entry.capabilities, ...offeredTiers(site.map, entry.models)])]
     // `site.<id>` lets a Workflow step name the Site. What every Account of the Site can do is the map's (`site.abilities`, `web.*` only); the Roles and Tiers are the entry's and the Power control's.
     const all = [...new Set([`site.${site.id}`, ...(site.map.site?.abilities ?? []), ...offered])]
@@ -344,6 +418,17 @@ export function apply(ctx: Context, config: Config = {}): void {
     return { command, version, capabilities: all, unavailable: () => health.unavailable() ?? session.busy() }
   }
 
+  // One probe of each Machine, whoever asks first; a probe that throws refuses with its message, never the Host.
+  const probes = new Map<string, Promise<string | undefined>>()
+  const probed = (machine: { name: string; ssh: SshSettings; home: string }): Promise<string | undefined> => {
+    let probe = probes.get(machine.name)
+    if (!probe) {
+      // The paths of an Account are not needed to probe: the Machine's tools, home and Chrome are the same for all of its Accounts.
+      probe = probeMachine(machineSettings(machine, 'probe', 'probe')).catch((error: Error) => `machine ${machine.name} could not be probed: ${error.message}`)
+      probes.set(machine.name, probe)
+    }
+    return probe
+  }
   for (const entry of config.accounts ?? []) {
     // Listed whether or not it registers: `system workers` shows a refused Account with its reason; its Worker, once registered, supplies the same view.
     const status: WorkerStatus = {
@@ -364,17 +449,42 @@ export function apply(ctx: Context, config: Config = {}): void {
         version: () => version(),
       }),
     )
-    try {
-      const registered = register(entry)
+    const accepted = (registered: ReturnType<typeof register>) => {
       status.available = true
       status.reason = 'registered'
       status.command = registered.command
       status.capabilities = registered.capabilities
       version = registered.version
       unavailable = registered.unavailable
-    } catch (error) {
-      status.reason = (error as Error).message
+    }
+    const refused = (error: Error) => {
+      status.reason = error.message
       failed.set(entry.ref, status.reason)
     }
+    if (entry.machine === undefined) {
+      try {
+        accepted(register(entry))
+      } catch (error) {
+        refused(error as Error)
+      }
+      continue
+    }
+    // An Account on a Machine is registered once the Machine has been probed: `system workers` shows it as registering until then, and as
+    // refused, with each gap and its fix, when the probe finds one. The probe runs once per Machine.
+    const target = machines.get(entry.machine)
+    if (typeof target === 'string' || target === undefined) {
+      try {
+        register(entry)
+      } catch (error) {
+        refused(error as Error)
+      }
+      continue
+    }
+    void (async () => {
+      const gaps = await probed(target)
+      if (closed) return
+      if (gaps) return refused(new Error(gaps))
+      accepted(register(entry))
+    })().catch((error: Error) => refused(error))
   }
 }

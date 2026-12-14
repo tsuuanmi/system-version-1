@@ -2,7 +2,7 @@
 type: operations
 status: active
 reviewed: 2026-11-26
-related: [operations/install-and-update, operations/releases, operations/accounts-and-workers, operations/scheduled-session, operations/using-system, operations/recovery]
+related: [operations/install-and-update, operations/releases, operations/accounts-and-workers, operations/machines, operations/scheduled-session, operations/using-system, operations/recovery]
 ---
 
 # Runbook
@@ -24,6 +24,8 @@ so a Host must run for them.
   — Updating the installed release, rolling it back, and the dev branch.
 - [Accounts and Workers](accounts-and-workers.md)
   — The profile config, Accounts and their slots, and the Antigravity and web Workers.
+- [Machines](machines.md)
+  — Adding another computer a web Account's browser runs on over ssh, and checking it.
 - [The scheduled session](scheduled-session.md)
   — The deterministic caller, Schedules, the check before a pass and the notifier.
 - [Using System](using-system.md)

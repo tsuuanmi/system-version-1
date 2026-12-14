@@ -108,6 +108,25 @@ radios at once, with no Power slider, so its Accounts name `models` for the tier
 Latest, frontier: Latest}`: the three alike for now). The map never clicks `[data-model-picker-view-toggle]`, the
 picker of Work mode, which leaves the Account in Work. Power stays in the map format and the driver for other maps.
 
+### A Machine: the browser on another computer
+
+An Account with `machine: <name>` runs its Chrome and Xvfb on a Machine of the row's `machines` (`name`, `ssh: {host, user, port?,
+identityFile, knownHostsFile}`, `home`) instead of this computer; without `machine` it behaves as above. How to add one, check it
+and what it needs is in [Adding a Machine](../../docs/operations/machines.md); the decision is
+[ADR-0040](../../docs/decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md). The code is [src/machine.ts](src/machine.ts).
+
+- **Register:** one `ssh` probe (`BatchMode`, strict host keys, the configured known_hosts) that prints JSON: `Xvfb`, `x11vnc`,
+  `flock`, `dpkg-deb`, a writable `home` and the lock's Chrome under `<home>/browsers/google-chrome/<version>`, unpacked by the probe
+  (held to the lock's sha256) when missing. A gap refuses the Account, and `system workers` shows the gap and the command that fixes it.
+  The Account is `registering` until the probe answers.
+- **Launch:** one `ssh` command starts Xvfb and Chrome; Patchright drives that Chrome over `--remote-debugging-pipe` (descriptors 3 and 4
+  on the command's stdin and stdout), through an `executablePath` wrapper. Nothing listens on a port of the Machine.
+- **Profile and lock:** `<home>/web/<site>/<name>` and a lock file beside it, held with `flock` by the command for as long as anything it
+  started lives. A held lock refuses the launch; `SingletonLock` is removed only while the flock is held.
+- **Lost link:** the `ssh` ending is a dead Chrome, and its open tabs fail with the code `machine_link` (`adapter`, cause `machine-link`).
+  `gone` is true only when the Machine's flock can be taken, and `end` ends only the processes that hold the lock file.
+- **Not yet:** a sign-in (`login`, `login --remote`) on a Machine, moving a profile between Machines, and a cap of browsers per Machine.
+
 ### Concurrency: one Chrome, a tab per attempt
 
 Chrome locks a profile, so an Account has one Chrome and each attempt is a tab of it ([session.ts](src/session.ts)).
@@ -181,7 +200,7 @@ the Host log and `lastNotice`.
 `AskErrorCode` in [src/ask.ts](src/ask.ts) is the one list, the same for every Site. The Worker turns it into
 routing's failure fields (`failureOf` in [src/worker.ts](src/worker.ts)): `rate_limited` is `quota`, `signed_out` and
 `challenge` are `signed-out`, `attach_failed` is `attach`, `send_unknown`, `site_error`, non-launch `timeout` and `network`
-are `site`, `browser_failed`, launch `timeout` and `session_broken` are `adapter`, `ui_drift`, `invalid_request` and
+are `site`, `browser_failed`, launch `timeout`, `session_broken` and `machine_link` (cause `machine-link`) are `adapter`, `ui_drift`, `invalid_request` and
 unexpected non-`ProviderError` exceptions are `process`, and `aborted` stays a cancel.
 
 | Code | When | What the operator or caller does |
@@ -196,6 +215,7 @@ unexpected non-`ProviderError` exceptions are `process`, and `aborted` stays a c
 | `invalid_request` | the request itself: a Site the Account is not on, an unknown model or tier level, a prompt over `settings.maxPromptBytes` | fix the Workflow or the Account's `models`; the message says what |
 | `send_unknown` | the prompt may have been sent and nothing shows it | not resent on the same page; the step runs again on another Account ([ADR-0031](../../docs/decisions/ADR-0031-a-web-site-failure-is-outside-a-stale-ui-map-is-process.md)); the chat on the Site can still be read |
 | `browser_failed` | Chrome did not start or ended, a profile held by another Chrome, a sign-in holds the browser | check `chromePath`, Xvfb and who holds the profile; `work retry` |
+| `machine_link` | the `ssh` to the Account's Machine ended and its Chrome with it | `work retry`; the slot frees once the Machine's flock can be taken ([a Machine](#a-machine-the-browser-on-another-computer)) |
 | `failed` | anything else. A missing or empty output block ends `adapter`/`no-output`; more than `maxOutsideChars` (default 200) outside the blocks and two rendered blocks of one name are `adapter` failures with their own causes (`outside-blocks`, `ambiguous-output`) | read the message and the attempt's `evidence` |
 
 A failed attempt keeps the page's `screenshot` and a structure-only `snapshot` (tags, attribute names, the values of

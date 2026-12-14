@@ -14,9 +14,11 @@ import { after, test } from 'node:test'
 import type { BrowserContext } from 'patchright-core'
 import { TIMEOUT_DEFAULTS } from '../src/config.ts'
 import type { Display } from '../src/display.ts'
+import { askError } from '../src/ask.ts'
 import { Failure } from '../src/failure.ts'
 import { defaultProc, launchBounded } from '../src/launch.ts'
 import { BrowserSession, sessionOf } from '../src/session.ts'
+import { failureOf } from '../src/worker.ts'
 import { realSubprocess } from '../../testing/support/process.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'system-session-'))
@@ -837,4 +839,56 @@ test("a session made after a dispose during a sign-in is busy with the sign-in's
   done()
   await d.dispose()
   assert.equal(sessionOf(options('signin-profile')).busy(), undefined)
+})
+
+test("the ssh of a Machine's session ending fails its open tabs as adapter machine-link, and gone stays false until the Machine's flock can be taken", async () => {
+  const chrome = new FakeContext()
+  const machine = {
+    name: 'm1',
+    home: join(root, 'machine-home'),
+    profile: join(root, 'machine-home', 'web', 'p'),
+    lock: join(root, 'machine-home', 'web', 'p.lock'),
+    ssh: { host: 'h', user: 'u', identityFile: 'id', knownHostsFile: 'kh' },
+  }
+  const flock = { free: false, ended: 0 }
+  const s = new BrowserSession({
+    web: { profileDir: join(root, `profile-${count++}`), timeouts: { ...TIMEOUT_DEFAULTS }, machine },
+    subprocess: realSubprocess(),
+    display: async (): Promise<Display> => ({ display: ':stand-in', pid: 0, env: {}, stop: async () => {} }),
+    launcher: async () => chrome as unknown as BrowserContext,
+    link: {
+      free: async () => flock.free,
+      end: async () => {
+        flock.ended += 1
+        return flock.free
+      },
+    },
+  })
+  const tab = await s.tab()
+  tab.check()
+  // The ssh ends: Chrome is dead, with the tab open.
+  chrome.emit('close')
+  let failure: Failure | undefined
+  try {
+    tab.check()
+  } catch (error) {
+    failure = error as Failure
+  }
+  assert.equal(failure?.code, 'machine_link')
+  assert.deepEqual(failureOf(askError(failure, 'wait', undefined, 'web/chatgpt/1')), { kind: 'adapter', cause: 'machine-link' })
+  // The slot is freed only once the Machine's flock is free; an end asks the Machine to end what holds it.
+  assert.equal(await s.gone(), false)
+  assert.equal(await s.endHolders(), false)
+  flock.free = true
+  assert.equal(await s.gone(), true)
+  assert.equal(flock.ended, 1)
+  await tab.release()
+})
+
+test('a session without a Machine says gone from the profile lock alone, as before', async () => {
+  const s = new BrowserSession({
+    web: { profileDir: join(root, `profile-${count++}`), timeouts: { ...TIMEOUT_DEFAULTS } },
+    subprocess: realSubprocess(),
+  })
+  assert.equal(await s.gone(), true)
 })

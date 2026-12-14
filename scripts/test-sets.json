@@ -24,7 +24,8 @@
     "packages/runtime-web/tests/ui-engine-read.test.ts",
     "packages/runtime-web/tests/site-check.test.ts",
     "packages/runtime-web/tests/conformance.test.ts",
-    "packages/testing/smoke/chatgpt-web.test.ts"
+    "packages/testing/smoke/chatgpt-web.test.ts",
+    "packages/testing/smoke/web-machine.test.ts"
   ],
   "install-guide": [
     "packages/testing/smoke/install-guide.test.ts"

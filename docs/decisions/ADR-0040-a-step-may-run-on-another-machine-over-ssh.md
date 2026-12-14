@@ -13,8 +13,8 @@ Accepted 2026-12-14. The operator settled these decisions on 2026-12-10 in a gri
 [RES-0015](../research/RES-0015-orca-study.md), and on 2026-12-14 in a second one over PROP-0008 (pull request #1270)
 changed four of them for the web Runtime: its attempts come first (decision 9), before the stable release but
 outside its candidate (decision 10), with a dedicated user in place of the Sandbox (decision 3) and a browser profile
-that moves between Machines (decision 8). For checks and CLI attempts the record is unchanged. Nothing here is
-implemented.
+that moves between Machines (decision 8). For checks and CLI attempts the record is unchanged. Implemented so far: a
+web Account's browser on a Machine ([how to add one](../operations/machines.md)); nothing else here is.
 
 ## Context
 
