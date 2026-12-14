@@ -384,7 +384,9 @@ System's own records: it stores a fixed Research question (a `task@1`, the same
 Artifact ID every time; its answer cites an English Wikipedia page the citation
 verifier can read, so it measures the Website Worker and not a third-party site)
 and runs `packages/workflows/research.yaml` on it once on each registered `web` Account,
-printing one line per Work: Account, Work ID, status, seconds.
+printing one line per Work: Account, Work ID, status, seconds. Each run spends at least one
+prompt of every `web` Account's quota (a reopened step spends more), so the timer's twelve
+runs a day spend at least twelve of each; the cadence is the timer file's.
 
 ```
 packages/runtime-web/bin/web-canary                              # run it now
