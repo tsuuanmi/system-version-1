@@ -5,7 +5,7 @@
  * SIGKILL after the grace.
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -40,7 +40,7 @@ import {
 } from '@system/work'
 import { CHECK_OUTPUT_KIND, CHECK_RUN_KIND, CHECK_RUN_V2_KIND, checkRunSchema, checkRunV2Schema } from '../../testing/support/check-run.ts'
 import { agentWorker, type Account } from '../src/agent.ts'
-import { CAPTURE_CUT_MARKER, capture, cleanup, lazyVersion, prepare, subprocessSpawner } from '@system/attempt'
+import { CAPTURE_CUT_MARKER, capture, cleanup, lazyVersion, prepare, recordingPid, subprocessSpawner } from '@system/attempt'
 import { prompt } from '../src/prompt.ts'
 import { reopen } from '../src/reopen.ts'
 
@@ -556,6 +556,73 @@ test('a lost attempt is gone when its pid file is absent or names no process, an
   writeFileSync(file, '2147483646')
   assert.equal(await worker.gone!(req.attemptId), true)
   assert.equal(existsSync(file), false)
+})
+
+test("gone and end remove a settled lost attempt's directory and locked worktree, and keep them while the process still runs", async () => {
+  const { artifacts } = memory()
+  const attempts = join(root, 'attempts-sweep')
+  const repository = repo()
+  const worker = agentWorker(account('claude-code'), artifacts, processSpawner, attempts)
+  const base = git(repository, 'rev-parse', 'HEAD').trim()
+  const worktrees = () => git(repository, 'worktree', 'list', '--porcelain')
+  const leave = (id: string) => {
+    const dir = join(attempts, id.replace(/[^a-z0-9-]/gi, '_'))
+    mkdirSync(join(dir, 'in'), { recursive: true })
+    git(repository, 'worktree', 'add', '--detach', '--quiet', '--lock', join(dir, 'work'), base)
+    return dir
+  }
+  const id = 'attempt:lost-live'
+  const dir = leave(id)
+  const work = join(dir, 'work')
+  const file = pidFileOf(attempts, id)
+  // The CLI of a Host that is gone: a live process leading its group, with the identity the spawner records.
+  const [command, ...args] = recordingPid({ argv: ['sleep', '60'], pidFile: file } as Parameters<typeof recordingPid>[0])
+  const child = spawn(command!, args, { detached: true, stdio: 'ignore' })
+  await appears(file, 'the pid file')
+  const sibling = leave('attempt:lost-other')
+  assert.equal(await worker.gone!(id), false)
+  assert.ok(existsSync(dir) && worktrees().includes(work), 'kept while the process runs')
+  const full = readFileSync(file, 'utf8')
+  writeFileSync(file, String(child.pid))
+  assert.equal(await worker.end!(id), false, 'unverifiable: not signalled')
+  assert.ok(existsSync(dir) && worktrees().includes(work), 'and nothing is removed')
+  writeFileSync(file, full)
+  assert.equal(await worker.end!(id), true)
+  assert.equal(existsSync(dir), false, 'the directory is removed')
+  assert.ok(!worktrees().includes(work), 'and so is the worktree registration')
+  assert.ok(existsSync(sibling) && worktrees().includes(join(sibling, 'work')), "another attempt's leftovers are not touched")
+  assert.equal(await worker.gone!(id), true, 'a second call finds nothing to do')
+  assert.equal(await worker.end!(id), false)
+})
+
+test('gone removes the leftovers of a lost attempt whose process is already gone, and a half-removed one', async () => {
+  const { artifacts } = memory()
+  const attempts = join(root, 'attempts-sweep-gone')
+  const repository = repo()
+  const worker = agentWorker(account('claude-code'), artifacts, processSpawner, attempts)
+  const base = (await git(repository, 'rev-parse', 'HEAD')).trim()
+  const leave = (id: string) => {
+    const dir = join(attempts, id.replace(/[^a-z0-9-]/gi, '_'))
+    mkdirSync(dir, { recursive: true })
+    git(repository, 'worktree', 'add', '--detach', '--quiet', '--lock', join(dir, 'work'), base)
+    return dir
+  }
+  const dir = leave('attempt:lost-1')
+  writeFileSync(join(attempts, 'attempt_lost-1.pid'), '2147483646')
+  assert.equal(await worker.gone!('attempt:lost-1'), true)
+  assert.equal(existsSync(dir), false)
+  assert.ok(!git(repository, 'worktree', 'list', '--porcelain').includes(join(dir, 'work')))
+  // Half removed: a directory without its worktree, and a worktree whose directory was removed.
+  mkdirSync(join(attempts, 'attempt_half'), { recursive: true })
+  assert.equal(await worker.gone!('attempt:half'), true)
+  assert.equal(existsSync(join(attempts, 'attempt_half')), false)
+  const orphan = leave('attempt:orphan')
+  rmSync(orphan, { recursive: true, force: true })
+  assert.equal(await worker.gone!('attempt:orphan'), true)
+  assert.equal(await worker.gone!('attempt:nothing-at-all'), true)
+  // A name outside attemptsDir is never reached.
+  assert.equal(await worker.gone!('../../escape'), true)
+  assert.ok(existsSync(attempts))
 })
 
 const pidFileOf = (dir: string, attemptId: string) => join(dir, `${attemptId.replace(/[^a-z0-9-]/gi, '_')}.pid`)

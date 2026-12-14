@@ -11,6 +11,7 @@ import { basename, dirname, join } from 'node:path'
 import type { Artifacts } from '@system/artifacts/contract'
 import type { Tier, WorkerRequest, WorkerResult } from '@system/work'
 import { CLOCKS, requestedTier, writesRepository, type WorkerPort } from '@system/work/contract'
+import { git, removeWorktree } from '@system/git'
 import { adapterFor } from './adapters/index.ts'
 import {
   SANDBOX_LAYER_UNAVAILABLE,
@@ -76,7 +77,27 @@ export interface AttemptBudget {
 }
 
 /** Where the CLI's process ID is kept while an attempt runs, so a later Host can tell whether it is gone. */
-const pidFile = (attemptsDir: string, attemptId: string) => join(attemptsDir, `${attemptId.replace(/[^a-z0-9-]/gi, '_')}.pid`)
+const attemptName = (attemptId: string) => attemptId.replace(/[^a-z0-9-]/gi, '_')
+const pidFile = (attemptsDir: string, attemptId: string) => join(attemptsDir, `${attemptName(attemptId)}.pid`)
+
+/**
+ * Remove a lost attempt's directory and its worktree registration once its process is gone (the live run's `finally` did that for
+ * an attempt this Host ran). The repository is found from the worktree's own git link. A failure is swallowed: the slot is freed anyway.
+ */
+async function removeLeftovers(attemptsDir: string, attemptId: string): Promise<void> {
+  const dir = join(attemptsDir, attemptName(attemptId))
+  try {
+    if (!existsSync(dir)) return
+    const work = join(dir, 'work')
+    if (existsSync(join(work, '.git'))) {
+      const common = (await git(work, ['rev-parse', '--path-format=absolute', '--git-common-dir']).catch(() => '')).trim()
+      if (common) await removeWorktree(common, work)
+    }
+    rmSync(dir, { recursive: true, force: true })
+  } catch {
+    /* left for the operator; the attempt is gone all the same */
+  }
+}
 
 export interface AgentWorkerOptions {
   /** How long a stopped attempt's process gets to end before it is killed; default `CLOCKS.attemptGraceMs`. */
@@ -120,10 +141,14 @@ export function agentWorker(account: Account, artifacts: Artifacts, spawner: Spa
     run: (request) => attempt(account, artifacts, spawner, attemptsDir, request, options),
     async gone(attemptId) {
       const file = pidFile(attemptsDir, attemptId)
-      if (!existsSync(file)) return true
+      if (!existsSync(file)) {
+        await removeLeftovers(attemptsDir, attemptId)
+        return true
+      }
       const id = readIdentity(readFileSync(file, 'utf8'))
       if (id && !exited(id.pid, id.start)) return false
       rmSync(file, { force: true })
+      await removeLeftovers(attemptsDir, attemptId)
       return true
     },
     async end(attemptId) {
@@ -150,6 +175,7 @@ export function agentWorker(account: Account, artifacts: Artifacts, spawner: Spa
         }
         if (await stopped(wait)) {
           rmSync(file, { force: true })
+          await removeLeftovers(attemptsDir, attemptId)
           return true
         }
       }
@@ -198,7 +224,7 @@ async function attempt(
       ref: account.ref,
       executor,
       request,
-      dir: join(attemptsDir, request.attemptId.replace(/[^a-z0-9-]/gi, '_')),
+      dir: join(attemptsDir, attemptName(request.attemptId)),
       timeoutMs: minutesToMs(account.attemptTimeoutMinutes),
       stallMs: minutesToMs(account.attemptStallMinutes),
       cancelReason: 'cancelled; the agent was stopped',
