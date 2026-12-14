@@ -421,31 +421,6 @@ export class WorkService {
     return Math.max(this.storage.itemIds.get(key)?.n ?? 0, ...ids.map((id) => Number(AUTO_ID.exec(id)?.[1] ?? 0)))
   }
 
-  private async place(
-    status: Awaited<ReturnType<typeof readStatus>>,
-    key: string,
-    file: ItemFile,
-    mode: 'new' | 'update',
-    allocated: boolean,
-  ): Promise<{ path: string; yaml: string; id: string }> {
-    const path = `.system/items/${file.id}.yaml`
-    const target = join(status.repository, path)
-    const listed = status.items.some((i) => i.id === file.id)
-    if (mode === 'new' && (listed || existsSync(target)))
-      throw new WorkError(`Item ${file.id} exists already (${path} on ${status.ref}); item.update replaces it`)
-    if (mode === 'update' && !status.itemFiles?.has(file.id) && !existsSync(target))
-      throw new WorkError(`Item ${file.id} has no file ${path}; item.new makes one`)
-    const problems = await anchorProblemsAt(status.repository, status.commit, file)
-    if (problems.length) throw new AnchorError(file.id, problems)
-    const yaml = stringifyYaml(file)
-    await mkdir(dirname(target), { recursive: true })
-    await writeFile(target, yaml)
-    const n = Number(AUTO_ID.exec(file.id)?.[1] ?? 0)
-    if (mode === 'new' && !this.storage.itemIds.unreadable(key) && n > (this.storage.itemIds.get(key)?.n ?? 0)) await this.storage.itemIds.put(key, { n })
-    void allocated
-    return { path, yaml, id: file.id }
-  }
-
   /** i-13: for each Item named in `after`, in order, done by a succeeded Work with no effect step (the last one), that Work's results in the order its record gives. */
   private afterResults(items: Item[], after: string[], repository: string): { id: string; title: string; results: [string, string][] }[] {
     const records: WorkRecord[] = []
