@@ -167,3 +167,39 @@ test('a Worker that leaves a read-only directory in its HOME still succeeds and 
     }
   }
 })
+
+test('a Work whose input is over 16 MiB fails its step with the size error and leaves no attempt directory', async () => {
+  const attempts = join(home, 'system', 'attempts')
+  // The first step copies a committed 16 MiB + 1 file into its output; the second takes that blob as an input, which `prepare` refuses.
+  const dir = mkdtempSync(join(home, 'repo-'))
+  git(dir, 'init', '--quiet')
+  writeFileSync(join(dir, 'big.bin'), Buffer.alloc(16 * 1024 * 1024 + 1, 'a'))
+  git(dir, 'add', '.')
+  git(dir, 'commit', '--quiet', '-m', 'base')
+  const task = (await system(['task', 'new', '--text', 'FAKE:outputs FAKE:output-file=big.bin', '--repo', dir])).stdout.trim().split('\n').at(-1)!
+  const workflow = join(home, 'big-input.yaml')
+  writeFileSync(
+    workflow,
+    `schema: system.workflow/v1
+id: big-input
+version: 1
+steps:
+  - id: make
+    capabilities: [research, tier.standard]
+    inputs: { task: $work.input }
+    outputs: [blob]
+    instructions: make the blob
+  - id: use
+    dependsOn: [make]
+    capabilities: [research, tier.standard]
+    inputs: { task: $work.input, blob: $steps.make.blob }
+    outputs: [report]
+    instructions: use the blob
+`,
+  )
+  const ran = await system(['work', 'submit', '--workflow', workflow, '--input', task])
+  assert.equal(ran.status, 1, ran.stderr)
+  const shown = (await system(['work', 'show', ran.stdout.trim().split('\n')[0]!])).stdout
+  assert.match(shown, /input blob is 16777217 bytes; at most 16777216/)
+  assert.deepEqual(existsSync(attempts) ? readdirSync(attempts) : [], [], 'no attempt directory is left')
+})
