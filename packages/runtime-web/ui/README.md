@@ -17,7 +17,7 @@ in the same file.
 | The Site's Provider (a step may prefer another Provider than a step before it) | `site.provider` |
 | The prompt box and how text goes into it | `composer.input`, `composer.clear`, `composer.insert`, `composer.attach` |
 | Send | `composer.send` |
-| The answer: its turns, its code blocks and their labels | `answer.turn`, `answer.userTurn`, `answer.code`, `answer.codeLabel` (and `answer.running`, `answer.done`, `answer.error`) |
+| The answer: its turns, its code blocks and their labels | `answer.turn`, `answer.userTurn`, `answer.code`, `answer.codeLabel` (and `answer.running`, `answer.done`, `answer.error`; `thread.stream-error`, the site's error in the thread with no answer turn, is read by name and optional) |
 | Whether the Account is signed in | `auth.signedIn`, `auth.signedOut`, `auth.loginPage`, `auth.challenge`, `auth.errorPage` |
 | The model and the effort (Power) | `model.*`: the actions that open and close the menu, the list, each option, the selected one, the Power slider and its status |
 
