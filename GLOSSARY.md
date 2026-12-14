@@ -113,8 +113,7 @@ _Avoid_: idea, prompt, request
 
 **Item**:
 A planned piece of a project's work, with a stable ID in the project's
-status list (`.system/items/<id>.yaml`, or a `STATUS.md` line during
-migration). An Item can get several Tasks over time (a request rewritten
+status list (`.system/items/<id>.yaml`). An Item can get several Tasks over time (a request rewritten
 after a failure); Works carry them out, and the change that finishes it
 marks it done (a Work that merged, or ended Satisfied, or succeeded on a Workflow
 with no effect step, which merges nothing). The Item's file is the brief: it names its files, its
@@ -180,7 +179,7 @@ _Avoid_: waiting, held (a held Work awaits an Approval)
 An immutable record of what to do: instructions, optionally the repository
 commit to start from, and Artifacts to read as context. A Task does not run;
 the Task of an Item carries its file (an `item@1` Artifact in `context` and
-its YAML in `instructions`, or the `STATUS.md` line during migration);
+its YAML in `instructions`);
 several Works can take the same Task.
 _Avoid_: job, ticket, Work (for the request)
 
