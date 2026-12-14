@@ -55,16 +55,16 @@ export const OUTSIDE_HOLD = 3
 export const outsideHoldReason = (stepId: string, run: OutsideRun): string =>
   `step ${stepId} held after ${run.count} Outside failures in a row (last cause: ${run.cause}): ${run.reason}`
 
-/** The Outside failures in a row on `stepId` after `event` (cm-2): an `attempt-lost`, or a `limited` or attach attempt extends the run; a finished attempt, a human's retry or Approval, and a skip end it (`undefined`). `fold` keeps it in the step's state. */
+/** The Outside failures in a row on `stepId` after `event` (cm-2): an `attempt-lost`, or a `limited`, attach or adapter attempt extends the run; a finished attempt, a human's retry or Approval, and a skip end it (`undefined`). `fold` keeps it in the step's state. */
 export function outsideNext(run: OutsideRun | undefined, event: WorkEvent, stepId: string): OutsideRun | undefined {
   const more = (cause: OutsideCause, reason: string): OutsideRun => ({ count: (run?.count ?? 0) + 1, cause, reason })
   if (event.type === 'attempt-lost' && event.stepId === stepId) return more('restart', event.reason)
-  if (event.type === 'observed' && event.stepId === stepId)
-    return event.limited
-      ? more('quota', event.reason ?? '')
-      : event.status === 'failed' && outsideCause(event.failure) === 'attach'
-        ? more('attach', event.reason ?? '')
-        : undefined
+  if (event.type === 'observed' && event.stepId === stepId) {
+    if (event.limited) return more('quota', event.reason ?? '')
+    const cause = event.status === 'failed' ? outsideCause(event.failure) : undefined
+    // An adapter failure leaves the step pending (`fold`), so no automatic reopen resets the run between attempts.
+    return cause === 'attach' || cause === 'adapter' ? more(cause, event.reason ?? '') : undefined
+  }
   if ((event.type === 'verified' || event.type === 'skipped' || event.type === 'decided') && event.stepId === stepId) return undefined
   if (event.type === 'reopened' && (event.stepId === stepId || event.reset?.includes(stepId))) return undefined
   return run
@@ -90,6 +90,6 @@ export function outsideCause(failure: FailureFields | undefined, from?: 'verdict
 export const attemptCause = (failure: FailureFields | undefined): OutsideCause | 'unknown' | 'unrecorded' =>
   outsideCause(failure) ?? (failure ? 'unknown' : 'unrecorded')
 
-/** The failure of a hold by that count: its cause as the kind (`quota`, `restart` or `attach`). */
+/** The failure of a hold by that count: its cause as the kind (`quota`, `restart`, `attach` or `adapter`). */
 export const outsideHoldFailure = (run: OutsideRun): FailureFields | undefined =>
-  run.cause === 'quota' || run.cause === 'restart' || run.cause === 'attach' ? { kind: run.cause } : undefined
+  run.cause === 'quota' || run.cause === 'restart' || run.cause === 'attach' || run.cause === 'adapter' ? { kind: run.cause } : undefined
