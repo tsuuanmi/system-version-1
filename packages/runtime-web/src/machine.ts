@@ -10,10 +10,11 @@
  * would upgrade a profile for good.
  */
 import { spawn } from 'node:child_process'
+import { PassThrough, type Readable, type Writable } from 'node:stream'
 import { randomBytes } from 'node:crypto'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { posix, join } from 'node:path'
+import { basename, dirname, posix, join } from 'node:path'
 import type { BrowserContext } from 'patchright-core'
 import { processAlive } from '@system/attempt'
 import { CLOCKS } from '@system/work/contract'
@@ -111,20 +112,55 @@ export function sshArgv(ssh: SshSettings): string[] {
   ]
 }
 
-/** One `ssh` call to run `script` with `args` through `sh -c` on the Machine; `input` is its stdin. Resolves with its exit status (255: ssh itself failed). */
-function runSsh(machine: MachineSettings, script: string, args: string[], input?: string): Promise<{ status: number; stdout: string; stderr: string }> {
-  const [program, ...options] = sshArgv(machine.ssh)
+/** A place an Account's profile can be: a Machine's directory, or this computer's (no `machine`). */
+export interface Place {
+  /** How a person is told of it: `the Host` or `machine <name>`. */
+  label: string
+  /** The profile directory in that place. */
+  profile: string
+  machine?: MachineSettings
+}
+
+/** The bytes a program of a place reads and writes, when they are not captured. */
+interface Streams {
+  input?: Readable | string
+  output?: Writable
+}
+
+type Ran = { status: number; stdout: string; stderr: string }
+
+/** One program (`sh -c script -- args`) run in a place: over `ssh` on a Machine, locally on this computer. Resolves with its exit status (255: ssh itself failed). */
+function runOn(place: Pick<Place, 'machine'>, script: string, args: string[], io: Streams = {}): Promise<Ran> {
+  let child
+  try {
+    if (place.machine) {
+      const [program, ...options] = sshArgv(place.machine.ssh)
+      child = spawn(program!, [...options, ['sh', '-c', script, 'sh', ...args].map(shQuote).join(' ')], { stdio: ['pipe', 'pipe', 'pipe'] })
+    } else child = spawn('sh', ['-c', script, 'sh', ...args], { stdio: ['pipe', 'pipe', 'pipe'] })
+  } catch (error) {
+    return Promise.resolve({ status: 255, stdout: '', stderr: (error as Error).message })
+  }
+  const spawned = child
   return new Promise((resolve) => {
-    const child = spawn(program!, [...options, ['sh', '-c', script, 'sh', ...args].map(shQuote).join(' ')], { stdio: ['pipe', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
-    child.stdout.on('data', (d) => (stdout += d))
-    child.stderr.on('data', (d) => (stderr += d))
-    child.stdin.on('error', () => {})
-    child.stdin.end(input)
-    child.on('error', (error) => resolve({ status: 255, stdout, stderr: `${stderr}${error.message}` }))
-    child.on('close', (code) => resolve({ status: code ?? 255, stdout, stderr }))
+    if (io.output) {
+      spawned.stdout.pipe(io.output)
+      // A reader that is gone ends the writer, which would block on a full pipe for good.
+      io.output.once('close', () => spawned.kill())
+    } else spawned.stdout.on('data', (d) => (stdout += d))
+    spawned.stderr.on('data', (d) => (stderr += d))
+    spawned.stdin.on('error', () => {})
+    if (typeof io.input === 'object') io.input.pipe(spawned.stdin)
+    else spawned.stdin.end(io.input)
+    spawned.on('error', (error) => resolve({ status: 255, stdout, stderr: `${stderr}${error.message}` }))
+    spawned.on('close', (code) => resolve({ status: code ?? 255, stdout, stderr }))
   })
+}
+
+/** One `ssh` call to run `script` with `args` through `sh -c` on the Machine; `input` is its stdin. Resolves with its exit status (255: ssh itself failed). */
+function runSsh(machine: MachineSettings, script: string, args: string[], input?: string): Promise<Ran> {
+  return runOn({ machine }, script, args, { input })
 }
 
 /**
@@ -428,4 +464,116 @@ child.on('exit', (code) => {
     },
   }
   return browser
+}
+
+/** Whether a place has a signed-in profile: Chrome's `Local State` is in it. Undefined when a Machine did not answer. */
+export async function hasProfile(place: Place): Promise<boolean | undefined> {
+  const ran = await runOn(place, '[ -e "$1/Local State" ]', [place.profile])
+  return ran.status === 0 ? true : ran.status === 1 ? false : undefined
+}
+
+/** The remote exit status of a script that found a lock held. */
+const HELD = 75
+
+/** Pack the profile (in the lock's flock, when it has a lock file) to an archive beside it, and print the archive's sha256. */
+const PACK = String.raw`
+profile=$1 lock=$2 archive=$3
+umask 077
+if [ -n "$lock" ]; then exec 9>>"$lock" || exit 70; flock -n -E ${HELD} 9 || exit ${HELD}; fi
+[ -d "$profile" ] || exit 66
+tar -C "$(dirname "$profile")" --exclude=SingletonLock --exclude=SingletonCookie --exclude=SingletonSocket -cf "$archive" "$(basename "$profile")" || { rm -f "$archive"; exit 70; }
+sha256sum "$archive" | cut -d' ' -f1
+`
+
+/** Read an archive from stdin into a file beside the profile, and print its sha256. */
+const RECEIVE = String.raw`
+archive=$1
+umask 077
+mkdir -p "$(dirname "$archive")" || exit 70
+cat > "$archive" || { rm -f "$archive"; exit 70; }
+sha256sum "$archive" | cut -d' ' -f1
+`
+
+/** Under the lock, rename the profile to a name of its own (never over another) and remove its archive. */
+const KEEP = String.raw`
+profile=$1 kept=$2 lock=$3 archive=$4
+if [ -n "$lock" ]; then exec 9>>"$lock" || exit 70; flock -n -E ${HELD} 9 || exit ${HELD}; fi
+[ ! -e "$kept" ] || exit 73
+mv -- "$profile" "$kept" || exit 70
+rm -f -- "$archive"
+`
+
+/** Under the destination's lock, unpack the archive into the profile and remove Chrome's lock files; a profile this made is removed again when it fails. */
+const UNPACK = String.raw`
+archive=$1 profile=$2 lock=$3
+umask 077
+if [ -n "$lock" ]; then exec 9>>"$lock" || exit 70; flock -n -E ${HELD} 9 || exit ${HELD}; fi
+fresh=0
+[ -e "$profile" ] || fresh=1
+if mkdir -p "$profile" && tar -C "$profile" --strip-components=1 -xf "$archive"; then
+  rm -f -- "$archive" "$profile/SingletonLock" "$profile/SingletonCookie" "$profile/SingletonSocket"
+  chmod 700 "$profile"
+else
+  [ "$fresh" = 0 ] || rm -rf -- "$profile"
+  exit 70
+fi
+`
+
+const sha256Of = (ran: Ran): string => ran.stdout.trim().split('\n').at(-1) ?? ''
+const ranText = (ran: Ran): string => `exit ${ran.status}${ran.stderr.trim() ? `: ${ran.stderr.trim().split('\n')[0]}` : ''}`
+
+/**
+ * Move an Account's profile from one place to another (ADR-0040 decision 8) and never leave it in use in two: the source is packed under its
+ * lock, the archive goes through this process (never a file here, never a log) to a file beside the destination's profile, and the sha256 of
+ * both ends must agree; then the source is renamed to `<name>.moved-<ISO time>` under its lock, and only then is the archive unpacked under the
+ * destination's lock (the source is put back if that fails). The destination's Chrome must be the lock's: a newer one upgrades a profile for good.
+ */
+export async function moveProfile(from: Place, to: Place, now: Date = new Date()): Promise<{ sha256: string; kept: string }> {
+  if (to.machine) {
+    const chrome = machineChromePath(to.machine.home)
+    if ((await runOn(to, '[ -x "$1" ]', [chrome])).status !== 0)
+      throw new Error(
+        `Chrome ${CHROME_LOCK.version} is not at ${chrome} on ${to.label}, so the profile is not moved (a newer Chrome upgrades a profile for good; fix: run system workers so the probe unpacks the lock's Chrome there)`,
+      )
+  }
+  const archive = (place: Place) => `${place.machine ? posix.dirname(place.profile) : dirname(place.profile)}/.${basename(place.profile)}.move.tar`
+  const lock = (place: Place) => place.machine?.lock ?? ''
+  const held = (place: Place) =>
+    new Error(`the lock of the profile on ${place.label}${place.machine ? ` (${place.machine.lock})` : ''} is held; end what holds it, then move again`)
+  const clean = async () => {
+    for (const place of [from, to]) await runOn(place, 'rm -f -- "$1"', [archive(place)])
+  }
+  let sha256: string
+  try {
+    const packed = await runOn(from, PACK, [from.profile, lock(from), archive(from)])
+    if (packed.status === HELD) throw held(from)
+    if (packed.status !== 0) throw new Error(`packing the profile on ${from.label} failed (${ranText(packed)})`)
+    sha256 = sha256Of(packed)
+    const pipe = new PassThrough()
+    const [sent, received] = await Promise.all([
+      runOn(from, 'cat -- "$1"', [archive(from)], { output: pipe }),
+      runOn(to, RECEIVE, [archive(to)], { input: pipe }),
+    ])
+    if (sent.status !== 0) throw new Error(`reading the archive on ${from.label} failed (${ranText(sent)})`)
+    if (received.status !== 0) throw new Error(`receiving the archive on ${to.label} failed (${ranText(received)})`)
+    if (!/^[0-9a-f]{64}$/.test(sha256) || sha256Of(received) !== sha256)
+      throw new Error(`the archive arrived with another sha256 on ${to.label} than it left ${from.label} with; nothing was moved`)
+  } catch (error) {
+    await clean()
+    throw error
+  }
+  const kept = `${from.profile}.moved-${now.toISOString()}`
+  const renamed = await runOn(from, KEEP, [from.profile, kept, lock(from), archive(from)])
+  if (renamed.status !== 0) {
+    await clean()
+    throw renamed.status === HELD ? held(from) : new Error(`renaming the profile on ${from.label} failed (${ranText(renamed)}); nothing was moved`)
+  }
+  const unpacked = await runOn(to, UNPACK, [archive(to), to.profile, lock(to)])
+  if (unpacked.status !== 0) {
+    const back = await runOn(from, 'mv -- "$1" "$2"', [kept, from.profile])
+    await clean()
+    const where = back.status === 0 ? `the profile is back on ${from.label}` : `the profile is at ${kept} on ${from.label} (put back by hand)`
+    throw unpacked.status === HELD ? held(to) : new Error(`unpacking the profile on ${to.label} failed (${ranText(unpacked)}); ${where}`)
+  }
+  return { sha256, kept }
 }

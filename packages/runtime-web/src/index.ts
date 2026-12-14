@@ -9,14 +9,24 @@ import Schema from '@deepseek-ai/schemastery'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { lazyVersion } from '@system/attempt'
 import type { Artifacts } from '@system/artifacts/contract'
-import { systemPath, TIERS, type Capabilities, type RemoteSignIn, type SignInReport, type SignInStep, type WorkerStatus } from '@system/work/contract'
-import { CHROME_LOCK, discoverChrome } from './chrome.ts'
+import {
+  systemPath,
+  TIERS,
+  type Capabilities,
+  type MoveReport,
+  type RemoteSignIn,
+  type SignInReport,
+  type SignInStep,
+  type WorkerStatus,
+} from '@system/work/contract'
+import { CHROME_LOCK, discoverChrome, managedChromePath } from './chrome.ts'
+import { holderText, profileHolder } from './launch.ts'
 import { CLOCKS, webDefaults, type WebConfig } from './config.ts'
 import { XVFB_MISSING, findXvfb } from './display.ts'
 import type { PowerTier } from './driver/index.ts'
 import { AccountHealth, HEALTH_DEFAULTS, type HealthSettings } from './health.ts'
 import { webLogin } from './login.ts'
-import { machineChromePath, machineSettings, probeMachine, type SshSettings } from './machine.ts'
+import { hasProfile, machineChromePath, machineSettings, moveProfile, probeMachine, type Place, type SshSettings } from './machine.ts'
 import { recheck, type RecheckReport } from './recheck.ts'
 import { startRemoteLogin, type RemoteSession } from './remote-login.ts'
 import { sessionOf, type BrowserSession } from './session.ts'
@@ -379,6 +389,72 @@ export function apply(ctx: Context, config: Config = {}): void {
     // `site.<id>` lets a Workflow step name the Site. What every Account of the Site can do is the map's (`site.abilities`, `web.*` only); the Roles and Tiers are the entry's and the Power control's.
     const all = [...new Set([`site.${site.id}`, ...(site.map.site?.abilities ?? []), ...offered])]
     const session = sessionOf({ web, subprocess })
+    // Where the config says the profile is, and the other places it may be: this computer's directory, and every Machine of the row.
+    const here: Place = where
+      ? { label: `machine ${where.name}`, profile: web.machine!.profile, machine: web.machine! }
+      : { label: 'the Host', profile: resolve(web.profileDir) }
+    const others: Place[] = [
+      ...(where ? [{ label: 'the Host', profile: resolve(defaults.profileDir) }] : []),
+      ...[...machines.values()]
+        .filter((other): other is Exclude<typeof other, string> => typeof other !== 'string' && other.name !== where?.name)
+        .map((other): Place => {
+          const settings = machineSettings(other, site.id, name)
+          return { label: `machine ${other.name}`, profile: settings.profile, machine: settings }
+        }),
+    ]
+    // A profile in the wrong place is not started over on an empty one: until it is moved, the Account is unavailable with the command that moves it.
+    const located: { reason: string | undefined } = { reason: others.length ? 'registering (looking for its profile)' : undefined }
+    const survey = async () => {
+      const there = await hasProfile(here)
+      const elsewhere: Place[] = []
+      if (there !== true) for (const other of others) if ((await hasProfile(other)) === true) elsewhere.push(other)
+      return { there, elsewhere }
+    }
+    const locate = async () => {
+      try {
+        const { there, elsewhere } = await survey()
+        located.reason =
+          there === true || !elsewhere.length
+            ? undefined
+            : `its profile is on ${elsewhere.map((place) => `${place.label} (${place.profile})`).join(' and ')}, not on ${here.label} where its config puts it; fix: restart the row with nothing in flight, then run \`system workers move ${entry.ref}\` (docs/operations/machines.md)`
+      } catch (error) {
+        log(`${entry.ref}: could not look for its profile: ${(error as Error).message}`)
+        located.reason = undefined
+      }
+    }
+    const move = async (): Promise<MoveReport> => {
+      // Like a sign-in, a move takes the whole Account: no attempt has a tab, and its Chrome is ended.
+      const release = await session.reserve(`a move of the profile of ${entry.ref} is running`)
+      try {
+        const { there, elsewhere } = await survey()
+        if (there === undefined) throw new Error(`${here.label} did not answer; the profile of ${entry.ref} is not moved`)
+        if (there) throw new Error(`the profile of ${entry.ref} is on ${here.label} already: nothing to move (change \`machine:\` of the Account first)`)
+        if (!elsewhere.length)
+          throw new Error(
+            `no profile of ${entry.ref} is on ${others.map((place) => place.label).join(', ') || 'another place'}: nothing to move (it signs in on ${here.label})`,
+          )
+        if (elsewhere.length > 1)
+          throw new Error(
+            `the profile of ${entry.ref} is on ${elsewhere.map((place) => place.label).join(' and ')}: leave one (rename the other by hand), then move again`,
+          )
+        const from = elsewhere[0]!
+        // A Chrome of this computer's own holds its profile by Chrome's lock; a Machine's by its flock (taken by the move).
+        for (const place of [from, here]) {
+          const holder = place.machine ? undefined : profileHolder(place.profile)
+          if (holder) throw new Error(`the profile on the Host is held by ${holderText(place.profile, holder)}; the profile of ${entry.ref} is not moved`)
+        }
+        if (!here.machine && command !== managedChromePath(browsers))
+          throw new Error(
+            `the Chrome of ${entry.ref} on the Host (${command}) is not the lock's Chrome ${CHROME_LOCK.version}, and a newer Chrome upgrades a profile for good; the profile is not moved (remove chromePath, so the Account uses the lock's Chrome)`,
+          )
+        const moved = await moveProfile(from, here)
+        located.reason = undefined
+        log(`${entry.ref}: its profile moved from ${from.label} to ${here.label} (sha256 ${moved.sha256}); the old copy is ${moved.kept}`)
+        return { moved: true, ref: entry.ref, from: from.label, to: here.label, sha256: moved.sha256, kept: moved.kept }
+      } finally {
+        release()
+      }
+    }
     const worker = webWorker(
       {
         ref: entry.ref,
@@ -393,6 +469,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         subprocess,
         session,
         health,
+        misplaced: () => located.reason,
         log,
       },
       artifacts,
@@ -402,6 +479,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     worker.signIn = (request: SignInStep) =>
       request.step === 'login' ? login(entry.ref, request.cookies) : request.step === 'remote' ? loginRemote(entry.ref) : loginWait(entry.ref, request.cancel)
     worker.recheck = () => recheckOf(entry.ref)
+    worker.move = move
     const off = capabilities.registerWorker(worker)
     const registered: Registered = { web, site, health, session }
     webs.set(entry.ref, registered)
@@ -413,7 +491,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       void session.dispose().catch((error: Error) => log(`${entry.ref}: its browser session did not end cleanly: ${error.message}`))
     }
     disposers.add(dispose)
-    return { command, version, capabilities: all, unavailable: () => health.unavailable() ?? session.busy() }
+    return { command, version, capabilities: all, locate, unavailable: () => located.reason ?? health.unavailable() ?? session.busy() }
   }
 
   // One probe of each Machine, whoever asks first; a probe that throws refuses with its message, never the Host.
@@ -461,7 +539,10 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
     if (entry.machine === undefined) {
       try {
-        accepted(register(entry))
+        const registered = register(entry)
+        accepted(registered)
+        // Another place may hold the profile of a profile whose config names this computer: found once, off the registration.
+        void registered.locate()
       } catch (error) {
         refused(error as Error)
       }
@@ -482,7 +563,9 @@ export function apply(ctx: Context, config: Config = {}): void {
       const gaps = await probed(target)
       if (closed) return
       if (gaps) return refused(new Error(gaps))
-      accepted(register(entry))
+      const registered = register(entry)
+      accepted(registered)
+      await registered.locate()
     })().catch((error: Error) => refused(error))
   }
 }

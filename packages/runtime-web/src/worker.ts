@@ -55,6 +55,8 @@ export interface WebAccount {
   session?: BrowserSession
   /** The Account's circuit breaker (WW6d): fed by every attempt's outcome, and what keeps the Worker out of routing while the Account is not ready. */
   health?: AccountHealth
+  /** Why the Account's profile is not where its config says (it is in another place, until `system workers move`); the Account takes no work meanwhile. */
+  misplaced?: () => string | undefined
   /** Where a failed write of the attempt's evidence is noted: the Host's log. */
   log?: (line: string) => void
 }
@@ -88,7 +90,7 @@ export function webWorker(account: WebAccount, artifacts: Artifacts, attemptsDir
     const holder = session.foreignHolder()
     return holder && holder.host !== hostname() ? `held by ${holderText(account.web.profileDir, holder)}` : undefined
   }
-  const unavailable = () => account.health?.unavailable() ?? session.busy() ?? lockReason()
+  const unavailable = () => account.misplaced?.() ?? account.health?.unavailable() ?? session.busy() ?? lockReason()
   return unavailableWorker(
     {
       ref: account.ref,

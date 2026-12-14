@@ -115,6 +115,10 @@ identityFile, knownHostsFile}`, `home`) instead of this computer; without `machi
 and what it needs is in [Adding a Machine](../../docs/operations/machines.md); the decision is
 [ADR-0040](../../docs/decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md). The code is [src/machine.ts](src/machine.ts).
 
+An Account whose `machine:` names a place with no signed-in profile (a `Local State`), while another place of the row has one, is
+unavailable and its reason names `system workers move <ref>`; that move (`workers.move`, the Worker's `move`) takes the whole Account
+like a sign-in and never leaves the profile in use in two places.
+
 - **Register:** one `ssh` probe (`BatchMode`, strict host keys, the configured known_hosts) that prints JSON: `Xvfb`, `x11vnc`,
   `flock`, `dpkg-deb`, a writable `home` and the lock's Chrome under `<home>/browsers/google-chrome/<version>`, unpacked by the probe
   (held to the lock's sha256) when missing. A gap refuses the Account, and `system workers` shows the gap and the command that fixes it.

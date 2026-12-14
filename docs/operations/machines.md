@@ -116,7 +116,7 @@ until the Account is `available`. An agent follows these steps in order and stop
   may run again. The Account's slot stays taken until the Machine's flock can be taken (the Host asks over `ssh`).
 - A link that drops without closing leaves the Machine's Chrome running until its `sshd` notices (`ClientAliveInterval` on the Machine);
   the flock probe, not the drop, frees the slot.
-- Moving a profile between Machines and checks or CLI attempts on a Machine are not available yet.
+- Checks and CLI attempts on a Machine are not available yet; a web Account's profile moves with `system workers move` (below).
 
 ## Signing in an Account on a Machine
 
@@ -131,3 +131,23 @@ refused while an attempt of the Account runs, and the Account's profile is the M
 - `system workers login <ref> --cookies <file>`: the file is read on the Host and never copied to the Machine; only the cookies reach the
   Machine's Chrome, over the CDP pipe of its `ssh` command. A sign-in by hand in a window (neither flag) needs a display on this
   computer and is refused for a Machine's Account.
+
+## Moving an Account's profile
+
+`machine:` says where an Account runs. Change it (to a Machine, to another, or remove it for the Host) and the Account is `unavailable`
+until its profile is there: it is never started on an empty profile when another place of the row holds a signed-in one, and its reason
+names that place and the command. A profile is moved, never copied, so it is never in use in two places.
+
+1. Change `machine:` of the Account in the row's config.
+2. Restart the row with nothing in flight (`system workers` shows the Account `unavailable` and the place the profile is on).
+3. `system workers move <ref>` (`--json` for the report: `{ moved, ref, from, to, sha256, kept }`). Only the operator's CLI sends it
+   (`workers.move`); `system mcp` does not offer it, as a profile is a credential.
+4. Run one research Work on the Account and check it is signed in.
+5. Delete the `<name>.moved-<time>` copy the move left beside the old profile (`kept` in the report).
+
+The move refuses while an attempt or a sign-in of the Account runs, while the source's or the destination's lock is held (Chrome's
+profile lock on the Host, the flock on a Machine), and when the destination's Chrome is not the lock's version, because a newer Chrome
+upgrades a profile for good. It packs the profile (`tar`) under the source's lock, sends it through the Host over `ssh` (BatchMode, the
+pinned key), compares the `sha256` of the archive at both ends, renames the source to `<name>.moved-<ISO time>` (never deletes it), and
+unpacks under the destination's flock without Chrome's `SingletonLock` files; a failed unpack puts the source back. The profile goes
+through no git, Artifact or log. CLI Accounts are not moved.

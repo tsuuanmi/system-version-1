@@ -4,7 +4,8 @@
  * locally, so no second computer is needed. A headed Chrome that cannot start fails it (packages/testing/support/headed.ts).
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -39,6 +40,15 @@ async function site(options: object): Promise<string> {
   return new Promise<string>((resolve) => server.stdout!.once('data', (d) => resolve(String(d).trim())))
 }
 
+/** A profile with a sign-in's files: a `Local State`, a binary cookie database and the stale lock a killed Chrome leaves. */
+function seedProfile(root: string, name: string): void {
+  const dir = join(root, 'web', 'chatgpt', name)
+  mkdirSync(join(dir, 'Default'), { recursive: true })
+  writeFileSync(join(dir, 'Local State'), '{"seed":1}')
+  writeFileSync(join(dir, 'Default', 'Cookies'), Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 7 + name.length) % 256)))
+  symlinkSync('gone-1234', join(dir, 'SingletonLock'))
+}
+
 /** `Machine`'s home with the lock's Chrome in place: the probe finds it, so nothing is downloaded. */
 function install(name: string): void {
   const exe = join(machineHome(name), 'browsers', 'google-chrome', lock.version, lockedExecutable)
@@ -56,8 +66,16 @@ before(async () => {
   writeFileSync(join(home, 'id_test'), 'not a key')
   install('good')
   install('bare')
+  install('dest')
+  install('stale')
+  // Profiles that are signed in already, in the places the config does not name: `mover` and `old` are on `good`, `busy` is on both.
+  seedProfile(machineHome('good'), 'mover')
+  seedProfile(machineHome('good'), 'old')
+  seedProfile(machineHome('good'), 'busy')
+  const slow = await site({ thinkMs: 600_000 })
   const origin = await site({ answer: '```result\ncontent of result\nsecond line\n```' })
   assert.equal(system(['init']).status, 0)
+  seedProfile(join(home, 'system'), 'busy')
   const row = (name: string, host: string) => `      - name: ${name}
         ssh: {host: ${host}, user: tester, port: 2222, identityFile: ${join(home, 'id_test')}, knownHostsFile: ${join(home, 'known_hosts')}}
         home: ${machineHome(name)}`
@@ -69,6 +87,8 @@ before(async () => {
     machines:
 ${row('good', 'good.test')}
 ${row('bare', 'bare.test')}
+${row('dest', 'dest.test')}
+${row('stale', 'stale.test')}
     accounts:
       - ref: web/chatgpt/remote
         site: chatgpt
@@ -82,6 +102,24 @@ ${row('bare', 'bare.test')}
         capabilities: [research.bare]
         url: ${origin}/
         timeouts: {load: 20, answer: 30, stable: 0.5}
+      - ref: web/chatgpt/mover
+        site: chatgpt
+        machine: dest
+        capabilities: [research.mover]
+        url: ${origin}/
+        timeouts: {load: 20, answer: 30, stable: 0.5}
+      - ref: web/chatgpt/old
+        site: chatgpt
+        machine: stale
+        capabilities: [research.old]
+        url: ${origin}/
+        timeouts: {load: 20, answer: 30, stable: 0.5}
+      - ref: web/chatgpt/busy
+        site: chatgpt
+        machine: good
+        capabilities: [research.busy]
+        url: ${slow}/
+        timeouts: {load: 20, answer: 600, stable: 0.5}
 `,
   )
   await cli.start({ env: { PATH: `${bin}:${process.env.PATH}`, FAKE_SSH_LOG: log, FAKE_SSH_LACKING: JSON.stringify({ 'bare.test': ['x11vnc'] }) } })
@@ -250,4 +288,100 @@ test("through a real Host, workers.login with a cookie file signs in a Machine's
   assert.equal(spawnSync('grep', ['-rl', 'cookies.json', machineHome('good')]).status, 1)
   assert.ok(lockFree('good', 'remote'))
   assert.deepEqual(running(/^(Xvfb|\S*chrome\S*) .*system-chrome\./), [])
+})
+
+/** Every file under `dir` with its sha256, by relative path (a symlink by its target). */
+function tree(dir: string, base = dir): Record<string, string> {
+  const found: Record<string, string> = {}
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    const rel = path.slice(base.length + 1)
+    if (entry.isDirectory()) Object.assign(found, tree(path, base))
+    else if (entry.isSymbolicLink()) found[rel] = 'link'
+    else found[rel] = createHash('sha256').update(readFileSync(path)).digest('hex')
+  }
+  return found
+}
+
+test('through a real Host, an Account whose machine names a place without its profile is unavailable with the move command in its reason, and system workers move carries the profile with matching sha256 and makes it available', {
+  skip,
+  timeout: 180_000,
+}, async () => {
+  const line = await workerLine('web/chatgpt/mover')
+  assert.match(line, /unavailable/)
+  assert.match(line, /machine good/)
+  assert.match(line, /system workers move web\/chatgpt\/mover/)
+  const source = join(machineHome('good'), 'web', 'chatgpt', 'mover')
+  const target = join(machineHome('dest'), 'web', 'chatgpt', 'mover')
+  const before = tree(source)
+  assert.ok(Object.keys(before).length >= 3)
+  assert.ok(!existsSync(target), 'nothing is on the destination yet')
+  const ran = cli.run(['workers', 'move', 'web/chatgpt/mover', '--json'], { terminal: true })
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr)
+  const report = JSON.parse(ran.stdout) as { moved: boolean; ref: string; from: string; to: string; sha256: string; kept: string }
+  assert.equal(report.moved, true)
+  assert.equal(report.ref, 'web/chatgpt/mover')
+  assert.match(report.from, /good/)
+  assert.match(report.to, /dest/)
+  assert.match(report.sha256, /^[0-9a-f]{64}$/)
+  // The profile is on the destination with every file, but Chrome's stale lock; the source was renamed, not deleted, and is not where Chrome looks.
+  const { SingletonLock, ...kept } = before
+  assert.equal(SingletonLock, 'link')
+  assert.deepEqual(tree(target), kept)
+  assert.ok(!existsSync(source))
+  assert.match(report.kept, /\.moved-\d{4}-\d\d-\d\dT/)
+  assert.deepEqual(tree(report.kept), before)
+  assert.match(report.kept, new RegExp(`^${join(machineHome('good'), 'web', 'chatgpt')}/mover\\.moved-`))
+  // No ssh call carried a cookie's bytes in its command line, and the Account is available now.
+  assert.match(
+    system(['workers'])
+      .stdout.split('\n')
+      .find((l) => l.startsWith('web/chatgpt/mover')) ?? '',
+    /available/,
+  )
+  assert.ok(lockFree('dest', 'mover'))
+  // Nothing left to move: the profile is where the config says.
+  const again = cli.run(['workers', 'move', 'web/chatgpt/mover', '--json'], { terminal: true })
+  assert.notEqual(again.status, 0)
+  assert.match(again.stdout + again.stderr, /nothing to move|already/)
+})
+
+test("system workers move refuses while an attempt of the Account runs and while the destination's Chrome is not the lock's version", {
+  skip,
+  timeout: 180_000,
+}, async () => {
+  // The destination's Chrome is not the lock's: the Machine has none at the locked version, so the profile stays where it is.
+  const old = join(machineHome('good'), 'web', 'chatgpt', 'old')
+  assert.match(await workerLine('web/chatgpt/old'), /system workers move web\/chatgpt\/old/)
+  const exe = join(machineHome('stale'), 'browsers', 'google-chrome', lock.version)
+  rmSync(exe, { recursive: true })
+  const refused = cli.run(['workers', 'move', 'web/chatgpt/old', '--json'], { terminal: true })
+  assert.notEqual(refused.status, 0)
+  assert.match(refused.stdout + refused.stderr, new RegExp(`Chrome ${lock.version.replace(/\./g, '\\.')}`))
+  assert.ok(existsSync(join(old, 'Local State')))
+  assert.deepEqual(
+    readdirSync(join(machineHome('good'), 'web', 'chatgpt')).filter((n) => n.includes('.moved-') && n.startsWith('old')),
+    [],
+  )
+  assert.ok(!existsSync(join(machineHome('stale'), 'web', 'chatgpt', 'old')))
+  // An attempt of the Account runs (the slow site holds its answer): the move is refused and nothing moves.
+  assert.match(await workerLine('web/chatgpt/busy'), /available/)
+  const task = system(['task', 'new', '--text', 'Say something slowly.']).stdout.trim().split('\n').at(-1)!
+  const submit = cli.runAsync(['work', 'submit', '--capability', 'research.busy', '--input', task], {})
+  try {
+    const lockFile = join(machineHome('good'), 'web', 'chatgpt', 'busy.lock')
+    for (const end = Date.now() + 90_000; existsSync(lockFile) ? lockFree('good', 'busy') : true; ) {
+      assert.ok(Date.now() < end, 'the attempt never started Chrome')
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    const busy = cli.run(['workers', 'move', 'web/chatgpt/busy', '--json'], { terminal: true })
+    assert.notEqual(busy.status, 0)
+    assert.match(busy.stdout + busy.stderr, /attempt\(s\) are running/)
+    assert.deepEqual(
+      readdirSync(join(machineHome('good'), 'web', 'chatgpt')).filter((n) => n.startsWith('busy') && n.includes('.moved-')),
+      [],
+    )
+  } finally {
+    submit.child.kill('SIGKILL')
+  }
 })
