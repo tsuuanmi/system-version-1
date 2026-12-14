@@ -48,6 +48,10 @@ const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' })
     return res.end('<p>the check is x &lt; y and z &gt; w in general</p>')
   }
+  if (req.url === '/part') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return res.end('<p>System verifies other things entirely.</p>')
+  }
   if (req.url === '/multiple') {
     res.writeHead(300)
     return res.end()
@@ -609,6 +613,46 @@ describe('verify', { concurrency: true }, () => {
     )
   })
 
+  test('cite7-1: through a real Host, a research citation step pinned to citations-v7 fails (below-ratio) when one of three readable sources is confirmed and the others only partly, and retries once', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      researchPinned('citations-v7'),
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:cite2=${site}/part FAKE:cite3=${site}/part`),
+    ])
+    assert.equal(ran.status, 1, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v7')
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations')
+    // The first fail reopened investigate once; the second ends the Work.
+    assert.equal(verified.length, 2, JSON.stringify(record))
+    for (const v of verified) assert.equal(v.verdict, 'fail')
+    const verdict = await artifact(verified.at(-1)!.verdictId!)
+    assert.equal(verdict.envelope.content.verdict, 'fail')
+    assert.deepEqual(verdict.envelope.content.failure, { kind: 'check', check: 'citations', cause: 'below-ratio' })
+    const reopened = record.events.filter((e) => e.type === 'reopened' && e.stepId === 'investigate')
+    assert.equal(reopened.length, 1, JSON.stringify(record))
+    assert.equal((reopened[0] as { failure?: string }).failure, verified[0]!.verdictId)
+  })
+
+  test('cite7-2: through a real Host, a citations-v7 step whose only sources are unreadable stays inconclusive (unreadable)', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      researchPinned('citations-v7'),
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/pdf FAKE:cite2=${site}/multiple`),
+    ])
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'inconclusive', JSON.stringify(record))
+    const verdict = await artifact(verified.verdictId!)
+    assert.deepEqual(verdict.envelope.content.failure, { kind: 'check', check: 'citations', cause: 'unreadable' })
+  })
+
   test('cite6-1: through a real Host, a research citation step pinned to citations-v6 passes one good source beside a PDF and a 300 without Location, which are listed as unreadable', async () => {
     const ran = await system([
       'work',
@@ -624,7 +668,7 @@ describe('verify', { concurrency: true }, () => {
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
     assert.equal(verified.verdict, 'pass', JSON.stringify(record))
     const verdict = await artifact(verified.verdictId!)
-    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '9')
+    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '10')
     assert.match(String(verdict.envelope.content.reason), /unreadable, not counted: s2 .*s3 /)
     const evidence = await artifact(verified.evidence![0]!)
     assert.deepEqual(
@@ -707,7 +751,7 @@ describe('verify', { concurrency: true }, () => {
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
     assert.equal(verified.verdict, 'pass', JSON.stringify(record))
     const verdict = await artifact(verified.verdictId!)
-    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '9')
+    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '10')
   })
 
   test('citestall-1: through a real Host, a citation whose page is a megabyte of unclosed tags reaches its verdict and the Host keeps answering', async () => {

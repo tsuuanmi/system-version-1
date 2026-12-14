@@ -148,7 +148,7 @@ and execution in
 The four registered verifiers—`code.required-checks` (criteria
 `repo-checks-v1`, `repo-checks-v2`, `repo-checks-release-v1`,
 `satisfied-tests-v1`), `release.install-check` (`install-check-v1`),
-`research.citation-check` (`citations-v2` through `citations-v6`; `citations-v1`
+`research.citation-check` (`citations-v2` through `citations-v7`; `citations-v1`
 was removed), and `plan.items-check` (`plan-items-v1`)—are documented in
 [`@system/verifiers`](../../packages/verifiers/README.md). Brainstorm may
 succeed with no verifier (Artifact delivery only). `research.citation-check`
