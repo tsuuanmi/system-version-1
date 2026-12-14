@@ -365,7 +365,12 @@ async function revert({
       )
       return 1
     }
-    const listed = (await run('git', ['-C', repo, 'show', `${commit}:.system/checks.yaml`])).stdout
+    const shown = await run('git', ['-C', repo, 'show', `${commit}:.system/checks.yaml`])
+    if (shown.status !== 0) {
+      log(`the .system/checks.yaml of ${commit.slice(0, 12)} could not be read (git show exited ${shown.status}); current stays ${before ?? 'unset'}`)
+      return 1
+    }
+    const listed = shown.stdout
     const pending = (await hasAfterInstall(listed)) && before !== undefined
     let task
     if (pending) {
