@@ -18,7 +18,8 @@ to the caller socket (`$DSH_HOME/system/host.sock`), runs outside the bubblewrap
 retries a verify step, releases, or writes Items.
 
 - `system items carry <id> --repo <path>` carries one Item and prints one JSON record on stdout (exits 0 only when the
-  Item ended merged or held).
+  Item ended merged or held). It takes the same repository lock as a pass (below): when a pass or another
+  `carry <id>` holds it, it writes the overlap line, carries nothing and exits 0.
 - `system items carry --repo <path>... [--max-parallel <n>]` or `system items carry --schedule <file>` runs one pass
   over the repositories in order.
 

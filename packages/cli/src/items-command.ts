@@ -25,7 +25,7 @@ export const itemsCommand: Extension = ({ program, host, io, select, home }) => 
         if (id !== undefined) {
           if (options.repo.length > 1) throw new Error('give one --repo with an Item ID')
           if (options.maxParallel !== undefined) throw new Error('--max-parallel goes with a pass (no Item ID)')
-          return carryItem(host, id, options.repo[0] ?? '.', io)
+          return carryItem(host, id, options.repo[0] ?? '.', io, home)
         }
         const maxParallel = options.maxParallel === undefined ? undefined : Number(options.maxParallel)
         if (maxParallel !== undefined && !(Number.isInteger(maxParallel) && maxParallel >= 1)) {
