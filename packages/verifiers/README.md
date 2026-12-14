@@ -371,7 +371,7 @@ is its scratch directory.
 - **`citations-v4`** (verifier version 6; v2 and v3 are unchanged): v3, except that the
   `sources` Artifact must declare `"answered": "full"` (one of `"full"`, `"partial"`, `"none"`). Missing `"answered"` or
   any value other than `"full"` fails the check, naming the cause.
-- **`citations-v5`** (verifier version 7; v4 is unchanged; the Research Workflows use v5): v4, except that a readable
+- **`citations-v5`** (verifier version 7; v4 is unchanged): v4, except that a readable
   source whose quote has a word share of 0 (none of its words found in order nearby) gives `fail`, naming the source,
   whatever the ratio. An unreadable source counts neither way; a partial match below `minWordMatch` stays unconfirmed.
 - **`citations-v6`** (verifier version 9; v2 to v5 are unchanged; no bundled Workflow pins it yet): v5, except that a
@@ -379,7 +379,7 @@ is its scratch directory.
   when its response media type is present, parsed and not text-like (`text/*`, `application/xhtml+xml`,
   `application/json`, `application/xml`, any `+xml` or `+json`; a PDF is not read), or when its status is 300 to 399
   and it has no `Location`. A missing or unparseable Content-Type stays readable. A body longer than `maxBytes` is cut there, and a source whose quote is not confirmed in the part read is unreadable (`error`: `page cut at <maxBytes> bytes`); a quote confirmed in the part read stays confirmed. The page text is decoded with the charset the response names (a byte order mark, else the `charset` of Content-Type, else for HTML a `<meta>` charset in the first 1024 bytes, else UTF-8; an unknown label reads as UTF-8), and `contentHash` stays the hash of the raw bytes. Entities decode in one pass (numeric ones and the common named ones), and a quote is normalised as text, never as markup: its `<...>` is kept, for the minimum length and for matching.
-- **`citations-v7`** (verifier version 10; v2 to v6 are unchanged; no bundled Workflow pins it yet): v6, except that with at least one readable source and a confirmed ratio below `minConfirmedRatio` the verdict is `fail` (cause `below-ratio`, same reason) instead of `inconclusive`, so the Workflow's retry reopens the Worker. With no readable source it stays `inconclusive` (`unreadable`).
+- **`citations-v7`** (verifier version 10; v2 to v6 are unchanged; `research.yaml` and so `canary.yaml` pin it): v6, except that with at least one readable source and a confirmed ratio below `minConfirmedRatio` the verdict is `fail` (cause `below-ratio`, same reason) instead of `inconclusive`, so the Workflow's retry reopens the Worker. With no readable source it stays `inconclusive` (`unreadable`).
   - HTTP 4xx/5xx or a fetch error makes a source unreadable: neither confirmed nor wrong. The ratio is over the readable
     sources; with none readable the verdict is `inconclusive`.
   - **Verdicts:** `fail` for a malformed file or an incomplete report; `pass` when the confirmed ratio of the readable
