@@ -11,8 +11,8 @@ the header of each file says what it does.
   with the caller that runs it.
 - **The pre-push hook** is `scripts/hooks/pre-push`. Enable it once per clone with
   `git config core.hooksPath scripts/hooks`; skip it once with `git push --no-verify`.
-  It runs docs, STATUS, typecheck, `scripts/unit-affected.ts`, which runs the tests of the
-  packages affected since `origin/dev` (all when it is missing), and `scripts/lint-affected.ts` on the same selection.
+  It runs, in order, `docs.py check`, `check-items.ts`, `pnpm build` (the typecheck reads built declarations), `pnpm typecheck`, `scripts/unit-affected.ts`, which runs the tests of the
+  packages affected since `origin/dev` (all when it is missing), `scripts/lint-affected.ts` on the same selection and `pnpm format:check`; there is no STATUS check.
 - **`scripts/unit-affected.ts`** is the `unit` check of `.system/checks.yaml`: it selects the packages changed
   since `$SYSTEM_CHECK_BASE` and those that depend on them (every package for a root file), prints them and runs
   their tests in one `node --test` as the `test` script does (both read the exclusions from `scripts/test-sets.json` through `scripts/test-sets.ts`, which also gives the `smoke`, `smoke:full` and `test:web` scripts their files). **`scripts/lint-affected.ts`**, the `lint` check, runs
