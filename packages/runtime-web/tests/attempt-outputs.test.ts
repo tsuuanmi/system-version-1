@@ -55,10 +55,19 @@ const CUT =
 test('an answer that continues outside its output block fails and keeps what was found as partial output', { skip, timeout: 60_000 }, async () => {
   const { artifacts, result } = await run({ answer: CUT }, ['review'])
   assert.equal(result.status, 'failed')
+  assert.deepEqual(result.failure, { kind: 'adapter', cause: 'outside-blocks' })
   assert.deepEqual(result.outputs, {})
   assert.equal(await text(artifacts, result.partial!.review!), '## 1. Verdict\n\nneeds changes\n\n```ts\nconst before = 1')
   assert.ok(result.partial!.conversation)
   assert.ok((await evidenceOf(artifacts, result)).outsideChars > 0)
+})
+
+test('two rendered blocks under one output label fail the attempt with its failure fields', { skip, timeout: 60_000 }, async () => {
+  const { result } = await run({ answer: '```report\nfirst\n```\n\n```report\nsecond\n```' }, ['report'])
+  assert.equal(result.status, 'failed')
+  assert.match(result.reason ?? '', /ambiguous/)
+  assert.deepEqual(result.failure, { kind: 'adapter', cause: 'ambiguous-output' })
+  assert.ok(result.partial!.conversation)
 })
 
 test('the tier of a step selects its Power level before the send, the evidence says what was chosen, and the menu is closed', {

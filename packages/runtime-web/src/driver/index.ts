@@ -8,6 +8,7 @@ export {
   bindsModel,
   bindsPower,
   powerReading,
+  navigated,
   Procedures,
   type Binding,
   type PowerTier,

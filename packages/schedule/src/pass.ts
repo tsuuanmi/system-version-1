@@ -102,6 +102,11 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
     let fatalCause: string | undefined
     let interrupted = false
     let noRoom = false
+    /** The first host-down error a follower met: the loop rethrows it at its next check, so it ends the Pass whenever it happened. */
+    let followerDown: { error: unknown } | undefined
+    const throwIfFollowerDown = () => {
+      if (followerDown) throw followerDown.error
+    }
 
     const trackedByRepo = new Map<string, Promise<Set<string>>>()
     const pathsByItem = new Map<string, Set<string>>()
@@ -142,36 +147,40 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
       results.push({ repository: item.repository, item: item.id, works: [], outcome: 'failed', reason, account: null, tokens: 0, cost: null })
       settled.add(item.key)
     }
-    const follow = (item: ParsedStatusItem, workId: string, mode: 'run' | 'wait', failedCount: number) => {
+    const follow = (item: ParsedStatusItem, workId: string, failedCount: number) => {
       const works: string[] = []
-      const carried = runAndMaybeRetry(host, item.repository, item.id, item.itemLine, workId, mode, failedCount, true, works)
-      inFlight.set(
-        item.key,
-        carried.then(
-          (result) => ({ key: item.key, result }),
-          (error: unknown) => {
-            // A Host that is down ends the Pass; any other refusal fails this Item alone and the Pass goes on.
-            if (isHostDown(error)) throw error
-            const explained = explain(error, home)
-            const reason = singleLine(explained instanceof Error ? explained.message : String(explained))
-            io.err(`${item.id} failed: ${reason}\n`)
-            errors.push(`${item.id}: ${reason}`)
-            return {
-              key: item.key,
-              result: { repository: item.repository, item: item.id, works, outcome: 'failed', reason, account: null, tokens: 0, cost: null },
-            }
-          },
-        ),
+      const carried = runAndMaybeRetry(host, item.repository, item.id, item.itemLine, workId, failedCount, true, works)
+      const derived = carried.then(
+        (result) => ({ key: item.key, result }),
+        (error: unknown) => {
+          // A Host that is down ends the Pass; any other refusal fails this Item alone and the Pass goes on.
+          if (isHostDown(error)) {
+            followerDown ??= { error }
+            throw error
+          }
+          const explained = explain(error, home)
+          const reason = singleLine(explained instanceof Error ? explained.message : String(explained))
+          io.err(`${item.id} failed: ${reason}\n`)
+          errors.push(`${item.id}: ${reason}`)
+          return {
+            key: item.key,
+            result: { repository: item.repository, item: item.id, works, outcome: 'failed', reason, account: null, tokens: 0, cost: null },
+          }
+        },
       )
+      // Handled from the start, so a rejection before the race is never unhandled; the race and `followerDown` still see it.
+      derived.catch(() => {})
+      inFlight.set(item.key, derived)
     }
-    /** Follow a running Work a killed pass left, without submitting anything twice; a Work with only its admission event is still to start. */
+    /** Follow a running Work a killed pass left, without submitting anything twice. The Host drives every running Work (it submitted with run, and `Host.start` runs the unfinished ones), so the Pass only waits. */
     const adopt = async (item: ParsedStatusItem, active: WorkRecord, records: WorkRecord[]) => {
       await pathsOf(item)
-      follow(item, active.id, active.events.length === 1 ? 'run' : 'wait', countedFailedWorks(records, nowMs()).length)
+      follow(item, active.id, countedFailedWorks(records, nowMs()).length)
     }
 
     try {
       for (;;) {
+        throwIfFollowerDown()
         if (!interrupted) {
           trackedByRepo.clear() // merges move the base: read the tracked paths again
           const candidates: ParsedStatusItem[] = []
@@ -299,6 +308,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                   deferred = true
                   break
                 }
+                throwIfFollowerDown()
                 let firstWorkId: string
                 try {
                   const submit = await prepareWork(
@@ -328,7 +338,8 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                   settled.add(item.key)
                   continue
                 }
-                follow(item, firstWorkId, 'wait', failed.length)
+                follow(item, firstWorkId, failed.length)
+                throwIfFollowerDown()
                 canStart -= 1
               }
 

@@ -37,6 +37,7 @@ test('the defaults of today are the schema defaults', () => {
       mergeInto: [],
       apiUrl: 'https://api.github.com',
       apiBackstopMs: 300_000,
+      mergeRounds: 20,
       tokenRef: 'GITHUB_TOKEN',
     })
     assert.equal((parse(verifiers.Config, undefined) as { maxConcurrentChecks: number }).maxConcurrentChecks, 2)

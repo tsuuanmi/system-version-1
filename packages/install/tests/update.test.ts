@@ -911,6 +911,16 @@ test('revert: a failing afterInstall check switches back to the release it left'
   assert.equal(pendingIn(m.written), false)
 })
 
+test("revert: a failed git show of the target's checks file stops with status 1 and changes nothing", async () => {
+  const m = machine({ current: SHA, releases: [OLD, SHA], afterInstall: true, checksShow: 128 })
+  assert.equal(await update({ ...m.deps, to: OLD }), 1)
+  assert.equal(m.links.get('/i/current'), `releases/${SHA}`)
+  assert.equal(m.written.size, 0)
+  assert.equal(m.probes(), 0)
+  assert.ok(!m.ran.some((line) => line.includes('task new') || line.includes('work submit')))
+  assert.ok(m.log.some((l) => l.includes(OLD.slice(0, 12)) && l.includes('checks.yaml') && l.includes('128') && l.includes(`current stays releases/${SHA}`)))
+})
+
 test('revert: the release already current is nothing to do; a Host that never comes up switches back', async () => {
   const same = machine({ current: OLD, releases: [OLD, SHA] })
   assert.equal(await update({ ...same.deps, to: OLD }), 0)

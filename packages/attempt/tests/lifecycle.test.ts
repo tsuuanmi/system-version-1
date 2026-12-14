@@ -3,7 +3,7 @@
  * with a stand-in turn in place of a Runtime.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -326,6 +326,28 @@ test('the Account token is masked by value, in the log, the failure reason and t
   assert.match(r.result.reason!, /^exit 1: bad /)
 })
 
+test('the final message and finalResult carry no secret and unchanged text stays byte for byte', async () => {
+  const secret = 'plain-account-secret-value'
+  const finalResult = { status: 'blocked', reason: `saw ${secret}`, nested: { list: [`key ${TOKEN}`] } } as never
+  const r = await run(request([]), async () => ({ message: `I echo ${secret} and ${TOKEN}`, finalResult }), { secrets: [secret] })
+  assert.ok(!r.result.message!.includes(secret), r.result.message)
+  assert.ok(!r.result.message!.includes('A1b2C3d4E5f6'), r.result.message)
+  const text = JSON.stringify(r.result.finalResult)
+  assert.ok(!text.includes(secret) && !text.includes('A1b2C3d4E5f6'), text)
+  assert.match(r.result.message!, /^I echo /)
+
+  const plain = { status: 'done', reason: 'all good  ' } as never
+  const same = await run(request([]), async () => ({ message: 'fine\n  text ', finalResult: plain }), { secrets: [secret] })
+  assert.equal(same.result.message, 'fine\n  text ')
+  assert.deepEqual(same.result.finalResult, plain)
+  const none = await run(request([]), async () => ({}), { secrets: [secret] })
+  assert.equal('message' in none.result, false)
+  assert.equal('finalResult' in none.result, false)
+
+  const failed = await run(request([]), async () => ({ failure: 'x', message: `m ${secret}`, finalResult }), { secrets: [secret] })
+  assert.ok(!JSON.stringify(failed.result).includes(secret))
+})
+
 test('a token in a large log is still masked', async () => {
   const filler = 'x'.repeat(100)
   const line = (n: number) => `${filler} ${n}\n`
@@ -458,4 +480,59 @@ test('a stop during a setup that does not itself react to the signal starts no t
   const ignored = await attempt(async () => (late.abort(), { ran: [] }), {}, late.signal)
   assert.equal(ignored.result.status, 'cancelled')
   assert.deepEqual(ignored.order, ['setup'], 'no turn after a stop in setup')
+})
+
+test('a read-only tree left under the attempt home does not turn a succeeded attempt into a rejection and is removed', async () => {
+  const req = request(['report'])
+  const dir = join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_'))
+  const mod = join(dir, 'home', 'go', 'pkg', 'mod')
+  try {
+    const { result } = await run(req, async (ctx) => {
+      writeFileSync(join(ctx.ws.outputs, 'report'), 'done')
+      mkdirSync(mod, { recursive: true })
+      writeFileSync(join(mod, 'f'), 'x')
+      chmodSync(mod, 0o555)
+      return {}
+    })
+    assert.equal(result.status, 'succeeded', result.reason)
+    assert.ok(result.outputs.report)
+    assert.equal(existsSync(dir), false, 'the attempt directory is gone')
+  } finally {
+    // The fixture removes itself whatever the code under test did.
+    if (existsSync(mod)) chmodSync(mod, 0o755)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a capture that outlasts the time limit and the stall clock after the turn ended does not turn a finished attempt into a timeout', async () => {
+  const { artifacts } = memoryArtifacts()
+  const slow = new Proxy(artifacts, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      return typeof value === 'function' && String(key).startsWith('put')
+        ? async (...args: unknown[]) => (await new Promise((r) => setTimeout(r, 150)), value.apply(target, args))
+        : typeof value === 'function'
+          ? value.bind(target)
+          : value
+    },
+  })
+  const req = request(['report'])
+  const result = await runAttempt({
+    artifacts: slow,
+    ref: 'x/y',
+    executor,
+    request: req,
+    dir: join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_')),
+    timeoutMs: 50,
+    stallMs: 50,
+    cancelReason: 'cancelled; stopped',
+    log: () => 'log\n',
+    turn: async (ctx) => {
+      writeFileSync(join(ctx.ws.outputs, 'report'), 'done')
+      ctx.activity()
+      return { usage: { input: 1, output: 1 } } as never
+    },
+  })
+  assert.equal(result.status, 'succeeded', result.reason)
+  assert.ok(result.outputs.report)
 })

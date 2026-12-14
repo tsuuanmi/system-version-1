@@ -1,8 +1,10 @@
 // `system update`: switch the install to the newest commit of `main`, and only to code that
 // passed its own required checks on this machine. Plain JavaScript that needs no build, like service.mjs.
 //
-// The install (`~/.system`): `release/`, a clone of the origin; `releases/<commit>/`, one worktree of it per
+// The install (`~/.system`): `source/`, a clone of the origin; `releases/<commit>/`, one worktree of it per
 // commit, installed and built, never edited by hand; `current`, the link to the release the Host runs.
+// One update runs at a time: `update.lock` (`records.mjs`, Item i-91) holds the pid and commit of the live updater, a second `system update`
+// refuses and changes nothing, and the lock ends however the update ends.
 // The steps, each stopping the update when it fails, with `current` left where it was:
 //   1. fetch `main`; the commit already current is nothing to do; else ask the Host to start no new Worker attempt until the update
 //      ends (`records.mjs`, Item inst-2), so the drain of step 5 overlaps the build and the check;
@@ -13,6 +15,10 @@
 //      verifier runs the checks `paths` selects for the files that differ between the two releases, from
 //      the new commit's own `.system/checks.yaml`; the first install checks the whole commit. As the event `release` (a check's
 //      `on:`, Item ct-1) when the running release's verifiers know `repo-checks-release-v1`, else as `pull_request`;
+//      The commit already current with a pending install check whose updater is gone is finished by this run; a live updater finishes its own (Items i-92, i-149).
+//   3b. before the check, the profile trial (Item i-143): the new release's entry runs `--dump-config` then `--check-config` against the Host
+//      unit's overlays; a pass is kept in the Install record as `profile`, a failure stops the update;
+//   3c. the commit's `.system/checks.yaml` is read with `git show`; when that fails the update stops (the upgrade, and `--to` since Item i-170);
 //   4. switch `current` (a new link renamed over it, so the switch is atomic);
 //   5. ask the Host, as a client of the new code, until it runs it: a hello of other code makes a Host
 //      whose `current` changed drain and exit 75, and the unit starts the new code (D). If it does not
@@ -365,7 +371,12 @@ async function revert({
       )
       return 1
     }
-    const listed = (await run('git', ['-C', repo, 'show', `${commit}:.system/checks.yaml`])).stdout
+    const shown = await run('git', ['-C', repo, 'show', `${commit}:.system/checks.yaml`])
+    if (shown.status !== 0) {
+      log(`the .system/checks.yaml of ${commit.slice(0, 12)} could not be read (git show exited ${shown.status}); current stays ${before ?? 'unset'}`)
+      return 1
+    }
+    const listed = shown.stdout
     const pending = (await hasAfterInstall(listed)) && before !== undefined
     let task
     if (pending) {

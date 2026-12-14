@@ -1,0 +1,67 @@
+title: "Docs: Work README verifier slots and failure kinds, effects README push
+  only when the change is held"
+goal: "Documentation only; found by the docs-against-code review of 2026-12-14,
+  re-read at origin/dev. (1) `packages/work/README.md` says \"Verifier and
+  effect steps take none.\" (of Worker slots);
+  `packages/work/src/verifier-attempt.ts` calls
+  `core.slots.reserveCheck(verifier, attemptId)` before a verify, and
+  `packages/work/src/slots.ts` takes `check:<ref>` up to the verifier's
+  `maxConcurrentChecks` (no slot when it sets none). Wanted: a verifier step
+  takes a check slot of the verifier when it sets `maxConcurrentChecks` (and a
+  verify waits when none is free), and takes none otherwise; an effect step
+  takes none (confirm that for effects in the code). (2)
+  `packages/work/README.md` lists the failure kinds as `check, timeout, quota,
+  signed-out, adapter, toolchain, restart, conflict, load, attach, no-change`;
+  `FAILURE_KINDS` in `packages/work/src/failure.ts` also has `site`, `process`
+  and `locked`. The Outside causes line lists `quota, restart, conflict, load,
+  slow-host, attach, signed-out, toolchain, adapter`: read
+  `packages/work/src/outside.ts` and add each cause it has that the line leaves
+  out (the review reports `base-broken`, `unstable`, `site`, `process`,
+  `locked`; keep only those the code has as Outside causes and say which are
+  placed by `summarize` rather than that module, as the line already does for
+  `flaky`). (3) `packages/effects/README.md` says the checked merge and the
+  approved commit are \"pushed as it is\" while the base is still its parent;
+  `packages/effects/src/github.ts` pushes the approved commit only when it is
+  the change or holds the change (`isAncestor(..., change, approvedCandidate)`),
+  and the checked merge only when it holds the change (`pushChecked`, i-88);
+  otherwise the merge is checked again. Wanted: both bullets say so. Copy
+  corrected wording only after reading the code line yourself."
+anchors:
+  - path: packages/work/README.md
+    excerpt: before `dispatched` is appended and released after `observed` is.
+      Verifier and effect steps take none. Steps that
+  - path: packages/work/src/verifier-attempt.ts
+    excerpt: "  if (!core.slots.reserveCheck(verifier, attemptId)) {"
+  - path: packages/work/src/failure.ts
+    excerpt: "  'locked',"
+  - path: packages/effects/src/github.ts
+    excerpt: "      const pushChecked = checkedCommit && (await
+      isAncestor(t.tree.repository, change, checkedCommit).catch(() => false)) ?
+      checkedCommit : undefined"
+files:
+  - path: packages/work/README.md
+    why: verifier check slot; failure kinds and Outside causes the code has
+  - path: packages/effects/README.md
+    why: the checked merge and approved commit are pushed only when they hold the
+      change
+tests:
+  - path: scripts/tests/docs.test.ts
+    name: a covered path changed without its doc fails, naming DOC-IMP-001 and the
+      changed path
+    redFirst: false
+entryNone: documentation only; no System entry changes and no behaviour has a
+  test to turn red
+doneWhen:
+  - text: Both READMEs state what the code does at the lines named; `python3
+      scripts/docs.py check`, `python3 scripts/docs.py sync --check` and
+      `corepack pnpm format:check` pass
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - No file outside the two named READMEs and generated documentation indexes
+    changes
+  - A sentence is changed only where the code at the tip contradicts it
+outOfScope:
+  - Any source change
+  - Other sections of either README
+id: i-167

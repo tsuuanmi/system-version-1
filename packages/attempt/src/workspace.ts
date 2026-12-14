@@ -17,7 +17,7 @@
  * a conversation as its manifest and part files, any other Artifact as its
  * bytes or its JSON content. Each listing names the file's Artifact ID and kind.
  */
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Artifacts, Envelope } from '@system/artifacts/contract'
 import { readSafe, type RefusalCause } from './safe-read.ts'
@@ -91,66 +91,67 @@ export async function prepare(
     context: [],
   }
   for (const dir of [ws.home, ws.inputs, ws.outputs]) mkdirSync(dir, { recursive: true, mode: 0o700 })
-  // `base` (the base branch's new tip after a refused publish) wins as the starting tree, then `previous` (a takeover's partial output); then inputs in name order.
-  const rank = (name: string) => (name === 'base' ? 0 : name === 'previous' ? 1 : 2)
-  const names = Object.keys(request.inputs).sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1))
-  let carried: { name: string; commit: string; repository: string } | undefined
-  // reopenbase-1: with `previous` and no `base`, the attempt starts from the Task's base and `previous` is carried onto it uncommitted, so the change it captures sits directly on the Task's base (a commit of the earlier attempt is not in base..HEAD).
-  let taskBase: string | undefined
-  if (!request.inputs.base && request.inputs.previous)
+  // The caller has no workspace until prepare returns, so whatever throws from here on removes the worktree (registration, lock, when added) and the directory,
+  // and the caller gets the original error (a failing cleanup does not replace it).
+  try {
+    // `base` (the base branch's new tip after a refused publish) wins as the starting tree, then `previous` (a takeover's partial output); then inputs in name order.
+    const rank = (name: string) => (name === 'base' ? 0 : name === 'previous' ? 1 : 2)
+    const names = Object.keys(request.inputs).sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1))
+    let carried: { name: string; commit: string; repository: string } | undefined
+    // reopenbase-1: with `previous` and no `base`, the attempt starts from the Task's base and `previous` is carried onto it uncommitted, so the change it captures sits directly on the Task's base (a commit of the earlier attempt is not in base..HEAD).
+    let taskBase: string | undefined
+    if (!request.inputs.base && request.inputs.previous)
+      for (const name of names) {
+        const envelope = envelopeOf(artifacts, request.inputs[name]!)
+        if (envelope.kind === TASK_KIND.kind) taskBase = artifacts.requireContent<Task>(envelope.id, TASK_KIND.kind).base
+      }
+    const fromTask = taskBase !== undefined
     for (const name of names) {
       const envelope = envelopeOf(artifacts, request.inputs[name]!)
-      if (envelope.kind === TASK_KIND.kind) taskBase = artifacts.requireContent<Task>(envelope.id, TASK_KIND.kind).base
+      if (envelope.kind === GIT_TREE_KIND.kind) {
+        const tree = artifacts.requireContent<GitTreeContent>(envelope.id, GIT_TREE_KIND.kind)
+        const start = !ws.base && !(fromTask && name === 'previous')
+        if (start) ws.base = tree
+        const commit = tree.commit
+        if (!start && name === 'previous' && (!ws.base || ws.base.repository === tree.repository)) carried = { name, commit, repository: tree.repository }
+        ws.listed.push({
+          name,
+          where: start
+            ? `the working directory starts from commit ${commit}`
+            : `commit ${commit} of the repository of the working directory (git show or cherry-pick it); not the starting point`,
+        })
+      } else if (envelope.kind === TASK_KIND.kind) {
+        const task = artifacts.requireContent<Task>(envelope.id, TASK_KIND.kind)
+        ws.instructions = task.instructions
+        ws.item = task.item
+        if (task.base && !ws.base) ws.base = artifacts.requireContent<GitTreeContent>(task.base, GIT_TREE_KIND.kind)
+        ws.listed.push({ name, where: 'the instructions above' })
+        for (const [i, id] of (task.context ?? []).entries()) await writeContext(artifacts, ws, `context-${i + 1}`, envelopeOf(artifacts, id))
+      } else if (envelope.blob) {
+        checkSize(`input ${name}`, envelope.blob.bytes)
+        const path = join(ws.inputs, name)
+        writeFileSync(path, await artifacts.readBytes(envelope.id), { mode: 0o400 })
+        ws.listed.push({ name, where: path })
+      } else {
+        const path = join(ws.inputs, `${name}.json`)
+        writeFileSync(path, JSON.stringify(envelope.content, null, 2), { mode: 0o400 })
+        ws.listed.push({ name, where: path })
+        if (name === 'failure' && envelope.kind === 'verdict') await reopen?.failure(artifacts, ws, envelope)
+      }
     }
-  const fromTask = taskBase !== undefined
-  for (const name of names) {
-    const envelope = envelopeOf(artifacts, request.inputs[name]!)
-    if (envelope.kind === GIT_TREE_KIND.kind) {
-      const tree = artifacts.requireContent<GitTreeContent>(envelope.id, GIT_TREE_KIND.kind)
-      const start = !ws.base && !(fromTask && name === 'previous')
-      if (start) ws.base = tree
-      const commit = tree.commit
-      if (!start && name === 'previous' && (!ws.base || ws.base.repository === tree.repository)) carried = { name, commit, repository: tree.repository }
-      ws.listed.push({
-        name,
-        where: start
-          ? `the working directory starts from commit ${commit}`
-          : `commit ${commit} of the repository of the working directory (git show or cherry-pick it); not the starting point`,
-      })
-    } else if (envelope.kind === TASK_KIND.kind) {
-      const task = artifacts.requireContent<Task>(envelope.id, TASK_KIND.kind)
-      ws.instructions = task.instructions
-      ws.item = task.item
-      if (task.base && !ws.base) ws.base = artifacts.requireContent<GitTreeContent>(task.base, GIT_TREE_KIND.kind)
-      ws.listed.push({ name, where: 'the instructions above' })
-      for (const [i, id] of (task.context ?? []).entries()) await writeContext(artifacts, ws, `context-${i + 1}`, envelopeOf(artifacts, id))
-    } else if (envelope.blob) {
-      checkSize(`input ${name}`, envelope.blob.bytes)
-      const path = join(ws.inputs, name)
-      writeFileSync(path, await artifacts.readBytes(envelope.id), { mode: 0o400 })
-      ws.listed.push({ name, where: path })
-    } else {
-      const path = join(ws.inputs, `${name}.json`)
-      writeFileSync(path, JSON.stringify(envelope.content, null, 2), { mode: 0o400 })
-      ws.listed.push({ name, where: path })
-      if (name === 'failure' && envelope.kind === 'verdict') await reopen?.failure(artifacts, ws, envelope)
-    }
-  }
-  if (ws.base) {
-    await addWorktree(ws.base.repository, ws.work, ws.base.commit)
-    // The caller has no workspace until prepare returns, so a failure from here on removes the worktree (registration, lock) and the directory itself.
-    try {
+    if (ws.base) {
+      await addWorktree(ws.base.repository, ws.work, ws.base.commit)
       if (dependencies) ws.dependencies = await linkDependencies(ws.work, dependencies, signal)
       if (carried && ws.base.repository === carried.repository && (names[0] === 'base' || fromTask) && reopen) {
         const entry = ws.listed.find((i) => i.name === carried!.name)!
         entry.where = await reopen.carried(ws, carried.commit)
         ws.carried = carried.commit
       }
-    } catch (error) {
-      await cleanup(ws).catch(() => undefined)
-      throw error
-    }
-  } else mkdirSync(ws.work, { mode: 0o700 })
+    } else mkdirSync(ws.work, { mode: 0o700 })
+  } catch (error) {
+    await cleanup(ws).catch(() => undefined)
+    throw error
+  }
   return ws
 }
 
@@ -267,8 +268,27 @@ export function mediaTypeOf(data: Buffer): string {
   }
 }
 
-/** Remove the worktree registration and the attempt directory. */
+/** Give the owner write and search permission on every directory under `dir`, never following a symlink (a link is not entered or changed). */
+function restoreWrite(dir: string): void {
+  try {
+    if (!lstatSync(dir).isDirectory()) return
+    chmodSync(dir, 0o700)
+    for (const name of readdirSync(dir)) restoreWrite(join(dir, name))
+  } catch {
+    // Not ours to change or already gone: the removal below leaves it.
+  }
+}
+
+/**
+ * Remove the worktree registration and the attempt directory. Best-effort after write permission is restored under the directory
+ * (a Go module cache is read-only by design): what still cannot be removed stays and is not an error, so the attempt's result stands.
+ */
 export async function cleanup(ws: Workspace): Promise<void> {
-  if (ws.base) await removeWorktree(ws.base.repository, ws.work)
-  rmSync(ws.root, { recursive: true, force: true })
+  restoreWrite(ws.root)
+  if (ws.base) await removeWorktree(ws.base.repository, ws.work).catch(() => undefined)
+  try {
+    rmSync(ws.root, { recursive: true, force: true })
+  } catch {
+    // A leftover is not a failure of the attempt.
+  }
 }

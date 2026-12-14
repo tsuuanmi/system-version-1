@@ -1,0 +1,57 @@
+title: A rejected close of the artifacts domain at row teardown is contained,
+  not an unhandled rejection
+goal: "Found by review of packages/artifacts at 6227a53c. The row's disposer is
+  `() => { void domain.close() }`. In @deepseek-ai/dsh-storage-domain
+  (lib/index.js `runClose`), `close()` returns a promise that awaits
+  `this.chain` (queued writes) and `this.unit.close()`; if either rejects, the
+  promise rejects and nothing handles it. Node's default on an unhandled
+  rejection ends the process, so unloading or reloading the `artifacts` row with
+  a failing close (an I/O error while draining) could stop the Host; no
+  `unhandledRejection` handler exists in packages/*/src. Wanted behaviour:
+  whatever the close promise does at disposal, it never reaches the process as
+  an unhandled rejection; a failure is logged once through the context logger as
+  a warning that names the domain and the error message, and disposal of the
+  other effects continues. A close that resolves changes nothing. Two disposals
+  (reload while another is still closing): close() is idempotent in the domain
+  and shares one teardown, so the same rejection is handled each time. The
+  previous release left it unhandled. Only the artifacts row is in scope; the
+  same pattern in packages/work and packages/runtime-cli is covered by other
+  Items."
+anchors:
+  - path: packages/artifacts/src/index.ts
+    excerpt: void domain.close()
+  - path: packages/artifacts/src/index.ts
+    excerpt: const domain = await domains.open(artifactsDomain)
+  - path: packages/artifacts/src/index.ts
+    excerpt: "export async function apply(ctx: Context, _config: Config):
+      Promise<void> {"
+files:
+  - path: packages/artifacts/src/index.ts
+    why: handle the close promise's rejection in the disposer and log it
+  - path: packages/artifacts/tests/artifacts.test.ts
+    why: pins a teardown whose close rejects
+tests:
+  - path: packages/artifacts/tests/artifacts.test.ts
+    name: disposing the artifacts row with a rejecting domain close raises no
+      unhandled rejection and logs a warning
+    redFirst: true
+entryNone: the case needs the storage domain's close to reject, which no CLI,
+  Host or MCP call can cause; the test applies the exported plugin `apply` with
+  a fake storageDomain facility, the same function the Host runs
+doneWhen:
+  - text: applying the row with a domain whose close() rejects and disposing the
+      context leaves no unhandledRejection event (listened for on process, then
+      removed) and one warning logged
+    test:
+      path: packages/artifacts/tests/artifacts.test.ts
+      name: disposing the artifacts row with a rejecting domain close raises no
+        unhandled rejection and logs a warning
+intent: 893ca27d3ac8
+tier: economy
+invariants:
+  - Every row keeps closing its domain at disposal
+  - No change to what the Artifacts store reads or writes
+outOfScope:
+  - packages/work/src/index.ts and packages/runtime-cli/src/index.ts
+  - Adding a global unhandledRejection handler
+id: i-177

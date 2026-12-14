@@ -258,3 +258,31 @@ test('an envelope with an extra key reads without it and is not rewritten; one w
     (e: unknown) => e instanceof ArtifactError && e.code === 'newer-release',
   )
 })
+
+test('disposing the artifacts row with a rejecting domain close raises no unhandled rejection and logs a warning', async () => {
+  const { apply } = await import('../src/index.ts')
+  const warnings: string[] = []
+  const disposers: Array<() => void> = []
+  const domain = { table: () => memoryRecordTable(), close: () => Promise.reject(new Error('disk full')) }
+  const ctx = {
+    get: (name: string) => (name === 'storageDomain' ? { open: async () => domain } : {}),
+    effect: (setup: () => () => void) => void disposers.push(setup()),
+    provide: () => {},
+    logger: () => ({ warn: (format: string, ...args: unknown[]) => void warnings.push([format, ...args].join(' ')) }),
+  }
+  const unhandled: unknown[] = []
+  const listener = (reason: unknown) => void unhandled.push(reason)
+  process.on('unhandledRejection', listener)
+  try {
+    await apply(ctx as never, {})
+    for (const dispose of disposers) dispose()
+    await new Promise((resolve) => setImmediate(resolve))
+    await new Promise((resolve) => setImmediate(resolve))
+  } finally {
+    process.off('unhandledRejection', listener)
+  }
+  assert.deepEqual(unhandled, [])
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0]!, /system_artifacts/)
+  assert.match(warnings[0]!, /disk full/)
+})

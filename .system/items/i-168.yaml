@@ -1,0 +1,71 @@
+title: The web Runtime README and comments say a send_unknown runs again on
+  another Account
+goal: "On dev, packages/runtime-web/README.md tells the operator three things
+  the code contradicts. (1) The error table row for `send_unknown` says `never
+  resent: read the chat on the Site, then `work retry` if wanted`, and the send
+  paragraph says a send whose click was made and never shown is `send_unknown`
+  and is never repeated. But `failureOf` (src/worker.ts) maps `send_unknown` to
+  `{kind:'site'}`, packages/work/src/record.ts puts an account-retryable Outside
+  failure back to `pending`, and the controller runs the step again on another
+  Account with no operator action; ADR-0031 decision 2 says exactly that (\"The
+  step runs again on another Account. It is never resent on the same page\"). An
+  operator who follows the README and runs `work retry` sends the prompt a
+  further time. The comments say the same wrong thing: src/ask.ts (the
+  AskErrorCode doc: \"`send_unknown`: ... it is never sent again\"); worker.ts has no such comment. Wanted text: \"not resent on the same page;
+  the step runs again on another Account (ADR-0031)\", in the README row (with
+  what the operator can still do: read the chat on the Site) and the send
+  paragraph, and in the ask.ts comment. (2) The README row for `failed` lists \"a
+  missing or empty output block\" as `failed`; lifecycle
+  (packages/attempt/src/lifecycle.ts) records a missing or empty output block as
+  failure `adapter` with cause `no-output`, retryable on another Account. Fix
+  the row so a missing or empty block is not listed under `failed`: say it ends
+  `adapter`/`no-output`; and describe more than `maxOutsideChars` outside the
+  blocks, and two rendered blocks of one name, as the failures i-158 gives
+  fields to (`adapter`, causes `outside-blocks` and `ambiguous-output`), so this
+  Item runs after it. Documentation and comments only: no behaviour changes, no
+  Open question is answered (whether the automatic resend is allowed at all
+  stays the operator's). Run `python3 scripts/docs.py check` and `python3
+  scripts/docs.py sync --check`."
+anchors:
+  - path: packages/runtime-web/README.md
+    excerpt: "| `send_unknown` | the prompt may have been sent and nothing shows it
+      | never resent: read the chat on the Site, then `work retry` if wanted |"
+  - path: packages/runtime-web/README.md
+    excerpt: "- **A send** whose click or key was made and that the page never shows
+      is `send_unknown` and is never repeated; one that"
+  - path: packages/runtime-web/src/ask.ts
+    excerpt: " * may have been sent and nothing shows it; it is never sent again.
+      `browser_failed`: Chrome did not start, or ended."
+files:
+  - path: packages/runtime-web/README.md
+    why: the send_unknown row and the send paragraph, and the `failed` row (a
+      missing or empty block is adapter/no-output)
+  - path: packages/runtime-web/src/ask.ts
+    why: the AskErrorCode comment says a send_unknown is never sent again
+tests:
+  - path: scripts/tests/docs.test.ts
+    name: a covered path changed without its doc fails, naming DOC-IMP-001 and the
+      changed path
+    redFirst: false
+entryNone: "documentation only: no behaviour changes; the docs checks (`python3
+  scripts/docs.py check`, `python3 scripts/docs.py sync --check`) cover the
+  README"
+doneWhen:
+  - text: the README's send_unknown row and send paragraph and the comment in
+      src/ask.ts say it is not resent on the same page and the
+      step runs again on another Account (ADR-0031); the `failed` row no longer
+      lists a missing or empty output block, which is `adapter`/`no-output`;
+      `python3 scripts/docs.py check` and `python3 scripts/docs.py sync --check`
+      pass
+after:
+  - i-158
+intent: 893ca27d3ac8
+tier: economy
+invariants:
+  - "Only the text changes: no code line outside a comment"
+  - "One home per fact: link ADR-0031 instead of restating it"
+  - Open questions are not touched
+outOfScope:
+  - Whether the automatic resend of a send_unknown on another Account is allowed
+  - Other README sections
+id: i-168

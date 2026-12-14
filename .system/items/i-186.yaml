@@ -1,0 +1,95 @@
+title: A lost attempt that the Host settles after a restart has its directory
+  and locked worktree removed
+goal: "Found by review of packages/runtime-cli on dev (2026-12-14). Only the
+  live `runAttempt` `finally` removes an attempt's directory and worktree. When
+  the Host stops during an attempt, the Worker's CLI process can outlive it; the
+  new Host marks the attempt lost, `slots.settle()` (packages/work/src/slots.ts)
+  asks the Worker's `gone(attemptId)` and then `end(attemptId)` (agentWorker in
+  packages/runtime-cli/src/agent.ts), which only look at the pid file and end
+  the process group. The step then runs again under a NEW attempt ID, so
+  `prepare`'s `rmSync(root)` never touches the old `attempts/<id>/` directory.
+  It keeps the git worktree (added with `--lock`, so `git worktree prune` does
+  not drop its registration either), the linked `node_modules`, `.pnpm-store`,
+  `codex-home/auth.json` (a copy of the Account's login) and the inputs, in the
+  operator's repository and disk, for good. No code lists or sweeps
+  `attemptsDir` (grep of `attemptsDir` and `removeWorktree` over
+  packages/*/src). Wanted behaviour: when `gone(attemptId)` or `end(attemptId)`
+  confirms the lost attempt's process is gone (returns true), the attempt's
+  directory is removed and so is its worktree registration (found from the
+  worktree's own git link, not from a stored path), once the process is gone and
+  never while it still runs. Cases: (1) process alive, then ended by `end`:
+  directory and worktree removed after it exited; (2) process already gone (pid
+  file present or absent): same; (3) `end` returns false because the process
+  could not be verified or did not exit: nothing is removed and the next
+  `settle` round tries again; (4) the directory is already gone or half removed
+  (a crash in `prepare`): no error; (5) a removal that fails (read-only tree)
+  does not make `gone`/`end` return false or throw, since the slot must still be
+  freed; (6) two settle rounds or two lost attempts at once: each touches only
+  its own directory, and a second call finds nothing to do. The attempt ID is
+  mapped to its directory the same way `attempt()` does
+  (`attemptId.replace(/[^a-z0-9-]/gi, '_')`), never from outside `attemptsDir`.
+  The release before left everything."
+anchors:
+  - path: packages/runtime-cli/src/agent.ts
+    excerpt: "    async gone(attemptId) {"
+  - path: packages/runtime-cli/src/agent.ts
+    excerpt: "    async end(attemptId) {"
+  - path: packages/runtime-cli/src/agent.ts
+    excerpt: "      dir: join(attemptsDir, request.attemptId.replace(/[^a-z0-9-]/gi,
+      '_')),"
+  - path: packages/work/src/slots.ts
+    excerpt: "        gone = (await owner?.gone?.(attemptId)) ?? false"
+files:
+  - path: packages/runtime-cli/src/agent.ts
+    why: gone and end remove the settled attempt's directory and worktree (one
+      shared helper, the directory name derived once)
+  - path: packages/runtime-cli/tests/agent.test.ts
+    why: a lost attempt with a leftover directory and a locked worktree is removed
+      when gone or end confirms the process gone
+  - path: packages/testing/smoke/attempt-restart.test.ts
+    why: through a real Host killed during an attempt and restarted, the old attempt
+      directory and worktree registration are gone
+    new: true
+tests:
+  - path: packages/runtime-cli/tests/agent.test.ts
+    name: gone and end remove a settled lost attempt's directory and locked
+      worktree, and keep them while the process still runs
+    redFirst: true
+  - path: packages/testing/smoke/attempt-restart.test.ts
+    name: after a Host restart during an attempt the lost attempt's directory and
+      worktree registration are removed
+    redFirst: true
+entry: "packages/testing/smoke/attempt-restart.test.ts (new; Host setup as
+  attempt-setup.test.ts with a claude-code Account on the fake agent): submit a
+  Work whose Worker waits (FAKE:hang or FAKE:sleep with FAKE:ready), SIGKILL the
+  Host, start a new Host, wait for the Work to finish; the first attempt's
+  directory under the attempts directory is gone and `git worktree list
+  --porcelain` of the repository lists only worktrees whose directory exists"
+doneWhen:
+  - text: after `gone` or `end` returns true for a lost attempt, its directory no
+      longer exists and `git worktree list --porcelain` has no entry for its
+      worktree; while its process still runs and `end` returns false, both
+      remain
+    test:
+      path: packages/runtime-cli/tests/agent.test.ts
+      name: gone and end remove a settled lost attempt's directory and locked
+        worktree, and keep them while the process still runs
+  - text: through a real Host killed mid-attempt and restarted, the lost attempt's
+      directory and worktree registration are gone once the Work has finished
+    test:
+      path: packages/testing/smoke/attempt-restart.test.ts
+      name: after a Host restart during an attempt the lost attempt's directory and
+        worktree registration are removed
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - Every git call goes through @system/git
+  - A process is signalled only when its recorded start time matches, as today
+  - "gone and end keep their return values: the slot of an attempt whose process
+    is gone is freed even when the removal fails"
+  - No new key in a stored record or public file
+outOfScope:
+  - Sweeping attempts/ at startup for directories no record names
+  - Attempts of runtime-web
+  - The fixed 3 s / 5 s waits in end
+id: i-186

@@ -53,11 +53,11 @@ export type Turn = (ctx: TurnContext) => Promise<TurnOutcome>
 
 /**
  * The base's setup checks (verifiers' `attemptSetup`, i-135), given as a hook so this package does not depend on it: run on the worktree
- * after `prepare` and before the turn; `{ failed }` ends the attempt before the Worker starts.
+ * after `prepare`, reading the checks at `base` (i-159) and before the turn; `{ failed }` ends the attempt before the Worker starts.
  */
 export type AttemptSetupHook = (
   worktree: string,
-  options: { signal: AbortSignal; activity: () => void },
+  options: { base: { repository: string; commit: string }; signal: AbortSignal; activity: () => void },
 ) => Promise<{ failed: { check: string; reason: string } } | object>
 
 interface AttemptOptions {
@@ -85,7 +85,7 @@ interface AttemptOptions {
   prompt?: () => string | undefined
   /** Inputs recorded on the Artifacts the lifecycle (and `ctx.put`) stores. */
   inputs?: string[]
-  /** Values masked wherever they appear in the log, the prompt, the reason and the summary: the Account's own token (Item redact-1). */
+  /** Values masked wherever they appear in the log, the prompt, the reason, the summary, the final message and the final result: the Account's own token (Item redact-1). */
   secrets?: readonly (string | undefined)[]
   /** Runs once the result is known and before the log is read: end the Runtime's resources, record what it saw; returns more partial outputs. */
   settle?: (result: Omit<WorkerResult, 'executor' | 'log' | 'prompt'>) => Promise<Record<string, string> | void>
@@ -120,9 +120,10 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
           forward()
         }, limit)
   let stalled = false
+  let turnEnded = false
   let stallTimer: NodeJS.Timeout | undefined
   const activity = () => {
-    if (o.stallMs === undefined || stalled || stopper.signal.aborted) return
+    if (o.stallMs === undefined || stalled || turnEnded || stopper.signal.aborted) return
     clearTimeout(stallTimer)
     stallTimer = setTimeout(() => {
       stalled = true
@@ -162,7 +163,7 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     if (o.setup && ws.base && !ws.dependencies) {
       // The setup is part of the attempt: its time and stall clocks are the turn's, and a cancel or limit stops it.
       activity()
-      const setup = await o.setup(ws.work, { signal: stopper.signal, activity })
+      const setup = await o.setup(ws.work, { base: ws.base, signal: stopper.signal, activity })
       activity()
       // A stop during setup (cancel, time limit, stall) is not a setup fault, and no turn starts for it: the result is the stop's.
       if (stopper.signal.aborted) outcome = {}
@@ -172,6 +173,10 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
       }
     }
     outcome ??= await o.turn(ctx)
+    // The clocks measure the Worker's turn, not the Host's capture after it.
+    turnEnded = true
+    clearTimeout(timer)
+    clearTimeout(stallTimer)
     const captured = outcome.captured ?? (o.files === false ? undefined : await capture(o.artifacts, ws, request, o.ref))
     const partial = { ...captured?.outputs, ...outcome.partial }
     const kept = captured || Object.keys(partial).length ? { partial } : {}
@@ -239,6 +244,8 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     // Item redact-1: what is stored or recorded of the attempt carries no secret.
     if (result.reason !== undefined) result.reason = redactString(result.reason, o.secrets)
     if (result.summary) result.summary = redactValue(result.summary, o.secrets)
+    if (result.message !== undefined) result.message = redactString(result.message, o.secrets)
+    if (result.finalResult) result.finalResult = redactValue(result.finalResult, o.secrets)
     const more = await o.settle?.(result)
     if (more) result.partial = { ...result.partial, ...more }
     const log = await put(Buffer.from(redactLog(o.log(), o.secrets)), o.logMediaType ?? 'application/x-ndjson')
@@ -249,7 +256,12 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     clearTimeout(timer)
     clearTimeout(stallTimer)
     request.signal.removeEventListener('abort', forward)
-    await o.teardown?.()
+    // A teardown or cleanup that fails never replaces the result (or the error) the attempt already has.
+    try {
+      await o.teardown?.()
+    } catch {
+      // see above
+    }
     if (ws) await cleanup(ws)
   }
 }

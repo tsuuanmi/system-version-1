@@ -1,0 +1,89 @@
+title: A network failure on the Procedures' own navigations is a site network failure
+goal: "On dev, i-116 made the web turn's own `goto` and `reload` go through
+  `navigated()` (packages/runtime-web/src/turn.ts), so a rejection that is not a
+  timeout, a System error or a cancel becomes `ProviderError('network')`, which
+  `failureOf` maps to `{kind:'site', cause:'network'}`. Two navigations inside
+  the Procedures are still bare: `checkAuth` (`if (!atOrigin(this.page.url(),
+  this.origin)) await this.page.goto(homeUrl(...))`,
+  packages/runtime-web/src/driver/procedures.ts) and `openChat` (`if (!(await
+  this.newChat())) await this.page.goto(homeUrl(...))`). `expected()` there
+  rethrows anything that is not a ProviderError, so Playwright's plain Error
+  (DNS failure, connection reset, `net::` error) leaves the Procedure, which
+  breaks the file's own contract (\"throws only for a caller's abort\").
+  `askError` then gives `{code:'failed'}` with no kind and `failureOf` gives
+  `{kind:'process', cause:'exception'}`; the controller excludes every Account
+  of the Provider for a process failure
+  (packages/work/src/controller-helpers.ts), and the report counts a System bug.
+  One network blip at that navigation therefore takes the whole Site out of the
+  step. Triggers: `checkAuth` when the page is off the Site's origin at the
+  start of the auth stage (the Site redirected to its sign-in domain) and that
+  `goto` rejects; `openChat` when the page is not an empty home (the Account's
+  `url` is not the home path, turns are shown, or after a reopen) and that
+  `goto` rejects. Wanted behaviour: a rejection of either `goto` that is not a
+  timeout, a System error (ProviderError, Failure) or a cancel (the caller's
+  signal aborted) fails the request as kind `network`, i.e. the same decision
+  `navigated()` makes, decided by the error's class and the signal and never by
+  the message's words; a Playwright TimeoutError stays a timeout as today; a
+  cancel stays a cancel. The request then ends `failureOf(...)` = `{kind:'site',
+  cause:'network'}`. Reuse the one rule rather than copying it (turn.ts imports
+  procedures.ts, so mind the import direction). Two requests at once: each page
+  has its own navigation, nothing is shared. The previous release (before i-116)
+  turned this into a process exception everywhere; the turn's own navigations
+  keep their current behaviour."
+anchors:
+  - path: packages/runtime-web/src/driver/procedures.ts
+    excerpt: "      if (!atOrigin(this.page.url(), this.origin)) await
+      this.page.goto(homeUrl(this.map, this.origin), { waitUntil:
+      'domcontentloaded' })"
+  - path: packages/runtime-web/src/driver/procedures.ts
+    excerpt: "      if (!(await this.newChat())) await
+      this.page.goto(homeUrl(this.map, this.origin), { waitUntil:
+      'domcontentloaded' })"
+  - path: packages/runtime-web/src/turn.ts
+    excerpt: "export async function navigated(signal: AbortSignal | undefined, go:
+      () => Promise<unknown>): Promise<void> {"
+  - path: packages/runtime-web/tests/attempt-ask.test.ts
+    excerpt: test('a goto that rejects with a plain Error fails the request as kind
+      network, a TimeoutError stays a timeout', async () => {
+files:
+  - path: packages/runtime-web/src/driver/procedures.ts
+    why: the two bare `page.goto` calls follow the same class-based network rule as
+      the turn's navigations
+  - path: packages/runtime-web/src/turn.ts
+    why: "`navigated()` is the one rule; move or share it only as far as the import
+      direction needs"
+  - path: packages/runtime-web/tests/attempt-ask.test.ts
+    why: a case where the turn's first navigation succeeds and the Procedure's own
+      goto rejects, for checkAuth and for openChat
+tests:
+  - path: packages/runtime-web/tests/attempt-ask.test.ts
+    name: a goto inside checkAuth or openChat that rejects with a plain Error fails
+      the request as kind network
+    redFirst: true
+entryNone: the smoke suite runs with SYSTEM_NO_BROWSER=1 and no Host call can
+  make a real navigation reject at one chosen point; the test uses ask() of this
+  package with the fake page the file already builds (a page off the Site's
+  origin whose goto rejects after the turn's own navigation succeeded), the
+  function the Worker calls
+doneWhen:
+  - text: with the page off the Site's origin, a `goto` that rejects with a plain
+      Error inside checkAuth makes `ask` fail with `error.kind === 'network'`
+      and `failureOf(error)` is `{kind:'site', cause:'network'}`; the same for
+      openChat on a page that is not an empty home; a TimeoutError still fails
+      as a timeout and an aborted signal as `cancelled`
+    test:
+      path: packages/runtime-web/tests/attempt-ask.test.ts
+      name: a goto inside checkAuth or openChat that rejects with a plain Error fails
+        the request as kind network
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - "No regex or match over an error's message to decide network: the class and
+    the signal decide"
+  - The turn's own navigations (turn.ts) keep their behaviour
+  - Procedures return a typed result and throw only for a caller's abort
+outOfScope:
+  - Retrying the navigation
+  - Changing which kinds exclude which Accounts in the controller
+  - Other page calls in the Procedures
+id: i-161

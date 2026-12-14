@@ -112,7 +112,9 @@ waits when no other Account is left, until a later read succeeds. A quota that i
 merely unknown (no window, a web Account) does not make an Account unavailable.
 A step that fails with such a text is an Outside failure with cause `signed-out`.
 An Antigravity Account has no quota read (System runs `agy` only for an attempt), so
-a sign-out is found by a failed attempt, which marks the Account until a later attempt succeeds.
+a sign-out is found by a failed attempt, which marks the Account. While marked the Account is
+unavailable and takes no step, so no later attempt can clear the mark; it ends when the credential
+its `tokenRef` names changes or on `system workers recheck <ref>`.
 
 An attempt that fails with the provider's lock (failure kind `locked`: Antigravity's "disabled in this
 account for violation of Terms of Service") stores the lock under the Account's ref in the `system_agents`
@@ -138,8 +140,8 @@ file the limit is off, and `system doctor` says `cpu pressure: not available`.
 
 `system workers` ends with one line that says whether there is room for more
 parallel Works; `--repo <path>` (repeatable) adds the Ready Items of that
-project's `STATUS.md`. An Item a session has claimed is not Ready, and a
-`STATUS.md` that cannot be read shows its error, not 0. It is information for
+project's `.system/items/` on the integration branch. An Item a session has claimed is not Ready, and a
+repository whose Items cannot be read shows its error, not 0. It is information for
 you: the Host never picks an Item.
 
 ```

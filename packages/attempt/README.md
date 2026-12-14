@@ -38,7 +38,7 @@ Import it from `runtime-cli`, `runtime-web` or `verifiers`; [index.ts](src/index
 only its
 turn; the lifecycle prepares the workspace, applies the optional time and stall limits, maps a cancel, stores the
 redacted log and
-prompt as Artifacts and captures the declared outputs.
+prompt as Artifacts and captures the declared outputs. When the Attempt has a base and its pnpm workspace was not linked, the `setup` hook (`AttemptSetupHook`) runs on the worktree after `prepare` and before the turn; `{ failed }` ends the Attempt before the Worker starts with `{ kind: 'toolchain', check, cause: 'setup' }`, and its time and stall clocks are the turn's.
 
 ### Workspace
 
@@ -53,7 +53,7 @@ directory
 (`home/`, read-only `in/`, `out/`, and `work/`, a detached worktree of the input commit), and the dependency cache
 ([dependencies.ts](src/dependencies.ts)): a sandboxed attempt's `node_modules`, linked from a cache keyed by the base's
 lockfile hash. `prepare` takes the attempt's abort signal and passes it to the install (the real `corepack` call and an
-`install` stand-in); a failure after the worktree was added (the install, a carried change) removes its registration,
+`install` stand-in); any failure after the directories are made (an input too large or not stored, an absent commit, the install, a carried change) removes the worktree registration (when added),
 lock and the attempt directory, then rethrows, and an aborted install leaves no temporary or completed cache entry. The
 signal ends the direct `corepack` child only: its descendants are not signalled. The workspace knows nothing of a Work's steps: the prompt text and the layout of a reopened step's inputs
 (the failure files, the carry-over of a previous change, given to `runAttempt` as `Reopen`) are runtime-cli's

@@ -94,7 +94,6 @@ export async function runAndMaybeRetry(
   id: string,
   itemLine: string,
   firstWorkId: string,
-  firstMode: 'run' | 'wait',
   priorFailedCount: number,
   includeRepository: boolean,
   /** Filled with every Work ID as it is submitted, so a caller whose follow rejects still knows them. */
@@ -107,9 +106,8 @@ export async function runAndMaybeRetry(
   let failedCount = priorFailedCount
 
   let currentId = firstWorkId
-  let mode: 'run' | 'wait' = firstMode
   for (;;) {
-    const followed = mode === 'wait' ? await host.wait(currentId) : await host.run(currentId)
+    const followed = await host.wait(currentId)
     if (typeof followed === 'string') {
       outcome = followed
       break
@@ -127,7 +125,6 @@ export async function runAndMaybeRetry(
     priorVerdict = factsOf(followed).failedVerdict
     currentId = await submitWork(host, repository, id, itemLine, priorVerdict)
     works.push(currentId)
-    mode = 'wait'
   }
 
   const { account, tokens, cacheReadShare, cost } = summaryOf(ran)
@@ -172,7 +169,7 @@ export async function carryItem(host: HostClient, id: string, repoPath: string, 
   const firstWorkId = await claimAndSubmit(host, { repository, item: id }, entry.claimedBy !== undefined, () =>
     submitWork(host, repository, id, itemLine, failed.length ? factsOf(failed.at(-1)!).failedVerdict : undefined),
   )
-  const result = await runAndMaybeRetry(host, repository, id, itemLine, firstWorkId, 'wait', failed.length, false)
+  const result = await runAndMaybeRetry(host, repository, id, itemLine, firstWorkId, failed.length, false)
   const { cacheReadShare: _share, ...json } = result
   io.out(`${JSON.stringify(json)}\n`)
   return result.outcome === 'merged' || result.outcome === 'held' ? 0 : 1

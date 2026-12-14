@@ -52,9 +52,13 @@ export const Config: Schema<Config> = Schema.object({})
 export async function apply(ctx: Context, _config: Config): Promise<void> {
   const domains = ctx.get('storageDomain') as DomainFacility
   const domain = await domains.open(artifactsDomain)
+  const logger = ctx.logger(name)
   ctx.effect(
     () => () => {
-      void domain.close()
+      // A failed close (an I/O error while draining) is logged, never left unhandled: that would end the Host.
+      domain.close().catch((error: unknown) => {
+        logger.warn('closing the system_artifacts domain failed: %s', error instanceof Error ? error.message : String(error))
+      })
     },
     'system_artifacts domain',
   )
