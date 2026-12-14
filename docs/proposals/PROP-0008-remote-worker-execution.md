@@ -5,18 +5,37 @@ status: proposed
 created: 2026-12-13
 summary: Offload Website Worker execution from a shared System Host without moving Work authority or trust boundaries.
 evidence: [RES-0015, RES-0055]
-related: [PROP-0009, ADR-0003, ADR-0007, ADR-0016, ADR-0018, ADR-0025, ADR-0026]
+related: [ADR-0040, ADR-0003, ADR-0007, ADR-0016, ADR-0018, ADR-0025, ADR-0026]
 ---
 
 # Remote execution of Workers without moving System Host
 
-**Proposal for discussion, not an accepted decision or implemented feature.**
-No runtime code, profile, credentials, Workflow or accepted ADR changes in this PR.
-The operator must decide whether to run an experiment before approving implementation.
+**Decided: the operator settled this proposal on 2026-12-14 in
+[ADR-0040](../decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md),
+which is the authority from here on.** Of the options below, a narrower form of
+B was chosen. Only a web Account's Chrome, its Xvfb and its x11vnc run on the
+other Machine, under one `ssh` command per browser session, with CDP carried on
+that command's stdin and stdout. The driver, the UI map, the reading of outputs
+and every Artifact stay on the Host, so no runner, start receipt or result
+archive is needed. A lost link fails the attempt, which may run again, because a
+prompt is an attempt and not an Effect. The Items are i-207 to i-209 (Batch
+`m/web-machine`, Intent `689539cb2730`).
 
-The related [Website Worker purpose and standardized ask/response proposal](PROP-0009-website-worker-purpose-and-contract.md) explains why websites are useful as
-AI capability and quota sources and identifies the existing Responses-shaped
-`ask` interface. This document focuses on **where and how** that Worker runs.
+Measured, as the rollout below asked:
+
+- **E0:** about 3 cores and 2.5 GB of memory per attempt on the Host.
+- **Spike (2026-12-14, not merged):** Patchright's `launchPersistentContext`
+  through an `ssh` wrapper that carried the CDP pipe took 0.6 to 1.0 s to
+  launch; a CDP round trip took 1.4 ms on the local network; killing the `ssh`
+  ended the remote Chrome and Xvfb within 1 s; and the Host's web profiles
+  encrypt their cookies with Chrome's fixed Linux key, so a profile can move.
+
+E1 and E3 are the Intent's measures (pass rate no more than 5 points lower, p95
+no more than 20% slower, link losses under 1 in 20). The text below is the
+proposal as it was discussed.
+
+The purpose and `ask` contract of Website Workers (PROP-0009) and Topic-driven
+research (PROP-0010) moved to their own pull request, #1357.
 
 ## Problem and present environment
 
