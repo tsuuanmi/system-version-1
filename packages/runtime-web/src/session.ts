@@ -19,6 +19,7 @@ import { Failure } from './failure.ts'
 import { ensureChrome } from './chrome.ts'
 import { closeBrowser, launch, launchBounded, profileHolder, type LaunchedBrowser, type ProcReader, type ProfileHolder } from './launch.ts'
 import { hostname } from 'node:os'
+import { machineBrowser, sshLink, type MachineBrowser, type MachineLink } from './machine.ts'
 
 export interface SessionOptions {
   web: LaunchConfig
@@ -31,6 +32,8 @@ export interface SessionOptions {
   ensureChrome?: typeof ensureChrome
   /** Only for tests: the process seam the end kills a Chrome that does not exit through (default `/proc` and signals). */
   proc?: ProcReader
+  /** Only for tests: what the session asks of its Machine's flock (default: `ssh` to `web.machine`). */
+  link?: MachineLink
 }
 
 /** What the session did about pages it did not open, since its Chrome started. */
@@ -86,6 +89,8 @@ interface Generation {
   ended?: Promise<string | undefined>
   /** The clock of a kept Chrome with no tab: it ends the browser unless a tab is taken first. */
   idle?: NodeJS.Timeout
+  /** What the launch of a Machine's Chrome left on this computer (its `ssh` wrapper's files), removed when the Chrome has ended. */
+  cleanup?: () => void
 }
 
 /** `run`, or the signal's reason as soon as it aborts; `run` itself goes on for whoever else waits for it. */
@@ -188,12 +193,34 @@ export class BrowserSession {
 
   /** The Chrome that holds the profile and is not this session's own (a previous Host's, the operator's), if one is alive. */
   foreignHolder(proc?: ProcReader): ProfileHolder | undefined {
+    // A Machine's profile is held by a flock on the Machine: the launch finds it held, and `gone` asks the Machine.
+    if (this.options.web.machine) return undefined
     const holder = profileHolder(this.options.web.profileDir, {
       executablePath: this.options.web.executablePath,
       managedDir: this.options.web.managedDir,
       proc,
     })
     return holder === undefined || (holder.host === hostname() && holder.pid === this.current?.pid) ? undefined : holder
+  }
+
+  /** The Machine's side of the Account, when its Chrome runs on one. */
+  private machineLink(): MachineLink | undefined {
+    const { web, link } = this.options
+    return web.machine ? (link ?? (this.ssh ??= sshLink(web.machine, web))) : undefined
+  }
+  private ssh: MachineLink | undefined
+
+  /**
+   * Whether the Account's Chrome that is not this session's own is gone: for a local one, no other process holds the profile; for a
+   * Machine's, the Machine's flock can be taken (asked over `ssh`; a Machine that does not answer is not gone).
+   */
+  async gone(): Promise<boolean> {
+    return (await this.machineLink()?.free()) ?? this.foreignHolder() === undefined
+  }
+
+  /** End only the processes that hold the Machine's lock file, and say whether it is free now. Local sessions have none to end this way. */
+  async endHolders(): Promise<boolean> {
+    return (await this.machineLink()?.end()) ?? false
   }
 
   /** A new tab of the Account's Chrome, which is started when it is not up. An abort ends the wait, never a launch others wait for. */
@@ -235,7 +262,14 @@ export class BrowserSession {
           signal?.throwIfAborted()
           continue
         }
-        throw !hung && gen.dead ? new Failure("the Account's browser ended before the tab opened", 'browser_failed') : error
+        throw !hung && gen.dead
+          ? new Failure(
+              this.options.web.machine
+                ? `the link to machine ${this.options.web.machine.name} ended before the tab opened`
+                : "the Account's browser ended before the tab opened",
+              this.options.web.machine ? 'machine_link' : 'browser_failed',
+            )
+          : error
       }
       let released: Promise<string | undefined> | undefined
       return {
@@ -248,6 +282,8 @@ export class BrowserSession {
               `${gen.facts.closeFailed} page(s) the session did not open could not be closed; the tab is not alone with the Site`,
               'browser_failed',
             )
+          if (gen.dead && !gen.ended && this.options.web.machine)
+            throw new Failure(`the link to machine ${this.options.web.machine.name} ended while the tab was open, and its Chrome with it`, 'machine_link')
           if (gen.dead || gen.ended) throw new Failure("the Account's browser ended while the tab was open", 'browser_failed')
         },
         compose: (signal, run) =>
@@ -342,16 +378,24 @@ export class BrowserSession {
   private async launch(): Promise<Generation> {
     const { web, subprocess } = this.options
     await this.before
+    // A Machine's Chrome starts its own Xvfb there, with the command that starts Chrome: nothing is started here but that command.
+    const machine = web.machine && !this.options.launcher ? machineBrowser(web.machine) : undefined
     // Always a display of the session's own: an attempt never shows on the Host's `DISPLAY`.
-    const display = await (this.options.display ?? (() => startXvfb(subprocess, { startMs: clockMs(web, 'launch') })))()
+    const display = await (
+      this.options.display ??
+      (web.machine
+        ? async (): Promise<Display> => ({ display: `machine:${web.machine!.name}`, pid: 0, env: {}, stop: async () => {} })
+        : () => startXvfb(subprocess, { startMs: clockMs(web, 'launch') }))
+    )()
     let launched: LaunchedBrowser | undefined
     try {
       launched = await launchBounded(
-        this.options.launcher ?? launch,
+        this.options.launcher ?? machine?.launch ?? launch,
         web,
         display,
         undefined,
-        this.options.ensureChrome ?? (this.options.launcher ? undefined : ensureChrome),
+        this.options.ensureChrome ?? (this.options.launcher || machine ? undefined : ensureChrome),
+        machine?.pid,
       )
       const { context, pid, start } = launched
       const gen: Generation = {
@@ -364,6 +408,7 @@ export class BrowserSession {
         own: new WeakSet(),
         queue: Promise.resolve(),
         dead: false,
+        ...(machine ? { cleanup: () => machine.dispose() } : {}),
       }
       context.on('close', () => {
         gen.dead = true
@@ -390,6 +435,7 @@ export class BrowserSession {
       return gen
     } catch (error) {
       await this.shut(launched?.context, launched?.pid, launched?.start, display)
+      machine?.dispose()
       throw error
     }
   }
@@ -464,6 +510,7 @@ export class BrowserSession {
   private end(gen: Generation): Promise<string | undefined> {
     clearTimeout(gen.idle)
     return (gen.ended ??= this.shut(gen.context, gen.pid, gen.start, gen.display).finally(() => {
+      gen.cleanup?.()
       if (this.current === gen) this.current = undefined
     }))
   }

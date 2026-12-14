@@ -246,7 +246,7 @@ test('every method of the table round-trips over the socket', async () => {
   assert.equal(none[0]!.count, undefined)
   assert.match(none[0]!.error!, /no \.system\/items\//)
   // A Runtime without sign-in or recheck is refused by name (ADR-0018 decision 2); the working path is in the test below.
-  for (const method of ['workers.login', 'workers.loginRemote', 'workers.loginWait', 'workers.recheck']) {
+  for (const method of ['workers.login', 'workers.loginRemote', 'workers.loginWait', 'workers.recheck', 'workers.move']) {
     await assert.rejects(call(method, { ref: 'fake/claude' }), /not supported by runtime/, method)
     called.add(method)
   }
@@ -1040,6 +1040,7 @@ const NOT_ONCE: Record<string, string> = {
   'workers.loginRemote': 'starts a viewer with a new token; a repeat is a second viewer',
   'workers.loginWait': 'waits on or cancels a sign-in that is already running; its outcome is not the same twice',
   'workers.recheck': 'opens the profile headed and checks again; a repeat is another check',
+  'workers.move': 'moves a profile and renames its source; a repeat finds the profile in place and refuses',
 }
 
 test('every write says how a repeat is handled', () => {

@@ -748,6 +748,14 @@ export function operations(services: Services) {
         return services.capabilities.operateOn(p.ref, 'recheck', (w) => w.recheck?.())
       },
     }),
+    'workers.move': row({
+      authority: 'operator',
+      result: z.looseObject({ moved: z.boolean(), ref: z.string(), from: z.string(), to: z.string(), sha256: z.string(), kept: z.string() }),
+      summary:
+        "Move a web Account's browser profile to the place its config names (`machine:`, or the Host without it), when the Account's profile is in another place: the Host's `web/<site>/<name>` or a Machine's. It refuses while an attempt or a sign-in of the Account runs, while a lock of the source or the destination is held, and when the destination's Chrome is not the lock's version (a newer Chrome upgrades a profile for good). The profile is packed (tar), sent over `ssh` (BatchMode, the pinned key), checked by the sha256 of the archive at both ends, unpacked under the destination's lock without Chrome's SingletonLock files, and the source is renamed to `<name>.moved-<ISO time>`, not deleted. Returns `{ moved, ref, from, to, sha256, kept }`. Only a human caller, on the operator socket; the CLI sends it as `system workers move`. `system mcp` does not offer it: a profile is a credential.",
+      params: z.object({ ref: z.string().min(1) }).strict(),
+      handler: (_host, p) => services.capabilities.operateOn(p.ref, 'move', (w) => w.move?.()),
+    }),
     'credentials.status': row({
       read: true,
       authority: 'caller',

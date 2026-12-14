@@ -13,6 +13,7 @@ import { startXvfb, type Display } from './display.ts'
 import type { UiMap } from './driver/index.ts'
 import { ensureChrome } from './chrome.ts'
 import { closeBrowser, launch, launchBounded, type LaunchedBrowser } from './launch.ts'
+import { machineBrowser } from './machine.ts'
 import { authState, proceduresOf } from './turn.ts'
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -85,6 +86,9 @@ interface LoginOptions {
   launcher?: typeof launch
 }
 
+/** The display of a Machine's Chrome: it starts its own Xvfb there, so nothing is started here. */
+export const machineDisplay = (name: string): Display => ({ display: `machine:${name}`, pid: 0, env: {}, stop: async () => {} })
+
 /** The `Display` for a window the operator can see on their own `DISPLAY`. */
 const visible = (display: string): Display => ({ display, pid: 0, env: { DISPLAY: display }, stop: async () => {} })
 
@@ -101,7 +105,16 @@ export const noted = (report: LoginReport, unverified: string | undefined): Logi
 
 /** Open the profile headed on `display`, load the page and say whether it is signed in. Nothing is typed or clicked. */
 export async function checkSignedIn(web: WebConfig, map: UiMap, display: Display): Promise<LoginReport> {
-  const { context, pid, start } = await launchBounded(launch, web, display, undefined, ensureChrome)
+  // An Account on a Machine is checked in the Machine's Chrome, as a sign-in's browser is.
+  const machine = web.machine ? machineBrowser(web.machine) : undefined
+  let launched: LaunchedBrowser
+  try {
+    launched = await launchBounded(machine?.launch ?? launch, web, display, undefined, machine ? undefined : ensureChrome, machine?.pid)
+  } catch (error) {
+    machine?.dispose()
+    throw error
+  }
+  const { context, pid, start } = launched
   let report: LoginReport
   let unverified: string | undefined
   try {
@@ -115,24 +128,42 @@ export async function checkSignedIn(web: WebConfig, map: UiMap, display: Display
     }
   } finally {
     unverified = await closeBrowser(context, pid, clockMs(web, 'close'), start)
+    machine?.dispose()
   }
   return noted(report, unverified)
 }
 
 /** Sign the profile in, by cookies or by hand in a visible window, then report whether it is signed in. A cookie value is never part of the report. */
 export async function webLogin(subprocess: SubprocessRuntime, web: WebConfig, map: UiMap, options: LoginOptions = {}): Promise<LoginReport> {
+  if (web.machine && options.cookies === undefined)
+    throw new Error(
+      `${web.machine.name} is another Machine: a window on this computer's display cannot show its browser; import cookies (system workers login <account> --cookies <file>) or sign in remotely (--remote)`,
+    )
   if (options.cookies === undefined && !options.display)
     throw new Error(
       'no display is available for a manual sign-in (DISPLAY is not set): import cookies (system workers login <account> --cookies <file>) or sign in remotely (--remote)',
     )
   const parsed = options.cookies === undefined ? undefined : parseCookies(options.cookies, options.cookieDomains ?? map.site?.cookieDomains ?? [])
   // The same headed browser as an attempt, on its own Xvfb unless the operator's display is given for a manual sign-in.
-  const display = options.display ? visible(options.display) : await startXvfb(subprocess, { startMs: clockMs(web, 'launch') })
+  // On a Machine the cookies go over the CDP pipe into the Machine's Chrome, launched as a session launches it; the file never leaves this computer.
+  const machine = web.machine && !options.launcher ? machineBrowser(web.machine) : undefined
+  const display = web.machine
+    ? machineDisplay(web.machine.name)
+    : options.display
+      ? visible(options.display)
+      : await startXvfb(subprocess, { startMs: clockMs(web, 'launch') })
   let launched: LaunchedBrowser | undefined
   let unverified: string | undefined
   let report: LoginReport
   try {
-    launched = await launchBounded(options.launcher ?? launch, web, display, undefined, options.launcher ? undefined : ensureChrome)
+    launched = await launchBounded(
+      options.launcher ?? machine?.launch ?? launch,
+      web,
+      display,
+      undefined,
+      options.launcher || machine ? undefined : ensureChrome,
+      machine?.pid,
+    )
     const { context } = launched
     // Chrome forgets a session cookie when it closes, and the next attempt is a new launch: give it a lifetime.
     const lifetime = Math.floor(Date.now() / 1000) + SESSION_COOKIE_DAYS * 86400
@@ -160,6 +191,7 @@ export async function webLogin(subprocess: SubprocessRuntime, web: WebConfig, ma
     // Bounded by the close clock, and the Chrome this process started is killed when it will not exit.
     if (launched) unverified = await closeBrowser(launched.context, launched.pid, clockMs(web, 'close'), launched.start)
     await display.stop()
+    machine?.dispose()
   }
   return noted(report, unverified)
 }

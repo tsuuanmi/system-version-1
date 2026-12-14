@@ -40,7 +40,8 @@ import { clockMs, navigationMs, type WebConfig } from './config.ts'
 import type { UiMap } from './driver/index.ts'
 import { ensureChrome } from './chrome.ts'
 import { chromeTmpdir, closeBrowser, launch, launchBounded, type LaunchedBrowser } from './launch.ts'
-import { checkSignedIn, keepSessionCookies, noted } from './login.ts'
+import { checkSignedIn, keepSessionCookies, machineDisplay, noted } from './login.ts'
+import { machineBrowser, sshLink, vncCommand, type MachineSettings } from './machine.ts'
 import { refuseBrowser } from './no-browser.ts'
 import { findVnc, startProc, startXvfb, VNC_MISSING, type Display, type Proc } from './display.ts'
 
@@ -108,7 +109,11 @@ function socketVnc(subprocess: SubprocessRuntime, vncPath: string, display: Disp
   const child = startProc(
     subprocess,
     [vncPath, '-display', display.display, '-rfbport', '-1', '-rfbunixpath', socket, '-rfbunixmode', '0600', '-SecurityTypes', 'None'],
-    { cwd: socketDir, pidFile: join(socketDir, 'vnc.pid'), env: { ...process.env, ...display.env } },
+    {
+      cwd: socketDir,
+      pidFile: join(socketDir, 'vnc.pid'),
+      env: { ...process.env, ...display.env },
+    },
   )
   return {
     async ready() {
@@ -127,7 +132,7 @@ function socketVnc(subprocess: SubprocessRuntime, vncPath: string, display: Disp
  * `x11vnc` runs once per connection with `-inetd` (the connection is its stdin and stdout, carried through the subprocess
  * service's control channel), behind an owner-only unix socket this process listens on: no TCP port exists at all.
  */
-function inetdVnc(subprocess: SubprocessRuntime, vncPath: string, display: Display, socketDir: string): Vnc {
+function inetdVnc(subprocess: SubprocessRuntime, argv: readonly string[], env: NodeJS.ProcessEnv, socketDir: string): Vnc {
   const socket = join(socketDir, 'vnc.sock')
   const children = new Set<Proc>()
   let count = 0
@@ -136,12 +141,17 @@ function inetdVnc(subprocess: SubprocessRuntime, vncPath: string, display: Displ
     connection.on('error', () => connection.destroy())
     let child: Proc
     try {
-      child = startProc(subprocess, [vncPath, '-inetd', '-display', display.display, '-auth', display.env.XAUTHORITY!, '-shared', '-nopw', '-quiet'], {
+      child = startProc(subprocess, argv, {
         cwd: socketDir,
         pidFile: join(socketDir, `vnc-${count++}.pid`),
-        env: { ...process.env, ...display.env },
+        env,
         inetd: true,
-        stdio: { stdin: 'ignore', stdout: { maxBytes: 1024 }, stderr: { maxBytes: 1024 }, control: 'pipe' },
+        stdio: {
+          stdin: 'ignore',
+          stdout: { maxBytes: 1024 },
+          stderr: { maxBytes: 1024 },
+          control: 'pipe',
+        },
       })
     } catch {
       connection.destroy()
@@ -208,10 +218,12 @@ document.getElementById('cancel').onclick = () => post('cancel')
 /** Start Xvfb, the VNC server and the profile's headed browser on it, and serve noVNC. Everything it started is stopped on Save, Cancel, expiry or the browser closing. */
 export async function startRemoteLogin(subprocess: SubprocessRuntime, web: WebConfig, map: UiMap, options: RemoteOptions = {}): Promise<RemoteSession> {
   refuseBrowser()
+  // An Account on a Machine: its Xvfb, Chrome and x11vnc run there (over ssh), so no VNC server is looked for on this computer.
+  const machine = web.machine ? { settings: web.machine, browser: machineBrowser(web.machine) } : undefined
   // Before anything starts: without a VNC server there is nothing to show.
-  const vncPath = findVnc()
-  if (!vncPath) throw new Error(VNC_MISSING)
-  const display = await startXvfb(subprocess, { startMs: clockMs(web, 'launch') })
+  const vncPath = machine ? undefined : findVnc()
+  if (!machine && !vncPath) throw new Error(VNC_MISSING)
+  const display = machine ? machineDisplay(machine.settings.name) : await startXvfb(subprocess, { startMs: clockMs(web, 'launch') })
   // The VNC socket shows and drives the login browser: it lives in a directory of mode 0700, under a TMPDIR short enough for a socket path.
   const socketDir = mkdtempSync(join(chromeTmpdir(), 'system-remote-login-'))
   let vnc: Vnc | undefined
@@ -219,15 +231,28 @@ export async function startRemoteLogin(subprocess: SubprocessRuntime, web: WebCo
   let server: Server | undefined
   let wss: WebSocketServer | undefined
   try {
-    vnc =
-      basename(vncPath) === 'x11vnc'
-        ? inetdVnc(subprocess, vncPath, display, socketDir)
-        : socketVnc(subprocess, vncPath, display, socketDir, clockMs(web, 'launch'))
+    vnc = machine
+      ? inetdVnc(subprocess, vncCommand(machine.settings), process.env, socketDir)
+      : basename(vncPath!) === 'x11vnc'
+        ? inetdVnc(
+            subprocess,
+            [vncPath!, '-inetd', '-display', display.display, '-auth', display.env.XAUTHORITY!, '-shared', '-nopw', '-quiet'],
+            { ...process.env, ...display.env },
+            socketDir,
+          )
+        : socketVnc(subprocess, vncPath!, display, socketDir, clockMs(web, 'launch'))
     await vnc.ready()
-    launched = await launchBounded(launch, web, display, undefined, ensureChrome)
+    launched = machine
+      ? await launchBounded(machine.browser.launch, web, display, undefined, undefined, machine.browser.pid)
+      : await launchBounded(launch, web, display, undefined, ensureChrome)
     const { context, pid, start } = launched
     const first = context.pages()[0] ?? (await context.newPage())
-    await first.goto(web.url, { waitUntil: 'domcontentloaded', timeout: navigationMs(web) }).catch(() => {})
+    await first
+      .goto(web.url, {
+        waitUntil: 'domcontentloaded',
+        timeout: navigationMs(web),
+      })
+      .catch(() => {})
     // The profile restores its last session's tabs: the sign-in page is the one in front.
     await first.bringToFront().catch(() => {})
     server = createServer()
@@ -237,13 +262,14 @@ export async function startRemoteLogin(subprocess: SubprocessRuntime, web: WebCo
       server!.once('error', reject)
       server!.listen(0, LOOPBACK, resolve)
     })
-    return serve(web, map, { display, context, pid, start, vnc, socketDir, server, wss }, options)
+    return serve(web, map, { display, context, pid, start, vnc, socketDir, server, wss, machine }, options)
   } catch (error) {
     server?.close()
     wss?.close()
     if (launched) await closeBrowser(launched.context, launched.pid, clockMs(web, 'close'), launched.start)
     await vnc?.stop()
     await display.stop()
+    machine?.browser.dispose()
     rmSync(socketDir, { recursive: true, force: true })
     throw error
   }
@@ -260,11 +286,13 @@ interface Started {
   socketDir: string
   server: Server
   wss: WebSocketServer
+  /** The Account's Machine and the files of the launch of its Chrome, when the browser runs there. */
+  machine?: { settings: MachineSettings; browser: { dispose(): void } }
 }
 
 /** The session over a started browser. Exported for tests with stand-ins. */
 export function serve(web: WebConfig, map: UiMap, started: Started, options: RemoteOptions): RemoteSession {
-  const { display, context, pid, start, vnc, socketDir, server, wss } = started
+  const { display, context, pid, start, vnc, socketDir, server, wss, machine } = started
   const port = (server.address() as AddressInfo).port
   const origin = `http://${LOOPBACK}:${port}`
   const token = randomBytes(32).toString('base64url')
@@ -308,7 +336,9 @@ export function serve(web: WebConfig, map: UiMap, started: Started, options: Rem
             detail: {
               cancel: 'cancelled',
               expired: `expired after ${Math.round(ttl / 60_000)} minute(s) without Save`,
-              closed: 'the browser was closed before Save',
+              closed: machine
+                ? `the browser was closed, or the link to machine ${machine.settings.name} ended, before Save`
+                : 'the browser was closed before Save',
             }[why],
           },
           unverified,
@@ -317,6 +347,18 @@ export function serve(web: WebConfig, map: UiMap, started: Started, options: Rem
         // Each step runs whatever the one before it did; one that failed is named in the report.
         for (const [what, step] of [
           ['the VNC server', () => vnc.stop()],
+          // Whatever the Machine's command left (its Xvfb and VNC servers hold the lock file) is ended, and the flock must be free.
+          [
+            'the Machine',
+            async () => {
+              if (!machine) return
+              try {
+                if (!(await sshLink(machine.settings, web).end())) throw new Error(`its lock ${machine.settings.lock} is still held`)
+              } finally {
+                machine.browser.dispose()
+              }
+            },
+          ],
           ['Xvfb', () => display.stop()],
           ['the socket directory', () => rmSync(socketDir, { recursive: true, force: true })],
         ] as const) {
@@ -328,7 +370,13 @@ export function serve(web: WebConfig, map: UiMap, started: Started, options: Rem
         }
       }
     })().then(
-      (report) => (failed.length ? { ...report, detail: `${report.detail}; could not stop ${failed.join('; ')}` } : report),
+      (report) =>
+        failed.length
+          ? {
+              ...report,
+              detail: `${report.detail}; could not stop ${failed.join('; ')}`,
+            }
+          : report,
       (error: Error) => ({
         signedIn: false,
         detail: `the sign-in ended with an error: ${error.message.split('\n')[0]}${failed.length ? `; could not stop ${failed.join('; ')}` : ''}`,
@@ -345,7 +393,10 @@ export function serve(web: WebConfig, map: UiMap, started: Started, options: Rem
         await closed
         clearTimeout(force)
       } catch (error) {
-        report = { ...report, detail: `${report.detail}; could not close the server: ${(error as Error).message.split('\n')[0]}` }
+        report = {
+          ...report,
+          detail: `${report.detail}; could not close the server: ${(error as Error).message.split('\n')[0]}`,
+        }
       } finally {
         resolveDone(report)
       }
@@ -377,8 +428,16 @@ export function serve(web: WebConfig, map: UiMap, started: Started, options: Rem
         // Only this page may press the buttons: a POST from any other origin is refused.
         if (req.headers.origin !== origin) return void res.writeHead(403).end()
         const report = await finish(path)
-        res.writeHead(200, { 'content-type': 'application/json', connection: 'close' })
-        return void res.end(JSON.stringify({ state: path === 'cancel' ? 'ended' : report.signedIn ? 'complete' : 'failed', message: report.detail }))
+        res.writeHead(200, {
+          'content-type': 'application/json',
+          connection: 'close',
+        })
+        return void res.end(
+          JSON.stringify({
+            state: path === 'cancel' ? 'ended' : report.signedIn ? 'complete' : 'failed',
+            message: report.detail,
+          }),
+        )
       }
       res.writeHead(404).end()
     } catch {

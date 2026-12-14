@@ -135,6 +135,16 @@ export interface RecheckReport {
   detail: string
 }
 
+/** What a move of an Account's profile did (`system workers move`): where it came from and went to, the sha256 of the archive both ends agreed on, and where the old copy is kept. */
+export interface MoveReport {
+  moved: boolean
+  ref: string
+  from: string
+  to: string
+  sha256: string
+  kept: string
+}
+
 export interface WorkerPort {
   /** A stable name, recorded in routing decisions. */
   ref: string
@@ -149,6 +159,8 @@ export interface WorkerPort {
   signIn?(request: SignInStep): Promise<SignInReport | RemoteSignIn>
   /** Check the Account without sending anything and make it ready again only when that passes (`system workers recheck`); absent: not supported. */
   recheck?(): Promise<RecheckReport>
+  /** Move the Account's browser profile to the place its config names (`system workers move`); takes the whole Account, as a sign-in does; absent: not supported. */
+  move?(): Promise<MoveReport>
   /** How many attempts of this Account run at once; default 1. */
   maxConcurrentAttempts?: number
   /** Accounts with the same key share one slot (one sign-in): at most one attempt runs across them. Absent: the Account has its own. */
@@ -508,8 +520,8 @@ export class Capabilities {
     return this.verifiers.find((v) => v.ref === ref)
   }
 
-  /** The operation `method` of the Worker `ref`: its Runtime's sign-in or recheck; refused by name when the Account is not registered, or its Runtime has none. */
-  async operateOn<T>(ref: string, what: 'sign-in' | 'recheck', call: (worker: WorkerPort) => Promise<T> | undefined): Promise<T> {
+  /** The operation `method` of the Worker `ref`: its Runtime's sign-in, recheck or profile move; refused by name when the Account is not registered, or its Runtime has none. */
+  async operateOn<T>(ref: string, what: 'sign-in' | 'recheck' | 'move', call: (worker: WorkerPort) => Promise<T> | undefined): Promise<T> {
     const worker = this.workerFor(ref)
     if (!worker) {
       const { listing } = this.sources(ref)
