@@ -41,7 +41,7 @@ anchors:
     excerpt: "            if (isHostDown(error)) throw error"
   - path: packages/schedule/src/pass.ts
     excerpt: "      const carried = runAndMaybeRetry(host, item.repository, item.id,
-      item.itemLine, workId, mode, failedCount, true, works)"
+      item.itemLine, workId, failedCount, true, works)"
 files:
   - path: packages/schedule/src/pass.ts
     why: the stored follower promise has a handler from the moment it is created,

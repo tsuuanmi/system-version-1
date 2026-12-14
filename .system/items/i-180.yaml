@@ -84,6 +84,12 @@ invariants:
   - Every git call goes through @system/git
   - A cleanup never follows a symlink out of the attempt directory
   - The result of an attempt that failed or was cancelled is unchanged
+  - "A test that makes a directory read-only removes its own fixture in a
+    finally (mode restored, then removed), whatever the code under test does: the
+    installed Host runs the old cleanup until the next release, so a read-only
+    fixture left in the Attempt's temp directory makes that cleanup throw EACCES.
+    That failed every attempt of this Item's first Work
+    (work:28e1804a-23d9-5d47-bad3-3fdd8dd6bf91, five Accounts)."
 outOfScope:
   - Sweeping attempt directories left by a Host restart
   - Cleaning when prepare fails before the worktree exists
