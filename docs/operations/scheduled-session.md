@@ -92,6 +92,9 @@ was off is not run late) under `~/.config/systemd/user`. It enables none, rewrit
 changed, and removes the units of a file that is gone. A file that does not parse is named on stderr, fails `init`, and
 keeps its earlier units.
 
+To change when a Schedule runs on a machine (the order of the steps and their traps), follow the skill
+[system-schedule](../../.agents/skills/system-schedule/SKILL.md).
+
 Enable a timer with `systemctl --user enable --now system-schedule-<name>.timer`, inspect it with
 `systemctl --user list-timers 'system-schedule-*'` and `journalctl --user -u system-schedule-<name>`, and stop it with
 `systemctl --user disable --now system-schedule-<name>.timer`.

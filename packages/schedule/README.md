@@ -91,6 +91,7 @@ hosts, in the tests of [`@system/cli`](../cli/tests/README.md); a Pass through a
 - [ADR-0020](../../docs/decisions/ADR-0020-the-scheduled-session-is-a-deterministic-caller.md) — the scheduled session
   is a deterministic caller.
 - [Scheduled session runbook](../../docs/operations/scheduled-session.md#schedules) — Schedule files and their units.
+- [system-schedule skill](../../.agents/skills/system-schedule/SKILL.md) — changing when a Schedule runs on a machine.
 - [`@system/cli`](../cli/README.md#commands) — `system items carry` and `system init`, which writes the Schedule units.
 - [`@system/work`](../work/README.md#scheduling-and-slots) — slots and Account room.
 
