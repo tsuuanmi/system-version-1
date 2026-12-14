@@ -11,8 +11,13 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { repo, systemCli } from '../support/cli.ts'
 import { CHROME, skipHeaded } from '../support/headed.ts'
+import { hasX11vnc, standInX11vncDir } from '../support/stand-in-x11vnc.ts'
 
 const skip = skipHeaded
+// A Machine's probe needs x11vnc; where this computer has none the Machines get a stand-in, and the test that really runs it skips.
+const realVnc = hasX11vnc()
+const standIn = standInX11vncDir()
+const skipVnc = skip || (realVnc ? false : 'x11vnc is not on PATH')
 const serve = join(repo, 'packages', 'runtime-web', 'tests', 'serve-fake-chatgpt.ts')
 const cli = systemCli('system-web-machine')
 const { home } = cli
@@ -122,7 +127,13 @@ ${row('stale', 'stale.test')}
         timeouts: {load: 20, answer: 600, stable: 0.5}
 `,
   )
-  await cli.start({ env: { PATH: `${bin}:${process.env.PATH}`, FAKE_SSH_LOG: log, FAKE_SSH_LACKING: JSON.stringify({ 'bare.test': ['x11vnc'] }) } })
+  await cli.start({
+    env: {
+      PATH: `${bin}:${standIn ? `${standIn}:` : ''}${process.env.PATH}`,
+      FAKE_SSH_LOG: log,
+      FAKE_SSH_LACKING: JSON.stringify({ 'bare.test': ['x11vnc'] }),
+    },
+  })
 })
 
 after(async () => {
@@ -211,7 +222,7 @@ const lockFree = (name: string, account: string) =>
 const human = (args: string[]) => cli.run(args, { terminal: true })
 
 test("through a real Host, workers.loginRemote on a Machine's Account serves noVNC on the Host while Xvfb, Chrome and x11vnc run through the ssh stand-in, and Save leaves nothing running there", {
-  skip,
+  skip: skipVnc,
   timeout: 180_000,
 }, async () => {
   assert.match(await workerLine('web/chatgpt/remote'), /available/)

@@ -12,6 +12,7 @@
  * The remote command's stdin and stdout are pipes this process owns, so when this process ends (killed too) the command sees its stdin
  * close, as it does when a link drops.
  */
+import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdtempSync, readdirSync, renameSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -50,9 +51,13 @@ if (!identity || !existsSync(identity)) fail('called without an existing identit
 if (!user || !host || command === undefined) fail('called without user@host and a command')
 if (JSON.parse(process.env.FAKE_SSH_DOWN ?? '[]').includes(host)) fail(`connect to host ${host}: connection refused`)
 
-/** A PATH without the tools the host lacks: a directory of links to every other executable of the real PATH, made once. */
+/** A PATH without the tools the host lacks: a directory of links to every other executable of the real PATH, made once per PATH. */
 function pathWithout(lacking) {
-  const dir = join(tmpdir(), `fake-ssh-path-${process.getuid()}-${[...lacking].sort().join('-')}`)
+  const key = createHash('sha256')
+    .update(`${process.env.PATH}\0${[...lacking].sort().join('\0')}`)
+    .digest('hex')
+    .slice(0, 16)
+  const dir = join(tmpdir(), `fake-ssh-path-${process.getuid()}-${key}`)
   if (existsSync(dir)) return dir
   const staging = mkdtempSync(join(tmpdir(), 'fake-ssh-stage-'))
   const seen = new Set(lacking)

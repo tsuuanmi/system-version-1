@@ -60,5 +60,10 @@ Write why a time was chosen as a comment in the file, with who decided and the d
   `skipped` and exits 0; shortening the interval below a Work's duration adds no Works.
 - **The check needs time before its pass.** `checkAt` is meant to run some hours before the first `at`, so a finding
   can be fixed before the pass.
+- **The notifier lives in a drop-in, not in the unit.** `system init` rewrites `system-schedule-<name>.service` and
+  never touches its drop-ins, so `SYSTEM_SCHEDULE_NOTIFY_URL` goes in a drop-in. One in
+  `~/.config/systemd/user/system-schedule-.service.d/` applies to every Schedule, a new one included. Read what a unit
+  really gets with `systemctl --user show system-schedule-<name>.service -p DropInPaths -p Environment`, not from the
+  unit file alone (on 2026-12-14 a notifier set on 2026-11-28 was missed that way).
 - **Pausing** is `systemctl --user disable --now system-schedule-<name>.timer`; removing the file and running
   `system init` removes its units.
