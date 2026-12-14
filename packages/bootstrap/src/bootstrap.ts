@@ -31,7 +31,13 @@ export async function bootstrapCheck(path: string, options: { docsBackstopMs?: n
   const top = await toplevel(path)
   const results: BootstrapResult[] = []
   const item = async (name: string, check: () => Promise<string | undefined>): Promise<string | undefined> => {
-    const problem = await check().catch((error: unknown) => message(error))
+    const problem = await check().catch((error: unknown) => {
+      if (error instanceof Interrupted) {
+        error.results = results
+        throw error
+      }
+      return message(error)
+    })
     results.push(problem === undefined ? { name } : { name, problem })
     return problem
   }
@@ -94,31 +100,55 @@ export async function bootstrapCheck(path: string, options: { docsBackstopMs?: n
   return results
 }
 
+/** The command was sent SIGINT or SIGTERM while the docs check ran; `results` are the items finished before it. */
+export class Interrupted extends Error {
+  results: BootstrapResult[] = []
+  signal: NodeJS.Signals
+  constructor(signal: NodeJS.Signals) {
+    super(`interrupted by ${signal}`)
+    this.signal = signal
+  }
+}
+
 /** `python3 <script> check` (the repository's `docs.py`) in a temporary worktree of `ref`; the problem is the end of its output. */
 async function docsCheck(top: string, ref: string, script: string, backstopMs: number): Promise<string | undefined> {
   const scratch = mkdtempSync(join(tmpdir(), 'system-bootstrap-'))
   const worktree = join(scratch, 'tree')
+  let interrupted: NodeJS.Signals | undefined
+  let child: { kill(signal: NodeJS.Signals): boolean } | undefined
+  const onSignal = (signal: NodeJS.Signals): void => {
+    interrupted ??= signal
+    child?.kill('SIGKILL')
+  }
+  const signals = ['SIGINT', 'SIGTERM'] as const
+  for (const signal of signals) process.on(signal, onSignal)
   try {
     const commit = await resolve(top, ref)
     if (!commit) throw new Error(`${ref} names no commit`)
     await addWorktree(top, worktree, commit)
-    await promisify(execFile)('python3', [script, 'check'], {
+    if (interrupted) throw new Interrupted(interrupted)
+    const running = promisify(execFile)('python3', [script, 'check'], {
       cwd: worktree,
       timeout: backstopMs,
       killSignal: 'SIGKILL',
       maxBuffer: 16 * 1024 * 1024,
       env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '/' },
     })
+    child = running.child
+    await running
     return undefined
   } catch (error) {
+    if (interrupted) throw new Interrupted(interrupted)
     const e = error as NodeJS.ErrnoException & { stdout?: string; stderr?: string; killed?: boolean }
     if (e.code === 'ENOENT') return 'python3 is not installed'
     if (e.killed) return `python3 ${script} check took longer than ${backstopMs / 1000} s`
     const tail = `${e.stdout ?? ''}${e.stderr ?? ''}`.trim().split('\n').slice(-8).join(' | ')
     return `python3 ${script} check failed${tail ? `: ${tail}` : `: ${e.message}`}`
   } finally {
+    // The handlers stay until the cleanup is done: a second signal must not end Node halfway through it.
     await removeWorktree(top, worktree)
     rmSync(scratch, { recursive: true, force: true })
+    for (const signal of signals) process.off(signal, onSignal)
   }
 }
 
@@ -138,7 +168,12 @@ export async function bootstrapMain(args: string[], out: (text: string) => void)
     .option('--repo <path>', 'a git repository', '.')
     .action((options: { repo: string }) => {
       run = async () => {
-        const results = await bootstrapCheck(options.repo)
+        const results = await bootstrapCheck(options.repo).catch((error: unknown) => {
+          if (!(error instanceof Interrupted)) throw error
+          out(formatBootstrap(error.results))
+          return error.signal
+        })
+        if (typeof results === 'string') return results === 'SIGINT' ? 130 : 143
         out(formatBootstrap(results))
         return results.every((r) => r.problem === undefined) ? 0 : 1
       }
