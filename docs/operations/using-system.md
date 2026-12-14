@@ -71,7 +71,7 @@ into the branch with no full re-check. When the milestone is done, `system miles
 Task's base is the tip of `origin/dev`, a Worker merges the branch into that tree and resolves conflicts, the
 checks of the `merge_group` event run on the result (every unit check, `smoke-full`, not the `pull_request`-only
 ones such as `lint`) and System merges that exact commit into `dev` only when they pass. When the Work does not
-succeed, `dev` is unchanged and the command prints the Items merged into `m/<name>` since it was cut (read from the
+succeed, `dev` is unchanged and, when it ends failed or cancelled (a held Work or a detached follow prints no list), the command prints the Items merged into `m/<name>` since it was cut (read from the
 `Item:` trailers of its commits; `milestone.merge` returns them as `items`), so the Item that broke the checks is
 among them. The merge lands on `dev` as one commit of the merged tree; `m/<name>` is not deleted by it.
 
