@@ -326,6 +326,28 @@ test('the Account token is masked by value, in the log, the failure reason and t
   assert.match(r.result.reason!, /^exit 1: bad /)
 })
 
+test('the final message and finalResult carry no secret and unchanged text stays byte for byte', async () => {
+  const secret = 'plain-account-secret-value'
+  const finalResult = { status: 'blocked', reason: `saw ${secret}`, nested: { list: [`key ${TOKEN}`] } } as never
+  const r = await run(request([]), async () => ({ message: `I echo ${secret} and ${TOKEN}`, finalResult }), { secrets: [secret] })
+  assert.ok(!r.result.message!.includes(secret), r.result.message)
+  assert.ok(!r.result.message!.includes('A1b2C3d4E5f6'), r.result.message)
+  const text = JSON.stringify(r.result.finalResult)
+  assert.ok(!text.includes(secret) && !text.includes('A1b2C3d4E5f6'), text)
+  assert.match(r.result.message!, /^I echo /)
+
+  const plain = { status: 'done', reason: 'all good  ' } as never
+  const same = await run(request([]), async () => ({ message: 'fine\n  text ', finalResult: plain }), { secrets: [secret] })
+  assert.equal(same.result.message, 'fine\n  text ')
+  assert.deepEqual(same.result.finalResult, plain)
+  const none = await run(request([]), async () => ({}), { secrets: [secret] })
+  assert.equal('message' in none.result, false)
+  assert.equal('finalResult' in none.result, false)
+
+  const failed = await run(request([]), async () => ({ failure: 'x', message: `m ${secret}`, finalResult }), { secrets: [secret] })
+  assert.ok(!JSON.stringify(failed.result).includes(secret))
+})
+
 test('a token in a large log is still masked', async () => {
   const filler = 'x'.repeat(100)
   const line = (n: number) => `${filler} ${n}\n`
