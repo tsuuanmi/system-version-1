@@ -534,6 +534,14 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         detail: { ...detail(t, pull, false, commit), ...(await deleteBranch(t)), ...(checkedOn ? { checkedOn } : {}), ...named(verdicts) },
       }
     }
+    // A push of the last round may have landed although git reported an error: read the base once more (a failed read propagates) before concluding it kept moving.
+    const last = await baseTip(t)
+    if (last && (await holds(t, change, last)))
+      return {
+        state: 'applied',
+        reason: `${t.base} already holds ${change}`,
+        detail: { repository: t.slug, branch: t.branch, commit: change, merged: 'true', mergeCommit: last, ...(await deleteBranch(t)) },
+      }
     return failed(`${t.base} kept moving during ${MERGE_ROUNDS} merges; run the step again`)
   }
 
