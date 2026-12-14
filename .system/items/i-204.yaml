@@ -1,0 +1,85 @@
+title: A citation source that cannot be fetched names why, from the error's code
+goal: "Seen in the web canary since 2026-12-12: two research Works failed with
+  `no source could be read: s1 (fetch failed: fetch failed)` (work:7252dfcd,
+  work:a45fb201), which says nothing of the cause. The citation check
+  (packages/verifiers/src/citations.ts) records `fetch failed: ${(error as
+  Error).message}`; Node's fetch throws a TypeError whose message is always
+  `fetch failed` and whose `cause` holds the real failure (a system error with
+  `code` such as ENOTFOUND, ECONNREFUSED, ECONNRESET, or an undici error with
+  `code` such as UND_ERR_CONNECT_TIMEOUT; several addresses can give an
+  AggregateError whose `errors` carry codes). Wanted: the result's `error` and
+  the verdict's reason name the cause from structured fields only, never by
+  matching English text (AGENTS.md): `fetch failed: <code>` from `cause.code`
+  (for an AggregateError cause, the distinct codes of its errors joined by `,
+  `), a timeout of `AbortSignal.timeout` named by the error's `name`
+  (`TimeoutError`), and the plain message as today when no code is present.
+  Errors this file throws itself keep their text (`internal address`, `no
+  address`, `too many redirects`, an unsupported scheme). The verdict (pass,
+  fail, inconclusive) and every ratio stay exactly as today for every criteria
+  version: only the text of an unreadable source's error changes. The previous
+  release wrote `fetch failed: fetch failed`; stored evidence keeps being
+  readable, since `error` is free text."
+anchors:
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "            results.push({ id: source.id, url: source.url, status:
+      null, found: false, error: `fetch failed: ${(error as Error).message}`,
+      readable: false })"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "  const signal = AbortSignal.timeout(criteria.fetchTimeoutMs)"
+  - path: packages/verifiers/tests/verifiers.test.ts
+    excerpt: "  assert.match(result.reason, /unreadable, not counted: ff \\(fetch
+      failed: /)"
+  - path: packages/testing/smoke/verify.test.ts
+    excerpt: "    citationInternalHosts: [127.0.0.1]"
+  - path: packages/verifiers/README.md
+    excerpt: '"fetch failed: ..."), and the evidence lists every result, so nothing
+      is hidden.'
+files:
+  - path: packages/verifiers/src/citations.ts
+    why: the catch around fetchText names the cause from `cause.code`, an
+      AggregateError's codes, or the error's name
+  - path: packages/verifiers/tests/verifiers.test.ts
+    why: the unit test of an unreachable source asserts the code (ECONNREFUSED for
+      127.0.0.1:1), not only the prefix
+  - path: packages/testing/smoke/verify.test.ts
+    why: "through a real Host, a research Work citing a closed port of 127.0.0.1
+      records `fetch failed: ECONNREFUSED`"
+  - path: packages/verifiers/README.md
+    why: say what follows `fetch failed:`
+tests:
+  - path: packages/testing/smoke/verify.test.ts
+    name: "through a real Host, a citation source on a closed port is unreadable
+      with fetch failed: ECONNREFUSED"
+    redFirst: true
+  - path: packages/verifiers/tests/verifiers.test.ts
+    name: "the reason names every unconfirmed source with why: quote not found, or
+      unreadable"
+    redFirst: true
+entry: a research Work through a real Host with a stub Worker whose sources file
+  cites http://127.0.0.1:1/ (packages/testing/smoke/verify.test.ts,
+  citationInternalHosts lets 127.0.0.1 through); the citations verdict's reason
+  names ECONNREFUSED
+doneWhen:
+  - text: "Through a real Host, a source at a closed port of 127.0.0.1 is reported
+      as `fetch failed: ECONNREFUSED`, and the verdict is the same as before the
+      change"
+    test:
+      path: packages/testing/smoke/verify.test.ts
+      name: "through a real Host, a citation source on a closed port is unreadable
+        with fetch failed: ECONNREFUSED"
+  - text: The unit test of an unreachable source names its code; `internal address`
+      keeps its text
+    test:
+      path: packages/verifiers/tests/verifiers.test.ts
+      name: "the reason names every unconfirmed source with why: quote not found, or
+        unreadable"
+tier: economy
+invariants:
+  - No regex or string match over an error's English message
+  - Verdicts and ratios are unchanged for every criteria version
+  - No new criteria version and no new key in a stored record
+outOfScope:
+  - Fetching sources concurrently
+  - DNS rebinding protection (documented as not covered in cite-1)
+  - Retrying a failed fetch
+id: i-204
