@@ -129,6 +129,11 @@ export const CLOCK_TABLE = {
     why: "how long one GitHub API call of the publisher may take before it is ended (the effects row's `apiBackstopMs`)",
   },
   // Bootstrap and the verifiers
+  docsPipeGraceMs: {
+    ms: 200,
+    kind: 'backstop',
+    why: 'how long the bootstrap check waits for the output of a docs script that already exited to close before it ends the group and goes on',
+  },
   docsCheckBackstopMs: {
     ms: 30 * minute,
     kind: 'backstop',
