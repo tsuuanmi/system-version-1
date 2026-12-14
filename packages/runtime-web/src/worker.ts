@@ -228,7 +228,11 @@ async function webAttempt(
         inOrder: map.answer.blocksInOrder === true,
       })
       if (found.ambiguous)
-        return { failure: `${account.ref}: ${found.ambiguous.blocks} rendered blocks are labelled ${found.ambiguous.slot} (ambiguous)`, partial: kept }
+        return {
+          failure: `${account.ref}: ${found.ambiguous.blocks} rendered blocks are labelled ${found.ambiguous.slot} (ambiguous)`,
+          fields: { kind: 'adapter', cause: 'ambiguous-output' },
+          partial: kept,
+        }
       evidence.set({
         filled: found.filled,
         blocks: response.blocks.length,
@@ -244,6 +248,7 @@ async function webAttempt(
           captured,
           partial: kept,
           failure: `${account.ref}: the answer continues outside its output blocks (${found.outside} characters): an output may be cut short`,
+          fields: { kind: 'adapter', cause: 'outside-blocks' },
         }
       }
       return { captured, partial: kept }
