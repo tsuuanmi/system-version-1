@@ -142,9 +142,9 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
       results.push({ repository: item.repository, item: item.id, works: [], outcome: 'failed', reason, account: null, tokens: 0, cost: null })
       settled.add(item.key)
     }
-    const follow = (item: ParsedStatusItem, workId: string, mode: 'run' | 'wait', failedCount: number) => {
+    const follow = (item: ParsedStatusItem, workId: string, failedCount: number) => {
       const works: string[] = []
-      const carried = runAndMaybeRetry(host, item.repository, item.id, item.itemLine, workId, mode, failedCount, true, works)
+      const carried = runAndMaybeRetry(host, item.repository, item.id, item.itemLine, workId, failedCount, true, works)
       inFlight.set(
         item.key,
         carried.then(
@@ -164,10 +164,10 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
         ),
       )
     }
-    /** Follow a running Work a killed pass left, without submitting anything twice; a Work with only its admission event is still to start. */
+    /** Follow a running Work a killed pass left, without submitting anything twice. The Host drives every running Work (it submitted with run, and `Host.start` runs the unfinished ones), so the Pass only waits. */
     const adopt = async (item: ParsedStatusItem, active: WorkRecord, records: WorkRecord[]) => {
       await pathsOf(item)
-      follow(item, active.id, active.events.length === 1 ? 'run' : 'wait', countedFailedWorks(records, nowMs()).length)
+      follow(item, active.id, countedFailedWorks(records, nowMs()).length)
     }
 
     try {
@@ -328,7 +328,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                   settled.add(item.key)
                   continue
                 }
-                follow(item, firstWorkId, 'wait', failed.length)
+                follow(item, firstWorkId, failed.length)
                 canStart -= 1
               }
 

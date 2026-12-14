@@ -251,3 +251,45 @@ test('a Pass whose submit is refused leaves the Item unclaimed', { timeout: 180_
   assert.equal(item.claimedBy, undefined)
   assert.equal(item.state, 'todo')
 })
+
+test('a Pass started while the Host drives a running Work with only its admission event waits for it and does not ask to run it', {
+  timeout: 180_000,
+}, async () => {
+  const hold = join(home, 'drive-hold')
+  rmSync(hold, { force: true })
+  rmSync(log, { force: true })
+  await cli.start({ env: { SYSTEM_FAKE_LOG: log, SYSTEM_FAKE_HOLD_AT: 'implement', SYSTEM_FAKE_HOLD_FILE: hold } })
+  const workflow = join(import.meta.dirname, '..', '..', 'workflows', 'develop.yaml')
+  const submit = (repo: string, item: string) => {
+    const task = cli
+      .run(['task', 'new', '--text', `Carry out ${item}`, '--repo', repo, '--item', item])
+      .stdout.trim()
+      .split('\n')
+      .at(-1)!
+    return cli.runAsync(['work', 'submit', '--workflow', workflow, '--input', task])
+  }
+  // The only Account is busy on a held Worker, so the second Work waits for a slot with just its admission event.
+  const busy = submit(repository('drive-busy', 'd-0', 'Holds the Account'), 'd-0')
+  for (let i = 0; i < 600 && lines(log).length === 0; i += 1) await new Promise((done) => setTimeout(done, 100))
+  assert.equal(lines(log).length, 1, busy.stderr())
+  const repo = repository('drive', 'd-1', 'Driven by the Host')
+  const waiting = submit(repo, 'd-1')
+  let work = ''
+  for (let i = 0; i < 600 && !work; i += 1) {
+    await new Promise((done) => setTimeout(done, 100))
+    const status = JSON.parse(cli.run(['status', '--json', '--repo', repo, '--item', 'd-1']).stdout) as { items: { id: string; workId?: string }[] }
+    work = status.items.find((i) => i.id === 'd-1')?.workId ?? ''
+  }
+  assert.ok(work, waiting.stderr())
+  const run = cli.runAsync(['items', 'carry', '--repo', repo], { env: notifier })
+  await new Promise((done) => setTimeout(done, 2000))
+  writeFileSync(hold, '')
+  const ran = await run.done
+  assert.doesNotMatch(ran.stderr, /already being run/)
+  assert.doesNotMatch(ran.stderr, /d-1 failed/)
+  // The stub Worker's Work ends `succeeded`, never merged, so the Pass exits 1 as for any such Work; what matters is that it followed d-1 to its end.
+  const report = cli.run(['artifact', 'cat', ran.stdout.trim()]).stdout
+  assert.match(report, /\| d-1 \|[^\n]*\| work:[0-9a-f-]+ \| succeeded \|/, ran.stderr)
+  await busy.done
+  await waiting.done
+})
