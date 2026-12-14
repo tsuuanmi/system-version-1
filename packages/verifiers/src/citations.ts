@@ -43,6 +43,11 @@
  * The page text is decoded with the charset the response names: a byte order mark, else the `charset` of
  * Content-Type, else (HTML) a `<meta>` charset in the first 1024 bytes, else UTF-8; a label the platform
  * does not know reads as UTF-8. `contentHash` stays the hash of the raw bytes.
+ *
+ * `citations-v7` (verifier version 10): as v6, except that when at least one source is readable and the
+ * confirmed ratio is below `minConfirmedRatio` the verdict is `fail` (cause `below-ratio`, same reason), not
+ * `inconclusive`, so the Workflow's retry gives the report back to the Worker. With no source readable it
+ * stays `inconclusive` (`unreadable`).
  */
 import { createHash } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
@@ -260,7 +265,7 @@ function decodeCommon(text: string): string {
     .replace(/&#39;|&apos;/g, "'")
 }
 
-const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5', 'citations-v6']
+const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5', 'citations-v6', 'citations-v7']
 const USER_AGENT_V2 = 'System-citation-check/1.0 (+https://github.com/tsuuanmi/System)'
 const MAX_PASSAGE = 300
 
@@ -510,7 +515,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
   const producer = { type: 'verifier' as const, ref: 'research.citation-check' }
   return {
     ref: 'research.citation-check',
-    version: '9',
+    version: '10',
     capabilities: ['research.citation-check'],
     accepts: ['file'],
     async criteria({ name }) {
@@ -534,7 +539,8 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
         }
       const problems: string[] = []
       const results: CheckResult[] = []
-      const isV6 = criteria.name === 'citations-v6'
+      const isV7 = criteria.name === 'citations-v7'
+      const isV6 = criteria.name === 'citations-v6' || isV7
       const isV5 = criteria.name === 'citations-v5' || isV6
       const isV4 = criteria.name === 'citations-v4' || isV5
       let parsed: z.infer<typeof sourcesSchemaV4> | undefined
@@ -640,7 +646,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
           )
       }
       if (confirmedRatio === undefined) return result('inconclusive', `no source could be read: ${unreadable.join(', ')}`, 'unreadable')
-      if (confirmedRatio < minConfirmedRatio) return result('inconclusive', `${tally}; ${note}`, 'below-ratio')
+      if (confirmedRatio < minConfirmedRatio) return result(isV7 ? 'fail' : 'inconclusive', `${tally}; ${note}`, 'below-ratio')
       return result('pass', note ? `${tally}; ${note}` : `all ${counted.length} quote(s) found at their URLs`)
     },
   }

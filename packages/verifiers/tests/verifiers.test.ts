@@ -772,10 +772,10 @@ test('an unknown criteria version, citations-v1 among them, is refused at admiss
   const artifacts = store()
   const verifier = citationCheck(artifacts, LOCAL)
   const subject = await sources(artifacts, { sources: [{ id: 's1', url: `${base}/article`, quote: 'system verifies citations', claims: ['c'] }] })
-  for (const name of ['citations-v1', 'citations-v7', 'v1']) {
+  for (const name of ['citations-v1', 'citations-v8', 'v1']) {
     await assert.rejects(
       verifier.criteria({ capability: 'research.citation-check', name, operatorId: 't' }),
-      /unknown criteria .* known: citations-v2, citations-v3, citations-v4, citations-v5, citations-v6$/,
+      /unknown criteria .* known: citations-v2, citations-v3, citations-v4, citations-v5, citations-v6, citations-v7$/,
       name,
     )
     // Criteria already pinned under that name (a Work admitted before its removal), with or without the loose-match setting.
@@ -1812,6 +1812,38 @@ test('i-45: every non-pass citation verdict carries failure kind check, check ci
   const pass = await citeV2(one(franceQuote), 'A [s1].', 'citations-v5')
   assert.equal(pass.result.verdict, 'pass', pass.result.reason)
   assert.equal('failure' in pass.result, false)
+})
+
+test("citations-v7 fails below the ratio where v6 is inconclusive, and keeps v6's other verdicts", async () => {
+  const check = (cause: string) => ({ kind: 'check', check: 'citations', cause })
+  const src = (id: string, url: string, quote: string) => ({ id, url, quote, claims: ['c'] })
+  const hit = src('s1', `${base}/article`, 'system verifies citations')
+  // Partly found: some of the words, below minWordMatch, none missing entirely.
+  const part = (id: string) => src(id, `${base}/france`, 'Paris is the zebra quartz mango violin')
+  const report = 'A [s1] B [s2] C [s3].'
+  const a = { answered: 'full', sources: [hit, part('s2'), part('s3')] }
+  const v7 = await citeV2(a, report, 'citations-v7')
+  assert.equal(v7.result.verdict, 'fail', v7.result.reason)
+  assert.deepEqual(v7.result.failure, check('below-ratio'))
+  const v6 = await citeV2(a, report, 'citations-v6')
+  assert.equal(v6.result.verdict, 'inconclusive')
+  assert.deepEqual(v6.result.failure, check('below-ratio'))
+  assert.equal(v7.result.reason, v6.result.reason)
+  // (b) all confirmed: pass.
+  const b = await citeV2({ answered: 'full', sources: [hit] }, 'A [s1].', 'citations-v7')
+  assert.equal(b.result.verdict, 'pass', b.result.reason)
+  // (c) none readable: inconclusive unreadable.
+  const c = await citeV2({ answered: 'full', sources: [src('s1', `${base}/forbidden`, franceQuote)] }, 'A [s1].', 'citations-v7')
+  assert.equal(c.result.verdict, 'inconclusive')
+  assert.deepEqual(c.result.failure, check('unreadable'))
+  // (d) zero quote words come first.
+  const d = await citeV2({ answered: 'full', sources: [hit, src('s2', `${base}/france`, 'zebra quartz mango violin')] }, 'A [s1] B [s2].', 'citations-v7')
+  assert.equal(d.result.verdict, 'fail')
+  assert.deepEqual(d.result.failure, check('no-quote-words'))
+  // (e) malformed file.
+  const e = await citeV2('not an object', undefined, 'citations-v7')
+  assert.equal(e.result.verdict, 'fail')
+  assert.deepEqual(e.result.failure, check('sources-file'))
 })
 
 test('citations-v6: a PDF body and a 300 without Location are unreadable and not counted, and citations-v5 judges the same pages as before', async () => {
