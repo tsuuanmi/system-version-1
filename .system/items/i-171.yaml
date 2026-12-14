@@ -1,0 +1,76 @@
+title: The update.mjs header, install README and scripts README say what update
+  and pre-push do
+goal: "Found by the docs review of 2026-12-14, each line re-read against
+  origin/dev. Documentation and comments only; no behaviour changes. Wanted
+  text: (1) The header comment of packages/install/bin/update.mjs says the
+  install keeps `release/`, a clone of the origin; the code uses `join(install,
+  'source')` (`const repo = join(install, 'source')`). It also leaves out: the
+  update lock (`update.lock`, one update at a time, a second refuses and changes
+  nothing, i-91; the lock ends however the update ends), the profile trial
+  (before the check, the new release's entry runs `--dump-config` then
+  `--check-config` against the Host unit's overlays; a pass is kept in the
+  Install record as `profile`, i-143), the stop on a failed `git show` of the
+  checks file (upgrade now; `--to` after Item i-170), and the rerun of a pending
+  install check whose updater is gone (the rerun finishes it, a live updater
+  finishes its own, i-92 and i-149). Add one line each, in the order of the
+  steps; keep the existing steps. If Item i-170 is not merged when you read
+  this, say only that the upgrade stops. (2) packages/install/README.md says
+  `system update` leaves two records in the install directory (hold
+  `upgrade-hold.json`, Install record `pending-install-check.json`);
+  `records.mjs` also writes `update.lock` (LOCK): say three, name it, and say it
+  holds the pid and commit of the live updater and a second update refuses while
+  that process lives. (3) install README, `The upgrade rehearsal` section,
+  leaves out `--repository <dir>` (rehearse another repository, used by the test
+  of configured branch names), and two pass conditions of upgrade-rehearsal.mjs:
+  the new release writes a `commands` row with `defect.add` and a commandId
+  before the revert (i-52), and, when the last release has
+  `packages/work/src/tolerant.ts`, a Work carrying a key it does not know makes
+  `update --to` refuse with `current` unchanged (i-51). Read the header and the
+  steps of packages/install/bin/upgrade-rehearsal.mjs and add them. (4)
+  scripts/README.md says the pre-push hook runs docs, STATUS, typecheck,
+  unit-affected and lint-affected; scripts/hooks/pre-push runs `docs.py check`,
+  `check-items.ts`, `pnpm build` (i-138: the typecheck reads built
+  declarations), `pnpm typecheck`, unit-affected, lint-affected and `pnpm
+  format:check`, in that order; there is no STATUS check. Say that."
+anchors:
+  - path: packages/install/bin/update.mjs
+    excerpt: "// The install (`~/.system`): `release/`, a clone of the origin;
+      `releases/<commit>/`, one worktree of it per"
+  - path: packages/install/bin/update.mjs
+    excerpt: "  const repo = join(install, 'source')"
+  - path: packages/install/bin/records.mjs
+    excerpt: export const LOCK = 'update.lock'
+  - path: scripts/hooks/pre-push
+    excerpt: "  check 'corepack pnpm build' \"$bin/corepack\" pnpm build"
+files:
+  - path: packages/install/bin/update.mjs
+    why: the header comment only, item 1; after Item i-170, which changes this
+      file's code
+  - path: packages/install/README.md
+    why: items 2 and 3
+  - path: scripts/README.md
+    why: item 4
+tests:
+  - path: scripts/tests/docs.test.ts
+    name: a covered path changed without its doc fails, naming DOC-IMP-001 and the
+      changed path
+    redFirst: false
+entryNone: documentation and one header comment only; no System entry changes
+  and no behaviour has a test to turn red
+doneWhen:
+  - text: The four sentences say what the code does at the tip; only the header
+      comment of update.mjs changed in that file; `python3 scripts/docs.py
+      check`, `python3 scripts/docs.py sync --check` and `corepack pnpm
+      format:check` pass
+after:
+  - i-170
+intent: 893ca27d3ac8
+tier: economy
+invariants:
+  - No code line of update.mjs changes
+  - A sentence is checked against the code at the tip before it is written; one
+    the code contradicts is fixed to what the code says
+outOfScope:
+  - Any behaviour change
+  - docs/operations/releases.md (the next Item)
+id: i-171

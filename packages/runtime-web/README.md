@@ -194,9 +194,9 @@ unexpected non-`ProviderError` exceptions are `process`, and `aborted` stays a c
 | `ui_drift` | the page no longer matches the map (an element, a mode, a menu) | update the map ([a changed Site](#a-changed-site)); `driftFailures` (default 3) in a row cool the Account |
 | `attach_failed` | the Site did not take the pasted text | `work retry`; the Site's paste handling may have changed (the map's `attach` section) |
 | `invalid_request` | the request itself: a Site the Account is not on, an unknown model or tier level, a prompt over `settings.maxPromptBytes` | fix the Workflow or the Account's `models`; the message says what |
-| `send_unknown` | the prompt may have been sent and nothing shows it | never resent: read the chat on the Site, then `work retry` if wanted |
+| `send_unknown` | the prompt may have been sent and nothing shows it | not resent on the same page; the step runs again on another Account ([ADR-0031](../../docs/decisions/ADR-0031-a-web-site-failure-is-outside-a-stale-ui-map-is-process.md)); the chat on the Site can still be read |
 | `browser_failed` | Chrome did not start or ended, a profile held by another Chrome, a sign-in holds the browser | check `chromePath`, Xvfb and who holds the profile; `work retry` |
-| `failed` | anything else, for example a missing or empty output block, or more than `maxOutsideChars` (default 200) outside the output blocks | read the message and the attempt's `evidence` |
+| `failed` | anything else. A missing or empty output block ends `adapter`/`no-output`; more than `maxOutsideChars` (default 200) outside the blocks and two rendered blocks of one name are `adapter` failures with their own causes (`outside-blocks`, `ambiguous-output`) | read the message and the attempt's `evidence` |
 
 A failed attempt keeps the page's `screenshot` and a structure-only `snapshot` (tags, attribute names, the values of
 `role`, `aria-label`, a test id and a control's state; text replaced by its length) as partial outputs. Every attempt keeps `evidence` and
@@ -258,9 +258,9 @@ in a turn (`reloaded` in the evidence): a load does not always finish.
 - **Outputs.** Each slot is a block labelled with its name, filled from the rendered code block that carries the name,
   else from a labelled fenced block in the rendered text (CommonMark fences; the first of a name wins). When that leaves
   an output missing, a fence line the page joined to the line next to it is taken apart and the text read once more
-  (`joined` in the evidence). Two rendered blocks of one name are ambiguous and fail; so do a missing or empty block and more than `maxOutsideChars` outside the
-  blocks. The map's `answer.leakedTokens` are removed from an output's edges only.
-- **A send** whose click or key was made and that the page never shows is `send_unknown` and is never repeated; one that
+  (`joined` in the evidence). Two rendered blocks of one name are ambiguous and fail, as does more than `maxOutsideChars` outside the
+  blocks; a missing or empty block ends `adapter`/`no-output`. The map's `answer.leakedTokens` are removed from an output's edges only.
+- **A send** whose click or key was made and that the page never shows is `send_unknown`: it is not resent on the same page and the step runs again on another Account ([ADR-0031](../../docs/decisions/ADR-0031-a-web-site-failure-is-outside-a-stale-ui-map-is-process.md)); one that
   failed before the click sent nothing and fails as what stopped it. The Site's own error in the answer fails the
   attempt at once. While an answer is awaited, a session that ended, a challenge or the Site's error page ends the wait
   as `signed_out`, `challenge` or `site_error`; an answer that is running, with or without text yet, or whose text

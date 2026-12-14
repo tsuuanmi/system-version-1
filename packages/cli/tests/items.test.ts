@@ -918,7 +918,7 @@ test('sch-2: pass lock is gone when a process holding it is SIGKILLed', async ()
     process.execPath,
     [
       '-e',
-      `import(${JSON.stringify(itemsUrl)}).then(async ({ acquirePassLock }) => { const l = await acquirePassLock(${JSON.stringify(home)}, [${JSON.stringify(repo)}]); if ('busy' in l) process.exit(2); process.stdout.write('locked\\n'); setInterval(() => {}, 60000); })`,
+      `import(${JSON.stringify(itemsUrl)}).then(async ({ acquirePassLock }) => { const l = await acquirePassLock(${JSON.stringify(home)}, [${JSON.stringify(repo)}]); if (l.busy.length) process.exit(2); process.stdout.write('locked\\n'); setInterval(() => {}, 60000); })`,
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   )
@@ -983,7 +983,7 @@ test('sch-2: re-entry after a killed pass reads Claims and Works from status and
               : '[ ] a-3 After running - todo (blocked by a-2)',
           // Held Work from killed pass -> skip, do not submit or wait
           '[ ] a-4 Held - doing: work:held step publish on claude/a since T; held: gate approval',
-          // Admitted, not running Work from killed pass -> run it, do NOT submit again
+          // Running Work with only its admission event: the Host drives it -> wait, never run, do NOT submit again
           merged.has('a-5') ? '[x] a-5 Admitted - done' : '[ ] a-5 Admitted - doing: work:adm admitted, not running since T',
         ],
         'workers.list': () => ({ registered: ['a', 'b', 'c'], accounts: [], room: { accounts: 3, free: 3, unknown: [], ready: [] } }),
@@ -1023,6 +1023,10 @@ test('sch-2: re-entry after a killed pass reads Claims and Works from status and
       {
         wait: async (id) => {
           waitedWorks.push(id)
+          if (id === 'work:adm') {
+            merged.add('a-5')
+            return workRecord(id, repo, 'a-5', 'succeeded', { merged: true, account: 'claude/a' })
+          }
           if (id === 'work:prev') {
             merged.add('a-2')
             return workRecord(id, repo, 'a-2', 'succeeded', { merged: true, account: 'claude/a' })
@@ -1035,21 +1039,16 @@ test('sch-2: re-entry after a killed pass reads Claims and Works from status and
         },
         run: async (id) => {
           ranWorks.push(id)
-          if (id === 'work:adm') {
-            merged.add('a-5')
-            return workRecord(id, repo, 'a-5', 'succeeded', { merged: true, account: 'claude/a' })
-          }
-          const item = workItem.get(id)!
-          merged.add(item)
-          return workRecord(id, repo, item, 'succeeded', { merged: true, account: 'claude/a' })
+          // The real Host refuses to run a Work it is driving (drive.ts lock); every running Work is one it drives.
+          throw new Error(`${id} is already being run`)
         },
       },
     )
 
     const res = await system(['items', 'carry', '--repo', repo], host, home)
     assert.equal(res.code, 0, res.err)
-    assert.deepEqual(waitedWorks.sort(), ['work:new-1', 'work:new-2', 'work:prev'].sort())
-    assert.deepEqual(ranWorks, ['work:adm'], 'a leftover admitted Work is started with run; submitted Works are only waited for')
+    assert.deepEqual(waitedWorks.sort(), ['work:adm', 'work:new-1', 'work:new-2', 'work:prev'].sort())
+    assert.deepEqual(ranWorks, [], 'a Pass never asks the Host to run a Work: the Host drives every running Work')
     assert.deepEqual(submittedItems.sort(), ['a-1', 'a-3'])
   } finally {
     if (prevOp === undefined) delete process.env.SYSTEM_OPERATOR_ID
@@ -1325,6 +1324,52 @@ test('sch-3: pass exits 1 and notifies with cause when the Host does not answer'
   }
 })
 
+test('a follower that rejects host-down while the Pass starts another Item leaves no unhandled rejection and ends the Pass with its report', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'system-pass-home-'))
+  const repo = makeRepo()
+  const listener = await startNotifyListener()
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown) => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+  try {
+    const submitted: string[] = []
+    const host = fakeHost(
+      {
+        status: () => ['[ ] a-1 First - todo: nobody', '[ ] a-2 Second - todo: nobody'],
+        'workers.list': () => ({ registered: ['claude/a'], accounts: [], room: { accounts: 2, free: 2, unknown: [], ready: [] } }),
+        'work.list': () => [],
+        'item.claim': () => ({ who: 'tan', at: 'T' }),
+        'task.new': async ({ item }) => {
+          if (item === 'a-2') await new Promise((done) => setTimeout(done, 50))
+          submitted.push(item!)
+          return { task: `sha256:t-${item}` }
+        },
+        'work.submit': () => ({ id: `work:${submitted.length}` }),
+        'artifact.put': () => ({ id: 'sha256:report-down' }),
+      },
+      {
+        run: async () => {
+          await new Promise((done) => setTimeout(done, 0))
+          throw new NotRunning('socket gone')
+        },
+      },
+    )
+    const file = join(home, 'pass.yaml')
+    writeFileSync(file, `kind: items\nrepositories:\n  - ${repo}\nat: daily\n`)
+    const res = await withNotifyEnv({ url: listener.url }, () => system(['items', 'carry', '--schedule', file], host, home))
+    await new Promise((done) => setTimeout(done, 20))
+    assert.deepEqual(unhandled, [])
+    assert.equal(res.code, 1)
+    assert.match(res.err, /not running/i)
+    assert.equal(listener.received.length, 1)
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+    await listener.close()
+    rmSync(repo, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test('sch-3: pass exits 1 and notifies with cause when a repository status cannot be read', async () => {
   const home = mkdtempSync(join(tmpdir(), 'system-pass-home-'))
   const repo = makeRepo()
@@ -1476,7 +1521,7 @@ test('sch-3: a failing notifier is said on stderr and does not change the exit c
   }
 })
 
-test('sch-4: --schedule reads the Schedule file: its repositories in order and maxParallel; it refuses other selectors and kind: work', async () => {
+test('sch-4: --schedule reads the Schedule file: its repositories in order and maxParallel; it refuses other selectors and fires kind: work', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'system-items-sched-'))
   const home = mkdtempSync(join(tmpdir(), 'system-items-home-'))
   try {
@@ -1501,10 +1546,11 @@ test('sch-4: --schedule reads the Schedule file: its repositories in order and m
     for (const extra of [['--repo', a], ['--max-parallel', '2'], ['a-1']]) {
       await assert.rejects(system(['items', 'carry', '--schedule', file, ...extra], host, home), /--schedule is a pass of its own/)
     }
-    writeFileSync(file, 'kind: work\nat: daily\n')
-    const refused = await system(['items', 'carry', '--schedule', file], host, home)
-    assert.equal(refused.code, 1)
-    assert.match(refused.err, /kind: work is not built yet/)
+    writeFileSync(file, 'kind: work\nworkflow: research\nquestions: [why]\nat: daily\n')
+    // kind: work is fired (i-198): it reaches the Host for its Task instead of being refused
+    const fired = await system(['items', 'carry', '--schedule', file], host, home)
+    assert.equal(fired.code, 1)
+    assert.match(fired.err, /task\.new/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
     rmSync(home, { recursive: true, force: true })
@@ -1881,11 +1927,16 @@ test('tmo-3: scripts/docs.py trace runs in parallel for each path and keeps line
 })
 
 test('relmark-1: a Pass skips an Item whose (released: a-1) is done but not in the running release, and carries it once released', async () => {
-  const { itemLines, parseStatus } = await import('@system/work/contract')
+  const { itemLines } = await import('@system/work/contract')
   const home = mkdtempSync(join(tmpdir(), 'system-relmark-home-'))
   const repo = makeRepo()
   try {
-    const parsed = parseStatus('Aim: relmark\n- [ ] a-1 First\n- [ ] a-2 Second (released: a-1)\n')
+    const parsed = {
+      items: [
+        { id: 'a-1', title: 'First', done: false },
+        { id: 'a-2', title: 'Second', done: false, released: ['a-1'] },
+      ],
+    }
     const mergeCommit = 'c'.repeat(40)
     const mergedA1: any = {
       ...workRecord('work:a1', repo, 'a-1', 'succeeded', { merged: true }),

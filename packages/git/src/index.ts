@@ -111,7 +111,7 @@ function failure({
 }
 
 export async function git(dir: string, args: string[], env: Record<string, string> = {}, options: GitOptions = {}): Promise<string> {
-  const { timeoutMs, maxBuffer = 16 * 1024 * 1024, input } = options
+  const { timeoutMs, maxBuffer = Infinity, input } = options
   try {
     const call = run('git', ['-C', dir, ...SAFE, ...args], {
       env: environment(env),
@@ -135,7 +135,7 @@ export function gitSync(dir: string, args: string[], env: Record<string, string>
   try {
     return execFileSync('git', ['-C', dir, ...SAFE, ...args], {
       env: environment(env),
-      maxBuffer: 16 * 1024 * 1024,
+      maxBuffer: Infinity,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -227,7 +227,7 @@ export async function readManyAt(repo: string, rev: string, paths: string[]): Pr
   const args = ['-C', repo, ...SAFE, 'cat-file', '--batch']
   let stdout: Buffer
   try {
-    const call = run('git', args, { env: environment({}), maxBuffer: 256 * 1024 * 1024, encoding: 'buffer' })
+    const call = run('git', args, { env: environment({}), maxBuffer: Infinity, encoding: 'buffer' })
     // An error of git's stdin (EPIPE when git exits before it reads) is not the call's result: git's exit is, and a late error changes nothing.
     call.child.stdin?.on('error', () => {})
     call.child.stdin?.end(batched.map(({ path }) => `${rev}:${path}\n`).join(''))
@@ -260,7 +260,7 @@ export function readAtSync(repo: string, rev: string, path: string): string | un
 
 /** Every file of the tree at `rev` (`ls-tree -r -z --full-tree`, a format git specifies): mode, type (`blob`, or `commit` for a submodule), object id and path. */
 export async function listTree(repo: string, rev: string): Promise<{ path: string; mode: string; type: string; oid: string }[]> {
-  const out = await git(repo, ['ls-tree', '-r', '-z', '--full-tree', rev, '--'], {}, { maxBuffer: 256 * 1024 * 1024 })
+  const out = await git(repo, ['ls-tree', '-r', '-z', '--full-tree', rev, '--'], {}, { maxBuffer: Infinity })
   return out
     .split('\0')
     .filter(Boolean)

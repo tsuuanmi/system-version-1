@@ -16,7 +16,7 @@ import { entryOf, repo } from '../../testing/support/cli.ts'
 import { fixture } from '../../testing/support/fixture.ts'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
-import { NotRunning, VERSION, connect, serve, tableOf } from '../../host-protocol/src/index.ts'
+import { NotRunning, RpcError, UPGRADING, VERSION, connect, serve, tableOf } from '../../host-protocol/src/index.ts'
 import { createMcpServer } from '../src/mcp.ts'
 import { operations, type Services } from '../../host-protocol/src/operations.ts'
 
@@ -671,8 +671,8 @@ test('alog-2: an MCP tool result over 32 KiB is cut with a marker; artifact.cat 
   // The cancel and the retry each record their reason as an event, and the retried Work runs to its end.
   const ok = async (name: string, args: Record<string, unknown>) => {
     const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] }
-    // A reply over the bound is cut, and an error result then; the call itself was made.
-    if (r.isError) assert.match(r.content[0]!.text.split('\n').at(-1)!, /^\[cut: /, r.content[0]!.text.slice(0, 300))
+    // A Work record over the bound is trimmed like work.show and is a normal result (i-146).
+    assert.notEqual(r.isError, true, r.content[0]!.text.slice(0, 300))
   }
   await ok('work.cancel', { workId, reason })
   await ok('work.retry', { workId, step: 'task', reason })
@@ -885,6 +885,24 @@ test('tasks/get takes an RpcError of another class with the same name as the Hos
   const answer = (await taskGet(new Other('no such work'))) as any
   assert.equal(answer.error?.code, -32602)
   assert.match(answer.error.message, /^no task w-1/)
+})
+
+const taskCancel = (error: Error) => {
+  const stub = { call: async () => Promise.reject(error), close: () => {}, onNotice: () => {} } as never
+  const session = createMcpServer('/nonexistent', async () => stub)
+  const meta = { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/tasks': {} } } }
+  return session.tasks({ id: 1, method: 'tasks/cancel', params: { taskId: 'w-1', _meta: meta } }).finally(() => session.close())
+}
+
+test('tasks/get and tasks/cancel answer -32603 when the Host answers UPGRADING, and -32602 for a refusal', async () => {
+  for (const ask of [taskGet, taskCancel]) {
+    const upgrading = (await ask(new RpcError(UPGRADING, 'Host is upgrading'))) as any
+    assert.equal(upgrading.error?.code, -32603)
+    assert.equal(upgrading.result, undefined)
+    const refused = (await ask(new RpcError(-32000, 'no such work'))) as any
+    assert.equal(refused.error?.code, -32602)
+    assert.match(refused.error.message, /^no task w-1/)
+  }
 })
 
 /** A `tools/call` through the real createMcpServer, whose Host client is a stub: `lose` says which sends lose their reply. */

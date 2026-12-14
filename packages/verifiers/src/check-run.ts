@@ -15,7 +15,7 @@ import type { FailureFields } from '@system/work'
 import { confine, type EnvBind, type SandboxGetter } from './confine.ts'
 import { failingTests } from './junit.ts'
 import { failureLine } from './reasons.ts'
-import type { Check, CheckRunV1 } from './checks.ts'
+import type { Check, CheckRun } from './checks.ts'
 import type { RunFacts } from './check-plan.ts'
 
 const TAIL = 16 * 1024
@@ -214,6 +214,10 @@ export interface CheckRunDeps {
   stopped: Set<number>
   /** The reuse key of a check on a commit (the reuse index's `keyOf` at this verify's base). */
   keyOf: (check: Check, commit: string) => Promise<string>
+  /** i-147: an abort that stops the check's process as its own backstop does (an Attempt's cancel or limit); it is not a time-out of the check. */
+  signal?: AbortSignal | undefined
+  /** i-156: called while the check's stdout or stderr grows (read every `CLOCKS.setupOutputPollMs`): a setup that prints is not a stall. */
+  activity?: (() => void) | undefined
 }
 
 /**
@@ -223,7 +227,8 @@ export interface CheckRunDeps {
  * fifo to a `cat`, which sees end of file only when every process holding the check's stdout has exited: after `timeout` returns, the shell
  * waits for that `cat`, at most `<kill>` seconds (the timer is `timeout` itself, not a sleep), and then kills what is left (the check's
  * process group). A check that did not time out has its group killed first, as the end of the namespace did, so nothing is waited for.
- * The shell exits with `timeout`'s status. The fifo lies in a directory `mktemp` made in HOME: every run's shell has the same pid under the
+ * An abort (the Attempt's stop) reaches the shell as SIGTERM: it passes an interrupt to `timeout`, which is in a group of its own, and waits for it
+ * as it does for the limit. The shell exits with `timeout`'s status. The fifo lies in a directory `mktemp` made in HOME: every run's shell has the same pid under the
  * Sandbox's pid namespace and the checks alongside share one HOME, so no name made of the pid is its own. The directory is removed when the shell
  * ends, also by a signal; a leftover of a killed shell is under a name no later run takes.
  */
@@ -237,8 +242,14 @@ cat <"$d" >&3 &
 f=$!
 timeout -s INT -k "$1" "$2" /bin/sh -c "$3" >"$d" 3>&- &
 p=$!
+trap 'kill -s INT "$p" 2>/dev/null' HUP INT TERM
 wait "$p"
 rc=$?
+while kill -0 "$p" 2>/dev/null; do
+  wait "$p"
+  rc=$?
+done
+trap 'exit 143' HUP INT TERM
 rm -f "$d"
 if [ "$rc" != 124 ]; then
   kill -s KILL -- "-$p" 2>/dev/null
@@ -276,7 +287,7 @@ export async function runCheck(
   commit: string,
   home: string,
   alongside: boolean,
-): Promise<{ run: CheckRunV1; facts: RunFacts; failed?: string; fields?: FailureFields }> {
+): Promise<{ run: CheckRun; tails: { stdout: string; stderr: string }; facts: RunFacts; failed?: string; fields?: FailureFields }> {
   const { spawner, now, sandbox, givenEnv, extra, binds, checkBase, path, scratch, node, pnpmVersion, stopped } = deps
   const started = now()
   // Item i-42: where the check may write its JUnit report: inside its own HOME (the one place the Sandbox lets it write), under its own name, emptied
@@ -303,11 +314,19 @@ export async function runCheck(
   const spawned = spawner.spawn({
     argv: sandbox ? await confine(sandbox, argv, { scratch, cwd, env, binds }) : argv,
     cwd,
-    signal: backstop,
+    signal: deps.signal ? AbortSignal.any([backstop, deps.signal]) : backstop,
     graceMs: CLOCKS.checkGraceMs,
     env,
   })
-  const outcome = await spawned.done
+  let seen = 0
+  const watcher = deps.activity
+    ? setInterval(() => {
+        const size = spawned.stdout().length + spawned.stderr().length
+        if (size > seen) deps.activity?.()
+        seen = size
+      }, CLOCKS.setupOutputPollMs)
+    : undefined
+  const outcome = await spawned.done.finally(() => clearInterval(watcher))
   const leftovers = stopLeftovers(home, alongside ? check.name : undefined, stopped)
   const run = {
     name: check.name,
@@ -318,8 +337,6 @@ export async function runCheck(
     timedOut: backstop.aborted || outcome.exitCode === 124,
     durationMs: Math.max(0, Math.round(now() - started)),
     ...(key ? { key } : {}),
-    stdoutTail: outputTail(spawned.stdout()),
-    stderrTail: outputTail(spawned.stderr()),
     ...(leftovers.length ? { leftovers } : {}),
     ...(extra.length ? { checkEnv: extra } : {}),
     // Item sbxenv-3 (N-1): `checkWritable` is not written yet: the release before has a strict `check-run@1` schema. The release after this one writes it
@@ -354,12 +371,14 @@ export async function runCheck(
     failure = `${check.name} (left running: ${leftovers.join(', ')})`
     fields = { kind: 'check', check: check.name, cause: 'leftovers' }
   }
-  // Kept in memory only (check-run@1 is unchanged).
+  // Item i-133: the tails are stored by the caller as `check-output@1` blobs, beside the `check-run@2` that names them.
+  const tails = { stdout: outputTail(spawned.stdout()), stderr: outputTail(spawned.stderr()) }
+  // Kept in memory only.
   const facts = {
     exitCode: run.exitCode,
     signal: run.signal ?? null,
     timedOut: run.timedOut,
     signature: outputSignature({ stdout: spawned.stdout(), stderr: spawned.stderr() }, [cwd, home, scratch]),
   }
-  return { run, facts, ...(failure ? { failed: failure, fields } : {}) }
+  return { run, tails, facts, ...(failure ? { failed: failure, fields } : {}) }
 }

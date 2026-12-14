@@ -47,9 +47,10 @@ configuration.
   non-zero status is tried again `UPGRADE_RETRIES` (3) times after 2, 4 and 8 s), the schedule unit texts, and
   `system update` ([install and update](../../docs/operations/install-and-update.md)).
 - [bin/records.mjs](bin/records.mjs), typed by [records.d.mts](bin/records.d.mts) (export `@system/install/records`):
-  the two
-  records `system update` leaves in the install directory, the hold `upgrade-hold.json` and the Install record
-  `pending-install-check.json`: names, shape (an unreadable record is reported, not taken for absent), read, write,
+  the
+  three records `system update` leaves in the install directory, the hold `upgrade-hold.json`, the Install record
+  `pending-install-check.json` and the lock `update.lock` (the pid and commit of the live updater; a second update
+  refuses while that process lives): names, shape (an unreadable record is reported, not taken for absent), read, write,
   remove and whether
   the writer lives (`isAlive`; the hold's `pid`, the Install record's `updatePid`). `update.mjs` and the two Host readers
   below use it. The Install record keeps its old name and the shape of the previous release (N-1), so a Host of either
@@ -137,7 +138,11 @@ remote-tracking ref of the release branch of `.system/repository.yaml`, else its
 `--release <ref>`), updates it to the commit under check (`--commit <ref>`, else the working tree) and
 reverts. It passes when the update ends on the new commit with its `afterInstall` Verdict passed, the revert ends on the
 last release, the skill link is there, and the previous release's own `work show` reads the Work the new release's
-`afterInstall` check wrote (a release that cannot read a record fails there, naming the Work). Other options:
+`afterInstall` check wrote (a release that cannot read a record fails there, naming the Work). It also needs the new
+release to write a `commands` row with `defect.add` and a commandId before the revert (i-52) and, when the last release
+has `packages/work/src/tolerant.ts`, a Work carrying a key it does not know to make `update --to` refuse with `current`
+unchanged (i-51). Other options:
+`--repository <dir>` (rehearse another repository, as the test of configured branch names does),
 `--add-check-key <name>` (a key the running release refuses), `--keep` (keep the scratch directory). With
 `--release-cache <dir>` the last release is built once per commit: a rehearsal that finds the entry copies the built tree
 and the pnpm store; one that finds another process building it waits while that process lives

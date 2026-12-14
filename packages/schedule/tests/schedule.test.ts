@@ -31,8 +31,41 @@ test('`at` may be one string; maxParallel and checkAt are optional; ~ in a path 
   assert.deepEqual(s, { kind: 'items', repositories: [join(homedir(), 'w/System')], at: ['daily'] })
 })
 
-test('kind: work parses and is refused as not built yet', () => {
-  assert.throws(() => parseSchedule('kind: work\nat: daily\nworkflow: develop\ntask: x\n', { calendar: ok }), /kind: work is not built yet/)
+test('a work Schedule keeps workflow, repository, questions in order and every at; its bad keys and values are refused by name', () => {
+  const s = parseSchedule('kind: work\nworkflow: research\nrepository: ~/w/System\nquestions: [" first ", second]\nat: ["*-*-* 01:00", "*-*-* 02:00"]\n', {
+    calendar: ok,
+  })
+  assert.deepEqual(s, {
+    kind: 'work',
+    workflow: 'research',
+    repository: join(homedir(), 'w/System'),
+    questions: ['first', 'second'],
+    at: ['*-*-* 01:00', '*-*-* 02:00'],
+  })
+  assert.deepEqual(parseSchedule('kind: work\nworkflow: w\nquestions: [q]\nat: daily\n', { calendar: ok }), {
+    kind: 'work',
+    workflow: 'w',
+    questions: ['q'],
+    at: ['daily'],
+  })
+  const base = 'kind: work\nworkflow: w\nquestions: [q]\nat: daily\n'
+  const bad: [string, RegExp][] = [
+    [base + 'maxParallel: 1\n', /unknown key maxParallel/],
+    [base + 'checkAt: daily\n', /unknown key checkAt/],
+    [base + 'repositories: [/a]\n', /unknown key repositories/],
+    [base + 'task: x\n', /unknown key task/],
+    ['kind: work\nquestions: [q]\nat: daily\n', /workflow/],
+    ['kind: work\nworkflow: ""\nquestions: [q]\nat: daily\n', /workflow/],
+    ['kind: work\nworkflow: w\nat: daily\n', /questions/],
+    ['kind: work\nworkflow: w\nquestions: []\nat: daily\n', /questions/],
+    ['kind: work\nworkflow: w\nquestions: [1]\nat: daily\n', /questions/],
+    ['kind: work\nworkflow: w\nquestions: ["  "]\nat: daily\n', /questions/],
+    [base + 'repository: rel/path\n', /repository.*absolute/],
+    ['kind: work\nworkflow: w\nquestions: [q]\n', /at/],
+    ['kind: items\nrepositories: [/a]\nat: daily\nworkflow: w\n', /unknown key workflow/],
+    ['kind: items\nrepositories: [/a]\nat: daily\nquestions: [q]\n', /unknown key questions/],
+  ]
+  for (const [text, message] of bad) assert.throws(() => parseSchedule(text, { calendar: ok }), message, text)
 })
 
 test('a malformed Schedule is refused with what is wrong', () => {
@@ -121,6 +154,50 @@ test('anchorfix-2: carryPass builds the Anchor skip reason from error.data.probl
     assert.equal(code, 0, err)
     assert.match(err, /skipping a-1: needs Anchors: no Anchor; file missing/)
     assert.doesNotMatch(err, /a-1 failed:/)
+    assert.equal(out.trim(), 'sha256:report')
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
+
+test('i-111: a read that fails for one Item fails that Item alone and the Pass carries the other', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'sched-i111-home-'))
+  const repo = mkdtempSync(join(tmpdir(), 'sched-i111-repo-'))
+  await git(repo, ['init', '--quiet'])
+  let out = ''
+  let err = ''
+  const submitted: unknown[] = []
+  const host = {
+    async call(method: string, params: Record<string, unknown>) {
+      if (method === 'status.items')
+        return {
+          repository: repo,
+          ref: 'HEAD',
+          items: [
+            { id: 'a-1', listed: true, title: 'One', state: 'todo', line: '[ ] a-1 One - todo: nobody' },
+            { id: 'a-2', listed: true, title: 'Two', state: 'todo', line: '[ ] a-2 Two - todo: nobody' },
+          ],
+          notes: [],
+          missing: false,
+        }
+      if (method === 'work.list') return [{ id: 'work:one', item: 'a-1' }]
+      if (method === 'work.show') throw new Error('the store broke')
+      if (method === 'workers.list') return { registered: ['claude/a'], accounts: [], room: { accounts: 2, free: 2, unknown: [], ready: [] } }
+      if (method === 'task.new') {
+        submitted.push(params)
+        throw new RpcError(ANCHORS_REQUIRED, 'refused', { problems: ['no Anchor'] })
+      }
+      if (method === 'artifact.put') return { id: 'sha256:report' }
+      throw new Error(`unexpected method: ${method}`)
+    },
+  } as unknown as HostClient
+  try {
+    const code = await carryPass(host, [repo], { home }, { out: (s) => (out += s), err: (s) => (err += s) })
+    assert.equal(code, 1, err)
+    assert.match(err, /a-1 failed: the store broke/)
+    assert.match(err, /skipping a-2: needs Anchors/)
+    assert.equal(submitted.length, 1)
     assert.equal(out.trim(), 'sha256:report')
   } finally {
     rmSync(home, { recursive: true, force: true })

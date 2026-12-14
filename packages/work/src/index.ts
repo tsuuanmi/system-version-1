@@ -26,9 +26,8 @@ import { OperatorRecords, recordKind, registerRecordKinds } from './operator-rec
 import { readStatus, type ClaimTable, type GateOptions } from './gate.ts'
 import { AnchorError, WorkError } from './errors.ts'
 import { doneWhenFileTests, itemFileAnchorProblems } from './anchors.ts'
-import { Host, type HostOptions } from './host.ts'
-import { ITEM_KIND, itemSchema, type ItemFile } from './item.ts'
-import type { Item } from './status-parse.ts'
+import { Host, type CommandsTable, type HostOptions } from './host.ts'
+import { ITEM_KIND, itemSchema, type Item, type ItemFile } from './item.ts'
 import { DEFAULT_STALL_MINUTES } from './live.ts'
 import { DEFAULT_MAX_CPU_PRESSURE, type PressureReader } from './pressure.ts'
 import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, gitTreeSchema, taskSchema, verdictSchema, type GitTreeContent, type Task, type Verdict } from './kinds.ts'
@@ -38,20 +37,11 @@ import { isDone, statusContext, worksIndex } from './status.ts'
 import { claimSchema, workRecordSchema } from './record.ts'
 import { Capabilities } from './registry.ts'
 import type { ResolvedSpec } from './workflow.ts'
+import { anchorProblemsOfFiles } from './tip-anchors.ts'
 
 /** The Anchor rule over an `item@1` file at `commit` of the repository at `top`. */
 async function anchorProblemsAt(top: string, commit: string, file: ItemFile): Promise<string[]> {
-  const files = new Map<string, string | undefined>()
-  const paths = [...new Set([...file.anchors.map((a) => a.path), ...file.files.filter((f) => !f.new).map((f) => f.path)])]
-  for (const path of paths) files.set(path, await readAt(top, commit, path))
-  const entryText = await readAt(top, commit, '.system/repository.yaml')
-  let entryTests: string[] = []
-  try {
-    entryTests = entryText === undefined ? [] : parseRepositoryConfig(entryText).entryTests
-  } catch {
-    // a file this release cannot read turns rule 4 off; the repository's own config read has already refused an invalid one
-  }
-  return itemFileAnchorProblems(file, (path) => files.get(path), entryTests)
+  return (await anchorProblemsOfFiles(top, commit, [file]))[0]!
 }
 
 /** What other packages import from `@system/work` (everything else is reached through `@system/work/contract` or stays inside the row). */
@@ -61,7 +51,7 @@ export { type FailureFields } from './failure.ts'
 export { NewerReleaseError, type NewerWork } from './tolerant.ts'
 export { pin, snapshot } from './git.ts'
 export { type QuotaReading } from './headroom.ts'
-export { Host, type HostOptions } from './host.ts'
+export { Host, type CommandsTable, type HostOptions } from './host.ts'
 export { type LiveAttempt } from './live.ts'
 export { type RangeReport } from './measures.ts'
 export { type OutsideRun } from './outside.ts'
@@ -108,11 +98,18 @@ export interface ItemIdsTable {
   /** True when the row is there but this release cannot read it: a newer release's, never replaced (i-132). */
   unreadable(key: string): boolean
 }
+/** i-52: the first successful result of a command by its `commandId`; one row per `item.new`, `defect.add`, `defect.withdraw`, `artifact.confirm` and `release.approve` with a `commandId`, never pruned. */
+const commandSchema = z.object({ args: z.string(), result: z.unknown() }).strict()
 export const workDomain = defineDomain({
   name: 'system_work',
   version: 1,
   // Every table reads through `readStored` (Item i-39): a key this release does not know is dropped, anything else is an `UnreadableRecord`, so no stored row stops the open.
-  tables: { work: domainTable(readStored(workRecordSchema)), claims: domainTable(readStored(claimSchema)), item_ids: domainTable(readStored(itemIdsSchema)) },
+  tables: {
+    work: domainTable(readStored(workRecordSchema)),
+    claims: domainTable(readStored(claimSchema)),
+    item_ids: domainTable(readStored(itemIdsSchema)),
+    commands: domainTable(readStored(commandSchema)),
+  },
 })
 
 /**
@@ -225,6 +222,7 @@ interface HostStorage {
   table: GuardedWorkTable
   claims: ClaimTable
   itemIds: ItemIdsTable
+  commands: CommandsTable
   specs: SpecStore
 }
 
@@ -421,31 +419,6 @@ export class WorkService {
     // a Work a newer release wrote still holds its Item's number, so an ID is never reused (i-49)
     for (const { item } of this.storage.table.newer()) if (item && (item.repository === undefined || item.repository === status.repository)) ids.push(item.id)
     return Math.max(this.storage.itemIds.get(key)?.n ?? 0, ...ids.map((id) => Number(AUTO_ID.exec(id)?.[1] ?? 0)))
-  }
-
-  private async place(
-    status: Awaited<ReturnType<typeof readStatus>>,
-    key: string,
-    file: ItemFile,
-    mode: 'new' | 'update',
-    allocated: boolean,
-  ): Promise<{ path: string; yaml: string; id: string }> {
-    const path = `.system/items/${file.id}.yaml`
-    const target = join(status.repository, path)
-    const listed = status.items.some((i) => i.id === file.id)
-    if (mode === 'new' && (listed || existsSync(target)))
-      throw new WorkError(`Item ${file.id} exists already (${path} on ${status.ref}); item.update replaces it`)
-    if (mode === 'update' && !status.itemFiles?.has(file.id) && !existsSync(target))
-      throw new WorkError(`Item ${file.id} has no file ${path}; item.new makes one`)
-    const problems = await anchorProblemsAt(status.repository, status.commit, file)
-    if (problems.length) throw new AnchorError(file.id, problems)
-    const yaml = stringifyYaml(file)
-    await mkdir(dirname(target), { recursive: true })
-    await writeFile(target, yaml)
-    const n = Number(AUTO_ID.exec(file.id)?.[1] ?? 0)
-    if (mode === 'new' && !this.storage.itemIds.unreadable(key) && n > (this.storage.itemIds.get(key)?.n ?? 0)) await this.storage.itemIds.put(key, { n })
-    void allocated
-    return { path, yaml, id: file.id }
   }
 
   /** i-13: for each Item named in `after`, in order, done by a succeeded Work with no effect step (the last one), that Work's results in the order its record gives. */
@@ -710,6 +683,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const table = guardedWorkTable(domain.table('work') as unknown as RawWorkTable)
   const claims = readable(domain.table('claims') as never) as unknown as ClaimTable
   const itemIds = readable(domain.table('item_ids') as never) as unknown as ItemIdsTable
+  const commands = readable(domain.table('commands') as never) as unknown as CommandsTable
   const specs = specStore(artifacts, dispose)
   ctx.effect(
     () => () => {
@@ -718,5 +692,5 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     'work kinds',
   )
   ctx.provide('capabilities', capabilities)
-  ctx.provide('work', new WorkService(capabilities, artifacts, { table, claims, itemIds, specs }, config))
+  ctx.provide('work', new WorkService(capabilities, artifacts, { table, claims, itemIds, commands, specs }, config))
 }

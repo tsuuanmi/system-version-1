@@ -10,7 +10,7 @@ import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credent
 import type { Artifacts } from '@system/artifacts/contract'
 import { CLOCKS, REPOSITORY_DEFAULTS, askVerifier, putVerdict, settleVerdict, type Capabilities } from '@system/work/contract'
 import type { EffectIntent, VerificationStore } from '@system/work'
-import { githubPublisher, type MergeCheck, type PublishConfig } from './github.ts'
+import { MERGE_ROUNDS_DEFAULT, githubPublisher, type MergeCheck, type PublishConfig } from './github.ts'
 
 export const name = 'system-effects'
 export const inject = ['capabilities', 'artifacts', 'credentials']
@@ -29,6 +29,11 @@ export const Config: Schema<Config> = Schema.object({
     .step(1)
     .default(CLOCKS.githubApiBackstopMs)
     .description('Wide backstop timeout in milliseconds for a single GitHub API request.'),
+  mergeRounds: Schema.number()
+    .min(1)
+    .step(1)
+    .default(MERGE_ROUNDS_DEFAULT)
+    .description('Wide backstop on how many merge rounds the merge queue follows a base branch that keeps moving before the step fails.'),
   repository: Schema.string().description('Optional owner/name override when the GitHub repository cannot be parsed from the git remote URL.'),
   tokenRef: Schema.string().default('GITHUB_TOKEN').description('Credential-store key name holding the GitHub token used for git pushes and API calls.'),
 })
@@ -107,6 +112,7 @@ export function apply(ctx: Context, config: Config): void {
       mergeInto: config.mergeInto,
       apiUrl: config.apiUrl,
       apiBackstopMs: config.apiBackstopMs,
+      mergeRounds: config.mergeRounds,
       repository: config.repository,
     },
   )

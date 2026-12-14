@@ -5,9 +5,10 @@
  */
 import { resolve } from 'node:path'
 import type { WorkRecord } from '@system/work'
-import { countedFailedWorks, factsOf, isChangeFailure } from '@system/work/contract'
+import { countedFailedWorks, dshHomeFromEnv, factsOf, isChangeFailure } from '@system/work/contract'
 import type { HostClient } from '@system/host-protocol/client'
 import { readWorkflowFile } from '@system/work/workflow-files'
+import { acquirePassLock } from './lock.ts'
 import { docsToKeepInStep } from './docs-in-step.ts'
 import type { ItemsIo } from './io.ts'
 import { sameRepository } from './repository.ts'
@@ -64,6 +65,26 @@ export async function prepareWork(
   return async () => (await host.call('work.submit', { ...workflow, input: created.task, run: true })).id
 }
 
+/**
+ * Takes the Claim of an Item and submits its Work. When the Host refuses the Work (any throw), the Claim taken here is released with the same `who`,
+ * once: its failure is dropped so the refusal stays the error. A Claim held before the call (`alreadyHeld`) is left as it was; a submit that succeeds
+ * keeps the Claim for the Work.
+ */
+export async function claimAndSubmit(
+  host: HostClient,
+  claim: { repository: string; item: string; who?: string },
+  alreadyHeld: boolean,
+  submit: () => Promise<string>,
+): Promise<string> {
+  await host.call('item.claim', claim)
+  try {
+    return await submit()
+  } catch (error) {
+    if (!alreadyHeld) await host.call('item.release', claim).catch(() => undefined)
+    throw error
+  }
+}
+
 async function submitWork(host: HostClient, repository: string, id: string, itemLine: string, priorVerdict: string | undefined): Promise<string> {
   return (await prepareWork(host, repository, id, itemLine, priorVerdict))()
 }
@@ -74,20 +95,20 @@ export async function runAndMaybeRetry(
   id: string,
   itemLine: string,
   firstWorkId: string,
-  firstMode: 'run' | 'wait',
   priorFailedCount: number,
   includeRepository: boolean,
+  /** Filled with every Work ID as it is submitted, so a caller whose follow rejects still knows them. */
+  works: string[] = [],
 ): Promise<ItemCarryResult> {
-  const works: string[] = [firstWorkId]
+  works.push(firstWorkId)
   const ran: WorkRecord[] = []
   let outcome = 'failed'
   let priorVerdict: string | undefined
   let failedCount = priorFailedCount
 
   let currentId = firstWorkId
-  let mode: 'run' | 'wait' = firstMode
   for (;;) {
-    const followed = mode === 'wait' ? await host.wait(currentId) : await host.run(currentId)
+    const followed = await host.wait(currentId)
     if (typeof followed === 'string') {
       outcome = followed
       break
@@ -105,7 +126,6 @@ export async function runAndMaybeRetry(
     priorVerdict = factsOf(followed).failedVerdict
     currentId = await submitWork(host, repository, id, itemLine, priorVerdict)
     works.push(currentId)
-    mode = 'wait'
   }
 
   const { account, tokens, cacheReadShare, cost } = summaryOf(ran)
@@ -126,8 +146,22 @@ export async function runAndMaybeRetry(
  * Prints one JSON record (`item`, `works`, `outcome`, `account`, `tokens`, `cost`) on stdout and
  * returns 0 only when the Item ended merged or held.
  */
-export async function carryItem(host: HostClient, id: string, repoPath: string, io: ItemsIo): Promise<number> {
+export async function carryItem(host: HostClient, id: string, repoPath: string, io: ItemsIo, home: string = dshHomeFromEnv()): Promise<number> {
   const repository = resolve(repoPath)
+  // The Pass lock of this repository: a Pass or another `carry <id>` on it excludes this one, as two Passes exclude each other.
+  const lock = await acquirePassLock(home, [repository])
+  try {
+    if (lock.busy.length > 0) {
+      for (const repo of lock.busy) io.err(`another pass is already running for ${repo}\n`)
+      return 0
+    }
+    return await carryLockedItem(host, id, repository, io)
+  } finally {
+    await lock.release()
+  }
+}
+
+async function carryLockedItem(host: HostClient, id: string, repository: string, io: ItemsIo): Promise<number> {
   const entry = (await host.call('status.items', { repository, item: id })).items.find((i) => i.id === id)
   const skip = (reason: string): number => {
     io.err(`skipping ${id}: ${reason}\n`)
@@ -147,9 +181,10 @@ export async function carryItem(host: HostClient, id: string, repoPath: string, 
   const failed = countedFailedWorks(records, Date.now())
   if (failed.length >= 2) return skip(skipReason(id, failed))
 
-  await host.call('item.claim', { repository, item: id })
-  const firstWorkId = await submitWork(host, repository, id, itemLine, failed.length ? factsOf(failed.at(-1)!).failedVerdict : undefined)
-  const result = await runAndMaybeRetry(host, repository, id, itemLine, firstWorkId, 'wait', failed.length, false)
+  const firstWorkId = await claimAndSubmit(host, { repository, item: id }, entry.claimedBy !== undefined, () =>
+    submitWork(host, repository, id, itemLine, failed.length ? factsOf(failed.at(-1)!).failedVerdict : undefined),
+  )
+  const result = await runAndMaybeRetry(host, repository, id, itemLine, firstWorkId, failed.length, false)
   const { cacheReadShare: _share, ...json } = result
   io.out(`${JSON.stringify(json)}\n`)
   return result.outcome === 'merged' || result.outcome === 'held' ? 0 : 1

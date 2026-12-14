@@ -204,7 +204,13 @@ export async function executeWorker(core: Core, attempt: WorkerAttempt): Promise
     }
   } catch (error) {
     return {
-      result: { status: abort.signal.aborted ? 'cancelled' : 'failed', outputs: {}, reason: `the Worker threw: ${(error as Error).message}` },
+      result: {
+        status: abort.signal.aborted ? 'cancelled' : 'failed',
+        outputs: {},
+        reason: `the Worker threw: ${(error as Error).message}`,
+        // A cancelled result is never given a failure.
+        ...(abort.signal.aborted ? {} : { failure: { kind: 'adapter' as const, cause: 'worker-threw' } }),
+      },
       aborted: abort.signal.aborted,
     }
   } finally {

@@ -187,7 +187,7 @@ test('observed prompt validates and folds identically to records without it', ()
   assert.deepEqual(fold(['task'], [...prefix, withPrompt]), fold(['task'], [...prefix, withoutPrompt]))
 })
 
-test('a record stored before the failure schema still loads and folds: its cause and rateLimited marks are kept, never read, and it classes unknown', async () => {
+test('a record stored before the failure schema still loads and folds: its cause and rateLimited marks are kept, never read, and it is placed from its other fields', async () => {
   const { summarize } = await import('../src/summary.ts')
   const at = '2026-11-10T00:00:00Z'
   const old = {
@@ -224,9 +224,9 @@ test('a record stored before the failure schema still loads and folds: its cause
   }
   const parsed = workRecordSchema.parse(old)
   assert.deepEqual(
-    summarize(parsed).failures.map((f) => [f.kind, f.unrecorded, f.outside]),
+    summarize(parsed).failures.map((f) => [f.kind, f.derived ?? f.unrecorded, f.outside]),
     [
-      ['attempt', true, undefined],
+      ['attempt', 'change-attempt:no-output', undefined],
       ['verdict', true, undefined],
     ],
   )

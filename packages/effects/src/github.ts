@@ -82,6 +82,8 @@ export interface PublishConfig {
   apiUrl: string
   /** The backstop of one GitHub API call, in milliseconds: a call that gives no answer in this time is ended (default `CLOCKS.githubApiBackstopMs`). */
   apiBackstopMs?: number
+  /** How many times the merge queue follows a base that keeps moving before it gives up (default `MERGE_ROUNDS_DEFAULT`). */
+  mergeRounds?: number
   /** `owner/name`; parsed from a github.com remote URL when absent. */
   repository?: string
 }
@@ -94,8 +96,8 @@ interface PublishDeps {
   check?(subject: string, intent: EffectIntent): Promise<MergeCheck>
 }
 
-/** How many times the merge queue follows a base that keeps moving before it gives up. */
-const MERGE_ROUNDS = 3
+/** The default of `PublishConfig.mergeRounds`: a wide backstop, since each lost lease is progress by other Works. */
+export const MERGE_ROUNDS_DEFAULT = 20
 
 /** Build or cache output by name, whatever any .gitignore says. */
 const BUILD_OUTPUT = /(^|\/)(__pycache__|node_modules)\/|\.pyc$|(^|\/)\.DS_Store$/
@@ -433,7 +435,8 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       return [...names]
     }
     const named = (ids: string[]): Record<string, string> => (ids.length ? { verdicts: ids.join(',') } : {})
-    for (let round = 0; round < MERGE_ROUNDS; round++) {
+    const rounds = config.mergeRounds ?? MERGE_ROUNDS_DEFAULT
+    for (let round = 0; round < rounds; round++) {
       const tip = await baseTip(t)
       if (!tip) return failed(`${t.base} does not exist on ${config.remote}`)
       if (await holds(t, change, tip))
@@ -534,7 +537,15 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         detail: { ...detail(t, pull, false, commit), ...(await deleteBranch(t)), ...(checkedOn ? { checkedOn } : {}), ...named(verdicts) },
       }
     }
-    return failed(`${t.base} kept moving during ${MERGE_ROUNDS} merges; run the step again`)
+    // A push of the last round may have landed although git reported an error: read the base once more (a failed read propagates) before concluding it kept moving.
+    const last = await baseTip(t)
+    if (last && (await holds(t, change, last)))
+      return {
+        state: 'applied',
+        reason: `${t.base} already holds ${change}`,
+        detail: { repository: t.slug, branch: t.branch, commit: change, merged: 'true', mergeCommit: last, ...(await deleteBranch(t)) },
+      }
+    return failed(`${t.base} kept moving during ${rounds} merges; run the step again`)
   }
 
   const detail = (t: Awaited<ReturnType<typeof target>>, pull: Pull | undefined, draft: boolean, merge?: string): Record<string, string> => ({

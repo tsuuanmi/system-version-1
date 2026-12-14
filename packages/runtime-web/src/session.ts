@@ -115,6 +115,12 @@ function isClosed(gen: Generation, error: unknown): boolean {
   )
 }
 
+/** A sign-in's hold on a profile: `open` until its release is called; it outlives the session it was taken on (`dispose`). */
+interface Hold {
+  reason: string
+  open: boolean
+}
+
 const DISPOSED = "the Account's browser session ended with its row (the Host stopped or the row was unloaded)"
 
 export class BrowserSession {
@@ -124,16 +130,19 @@ export class BrowserSession {
   /** Callers of `tab` that wait for the browser: a Chrome nobody waits for and nobody has a tab of is ended. */
   private pending = 0
   private composing: Promise<void> = Promise.resolve()
-  private reserved: string | undefined
+  private reserved: Hold | undefined
+  /** A sign-in that the previous session of the profile (unloaded meanwhile) started and has not released: it still holds the profile. */
+  private readonly inherited: Hold | undefined
   /** Set by `dispose`: the row that owned the session is gone; nothing starts on it again. */
   private disposed = false
   private disposing: Promise<void> | undefined
   private readonly before: Promise<void> | undefined
 
   /** `before`: the end of the profile's previous session, which this one's first Chrome waits for (a profile is one Chrome at a time). */
-  constructor(options: SessionOptions, before?: Promise<void>) {
+  constructor(options: SessionOptions, before?: Promise<void>, inherited?: Hold) {
     this.options = options
     this.before = before
+    this.inherited = inherited
   }
 
   /** The Account's settings as its row has them now; a running Chrome keeps the ones it started with. */
@@ -143,7 +152,12 @@ export class BrowserSession {
 
   /** Why no attempt can take a tab now (a sign-in holds the browser), if none can. */
   busy(): string | undefined {
-    return this.disposed ? DISPOSED : this.reserved
+    return this.disposed ? DISPOSED : this.hold()?.reason
+  }
+
+  /** The sign-in that holds the profile through this session, if one does. */
+  hold(): Hold | undefined {
+    return this.reserved ?? (this.inherited?.open ? this.inherited : undefined)
   }
 
   isDisposed(): boolean {
@@ -159,7 +173,7 @@ export class BrowserSession {
   dispose(): Promise<void> {
     return (this.disposing ??= (async () => {
       this.disposed = true
-      this.reserved = undefined
+      // The sign-in goes on, on its own Chrome: `hold` hands it to the session `sessionOf` makes next.
       // A session that never started its Chrome still ends only after the one before it: the next session waits for this end.
       await this.before
       await this.starting?.catch(() => undefined)
@@ -186,7 +200,8 @@ export class BrowserSession {
   async tab(signal?: AbortSignal): Promise<Tab> {
     for (let replaced = false; ; replaced = true) {
       if (this.disposed) throw new Failure(DISPOSED, 'browser_failed')
-      if (this.reserved) throw new Failure(`${this.reserved}; no attempt starts on the Account until it ends`, 'browser_failed')
+      const held = this.hold()
+      if (held) throw new Failure(`${held.reason}; no attempt starts on the Account until it ends`, 'browser_failed')
       this.pending += 1
       let gen: Generation
       try {
@@ -277,20 +292,24 @@ export class BrowserSession {
    */
   async reserve(reason: string): Promise<() => void> {
     if (this.disposed) throw new Error(DISPOSED)
-    if (this.reserved) throw new Error(`${this.reserved} already`)
+    const held = this.hold()
+    if (held) throw new Error(`${held.reason} already`)
     const running = (this.current && !this.current.ended ? this.current.tabs : 0) + this.pending
     if (running) throw new Error(`${running} attempt(s) are running in the Account's browser; sign in once they have ended, or cancel them`)
-    this.reserved = reason
+    const hold: Hold = { reason, open: true }
+    this.reserved = hold
     try {
       await this.before
       await this.starting?.catch(() => undefined)
       if (this.current) await this.end(this.current)
     } catch (error) {
-      this.reserved = undefined
+      hold.open = false
+      if (this.reserved === hold) this.reserved = undefined
       throw error
     }
     return () => {
-      this.reserved = undefined
+      hold.open = false
+      if (this.reserved === hold) this.reserved = undefined
     }
   }
 
@@ -469,6 +488,6 @@ export function sessionOf(options: SessionOptions): BrowserSession {
   let session = sessions.get(profile)
   // A session of a row that was unloaded is never handed on: it refuses every tab.
   if (session && !session.isDisposed()) session.configure(options)
-  else sessions.set(profile, (session = new BrowserSession(options, session?.ending())))
+  else sessions.set(profile, (session = new BrowserSession(options, session?.ending(), session?.hold())))
   return session
 }

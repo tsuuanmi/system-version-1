@@ -1,0 +1,97 @@
+title: A cancel or time limit stops a running setup check, and the Worker's turn
+  does not start after it
+goal: "Found by review on dev at 68a20f0c. `attemptSetup` reads the Attempt's
+  signal only between checks (`if (signal?.aborted) return fail(check.name,
+  ...)`); `runCheck` spawns with `signal: backstop` only
+  (`AbortSignal.timeout(check.timeoutSeconds * 1000 + CLOCKS.checkBackstopMs)`),
+  so the Attempt's `stopper.signal` never reaches the running process. i-137
+  says \"a cancel or the attempt's time limit stops it\"; today `work cancel`
+  during a setup check (for example `uv sync`, `timeoutSeconds: 1800`) waits
+  until the check ends or up to `timeoutSeconds` + 20 s. After the setup
+  returns, `runAttempt` does `outcome ??= await o.turn(ctx)` without looking at
+  `stopper.signal`, so the turn is started (CLI spawned with an already-aborted
+  signal, credentials staged) for an Attempt that was cancelled or timed out in
+  setup. The lifecycle test passes only because its fake setup resolves on the
+  signal. Wanted behaviour: (1) a running setup check is stopped when the
+  Attempt's signal aborts (cancel, time limit, stall or `ctx.stop`), by the same
+  stop the check's own limit uses (its process group is interrupted and ended);
+  `attemptSetup` then returns `{ failed }` with the check's name and a reason
+  that says it was stopped; the check's own `timeoutSeconds` and backstop still
+  apply, whichever comes first. (2) After setup, when the Attempt's signal is
+  already aborted, `runAttempt` does not start the turn and the result is the
+  one a stop gives today (`cancelled` when the request was cancelled, the
+  time-limit or stall failure otherwise; not `toolchain`/`setup`: a stop is not
+  a setup fault). A setup that passes with no stop: unchanged. Two Attempts at
+  once: each has its own signal and process. What the release before did: it had
+  no setup checks, so there is no earlier behaviour to keep."
+anchors:
+  - path: packages/verifiers/src/attempt-setup.ts
+    excerpt: "        if (signal?.aborted) return fail(check.name, `${check.name}
+      (stopped)`)"
+  - path: packages/verifiers/src/check-run.ts
+    excerpt: "  const backstop = AbortSignal.timeout(check.timeoutSeconds * 1000 +
+      CLOCKS.checkBackstopMs)"
+  - path: packages/attempt/src/lifecycle.ts
+    excerpt: "      const setup = await o.setup(ws.work, { signal: stopper.signal })"
+  - path: packages/attempt/src/lifecycle.ts
+    excerpt: "    outcome ??= await o.turn(ctx)"
+files:
+  - path: packages/verifiers/src/attempt-setup.ts
+    why: hand the Attempt's signal to the running check
+  - path: packages/verifiers/src/check-run.ts
+    why: runCheck ends the check's process when the given signal aborts, as it does
+      for the backstop
+  - path: packages/attempt/src/lifecycle.ts
+    why: no turn when the stopper fired during setup
+  - path: packages/verifiers/tests/attempt-setup.test.ts
+    why: pins that a real running check is stopped by the signal
+    new: true
+  - path: packages/attempt/tests/lifecycle.test.ts
+    why: the fake setup must not honour the signal itself; pins no turn after a stop
+      in setup
+  - path: packages/testing/smoke/attempt-setup.test.ts
+    why: cancel during a real setup check through a Host
+tests:
+  - path: packages/testing/smoke/attempt-setup.test.ts
+    name: work cancel during a running setup check ends the Work at once and the
+      Worker never runs
+    redFirst: true
+  - path: packages/verifiers/tests/attempt-setup.test.ts
+    name: attemptSetup stops a running setup check when the signal aborts
+    redFirst: true
+  - path: packages/attempt/tests/lifecycle.test.ts
+    name: a stop during a setup that does not itself react to the signal starts no
+      turn
+    redFirst: true
+entry: packages/testing/smoke/attempt-setup.test.ts
+doneWhen:
+  - text: With a base whose setup check is `sleep 120` (timeoutSeconds 300), `system
+      work cancel` ends the Work as cancelled within seconds, not after the
+      check, and the Worker never starts
+    test:
+      path: packages/testing/smoke/attempt-setup.test.ts
+      name: work cancel during a running setup check ends the Work at once and the
+        Worker never runs
+  - text: "`attemptSetup(...)(worktree, { signal })` with a `sleep 30` setup check
+      and a signal aborted after 200 ms returns `{ failed }` within 5 s"
+    test:
+      path: packages/verifiers/tests/attempt-setup.test.ts
+      name: attemptSetup stops a running setup check when the signal aborts
+  - text: "A setup hook that returns `{ ran: [] }` after the stopper fired is
+      followed by no turn"
+    test:
+      path: packages/attempt/tests/lifecycle.test.ts
+      name: a stop during a setup that does not itself react to the signal starts no
+        turn
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - A setup check's own timeoutSeconds and the backstop still end it
+  - A failing setup check with no stop is still toolchain/setup and the Worker
+    never starts
+  - No new key in a stored record
+outOfScope:
+  - Counting setup output as activity (own Item)
+  - Errors thrown inside attemptSetup
+  - The supervisor script's watchdog
+id: i-147

@@ -51,6 +51,15 @@ interface TurnOutcome {
 
 export type Turn = (ctx: TurnContext) => Promise<TurnOutcome>
 
+/**
+ * The base's setup checks (verifiers' `attemptSetup`, i-135), given as a hook so this package does not depend on it: run on the worktree
+ * after `prepare`, reading the checks at `base` (i-159) and before the turn; `{ failed }` ends the attempt before the Worker starts.
+ */
+export type AttemptSetupHook = (
+  worktree: string,
+  options: { base: { repository: string; commit: string }; signal: AbortSignal; activity: () => void },
+) => Promise<{ failed: { check: string; reason: string } } | object>
+
 interface AttemptOptions {
   artifacts: Artifacts
   /** The Worker's ref: the producer of the log, and the subject of the missing-output reason. */
@@ -76,21 +85,27 @@ interface AttemptOptions {
   prompt?: () => string | undefined
   /** Inputs recorded on the Artifacts the lifecycle (and `ctx.put`) stores. */
   inputs?: string[]
-  /** Values masked wherever they appear in the log, the prompt, the reason and the summary: the Account's own token (Item redact-1). */
+  /** Values masked wherever they appear in the log, the prompt, the reason, the summary, the final message and the final result: the Account's own token (Item redact-1). */
   secrets?: readonly (string | undefined)[]
   /** Runs once the result is known and before the log is read: end the Runtime's resources, record what it saw; returns more partial outputs. */
   settle?: (result: Omit<WorkerResult, 'executor' | 'log' | 'prompt'>) => Promise<Record<string, string> | void>
   /** Runs last, before the workspace is cleaned, whatever happened. */
   teardown?: () => Promise<void>
+  /** Receives one line for each teardown or cleanup failure that is swallowed (the attempt named, secrets masked); none logs nothing. */
+  warn?: (line: string) => void
   /** A sandboxed attempt's cache of the base's built `node_modules` (dependencies.ts). */
   dependencies?: Dependencies
   /** How a reopened step's inputs are laid out (the Runtime's; see `Reopen`); none lays out neither failure files nor a carried change. */
   reopen?: Reopen
+  /** Setup checks for the worktree; absent when the Host has none. Not run for an attempt whose pnpm workspace was linked (already prepared). */
+  setup?: AttemptSetupHook
   turn: Turn
 }
 
 /** An account's profile value in minutes (`attemptTimeoutMinutes`, `attemptStallMinutes`) as the lifecycle's milliseconds; none stays none. */
 export const minutesToMs = (minutes: number | undefined): number | undefined => (minutes === undefined ? undefined : minutes * 60_000)
+
+const STALL = Symbol('stall')
 
 export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
   const { request } = o
@@ -109,18 +124,37 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
           forward()
         }, limit)
   let stalled = false
+  // After the turn only the time limit is off: the stall clock goes on over capture, settle and the puts (i-195).
+  let post = false
+  let abandoned = false
+  let abandon: () => void = () => {}
+  const gate = new Promise<typeof STALL>((resolve) => (abandon = () => resolve(STALL)))
   let stallTimer: NodeJS.Timeout | undefined
   const activity = () => {
-    if (o.stallMs === undefined || stalled || stopper.signal.aborted) return
+    if (o.stallMs === undefined || abandoned) return
+    if (!post && (stalled || stopper.signal.aborted)) return
     clearTimeout(stallTimer)
     stallTimer = setTimeout(() => {
       stalled = true
       forward()
+      if (post) {
+        abandoned = true
+        abandon()
+      }
     }, o.stallMs)
   }
+  // Wait for a call of the Host's own, giving it up when the stall clock fires; a late outcome of the given-up call is ignored.
+  const givenUp: Promise<unknown>[] = []
+  const guard = <T>(call: Promise<T>): Promise<T | typeof STALL> => {
+    call.catch(() => {})
+    return Promise.race([call, gate]).then((v) => {
+      if (v === STALL) givenUp.push(call)
+      return v
+    })
+  }
   const producer = { type: 'worker' as const, ref: o.ref }
-  const put = async (data: Uint8Array, mediaType: string) =>
-    (
+  const put = async (data: Uint8Array, mediaType: string) => {
+    const id = (
       await o.artifacts.putBytes({
         kind: 'file',
         schemaVersion: 1,
@@ -133,6 +167,9 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
         attemptId: request.attemptId,
       })
     ).id
+    activity()
+    return id
+  }
   let ws: Workspace | undefined
   try {
     ws = await prepare(o.artifacts, request, o.dir, o.dependencies, o.reopen, stopper.signal)
@@ -147,8 +184,36 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
       timedOut: () => timedOut,
       put,
     }
-    const outcome = await o.turn(ctx)
-    const captured = outcome.captured ?? (o.files === false ? undefined : await capture(o.artifacts, ws, request, o.ref))
+    let outcome: TurnOutcome | undefined
+    if (o.setup && ws.base && !ws.dependencies) {
+      // The setup is part of the attempt: its time and stall clocks are the turn's, and a cancel or limit stops it.
+      activity()
+      const setup = await o.setup(ws.work, { base: ws.base, signal: stopper.signal, activity })
+      activity()
+      // A stop during setup (cancel, time limit, stall) is not a setup fault, and no turn starts for it: the result is the stop's.
+      if (stopper.signal.aborted) outcome = {}
+      else if ('failed' in setup) {
+        const { check, reason } = setup.failed as { check: string; reason: string }
+        outcome = { failure: `setup check ${check} failed before the Worker started: ${reason}`, fields: { kind: 'toolchain', check, cause: 'setup' } }
+      }
+    }
+    outcome ??= await o.turn(ctx)
+    // The time limit measures the Worker's turn, not the Host's capture after it; the stall clock restarts and goes on.
+    post = true
+    clearTimeout(timer)
+    clearTimeout(stallTimer)
+    activity()
+    let captured = outcome.captured
+    if (!captured && o.files !== false) {
+      const stored: Record<string, string> = {}
+      const done = await guard(
+        capture(o.artifacts, ws, request, o.ref, (slot, id) => {
+          stored[slot] = id
+          activity()
+        }),
+      )
+      captured = done === STALL ? { outputs: stored, missing: [] } : done
+    }
     const partial = { ...captured?.outputs, ...outcome.partial }
     const kept = captured || Object.keys(partial).length ? { partial } : {}
     // A stopped turn's output is incomplete, so its usage is unknown rather than a partial count.
@@ -189,7 +254,8 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
           ...kept,
           reason: `${o.ref} wrote no output ${noun} for ${captured.missing.join(', ')}${captured.refused?.length ? `; refused: ${captured.refused.map((r) => `${r.slot}=${r.cause}`).join(', ')}` : ''}`,
           // Provisional (i-31): a refused slot is not marked retryable; the retry policy is unsettled.
-          ...(captured.refused?.length ? {} : { retryable: true }),
+          // A refused slot is a refusal, not an adapter fault: no failure, so the step is not retried on another Account (i-31 keeps its partial).
+          ...(captured.refused?.length ? {} : { retryable: true, failure: { kind: 'adapter' as const, cause: 'no-output' } }),
           ...common,
         }
       else if (captured?.empty?.length)
@@ -199,6 +265,7 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
           ...kept,
           reason: `${o.ref} wrote an empty output ${noun}: ${captured.empty.map((slot) => `output ${slot} is empty`).join(', ')}`,
           retryable: true,
+          failure: { kind: 'adapter', cause: 'no-output' },
           ...common,
         }
       else
@@ -213,17 +280,64 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     // Item redact-1: what is stored or recorded of the attempt carries no secret.
     if (result.reason !== undefined) result.reason = redactString(result.reason, o.secrets)
     if (result.summary) result.summary = redactValue(result.summary, o.secrets)
-    const more = await o.settle?.(result)
-    if (more) result.partial = { ...result.partial, ...more }
-    const log = await put(Buffer.from(redactLog(o.log(), o.secrets)), o.logMediaType ?? 'application/x-ndjson')
-    const rawPrompt = o.prompt?.()
-    const prompt = rawPrompt !== undefined ? await put(Buffer.from(redactLog(rawPrompt, o.secrets)), 'text/plain') : undefined
+    if (result.message !== undefined) result.message = redactString(result.message, o.secrets)
+    if (result.finalResult) result.finalResult = redactValue(result.finalResult, o.secrets)
+    // A stall after the turn ends the attempt as a stall, whatever the result was; a cancel stays a cancel.
+    const stall = () => {
+      if (abandoned && !request.signal.aborted && !stoppedFor) {
+        result = { ...stopped(`attempt stalled: no output for ${o.stallMs! / 60_000} minutes`, 'failed'), failure: { kind: 'timeout' } }
+        result.partial = { ...captured?.outputs, ...outcome.partial }
+      }
+    }
+    let log: string | undefined
+    let prompt: string | undefined
+    if (!abandoned) {
+      const more = o.settle ? await guard(o.settle(result)) : undefined
+      if (more && more !== STALL) result.partial = { ...result.partial, ...more }
+      if (!abandoned) {
+        const l = await guard(put(Buffer.from(redactLog(o.log(), o.secrets)), o.logMediaType ?? 'application/x-ndjson'))
+        if (l !== STALL) log = l
+      }
+      const rawPrompt = o.prompt?.()
+      if (!abandoned && rawPrompt !== undefined) {
+        const pr = await guard(put(Buffer.from(redactLog(rawPrompt, o.secrets)), 'text/plain'))
+        if (pr !== STALL) prompt = pr
+      }
+    }
+    stall()
     return { ...result, log, ...(prompt ? { prompt } : {}), executor: o.executor }
   } finally {
     clearTimeout(timer)
     clearTimeout(stallTimer)
     request.signal.removeEventListener('abort', forward)
-    await o.teardown?.()
-    if (ws) await cleanup(ws)
+    // A teardown or cleanup that fails never replaces the result (or the error) the attempt already has.
+    const warn = (what: string, error: unknown) => {
+      try {
+        o.warn?.(redactString(`attempt ${request.attemptId}: ${what}: ${error instanceof Error ? error.message : String(error)}`, o.secrets))
+      } catch {
+        // a hook that throws changes nothing
+      }
+    }
+    try {
+      await o.teardown?.()
+    } catch (error) {
+      warn('teardown failed', error)
+    }
+    if (ws) {
+      const w = ws
+      if (givenUp.length === 0) await cleanup(w, warn)
+      else {
+        // The tree is not removed under a call the attempt gave up on: cleanup starts once each has settled, and the result does not wait.
+        // One more stall period without that is a leftover, said once; the directory is removed still if the calls settle later.
+        const left = setTimeout(() => warn('the directory is left: a given-up call has not settled', 'cleanup is waiting for it'), o.stallMs)
+        left.unref()
+        void Promise.allSettled(givenUp)
+          .then(() => {
+            clearTimeout(left)
+            return cleanup(w, warn)
+          })
+          .catch(() => {})
+      }
+    }
   }
 }

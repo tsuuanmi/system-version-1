@@ -5,22 +5,26 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
+import { createServer as createNetServer } from 'node:net'
+import { existsSync, readdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import type { Spawner } from '@system/attempt'
 import type { Artifacts } from '@system/artifacts/contract'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
+import { checkOutput } from '../../testing/support/check-run.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
 import { captureTree } from '@system/git'
 import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, putVerdict, verdictSchema, gitTreeSchema, snapshot, taskSchema, type GitTreeContent } from '@system/work'
 import { reuseIndex } from '../src/check-reuse.ts'
+import { attemptSetup } from '../src/attempt-setup.ts'
 import { failureLine } from '../src/reasons.ts'
 import {
   CHECKS_KIND,
   CHECK_RUN_KIND,
+  CHECK_OUTPUT_KIND,
   CHECK_RUN_V2_KIND,
   DEFAULT_NAMED_TEST_TIMEOUT_SECONDS,
   checkEnvSchema,
@@ -144,6 +148,8 @@ const store = () =>
     { ...GIT_TREE_KIND, content: gitTreeSchema },
     { ...CHECKS_KIND, content: checksSchema },
     { ...CHECK_RUN_KIND, content: checkRunSchema },
+    { ...CHECK_RUN_V2_KIND, content: checkRunV2Schema },
+    { ...CHECK_OUTPUT_KIND },
     { ...VERDICT_KIND, content: verdictSchema },
     { ...CITATION_CRITERIA_KIND, content: citationCriteriaSchema },
     { ...CITATION_CHECK_KIND, content: citationCheckSchema },
@@ -256,7 +262,10 @@ test('checks run on the exact subject commit: a good change passes with one evid
   assert.equal(result.verdict, 'pass', result.reason)
   assert.deepEqual([result.subject, result.criteria, result.evidence.length], [subject, criteria, 2])
   const run = artifacts.get(result.evidence[1]!)
-  assert.equal(run.state === 'stored' && (run.envelope.content as { stdoutTail: string }).stdoutTail, 'checked\n')
+  assert.ok(run.state === 'stored' && run.envelope.schemaVersion === 2 && !('stdoutTail' in (run.envelope.content as object)))
+  assert.equal(await checkOutput(artifacts, result.evidence[1]!, 'stdout'), 'checked\n')
+  assert.equal(await checkOutput(artifacts, result.evidence[1]!, 'stderr'), '')
+  assert.equal('stderr' in (run.envelope.content as object), false, 'an empty tail has no blob and no key')
   assert.equal(git(repository, 'worktree', 'list').trim().split('\n').length, 1, 'the check worktree is removed')
 })
 
@@ -287,7 +296,7 @@ async function verifyChange(yaml: string, files: Record<string, string>, subject
     const read = artifacts.get(id)
     assert.equal(read.state, 'stored')
     assert.ok(read.state === 'stored' && read.envelope.kind === CHECK_RUN_KIND.kind)
-    return checkRunSchema.parse(read.envelope.content)
+    return checkRunV2Schema.parse(read.envelope.content)
   })
   return { result, runs, commits: runs.map((run) => run.commit), base: tree.commit, repository }
 }
@@ -764,10 +773,10 @@ test('an unknown criteria version, citations-v1 among them, is refused at admiss
   const artifacts = store()
   const verifier = citationCheck(artifacts, LOCAL)
   const subject = await sources(artifacts, { sources: [{ id: 's1', url: `${base}/article`, quote: 'system verifies citations', claims: ['c'] }] })
-  for (const name of ['citations-v1', 'citations-v7', 'v1']) {
+  for (const name of ['citations-v1', 'citations-v8', 'v1']) {
     await assert.rejects(
       verifier.criteria({ capability: 'research.citation-check', name, operatorId: 't' }),
-      /unknown criteria .* known: citations-v2, citations-v3, citations-v4, citations-v5, citations-v6$/,
+      /unknown criteria .* known: citations-v2, citations-v3, citations-v4, citations-v5, citations-v6, citations-v7$/,
       name,
     )
     // Criteria already pinned under that name (a Work admitted before its removal), with or without the loose-match setting.
@@ -1101,20 +1110,30 @@ test('an unreadable page is not counted: 2 readable confirmed and one 404 pass',
   assert.equal(evidence?.confirmedRatio, 1)
 })
 
+/** A loopback port nothing listens on (port 1 is a fetch-restricted "bad port", which fails without a code). */
+const closedPort = () =>
+  new Promise<number>((resolve) => {
+    const s = createNetServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as { port: number }
+      s.close(() => resolve(port))
+    })
+  })
+
 test('the reason names every unconfirmed source with why: quote not found, or unreadable', async () => {
+  const port = await closedPort()
   const { result } = await cite(
     {
       sources: [
         { id: 'ok', url: `${base}/article`, quote: 'system verifies citations', claims: ['c'] },
         { id: 'nf', url: `${base}/article`, quote: 'a sentence the page never says', claims: ['c'] },
-        { id: 'ff', url: 'http://127.0.0.1:1/x', quote: 'system verifies citations', claims: ['c'] },
+        { id: 'ff', url: `http://127.0.0.1:${port}/x`, quote: 'system verifies citations', claims: ['c'] },
       ],
     },
     criteriaWith({ minConfirmedRatio: 0.3 }),
   )
   assert.equal(result.verdict, 'pass', result.reason)
   assert.match(result.reason, /nf \(HTTP 200, 0% of the quote's words/)
-  assert.match(result.reason, /unreadable, not counted: ff \(fetch failed: /)
+  assert.match(result.reason, /unreadable, not counted: ff \(fetch failed: ECONNREFUSED\)/)
 })
 
 test('a ratio outside 0 to 1 is not valid criteria', () => {
@@ -1450,7 +1469,7 @@ test("release boundary: the previous release's verifier (a glob match, no `!` me
   assert.equal(old(['!**/*.md'], ['README.md']), false)
 })
 
-test("System's own checks: a change to docs alone runs only docs; code, tests or the Charter run the main checks; the web Runtime adds web", async () => {
+test("System's own checks: a change to docs alone runs docs, its setup checks and tools; code, tests or the Charter run the main checks; the web Runtime adds web", async () => {
   const { readFileSync } = await import('node:fs')
   const { parse } = await import('yaml')
   const { checksFileSchema } = await import('../../work/src/checks-file.ts')
@@ -1462,7 +1481,21 @@ test("System's own checks: a change to docs alone runs only docs; code, tests or
     assert.ok(selected(secrets, touched, 'release'), touched.join())
   // `paths` are checked on the `release` event here, which `on:` leaves every check (ADR-0014; the per-event selection is tests/repo-checks.test.ts).
   const run = (touched: string[]) => own.checks.filter((c) => c.name !== 'secrets' && selected(c, touched, 'release')).map((c) => c.name)
-  // The tools check (Item i-36) has no `paths`: its tests list every tracked file or walk every package, so a docs-only change runs it beside `docs` (the setup checks `install` and `build` are added when a selected check needs them, not by `paths`).
+  // The tools check (Item i-36) has no `paths`: its tests list every tracked file or walk every package, so a docs-only change runs it beside `docs`.
+  // The setup checks `install` and `build` run whenever any non-setup check runs (`wantedChecks`: `needsSetup` is true for `docs` too), so the chosen list of a docs-only change has them.
+  const { planChecks } = await import('../src/check-plan.ts')
+  const chosen = planChecks({
+    checks: own.checks as never,
+    event: 'pull_request',
+    touched: ['docs/architecture/host.md', 'PLAN.md'],
+    asItIs: false,
+    failedBefore: new Set(),
+    reusedNames: new Map(),
+  }).chosen.map((c) => c.name)
+  assert.deepEqual(
+    chosen,
+    own.checks.filter((c) => ['install', 'build', 'docs', 'tools'].includes(c.name) || c.name === 'secrets').map((c) => c.name),
+  )
   assert.deepEqual(run(['docs/architecture/host.md', 'PLAN.md']), ['docs', 'tools'])
   // Markdown among code paths runs no code check (2026-11-17), unless the check names it (the runbook, the Charter).
   assert.deepEqual(run(['packages/runtime-web/README.md', 'packages/runtime-web/ui/README.md']), ['docs', 'tools'])
@@ -1482,8 +1515,7 @@ test("System's own checks: a change to docs alone runs only docs; code, tests or
     all.filter((name) => name !== 'web' && name !== 'items' && name !== 'references'),
   )
   assert.deepEqual(run(['packages/bundle/src/index.ts']), ordered([...main, 'references', 'install-guide']))
-  for (const file of ['docs/operations/install-and-update.md', 'scripts/install.sh'])
-    assert.deepEqual(run([file]), file === 'scripts/install.sh' ? ['docs', 'tools', 'install-guide'] : ['docs', 'tools', 'install-guide'], file)
+  for (const file of ['docs/operations/install-and-update.md', 'scripts/install.sh']) assert.deepEqual(run([file]), ['docs', 'tools', 'install-guide'], file)
   // The format and typecheck checks (Biome, tsconfig.json) also cover the scripts' TypeScript, so a scripts test runs them beside `tools` (Item i-35); a change to biome.json runs it.
   assert.deepEqual(run(['scripts/tests/docs.test.ts', 'docs/research/review-evalset/st-1.json']), ['docs', 'typecheck', 'format', 'tools'])
   assert.ok(run(['biome.json']).includes('format') && run(['scripts/lint-affected.ts']).includes('format') && !run(['scripts/install.sh']).includes('format'))
@@ -1570,8 +1602,7 @@ test('a release is checked against the running one: SYSTEM_CHECK_BASE is the par
     const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
     const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'checks', capability: 'code.required-checks', subject: task, criteria })
     assert.equal(result.verdict, 'pass', result.reason)
-    const read = artifacts.get(result.evidence[0]!)
-    return /base=(\S*)/.exec(read.state === 'stored' ? (read.envelope.content as { stdoutTail: string }).stdoutTail : '')?.[1]
+    return /base=(\S*)/.exec(await checkOutput(artifacts, result.evidence[0]!, 'stdout'))?.[1]
   }
   assert.equal(await baseSeen(running), running, 'a release: the running one')
   assert.equal(await baseSeen(), release, 'no parent: the commit the checks were pinned from, as before')
@@ -1586,9 +1617,10 @@ async function withCheckEnv(run: string, checkEnv: Record<string, string>) {
   const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
   const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'checks', capability: 'code.required-checks', subject: treeId, criteria })
   const read = result.evidence[0] ? artifacts.get(result.evidence[0]) : undefined
+  const stdoutTail = result.evidence[0] ? await checkOutput(artifacts, result.evidence[0], 'stdout') : ''
   return {
     result,
-    run: (read?.state === 'stored' ? read.envelope.content : {}) as {
+    run: { ...((read?.state === 'stored' ? read.envelope.content : {}) as object), stdoutTail } as {
       stdoutTail: string
       checkEnv?: string[]
       nodeVersion?: string
@@ -1688,8 +1720,7 @@ test("satisfied-tests-v1: the named tests pass on the base; the repository's own
   assert.equal(result.verdict, 'pass', result.reason)
   assert.deepEqual([result.subject, result.criteria], [task, criteria])
   assert.equal(result.evidence.length, 2, 'the setup check and the one test')
-  const run = artifacts.get(result.evidence[1]!)
-  assert.match(run.state === 'stored' ? (run.envelope.content as { stdoutTail: string }).stdoutTail : '', /good thing/)
+  assert.match(await checkOutput(artifacts, result.evidence[1]!, 'stdout'), /good thing/)
 })
 
 test('satisfied-tests-v1: a failing test, a test that matches nothing, and a bad line or path are not a pass', async () => {
@@ -1764,6 +1795,66 @@ test("citev5-1: citations-v5 fails on a readable source with none of its quote's
   const partialAnswer = await citeV2({ ...two(franceQuote, `${base}/france`), answered: 'partial' }, report, 'citations-v5')
   assert.equal(partialAnswer.result.verdict, 'fail')
   assert.match(partialAnswer.result.reason, /"answered" is "partial"/)
+})
+
+test('i-45: every non-pass citation verdict carries failure kind check, check citations and its cause code; a pass carries none', async () => {
+  const check = (cause: string) => ({ kind: 'check', check: 'citations', cause })
+  const report = 'A [s1] and B [s2].'
+  const one = (quote: string, url = `${base}/france`) => ({ answered: 'full', sources: [{ id: 's1', url, quote, claims: ['c'] }] })
+  const two = (quote2: string) => ({
+    answered: 'full',
+    sources: [
+      { id: 's1', url: `${base}/france`, quote: franceQuote, claims: ['c'] },
+      { id: 's2', url: `${base}/paris`, quote: quote2, claims: ['c'] },
+    ],
+  })
+  const file = await citeV2('not an object', undefined, 'citations-v5')
+  assert.equal(file.result.verdict, 'fail')
+  assert.deepEqual(file.result.failure, check('sources-file'))
+  const empty = await citeV2(two('zebra quartz mango violin'), report, 'citations-v5')
+  assert.equal(empty.result.verdict, 'fail')
+  assert.deepEqual(empty.result.failure, check('no-quote-words'))
+  const unreadable = await citeV2(one(franceQuote, `${base}/forbidden`), 'A [s1].', 'citations-v5')
+  assert.equal(unreadable.result.verdict, 'inconclusive')
+  assert.deepEqual(unreadable.result.failure, check('unreadable'))
+  const below = await citeV2(one('zebra quartz mango violin'), 'A [s1].', 'citations-v4')
+  assert.equal(below.result.verdict, 'inconclusive')
+  assert.deepEqual(below.result.failure, check('below-ratio'))
+  const pass = await citeV2(one(franceQuote), 'A [s1].', 'citations-v5')
+  assert.equal(pass.result.verdict, 'pass', pass.result.reason)
+  assert.equal('failure' in pass.result, false)
+})
+
+test("citations-v7 fails below the ratio where v6 is inconclusive, and keeps v6's other verdicts", async () => {
+  const check = (cause: string) => ({ kind: 'check', check: 'citations', cause })
+  const src = (id: string, url: string, quote: string) => ({ id, url, quote, claims: ['c'] })
+  const hit = src('s1', `${base}/article`, 'system verifies citations')
+  // Partly found: some of the words, below minWordMatch, none missing entirely.
+  const part = (id: string) => src(id, `${base}/france`, 'Paris is the zebra quartz mango violin')
+  const report = 'A [s1] B [s2] C [s3].'
+  const a = { answered: 'full', sources: [hit, part('s2'), part('s3')] }
+  const v7 = await citeV2(a, report, 'citations-v7')
+  assert.equal(v7.result.verdict, 'fail', v7.result.reason)
+  assert.deepEqual(v7.result.failure, check('below-ratio'))
+  const v6 = await citeV2(a, report, 'citations-v6')
+  assert.equal(v6.result.verdict, 'inconclusive')
+  assert.deepEqual(v6.result.failure, check('below-ratio'))
+  assert.equal(v7.result.reason, v6.result.reason)
+  // (b) all confirmed: pass.
+  const b = await citeV2({ answered: 'full', sources: [hit] }, 'A [s1].', 'citations-v7')
+  assert.equal(b.result.verdict, 'pass', b.result.reason)
+  // (c) none readable: inconclusive unreadable.
+  const c = await citeV2({ answered: 'full', sources: [src('s1', `${base}/forbidden`, franceQuote)] }, 'A [s1].', 'citations-v7')
+  assert.equal(c.result.verdict, 'inconclusive')
+  assert.deepEqual(c.result.failure, check('unreadable'))
+  // (d) zero quote words come first.
+  const d = await citeV2({ answered: 'full', sources: [hit, src('s2', `${base}/france`, 'zebra quartz mango violin')] }, 'A [s1] B [s2].', 'citations-v7')
+  assert.equal(d.result.verdict, 'fail')
+  assert.deepEqual(d.result.failure, check('no-quote-words'))
+  // (e) malformed file.
+  const e = await citeV2('not an object', undefined, 'citations-v7')
+  assert.equal(e.result.verdict, 'fail')
+  assert.deepEqual(e.result.failure, check('sources-file'))
 })
 
 test('citations-v6: a PDF body and a 300 without Location are unreadable and not counted, and citations-v5 judges the same pages as before', async () => {
@@ -2144,6 +2235,26 @@ test('a pass is not reused when a checkEnv value, the Sandbox flag or a Sandbox 
   assert.doesNotMatch(writable.reason, /reused/, 'a writable bind')
   // No record or key holds a value in clear.
   for (const id of artifacts.idsByKind('check-run')) assert.doesNotMatch(JSON.stringify(artifacts.content(id, 'check-run')), /hunter2-secret|another-secret/)
+})
+
+test('a passing check stores a check-run@2 whose stdout blob holds the tail and whose empty stderr has no blob', async () => {
+  // The reuse index finding such a record is pinned by the chk-reuse-1 tests below, whose runs are all `check-run@2` now.
+  const artifacts = store()
+  const repository = repo('checks:\n  - name: say\n    run: echo hello\n')
+  const { task, treeId } = await taskOn(artifacts, repository)
+  const verifier = requiredChecks({ artifacts, spawner: processSpawner })
+  const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
+  const request = { workId: 'w', attemptId: `${RUN}-a`, stepId: 'checks', capability: 'code.required-checks', subject: treeId, criteria }
+  const first = await verifier.verify(request)
+  assert.equal(first.verdict, 'pass', first.reason)
+  const run = artifacts.get(first.evidence[0]!)
+  assert.ok(run.state === 'stored' && run.envelope.kind === 'check-run' && run.envelope.schemaVersion === 2)
+  const content = run.envelope.content as Record<string, unknown>
+  assert.equal('stdoutTail' in content || 'stderrTail' in content || 'stderr' in content, false)
+  const blob = artifacts.get(content.stdout as string)
+  assert.ok(blob.state === 'stored' && blob.envelope.kind === 'check-output' && blob.envelope.classification === 'local-private')
+  assert.deepEqual([...blob.envelope.inputs].sort(), [treeId, criteria].sort())
+  assert.equal(await checkOutput(artifacts, first.evidence[0]!, 'stdout'), 'hello\n')
 })
 
 test('a stored check-run@2 pass is found by the reuse index like the check-run@1 of the same key', async () => {
@@ -2657,7 +2768,6 @@ test('items check is selected by YAML/schema/tool changes and not by STATUS.md',
   ])
     assert.ok(selected(items, [touched], 'release'), touched)
   assert.ok(!selected(items, ['STATUS.md'], 'release'))
-  assert.ok(!selected(items, ['packages/work/src/status-parse.ts'], 'release'))
 })
 
 /** `looseMatch` as the previous release ran it, synchronously: the reference. */
@@ -2706,4 +2816,94 @@ test('a long quote matched against a long page lets a timer tick and gives the s
   clearInterval(timer)
   assert.ok(ticks > 0, 'the event loop ran during the match')
   assert.deepEqual(got, looseMatchBefore(page, quote, 0.8))
+})
+
+const SETUP_CHECKS = `checks:
+  - name: prepare
+    run: echo one >> "$PWD/order.txt"
+    setup: true
+  - name: lint
+    run: echo lint >> "$PWD/order.txt"
+  - name: fetch
+    run: echo two >> "$PWD/order.txt"
+    setup: true
+  - name: unit
+    run: echo unit >> "$PWD/order.txt"
+`
+
+// The worktree is its own repository here, so its HEAD is the base.
+const at = (worktree: string) => ({ base: { repository: worktree, commit: 'HEAD' } })
+const setupIn = (setup: ReturnType<typeof attemptSetup>, worktree: string) => setup(worktree, at(worktree))
+
+test("attemptSetup runs the setup checks of the base commit's checks file in order, skips the others, and stops at the first failing one with its output tail", async () => {
+  const worktree = repo(SETUP_CHECKS)
+  const setup = attemptSetup({ spawner: processSpawner })
+  assert.deepEqual(await setup(worktree, at(worktree)), { ran: ['prepare', 'fetch'] })
+  assert.equal(readFileSync(join(worktree, 'order.txt'), 'utf8'), 'one\ntwo\n')
+
+  const failing = repo(
+    'checks:\n  - name: a\n    run: echo a > a.txt\n    setup: true\n  - name: b\n    run: echo boom-output >&2; exit 3\n    setup: true\n  - name: c\n    run: echo c > c.txt\n    setup: true\n',
+  )
+  const got = await setup(failing, at(failing))
+  assert.ok('failed' in got)
+  assert.equal(got.failed.check, 'b')
+  assert.equal(got.failed.reason, failureLine('b', 3, null, { stderr: 'boom-output\n', stdout: '' }).reason)
+  assert.match(got.failed.reason, /boom-output/)
+  assert.ok(existsSync(join(failing, 'a.txt')))
+  assert.ok(!existsSync(join(failing, 'c.txt')), 'no later setup check ran')
+
+  // A file with no `setup` key keeps install and build as setup.
+  const named = repo('checks:\n  - name: install\n    run: echo i > i.txt\n  - name: build\n    run: echo b > b.txt\n  - name: unit\n    run: echo u > u.txt\n')
+  assert.deepEqual(await setup(named, at(named)), { ran: ['install', 'build'] })
+  assert.ok(!existsSync(join(named, 'u.txt')))
+
+  // A file that does not parse fails, naming the file.
+  const bad = await setupIn(setup, repo('checks: [\n'))
+  assert.ok('failed' in bad)
+  assert.equal(bad.failed.check, '.system/checks.yaml')
+  assert.ok(bad.failed.reason.length > 0)
+})
+
+test('attemptSetup reports activity while a setup check prints and none while it is silent', async () => {
+  const setup = attemptSetup({ spawner: processSpawner })
+  let printing = 0
+  const slow = repo('checks:\n  - name: sync\n    run: for i in 1 2 3 4 5 6; do echo line $i; sleep 0.2; done\n    setup: true\n')
+  const got = await setup(slow, { ...at(slow), activity: () => printing++ })
+  assert.deepEqual(got, { ran: ['sync'] })
+  assert.ok(printing >= 2, `called ${printing} times while printing`)
+
+  let silent = 0
+  const quiet = repo('checks:\n  - name: sync\n    run: sleep 1.2\n    setup: true\n')
+  assert.deepEqual(await setup(quiet, { ...at(quiet), activity: () => silent++ }), { ran: ['sync'] })
+  assert.equal(silent, 0)
+})
+
+test('attemptSetup gives a setup check the checkEnv and the writable cache, and passes a file with no setup checks', async () => {
+  const cache = mkdtempSync(join(root, 'setup-cache-'))
+  const passthrough = () => ({ confine: async (argv: string[]) => ({ argv: [...argv], enforcement: 'full' as const }) })
+  const setup = attemptSetup({ spawner: processSpawner, checkEnv: { UV_CACHE_DIR: cache }, checkWritable: ['UV_CACHE_DIR'], sandbox: passthrough })
+  const worktree = repo('checks:\n  - name: sync\n    run: echo cached > "$UV_CACHE_DIR/marker" && echo "$HOME" > home.txt\n    setup: true\n')
+  assert.deepEqual(await setup(worktree, at(worktree)), { ran: ['sync'] })
+  assert.equal(readFileSync(join(cache, 'marker'), 'utf8'), 'cached\n')
+  const home = readFileSync(join(worktree, 'home.txt'), 'utf8').trim()
+  assert.ok(!existsSync(home), 'the throwaway HOME is removed')
+  assert.notEqual(home, process.env.HOME)
+
+  assert.deepEqual(await setupIn(setup, repo('checks:\n  - name: unit\n    run: "true"\n    setup: false\n')), { ran: [] })
+  assert.deepEqual(await setupIn(setup, repo()), { ran: [] })
+})
+
+test('attemptSetup with no sandbox mounted returns failed with the refusal and does not reject', async () => {
+  const setup = attemptSetup({ spawner: processSpawner, sandbox: () => undefined })
+  const worktree = repo('checks:\n  - name: sync\n    run: echo hi > hi.txt\n    setup: true\n')
+  const got = await setup(worktree, at(worktree))
+  assert.ok('failed' in got)
+  assert.equal(got.failed.check, 'sync')
+  assert.match(got.failed.reason, /sandbox service/)
+  assert.ok(!existsSync(join(worktree, 'hi.txt')))
+  assert.deepEqual(
+    readdirSync(dirname(worktree)).filter((name) => name.startsWith('system-setup-')),
+    [],
+    'the scratch is removed',
+  )
 })

@@ -95,7 +95,9 @@ export async function checkStore({ works, artifacts, newer = [], newerArtifacts 
     let stored = present.get(id)
     if (stored === undefined) {
       try {
-        stored = artifacts.get(id).state === 'stored'
+        // An Artifact a newer release wrote is stored, only unreadable here (i-50); only a missing one is not stored.
+        const state = artifacts.get(id).state
+        stored = state === 'stored' || state === 'unreadable'
       } catch {
         stored = false
       }

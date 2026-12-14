@@ -16,7 +16,7 @@ import { runAttempt, type Dependencies, type Reopen } from '../src/index.ts'
 const root = mkdtempSync(join(tmpdir(), 'system-prepfail-'))
 after(() => rmSync(root, { recursive: true, force: true }))
 const executor = { ref: 'x/y', account: 'y', command: 'x', version: '1' }
-const repository = makeRepo({ tmp: root, files: { 'pnpm-lock.yaml': 'lock: 1\n', 'a.txt': 'a' } }).dir
+const repository = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'pnpm-lock.yaml': 'lock: 1\n', 'a.txt': 'a' } }).dir
 
 async function setup(name: string, signal: AbortSignal, previous = false) {
   const { artifacts } = memoryArtifacts({ ...TASK_KIND, content: taskSchema }, { ...GIT_TREE_KIND, content: gitTreeSchema })
@@ -147,4 +147,74 @@ test('i-33: runAttempt cleans failed preparation and forwards an already-aborted
   assert.equal(carried.turned, false)
   assert.equal(existsSync(carried.dir), false)
   assert.deepEqual(await registered(), [`worktree ${repository}`])
+})
+
+test('i-182: a prepare that fails before the worktree exists (an oversized input, an absent commit) removes the attempt directory and rethrows the original error', async () => {
+  const { artifacts } = memoryArtifacts({ ...TASK_KIND, content: taskSchema }, { ...GIT_TREE_KIND, content: gitTreeSchema })
+  const producer = { type: 'operator' as const, ref: 'tester' }
+  const run = async (name: string, inputs: Record<string, string>) => {
+    const dir = join(root, name)
+    const error = await runAttempt({
+      artifacts,
+      ref: 'x/y',
+      executor,
+      request: {
+        workId: 'work:t',
+        attemptId: `attempt:${name}`,
+        stepId: 'implement',
+        capabilities: [],
+        inputs,
+        outputs: ['out'],
+        signal: new AbortController().signal,
+      },
+      dir,
+      cancelReason: 'cancelled',
+      log: () => '',
+      turn: async () => assert.fail('the turn must not start'),
+    }).then(
+      () => undefined,
+      (e: Error) => e,
+    )
+    return { error, dir }
+  }
+  // a small input is written first, then an oversized one fails the size check
+  const small = (
+    await artifacts.putBytes({
+      kind: 'file',
+      schemaVersion: 1,
+      data: Buffer.from('private'),
+      mediaType: 'text/plain',
+      classification: 'local-private',
+      producer,
+      inputs: [],
+    })
+  ).id
+  const big = (
+    await artifacts.putBytes({
+      kind: 'file',
+      schemaVersion: 1,
+      data: Buffer.alloc(16 * 1024 * 1024 + 1),
+      mediaType: 'text/plain',
+      classification: 'local-private',
+      producer,
+      inputs: [],
+    })
+  ).id
+  const oversized = await run('big', { a: small, b: big })
+  assert.match(oversized.error?.message ?? '', /input b is 16777217 bytes; at most 16777216/)
+  assert.equal(existsSync(oversized.dir), false, 'the attempt directory is gone')
+
+  // a git-tree input naming a commit the repository does not have: addWorktree throws
+  const tree = (
+    await artifacts.put({
+      ...GIT_TREE_KIND,
+      content: { ...(await snapshot(repository)), commit: '0123456789012345678901234567890123456789' },
+      classification: 'local-private',
+      producer,
+    })
+  ).id
+  const absent = await run('absent', { a: small, base: tree })
+  assert.ok(absent.error, 'the attempt rejects')
+  assert.equal(existsSync(absent.dir), false, 'the attempt directory is gone')
+  assert.deepEqual(await registered(), [`worktree ${repository}`], 'no worktree stays registered')
 })

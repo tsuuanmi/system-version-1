@@ -103,6 +103,16 @@ export async function advanceToEnd(core: Core, workId: string): Promise<WorkReco
   const throwFirst = async () => {
     if (!failures.length) return
     await Promise.all(flying)
+    // A cancel answered `requested` while the drive waited is applied before the error is thrown: leave forgets the request.
+    const request = core.cancels.get(workId)
+    if (request)
+      await core
+        .lane(`drive:cancel ${workId}`, async () => {
+          const record = core.require(workId)
+          if (!TERMINAL.has(record.state.status)) await cancelled(core, record, request)
+        })
+        // The first failure stays the error the run rejects with.
+        .catch(() => undefined)
     throw failures[0]
   }
   // An attempt's observation may end the Work, so the record is read again at each turn.

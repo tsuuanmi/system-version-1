@@ -1,0 +1,73 @@
+title: An interrupted `system bootstrap check` removes its worktree and scratch
+  directory
+goal: "Found by review of packages/bootstrap on dev at 6227a53c. `docsCheck`
+  adds a detached worktree with `git worktree add --lock` (addWorktree in
+  @system/git) and runs `python3 scripts/docs.py check` in it, for as long as
+  the docs backstop (CLOCKS.docsCheckBackstopMs, 30 minutes). The worktree and
+  the scratch directory `/tmp/system-bootstrap-*` are removed only in a
+  `finally`. `bootstrapMain` is run by packages/cli/src/client.ts with no SIGINT
+  or SIGTERM handling, so Ctrl-C or a SIGTERM during the docs check ends Node at
+  once and the `finally` never runs. What stays: a locked registration
+  `.git/worktrees/tree*` in the operator's repository (a lock survives `git
+  worktree prune`) and the scratch directory with a full checkout. The command
+  is documented as read-only, and the operator's repository is left changed.
+  Wanted behaviour: when `system bootstrap check` receives SIGINT or SIGTERM
+  while the docs check runs, the worktree is removed (`git worktree list
+  --porcelain` of the repository lists only its own worktrees again), the
+  scratch directory is gone, the docs check's process does not outlive the
+  command, and the command exits non-zero without printing a result line for the
+  interrupted item (the other items' lines are as printed today). A signal after
+  the check finished changes nothing. Two checks at once in one repository: each
+  has its own scratch directory and worktree, and a signal to one leaves the
+  other's alone. A check that is not interrupted is unchanged. The release
+  before behaved the same (the leak); no earlier behaviour to keep. Use the
+  signal's own delivery (a handler on the process for the two signals, removed
+  when the check ends); do not match any text of git's output."
+anchors:
+  - path: packages/bootstrap/src/bootstrap.ts
+    excerpt: "    await addWorktree(top, worktree, commit)"
+  - path: packages/bootstrap/src/bootstrap.ts
+    excerpt: "    await removeWorktree(top, worktree)"
+  - path: packages/git/src/index.ts
+    excerpt: "  await git(repository, ['worktree', 'add', '--detach', '--quiet',
+      '--lock', path, commit])"
+  - path: packages/testing/smoke/bootstrap-check.test.ts
+    excerpt: test('bootstrap check prints one line per item, exits 0 when all pass
+      and non-zero when one fails', () => {
+files:
+  - path: packages/bootstrap/src/bootstrap.ts
+    why: docsCheck cleans the worktree and scratch directory when the process is
+      signalled, and the docs check's process is ended
+  - path: packages/testing/smoke/bootstrap-check.test.ts
+    why: a real `system bootstrap check` whose scripts/docs.py sleeps is sent SIGINT
+      and SIGTERM and leaves nothing behind
+tests:
+  - path: packages/testing/smoke/bootstrap-check.test.ts
+    name: bootstrap check interrupted during the docs check leaves no worktree, no
+      scratch directory and no running docs check
+    redFirst: true
+entry: "packages/testing/smoke/bootstrap-check.test.ts: spawn `system bootstrap
+  check --repo <tmp repo>` whose scripts/docs.py sleeps and writes its pid to a
+  file; wait for the pid file; send SIGINT (and in a second case SIGTERM) to the
+  system process; wait for exit; assert exit non-zero, `git worktree list
+  --porcelain` lists only the main worktree, no `system-bootstrap-*` directory
+  of this run remains, and the pid is no longer alive"
+doneWhen:
+  - text: After SIGINT or SIGTERM during a slow docs check, `system bootstrap check`
+      exits non-zero and leaves no registered worktree, no scratch directory and
+      no running docs check
+    test:
+      path: packages/testing/smoke/bootstrap-check.test.ts
+      name: bootstrap check interrupted during the docs check leaves no worktree, no
+        scratch directory and no running docs check
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - Every git call goes through @system/git
+  - An uninterrupted check prints and exits as before
+  - The docs backstop stays a wide value read from CLOCKS, not a new constant
+outOfScope:
+  - "`system bootstrap plan`"
+  - Dropping --lock from addWorktree (the Work worktrees use it)
+  - Other commands' signal handling
+id: i-181

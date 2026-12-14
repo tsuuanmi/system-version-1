@@ -32,7 +32,7 @@ The share of a quota window above which an Account takes no new step.
 _Avoid_: limit, threshold
 
 **Outside failure**:
-A failure, hold or operator touch of a Work caused by its surroundings (a base that fails the same check too, the same way on the change, its re-run, the base and its re-run: the cause `base-broken`; any other case of it with a measured pressure figure over the Host's `loadPressureMax`, or a refused Sandbox: the cause `load`; any other case without one: the cause `unstable`; an Account's quota, a locked Account, a Host restart, a conflict with other work, a slow Host, a Worker that cannot start on one Account, a web Site that did not show the sent prompt or did not finish its answer), not by its change. A failure whose cause System cannot place is none of the three kinds (an Outside failure, a Process failure, a failure of the change): its cause is unknown. A failure is placed from its fields (`failure@1`: a kind, the check and test, a reset time), which its producer writes; no reader parses the English `reason`, and a record written before the fields classes `unrecorded`, counted apart from `unknown` and never recurring. A failure written after the fields without them is a defect of its producer, not `unrecorded` by right (operator, 2026-12-08).
+A failure, hold or operator touch of a Work caused by its surroundings (a base that fails the same check too, the same way on the change, its re-run, the base and its re-run: the cause `base-broken`; any other case of it with a measured pressure figure over the Host's `loadPressureMax`, or a refused Sandbox: the cause `load`; any other case without one: the cause `unstable`; an Account's quota, a locked Account, a Host restart, a conflict with other work, a slow Host, a Worker that cannot start on one Account, a web Site that did not show the sent prompt or did not finish its answer), not by its change. A failure whose cause System cannot place is none of the three kinds (an Outside failure, a Process failure, a failure of the change): its cause is unknown. A failure is placed from its fields (`failure@1`: a kind, the check and test, a reset time), which its producer writes; no reader parses the English `reason`, and a record written before the fields is placed at read time from the event's other typed fields, and classes `unrecorded` only when none places it. A failure written after the fields without them is a defect of its producer, not `unrecorded` by right (operator, 2026-12-08).
 _Avoid_: infra error, flake (a flake is one kind)
 
 **Base-broken**:
@@ -113,8 +113,7 @@ _Avoid_: idea, prompt, request
 
 **Item**:
 A planned piece of a project's work, with a stable ID in the project's
-status list (`.system/items/<id>.yaml`, or a `STATUS.md` line during
-migration). An Item can get several Tasks over time (a request rewritten
+status list (`.system/items/<id>.yaml`). An Item can get several Tasks over time (a request rewritten
 after a failure); Works carry them out, and the change that finishes it
 marks it done (a Work that merged, or ended Satisfied, or succeeded on a Workflow
 with no effect step, which merges nothing). The Item's file is the brief: it names its files, its
@@ -145,8 +144,9 @@ shown by `status`, never ended by System. A Claim with no Work for
 _Avoid_: abandoned, expired
 
 **Stale**:
-A `todo` Item with an Anchor that no longer holds at the tip of the
-integration branch: the code its claim rests on has changed. Shown by `status`
+A `todo` Item that `task.new` would refuse by the Anchor rule at the tip of the
+integration branch (an excerpt that no longer holds, or a `files[]` path that is
+missing and not `new`): the code its claim rests on has changed. Shown by `status`
 and `items.query`, never ended or deleted by System; the Item is rewritten
 or dropped by its author.
 _Avoid_: idle (that is about Work, not about the code), outdated
@@ -179,7 +179,7 @@ _Avoid_: waiting, held (a held Work awaits an Approval)
 An immutable record of what to do: instructions, optionally the repository
 commit to start from, and Artifacts to read as context. A Task does not run;
 the Task of an Item carries its file (an `item@1` Artifact in `context` and
-its YAML in `instructions`, or the `STATUS.md` line during migration);
+its YAML in `instructions`);
 several Works can take the same Task.
 _Avoid_: job, ticket, Work (for the request)
 
@@ -241,6 +241,8 @@ _Avoid_: self-check, pre-verify, local check
 An external change a Workflow makes to the world, such as merging a commit,
 done by an effect step only after every required Verdict on the exact subject
 is pass; recorded as intended, then as observed, and never retried blindly.
+A Worker's prompt to a model (CLI or web) is an attempt of a Worker step, not
+an Effect.
 _Avoid_: side effect, action, deploy
 
 **Hold**:

@@ -5,7 +5,7 @@
  * on newer code, with `notifications/tools/list_changed`), with the row's zod params as JSON Schema and
  * its summary as the description; each call is forwarded over the socket. A call
  * that finds the connection closed (the Host restarted) reconnects once and is
- * sent again only if its repeat is idempotent: a read, or a write with a `commandId` (made here when the caller gave none). It
+ * sent again only if its repeat is idempotent: a read, an `idempotent` write, or a `once` write with a `commandId` (made here when the caller gave none). It
  * decides nothing: who may do what is the Host's, from the caller it declares.
  * Each tool declares the `outputSchema` of its row's `result` and returns `structuredContent` beside its text (a result that is
  * not an object is the `result` of one). Each Work is also a resource, `system://work/<id>`, whose reading
@@ -29,7 +29,7 @@ import type { Caller } from '@system/work'
 import { CLOCKS } from '@system/work/contract'
 import { NotRunning, RpcError, annotationsOf, outputSchemaOf, paramsSchemaOf, structuredOf, tableOf, type Client, type Methods } from '@system/host-protocol'
 import { operations, type Services } from '@system/host-protocol/operations'
-import { explain, operatorId, repeatable, rowsOf, withCommandId, type Code, type Row } from '@system/host-protocol/client'
+import { explain, hostDidNotAnswer, operatorId, repeatable, rowsOf, withCommandId, type Code, type Row } from '@system/host-protocol/client'
 import { readWorkflowFile } from '@system/work/workflow-files'
 import { releaseEntry } from '@system/install/service'
 import { isWorkflowName } from '@system/workflows'
@@ -209,7 +209,15 @@ const CAT_PART = 24_000
 
 const sizeOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(value) ?? 'null')
 
-/** A `work.show` result over the bound without its oldest events, saying how many were left out and which call returns them. */
+/** Whether a result is a Work record (the shape `workRecord` in host-protocol gives): an `id`, an `events` array and a `state.status`. */
+function isWorkRecord(value: unknown): boolean {
+  const record = value as { id?: unknown; events?: unknown; state?: { status?: unknown } | null } | null
+  return (
+    typeof record === 'object' && record !== null && typeof record.id === 'string' && Array.isArray(record.events) && typeof record.state?.status === 'string'
+  )
+}
+
+/** A Work-record result over the bound without its oldest events, saying how many were left out and which call returns them. */
 function boundShow(record: unknown): unknown {
   const shown = record as { events?: unknown[] } | null
   if (sizeOf(record) <= RESULT_BOUND || !shown || !Array.isArray(shown.events)) return record
@@ -382,7 +390,7 @@ const APPROVALS: Record<Kind, { tools: { name: string }[]; label: string }> = {
   releaseApprove: { tools: [releaseApproveTool], label: 'approving a commit for release' },
   accounts: { tools: [recheckTool, loginRemoteTool], label: 'rechecking or signing in an Account' },
 }
-/** The operator-record rows whose Host stamps `now` as the `date` when none is given, and answers a repeat from no receipt. */
+/** The operator-record rows whose Host stamps `now` as the `date` when none is given; the Host answers a repeat of their `commandId` from its `commands` table (i-52). */
 const DATED = new Set(['defect.add', 'defect.withdraw', 'artifact.confirm'])
 
 /** The kind a forwarded tool belongs to. */
@@ -439,9 +447,10 @@ interface Request {
 /** What the adapter answers: a result or an error. */
 type Answer = { result: Record<string, unknown> } | { error: { code: number; message: string } }
 
-/** A refusal the Host answered: this process's RpcError, or one of another release's class (same name, as `client.ts` matches it). */
+/** A refusal the Host answered (not UPGRADING, which is a Host that did not answer): this process's RpcError, or one of another release's class (same name, as `client.ts` matches it). */
 const answeredRefusal = (error: unknown): boolean =>
-  error instanceof RpcError || (error instanceof Error && error.constructor.name === 'RpcError' && typeof (error as { code?: unknown }).code === 'number')
+  !hostDidNotAnswer(error) &&
+  (error instanceof RpcError || (error instanceof Error && error.constructor.name === 'RpcError' && typeof (error as { code?: unknown }).code === 'number'))
 
 /** The MCP Tasks extension of 2026-07-28, in `capabilities.extensions` and in a request's `clientCapabilities`. */
 const TASKS = 'io.modelcontextprotocol/tasks'
@@ -658,7 +667,7 @@ export function createMcpServer(
   /**
    * Run a Host call for a request: a failure is the request's error. A connection that was open and is found closed
    * (the Host restarted, e.g. a `system update`) is opened again, with the version handshake, and the call is sent
-   * once more, but only when its repeat is idempotent: a read, or a write with a `commandId` (made before the first send; the Host answers a
+   * once more, but only when its repeat is idempotent: a read, an `idempotent` write, or a `once` write with a `commandId` (made before the first send; the Host answers a
    * repeat from its receipt). Any other write may have been done before the connection closed, so it reports the
    * error and the next call reconnects.
    */
@@ -685,8 +694,8 @@ export function createMcpServer(
         { once: true },
       )
     }
-    // The Host drops the `commandId` of these three rows and stamps `now` on a record without a `date`: the date is fixed here,
-    // at the first send, so a repeat after a lost reply is the same content-addressed Artifact. A date the caller gave is kept.
+    // The Host stamps `now` on a record without a `date`: the date is fixed here, at the first send, so the arguments of a repeat
+    // after a lost reply are the same ones as the first's. A date the caller gave is kept.
     const dated = DATED.has(method) && !('date' in given) ? { ...given, date: new Date().toISOString() } : given
     const params = withCommandId(row, dated, 'mcp-')
     const again = repeatable(row, params)
@@ -738,7 +747,8 @@ export function createMcpServer(
     name: string,
     result: unknown,
   ): { content: { type: 'text'; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean } => {
-    const shown = name === 'work.show' ? boundShow(result) : result
+    // A Work record (the result of any Work write or of work.show) is trimmed to the bound; any other result over it is cut (i-146).
+    const shown = name === 'work.show' || isWorkRecord(result) ? boundShow(result) : result
     const method = methods.get(name)
     const { text, cut } = cutText(JSON.stringify(shown) ?? 'null', name)
     if (cut) return { isError: true, content: [{ type: 'text' as const, text }] }
@@ -776,7 +786,7 @@ export function createMcpServer(
         // A Work already ended is left as it is; the next tasks/get reports its real end.
         if (status === 'running' || status === 'held') await forwarded('work.cancel', { workId: taskId, reason: 'cancelled through MCP tasks/cancel' })
       } catch (error) {
-        if (error instanceof RpcError) return refuse(-32602, `no task ${taskId}: ${error.message}`)
+        if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${(error as Error).message}`)
         return refuse(-32603, (error as Error).message)
       }
       return { result: { resultType: 'complete' } }

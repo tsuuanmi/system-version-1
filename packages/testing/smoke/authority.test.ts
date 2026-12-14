@@ -257,7 +257,10 @@ test('mcpappr-4: through a real Host, a client named claude-code sees approval.d
       const decided = h.show(id).events.find((e) => e.type === 'decided') as unknown as { caller: { type: string; channel?: unknown } }
       assert.equal(decided.caller.type, 'human')
       assert.deepEqual(decided.caller.channel, { type: 'mcp', client: { name: 'claude-code', version: '0' } })
-      // accstate-1: the Work the approval let run on is succeeded, and so is the accept step that decided it.
+      // accstate-1: the Work the approval let run on is succeeded, and so is the accept step that decided it. approval.decide answers once
+      // the Work runs again, not once it ends: wait for its end first (it raced on a slow CI runner, 2026-12-13).
+      const waited = h.system(['work', 'wait', id])
+      assert.equal(waited.status, 0, waited.stderr)
       const state = h.show(id).state
       assert.equal(state.status, 'succeeded')
       assert.equal(state.steps.accept!.state, 'succeeded')

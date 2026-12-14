@@ -1,4 +1,4 @@
-/** The `items` check: the Anchor rule as a function, and `check-items.ts` as a command over a repository's `.system/items/`. */
+/** The `items` check: `entryTestsOf`, and `check-items.ts` as a command over a repository's `.system/items/`. */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
@@ -12,33 +12,9 @@ const tool = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'check-i
 // The checks run these tests with SYSTEM_CHECK_BASE set; the tests that need it set it on purpose.
 const { SYSTEM_CHECK_BASE: _inherited, ...cleanEnv } = process.env
 
-// anchor-1: the Anchor rule of ADR-0029, as a function.
-import { anchorProblems, entryTestsOf, pathsOf } from '../src/anchors.ts'
+// anchor-1: the entryTests of ADR-0029 decision 2, read without yaml.
+import { entryTestsOf } from '../src/anchors.ts'
 import { parseRepositoryConfig } from '../src/repository.ts'
-
-const files: Record<string, string> = { 'src/a.ts': 'export function  a() {\n  return 1\n}\n', 'docs/x.md': '# x\n', 'tests/a.test.ts': '' }
-const read = (p: string) => files[p]
-const problems = (title: string, entryTests: string[] = [], workflow?: string) => anchorProblems({ title, workflow }, read, entryTests)
-
-test('anchors: each rule of ADR-0029 decision 2', () => {
-  const ok = 'Change `src/a.ts`: "export function a() {" and `tests/a.test.ts`.'
-  assert.deepEqual(problems(ok, ['tests/']), [])
-  assert.match(problems('Change things')[0]!, /no Anchor/)
-  assert.match(problems('Change `src/a.ts`: "export function b("')[0]!, /`src\/a\.ts` does not hold "export function b\("/)
-  assert.match(problems('Change `src/gone.ts`: "x"')[0]!, /`src\/gone\.ts` is missing/)
-  const path = problems('`src/a.ts`: "return 1" and `src/b.ts` and `docs/x.md`')
-  assert.equal(path.length, 1)
-  assert.match(path[0]!, /`src\/b\.ts` is missing/)
-  assert.deepEqual(problems('`src/a.ts`: "return 1" and `new src/b.ts`'), [])
-  assert.deepEqual(problems('`src/a.ts`: "return 1" and `task_new` and `~/.x/y/`'), [])
-  const entry = problems('`src/a.ts`: "return 1"', ['tests/'])
-  assert.match(entry[0]!, /names a source file but no test under tests\//)
-  assert.deepEqual(problems('`src/a.ts`: "return 1"', []), [])
-  assert.deepEqual(problems('`src/a.ts`: "return 1" (entry: none — a script)', ['tests/']), [])
-  assert.match(problems('`src/a.ts`: "return 1" (entry: none)', ['tests/'])[0]!, /names a source file but no test/)
-  assert.deepEqual(problems('`src/a.ts`: "return 1"', ['tests/'], 'plan'), [])
-  assert.deepEqual(problems('`docs/x.md`: "# x"', ['tests/']), [])
-})
 
 test('anchors: entryTests read without yaml agrees with parseRepositoryConfig', () => {
   for (const text of ['entryTests: [a/, b]\n', 'integrationBranch: dev\nentryTests:\n  - a/\n  - "b/"\nremote: o\n', 'remote: o\n', '']) {
@@ -50,13 +26,10 @@ test('anchors: entryTests read without yaml agrees with parseRepositoryConfig', 
   }
 })
 
-test('anchorfix-1: an empty excerpt, a comment after entryTests, and a backticked command are read as the rule says', () => {
-  assert.match(problems('Change `src/a.ts`: ""')[0]!, /`src\/a\.ts` has an empty excerpt/)
+test('anchorfix-1: a comment after entryTests is dropped and an unreadable value is none', () => {
   assert.deepEqual(entryTestsOf('entryTests: [a/, b] # the tests\n'), ['a/', 'b/'])
   assert.deepEqual(entryTestsOf('entryTests:\n  - a/ # one\n  - b/\n'), ['a/', 'b/'])
   assert.deepEqual(entryTestsOf('entryTests: &x\n'), [])
-  assert.deepEqual(problems('`src/a.ts`: "return 1" and `node scripts/run.mjs src/gone.ts`'), [])
-  assert.deepEqual(pathsOf('`src/a.ts`: "return 1" and `new src/b.ts` and `node x/y.ts` and `docs/x.md`'), ['src/a.ts', 'src/b.ts', 'docs/x.md'])
 })
 
 // itemf-4: the check reads `.system/items/` when it exists.

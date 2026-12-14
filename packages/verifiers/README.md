@@ -9,13 +9,17 @@ kind: "package-reference"
 
 The `verifiers` Cordis row. It registers four verifier capabilities with `capabilities`
 (`code.required-checks`, `release.install-check`, `research.citation-check`, `plan.items-check`) and the Artifact kinds of their criteria
-and evidence (`checks@1`, `check-run@1`, `citation-criteria@1`, `citation-check@1`, `plan-items-criteria@1`, `plan-items-check@1`), on the contract of
+and evidence (`checks@1`, `check-run@1`, `check-run@2`, `check-output@1`, `citation-criteria@1`, `citation-check@1`, `plan-items-criteria@1`, `plan-items-check@1`), on the contract of
 [ADR-0003](../../docs/decisions/ADR-0003-artifact-ids-and-verification-contracts.md) decisions 6-8 and
 [ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md) decisions 12-13. **Injects:** `capabilities`,
 `artifacts`, `subprocess` (DSH); it reads `ctx.sandbox` (the `sandbox-local` row) when a check runs. It does not own the
 verifier contract, the verdict record or the `.system/checks.yaml` format: `@system/work` does (the controller stores
 the `verdict@1`; the format is its [checks-file.ts](../work/src/checks-file.ts)). It does not publish or merge: the
 [effects](../effects/README.md) merge queue calls it.
+
+It also provides the service `attemptSetup(worktree, { base, signal, activity })` (read by a caller when used, not injected): it runs the
+`setup` checks of `.system/checks.yaml` at the Attempt's `base` commit (`{ repository, commit }`, not the worktree's file, which a reopen has changed) in the worktree (every setup check `withSetup` and `isSetup` select, whatever its `paths` and `on` say, through `runCheck` as a verify runs it, with the row's `checkEnv`,
+`checkWritable` and Sandbox) and returns `{ ran }` or the first `{ failed: { check, reason, fields } }`: a check that fails, a stop (`<check> (stopped)`) and an error thrown while a check starts all give `failed`; it stores no Artifact. `signal` stops it, and `activity` is called while a check's output grows.
 
 ## Table of Contents
 
@@ -56,7 +60,7 @@ The row in [`packages/bundle/cordis.patch.yml`](../bundle/cordis.patch.yml); the
 `Config` (all optional) is described on `Config` in [src/index.ts](src/index.ts):
 
 - `checkEnv` (name to value, names `^[A-Z_][A-Z0-9_]*$`, never `HOME`, `PATH` or `CI`: refused) adds variables such as
-  `RUSTUP_HOME` to every check. Each `check-run@1` records the names, never the values, and the Node version, Node path
+  `RUSTUP_HOME` to every check. Each `check-run@2` records the names, never the values, and the Node version, Node path
   and pnpm version the check ran with (Item nodever-1). A `*_HOME` or `*_DIR` name whose path does not exist gives an
   `error` verdict naming it before any check runs ([runbook](../../docs/operations/accounts-and-workers.md)).
 - `checkWritable` (a list of `checkEnv` names, default empty; a name not in `checkEnv` is refused) makes those paths
@@ -64,7 +68,7 @@ The row in [`packages/bundle/cordis.patch.yml`](../bundle/cordis.patch.yml); the
   gives an `error` verdict naming it. A writable path persists and is shared input to the verdicts of every Work and repository
   (a check can leave a file there that a later check reads), and must hold no program the Host runs. These validations
   (`checkWritable`, the hidden paths, a bind inside a writable one) run only with a Sandbox (`missingEnvPath`, the `*_HOME`/`*_DIR` check, runs without one). A writable path must not be a directory whose programs the Host runs (`RUSTUP_HOME`, a `CARGO_HOME` whose `bin/` holds `cargo`; the checks' own `CARGO_HOME`, [accounts-and-workers](../../docs/operations/accounts-and-workers.md), holds none). The sorted names are in the reuse key (Item sbxenv-2), so a
-  pass made while a path was writable is not reused once it is not. `check-run@1` holds `checkWritable` in its schema but
+  pass made while a path was writable is not reused once it is not. `check-run@1` and `check-run@2` hold `checkWritable` in their schema but
   this release does not write it (Item sbxenv-3, N-1: the release before reads the record strictly; the release after this
   one writes it). A revert to the release before loads a row with `checkWritable` (schemastery keeps a key it does not know; checked on 2026-12-08), ignores it and binds no `checkEnv` path; its reuse keys have no `checkWritable`, so
   passes made under a writable path are not reused there either.
@@ -113,22 +117,22 @@ checks:
 - **Verify:** check out the exact subject commit into a fresh worktree, run each check with a minimal environment
   (`PATH`, `LANG`, a throwaway `HOME`, `CI=1`, and `SYSTEM_CHECK_BASE`, the commit the checks were pinned from, or for a
   release, pinned from itself, the running release it is a change from) through the DSH subprocess service, and store
-  one `check-run@1` evidence Artifact per check (exit, signal, timeout, duration, output tails). The checks run in that
+  one `check-run@2` evidence Artifact per check (exit, signal, timeout, duration; the two output tails are `check-output@1` text/plain blobs its `stdout` and `stderr` name, and an empty tail has neither blob nor key; `artifact cat <id>` prints the blob's text). The `afterInstall` checks of `system update` still write `check-run@1`, with the tails inline. The checks run in that
   one worktree with one `HOME`, so a later check reuses what an earlier one built (`install` and `build` once, not per
   check); name one check per part so a failure says which part failed. Without `parallel` they run one after another in
   file order; with it, see **Parallel**. `pass` when every check exits 0 and leaves nothing; `fail` when any does not or
   times out (unless the base fails it too, below); `error` when the commit cannot be checked out.
 - **Leftovers:** a check that leaves an Xvfb or Chrome running fails, naming it (`left running: Xvfb pid 123`, also in
-  the `check-run@1`'s `leftovers`): after each check the processes of this user named Xvfb or Chrome whose environment
+  the `check-run@2`'s `leftovers`): after each check the processes of this user named Xvfb or Chrome whose environment
   has the check's `HOME` are killed.
 - **The base fails it too** (df-25, basetip-1): when a check fails on the change, the checks are run again by name on the
   base's tip when checking a merge, else on the base commit the checks were pinned from (not the parent of a further
   attempt, which is the failed change; a second worktree, the same `HOME`), in file order up to the last check that
   failed, so `install` and `build` run there too.
   When **every** check that failed on the change also fails on the base, the verdict is `inconclusive`, the reason says
-  `<check>: the base fails it too (base <commit>)`, and the evidence holds the `check-run@1` of both runs (the change's
+  `<check>: the base fails it too (base <commit>)`, and the evidence holds the `check-run@2` of both runs (the change's
   first). When **every** failed check passes on the base, the change runs those checks once more (i-43: change, base,
-  change): a pass is `pass` with `flaky: { checks }` and the reason's note, the first run's `check-run@1` staying in the
+  change): a pass is `pass` with `flaky: { checks }` and the reason's note, the first run's `check-run@2` staying in the
   `evidence`; a second failure is `fail`. The re-run is one, and a check that fails on the base too keeps the path
   below. A check that passes on the base while another fails on it keeps `fail`.
 - **One re-run first** (sc-13): before that verdict, the failing checks run once more, on the change and then on the
@@ -137,7 +141,7 @@ checks:
   names the first failure, for people); the base passing now while the change still fails gives `fail`; only a check
   still failing on both is `inconclusive` (`also on a re-run once`). The evidence holds every run in order: change,
   base, change, base. When all four runs of every such check have the same exit code and signal, none timed out, and the same
-  output signature (i-38: the SHA-256 of the last 20 lines with the run's own directories removed and every digit dropped,
+  output signature (i-38: the SHA-256 of the last 20 lines of stdout and of stderr, each on its own, with the run's own directories removed; digits are kept (i-140),
   kept in memory and only compared for equality), the verdict is `base-broken`: `failure: { kind: 'check', check, cause:
   'base-broken' }`; any other case is `load` only when a pressure reading (`some avg10` of `/proc/pressure/{cpu,io,memory}`, taken when the checks start and when `decide` decides) is over the Host's `loadPressureMax` (verifiers Config, unset means off), recorded as a `check-load@1` Artifact in the verdict's evidence (the bound, both readings, the one-minute load average, which never decides) and `{ kind: 'load', check }`, else `unstable`: `{ kind: 'check', check, cause: 'unstable' }` (also on a machine with no `/proc/pressure`). The bound is one re-run per verdict. A subject that is the base itself is not run twice. A check
   that fails twice on the same change (`retry.rerunUnchanged`, sc-9) is also recorded `inconclusive`, with both runs'
@@ -194,7 +198,7 @@ subject, and, when the subject names a `parent`, from that parent to the subject
 selected by everything it changed since the base, as well as by its own delta over the previous attempt. A check that
 failed in an earlier verdict of the same verify step in the Work (`VerifyRequest.earlier`, the evidence IDs of its
 non-pass verdicts) runs again whatever the diff selects, marked `(failed earlier)` in the reason. A commit checked as it
-is (`checks.yaml` on its own) runs every check. A skipped check has no `check-run@1`. The verdict's reason lists what
+is (`checks.yaml` on its own) runs every check. A skipped check has no `check-run@2`. The verdict's reason lists what
 ran, with its time, and what was skipped: `run: docs 0.4 s, unit 38.0 s; skipped: smoke`.
 
 A file that defines a stored schema (a `domainTable` or `registerKind` argument) must be in the `upgrade` paths, and every file tsconfig.json includes in the `typecheck` paths: `packages/testing/tests/checks-paths-guard.test.ts` fails otherwise.
@@ -211,7 +215,7 @@ has ended, passed or not, so the checks before the first setup check start with
 file starts first. Any other dependency between checks is the file's to avoid: set `parallel` only when the checks after
 the setup checks write nothing another reads.
 
-What does not change: a failing check stops no other one, the `check-run@1`s are stored and listed in file order
+What does not change: a failing check stops no other one, the `check-run@2`s are stored and listed in file order
 whatever order the checks end in (so the evidence and the reason read as they did), each check keeps its own timeout,
 the keys of reuse are the same, and the base run and the one re-run (above) use the same width and keep their order:
 change, base, change, base. Each check is given `SYSTEM_CHECK_NAME` (its name); with checks side by side the leak sweep
@@ -225,7 +229,7 @@ that knows it (Escaped defect 7, `criteria-pins.test.ts`).
 ### Reuse
 
 (Item chk-reuse-1) A check that is not a setup check and whose inputs are byte-identical to an earlier pass is not run
-again. The key (stored as `key` in the `check-run@1`) is the sha256 of the check's definition (name, `run`,
+again. The key (stored as `key` in the `check-run@2`) is the sha256 of the check's definition (name, `run`,
 `timeoutSeconds`, `paths`), the `checkEnv` names, the SHA-256 of each `checkEnv` value (never the value), whether a Sandbox
 is mounted, the Sandbox binds (path, directory, writable), the toolchain (`node --version` on the checks' `PATH` and
 `packageManager` of the commit's `package.json`) and the git tree entries of the files its `paths` select (all files
@@ -245,7 +249,7 @@ the release after the one that ships `reads:`: a file where no check has a `read
 Only a check run with exit 0, no timeout and nothing left running, held as evidence by a `pass` verdict of this
 verifier, is reused; a failure never is. The reused run is the verdict's evidence and the reason reads
 `unit pass (reused <verdictId>)`. Setup checks are never reused (they make `node_modules` and `dist`); they run only
-when a later check still runs. `satisfied-tests-v1` always runs in full. Finding the run reads every `check-run@1` and
+when a later check still runs. `satisfied-tests-v1` always runs in full. Finding the run reads every `check-run@2` and
 `verdict@1` record (`Artifacts.idsByKind`).
 
 ### Criteria names
@@ -313,13 +317,13 @@ A named path, a credential included, is readable by every check, and checks have
 approved, and they read the install's `current` link and ask the Host on its socket, which the Sandbox hides. Its `HOME`
 is its scratch directory.
 
-### `research.citation-check` (version 9)
+### `research.citation-check` (version 10)
 
 - **Accepts:** `file` (the Worker's `sources` output).
 - **Criteria:** `citation-criteria@1`: at least 1 source, quotes of at least 8 characters, 20 s fetch timeout, 2 MiB per
-  page, and `minConfirmedRatio` (0 to 1, default 0.5), plus `minWordMatch` (0.8) for `citations-v2` to `citations-v6`.
+  page, and `minConfirmedRatio` (0 to 1, default 0.5), plus `minWordMatch` (0.8) for `citations-v2` to `citations-v7`.
   **`citations-v1` (exact match) was removed on 2026-11-16:** asking for it refuses the Work at admission, naming the
-  known criteria; criteria already pinned to it (or to any name but v2, v3 and v4, or without `minWordMatch`) give an
+  known criteria; criteria already pinned to it (or to any name but v2 to v7, or without `minWordMatch`) give an
   `error` verdict, never a pass, so a Work pinned to v1 cannot be retried. `work replay` reads events only and keeps
   working.
 - **Format:** `{"answered": "full"|"partial"|"none", "sources": [{"id", "url", "quote", "claims": [..]}]}` (`answered`
@@ -338,7 +342,7 @@ is its scratch directory.
   - `pass`: at least `minConfirmedRatio` of the sources are confirmed.
   - `inconclusive`: fewer are.
   - **A pass can include unconfirmed quotes.** The verdict reason names each one and why ("HTTP 200, quote not found",
-    "fetch failed: ..."), and the evidence lists every result, so nothing is hidden.
+    "fetch failed: ECONNREFUSED": the code of the error's cause, or `TimeoutError`, else its message), and the evidence lists every result, so nothing is hidden.
 - **`citations-v2`** (the criteria name picks it).
   - **Criteria:** `minWordMatch` (default 0.8); `minConfirmedRatio` 0.5.
   - **Loose match** (`looseMatch`): page and quote are normalised as above, then split into words (letters and digits,
@@ -367,18 +371,19 @@ is its scratch directory.
 - **`citations-v4`** (verifier version 6; v2 and v3 are unchanged): v3, except that the
   `sources` Artifact must declare `"answered": "full"` (one of `"full"`, `"partial"`, `"none"`). Missing `"answered"` or
   any value other than `"full"` fails the check, naming the cause.
-- **`citations-v5`** (verifier version 7; v4 is unchanged; the Research Workflows use v5): v4, except that a readable
+- **`citations-v5`** (verifier version 7; v4 is unchanged): v4, except that a readable
   source whose quote has a word share of 0 (none of its words found in order nearby) gives `fail`, naming the source,
   whatever the ratio. An unreadable source counts neither way; a partial match below `minWordMatch` stays unconfirmed.
 - **`citations-v6`** (verifier version 9; v2 to v5 are unchanged; no bundled Workflow pins it yet): v5, except that a
   source is unreadable (`readable: false`, status kept, `error` names the media type or `HTTP 302 without Location`)
   when its response media type is present, parsed and not text-like (`text/*`, `application/xhtml+xml`,
   `application/json`, `application/xml`, any `+xml` or `+json`; a PDF is not read), or when its status is 300 to 399
-  and it has no `Location`. A missing or unparseable Content-Type stays readable.
+  and it has no `Location`. A missing or unparseable Content-Type stays readable. A body longer than `maxBytes` is cut there, and a source whose quote is not confirmed in the part read is unreadable (`error`: `page cut at <maxBytes> bytes`); a quote confirmed in the part read stays confirmed. The page text is decoded with the charset the response names (a byte order mark, else the `charset` of Content-Type, else for HTML a `<meta>` charset in the first 1024 bytes, else UTF-8; an unknown label reads as UTF-8), and `contentHash` stays the hash of the raw bytes. Entities decode in one pass (numeric ones and the common named ones), and a quote is normalised as text, never as markup: its `<...>` is kept, for the minimum length and for matching.
+- **`citations-v7`** (verifier version 10; v2 to v6 are unchanged; `research.yaml` and so `canary.yaml` pin it): v6, except that with at least one readable source and a confirmed ratio below `minConfirmedRatio` the verdict is `fail` (cause `below-ratio`, same reason) instead of `inconclusive`, so the Workflow's retry reopens the Worker. With no readable source it stays `inconclusive` (`unreadable`).
   - HTTP 4xx/5xx or a fetch error makes a source unreadable: neither confirmed nor wrong. The ratio is over the readable
     sources; with none readable the verdict is `inconclusive`.
   - **Verdicts:** `fail` for a malformed file or an incomplete report; `pass` when the confirmed ratio of the readable
-    sources is at least `minConfirmedRatio`; else `inconclusive`.
+    sources is at least `minConfirmedRatio`; else `inconclusive` (`fail` below the ratio from `citations-v7`).
 
 ### `plan.items-check` (version 2)
 
@@ -399,7 +404,7 @@ of `satisfied-tests-v1` run with `--test-reporter=tap` and are named by their ch
 free-form output is quoted as its tail (the last lines, unfiltered, secrets masked): no reporter glyph or
 package-manager noise is parsed or filtered, and no reporter is injected into the check's environment (a NODE_OPTIONS
 reporter would reach every node child of the check, such as nested `node --test` runs and the Hosts the smoke tests
-start). So a check failure has no `test`, and its class is `change:<check>:`.
+start). A check that wrote a JUnit report to `$SYSTEM_CHECK_REPORT` has a `test` (`<file> "<test>"`, the first failing test) and the class `change:<check>:<test>`; any other check has no `test`, and its class is `change:<check>:`.
 
 -----
 
@@ -414,7 +419,8 @@ start). So a check failure has no `test`, and its class is `change:<check>:`.
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | The row: `Config`, `apply`, registers the Artifact kinds and the three verifiers, provides `verifiers`. |
-| [`src/checks.ts`](src/checks.ts) | `code.required-checks` (`requiredChecks`), the `checks@1` and `check-run@1` kinds, `pinChecks`. |
+| [`src/attempt-setup.ts`](src/attempt-setup.ts) | `attemptSetup`: a worktree's setup checks, run before a Worker starts. |
+| [`src/checks.ts`](src/checks.ts) | `code.required-checks` (`requiredChecks`), the `checks@1`, `check-run@1` and `check-run@2` kinds, `pinChecks`. |
 | [`src/check-plan.ts`](src/check-plan.ts) | `planChecks` (which checks run) and `decide` (the base and one-re-run decision, the two re-runs injected); both pure. |
 | [`src/check-reuse.ts`](src/check-reuse.ts) | `reuseIndex`: the reuse keys, one index of earlier passes per verify. |
 | [`src/check-run.ts`](src/check-run.ts) | `runCheck`: one check run, the leftovers sweep, the dependency order, the throwaway directory of an attempt. |

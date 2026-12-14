@@ -9,7 +9,7 @@ import { CLOCKS, countedFailedWorks, dshHomeFromEnv, factsOf } from '@system/wor
 import type { WorkRecord } from '@system/work'
 import { errorLine, explain, type HostClient } from '@system/host-protocol/client'
 import { namedPaths, parseStatusItems, trackedFiles, type ParsedStatusItem, type StatusItems } from './candidates.ts'
-import { prepareWork, runAndMaybeRetry, skipReason, type ItemCarryResult } from './carry.ts'
+import { claimAndSubmit, prepareWork, runAndMaybeRetry, skipReason, type ItemCarryResult } from './carry.ts'
 import { heldWorks, type HeldWork } from './held.ts'
 import type { ItemsIo } from './io.ts'
 import { acquirePassLock } from './lock.ts'
@@ -44,20 +44,23 @@ export interface CarryPassOptions {
  */
 export async function carryPass(host: HostClient, repoPaths: string[], options: CarryPassOptions, io: ItemsIo): Promise<number> {
   const seenCanon = new Set<string>()
-  const repos: string[] = []
+  const requested: string[] = []
   for (const raw of repoPaths.length ? repoPaths : ['.']) {
     const resolved = resolve(raw)
     const canon = canonicalRepo(resolved)
     if (seenCanon.has(canon)) continue
     seenCanon.add(canon)
-    repos.push(resolved)
+    requested.push(resolved)
   }
 
   const home = options.home ?? dshHomeFromEnv()
   const nowMs = () => (options.now ?? (() => new Date()))().getTime()
-  const lock = await acquirePassLock(home, repos)
-  if ('busy' in lock) {
-    io.err(`another pass is already running for ${lock.busy}\n`)
+  const lock = await acquirePassLock(home, requested)
+  for (const repo of lock.busy) io.err(`another pass is already running for ${repo}\n`)
+  const heldRepos = new Set(lock.held)
+  const repos = requested.filter((repo) => heldRepos.has(canonicalRepo(repo)))
+  if (repos.length === 0) {
+    await lock.release()
     return 0
   }
 
@@ -102,6 +105,11 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
     let fatalCause: string | undefined
     let interrupted = false
     let noRoom = false
+    /** The first host-down error a follower met: the loop rethrows it at its next check, so it ends the Pass whenever it happened. */
+    let followerDown: { error: unknown } | undefined
+    const throwIfFollowerDown = () => {
+      if (followerDown) throw followerDown.error
+    }
 
     const trackedByRepo = new Map<string, Promise<Set<string>>>()
     const pathsByItem = new Map<string, Set<string>>()
@@ -132,21 +140,50 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
       results.push(record)
       settled.add(item.key)
     }
-    const follow = (item: ParsedStatusItem, workId: string, mode: 'run' | 'wait', failedCount: number) => {
-      const carried = runAndMaybeRetry(host, item.repository, item.id, item.itemLine, workId, mode, failedCount, true)
-      inFlight.set(
-        item.key,
-        carried.then((result) => ({ key: item.key, result })),
-      )
+    /** A read for one Item failed: a Host that is down ends the Pass; any other error fails this Item alone and the Pass goes on. */
+    const failItem = (item: ParsedStatusItem, error: unknown) => {
+      if (isHostDown(error)) throw error
+      const explained = explain(error, home)
+      const reason = singleLine(explained instanceof Error ? explained.message : String(explained))
+      io.err(`${item.id} failed: ${reason}\n`)
+      errors.push(`${item.id}: ${reason}`)
+      results.push({ repository: item.repository, item: item.id, works: [], outcome: 'failed', reason, account: null, tokens: 0, cost: null })
+      settled.add(item.key)
     }
-    /** Follow a running Work a killed pass left, without submitting anything twice; a Work with only its admission event is still to start. */
+    const follow = (item: ParsedStatusItem, workId: string, failedCount: number) => {
+      const works: string[] = []
+      const carried = runAndMaybeRetry(host, item.repository, item.id, item.itemLine, workId, failedCount, true, works)
+      const derived = carried.then(
+        (result) => ({ key: item.key, result }),
+        (error: unknown) => {
+          // A Host that is down ends the Pass; any other refusal fails this Item alone and the Pass goes on.
+          if (isHostDown(error)) {
+            followerDown ??= { error }
+            throw error
+          }
+          const explained = explain(error, home)
+          const reason = singleLine(explained instanceof Error ? explained.message : String(explained))
+          io.err(`${item.id} failed: ${reason}\n`)
+          errors.push(`${item.id}: ${reason}`)
+          return {
+            key: item.key,
+            result: { repository: item.repository, item: item.id, works, outcome: 'failed', reason, account: null, tokens: 0, cost: null },
+          }
+        },
+      )
+      // Handled from the start, so a rejection before the race is never unhandled; the race and `followerDown` still see it.
+      derived.catch(() => {})
+      inFlight.set(item.key, derived)
+    }
+    /** Follow a running Work a killed pass left, without submitting anything twice. The Host drives every running Work (it submitted with run, and `Host.start` runs the unfinished ones), so the Pass only waits. */
     const adopt = async (item: ParsedStatusItem, active: WorkRecord, records: WorkRecord[]) => {
       await pathsOf(item)
-      follow(item, active.id, active.events.length === 1 ? 'run' : 'wait', countedFailedWorks(records, nowMs()).length)
+      follow(item, active.id, countedFailedWorks(records, nowMs()).length)
     }
 
     try {
       for (;;) {
+        throwIfFollowerDown()
         if (!interrupted) {
           trackedByRepo.clear() // merges move the base: read the tracked paths again
           const candidates: ParsedStatusItem[] = []
@@ -207,14 +244,25 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
 
             // Re-entry: adopt running Works left by a killed pass without submitting anything twice.
             for (const item of candidates.filter((c) => c.kind === 'active')) {
-              const records = await recordsFor(item)
-              let active = records.find((r) => r.state.status === 'running' || r.state.status === 'held')
-              if (!active && item.workId) active = await showWork(item.workId)
-              if (!active || active.state.status !== 'running') {
-                settled.add(item.key)
-                continue
+              try {
+                const records = await recordsFor(item)
+                let active = records.find((r) => r.state.status === 'running' || r.state.status === 'held')
+                if (!active && item.workId) {
+                  // A Work `work.list` does not list was written by a newer release: this release neither reads nor changes it.
+                  if (!listed.has(item.workId)) {
+                    skipItem(item, `${item.workId} needs a newer release`)
+                    continue
+                  }
+                  active = await showWork(item.workId)
+                }
+                if (!active || active.state.status !== 'running') {
+                  settled.add(item.key)
+                  continue
+                }
+                await adopt(item, active, records)
+              } catch (error) {
+                failItem(item, error)
               }
-              await adopt(item, active, records)
             }
 
             // Start Ready (and our own claimed-only) Items up to room and --max-parallel.
@@ -231,11 +279,17 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
               let deferred = false
 
               for (const item of startable) {
-                const records = await recordsFor(item)
-                const active = records.find((r) => r.state.status === 'running' || r.state.status === 'held')
-                if (active) {
-                  if (active.state.status === 'running') await adopt(item, active, records)
-                  else settled.add(item.key)
+                let records: WorkRecord[]
+                try {
+                  records = await recordsFor(item)
+                  const active = records.find((r) => r.state.status === 'running' || r.state.status === 'held')
+                  if (active) {
+                    if (active.state.status === 'running') await adopt(item, active, records)
+                    else settled.add(item.key)
+                    continue
+                  }
+                } catch (error) {
+                  failItem(item, error)
                   continue
                 }
                 const failed = countedFailedWorks(records, nowMs())
@@ -247,11 +301,17 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                   )
                   continue
                 }
-                if (await conflictsWithRunning(item)) continue
+                try {
+                  if (await conflictsWithRunning(item)) continue
+                } catch (error) {
+                  failItem(item, error)
+                  continue
+                }
                 if (canStart <= 0) {
                   deferred = true
                   break
                 }
+                throwIfFollowerDown()
                 let firstWorkId: string
                 try {
                   const submit = await prepareWork(
@@ -261,8 +321,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                     item.itemLine,
                     failed.length ? factsOf(failed.at(-1)!).failedVerdict : undefined,
                   )
-                  await host.call('item.claim', { repository: item.repository, item: item.id, who: me })
-                  firstWorkId = await submit()
+                  firstWorkId = await claimAndSubmit(host, { repository: item.repository, item: item.id, who: me }, item.kind === 'claimed', submit)
                 } catch (error) {
                   if (isHostDown(error)) throw error
                   const reason = singleLine(error instanceof Error ? error.message : String(error))
@@ -282,7 +341,8 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                   settled.add(item.key)
                   continue
                 }
-                follow(item, firstWorkId, 'wait', failed.length)
+                follow(item, firstWorkId, failed.length)
+                throwIfFollowerDown()
                 canStart -= 1
               }
 

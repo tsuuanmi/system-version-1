@@ -10,7 +10,8 @@
  * Nothing is retried here: a prompt that may have been sent (`send` unknown) is never sent again,
  * and a site error is classified (`retryable`), never worked around.
  */
-import type { Locator, Page } from 'patchright-core'
+import { errors, type Locator, type Page } from 'patchright-core'
+import { Failure } from '../failure.ts'
 import { ProviderError } from './core/errors.ts'
 import { sleep } from './core/util.ts'
 import { linksIn, preWrapText } from './ui-ops/answers.ts'
@@ -51,6 +52,8 @@ export interface ProcedureOptions {
   /** How long the page may show nothing of the app (default: the map's `settings.readyMs`); a page still loading is waited for. */
   readyMs?: number
   engine?: EngineOptions
+  /** The caller's signal: a navigation that rejects after it aborted is a cancel, not the network failing. */
+  signal?: AbortSignal
 }
 
 export interface WaitOptions {
@@ -64,6 +67,19 @@ export interface WaitOptions {
 const done = <T>(evidence: Record<string, unknown>, value?: T): Result<T> => ({ status: 'ok', evidence, ...(value !== undefined ? { value } : {}) })
 const failed = <T = undefined>(reason: string, evidence: Record<string, unknown> = {}): Result<T> => ({ status: 'failed', reason, evidence })
 const unknown = <T = undefined>(reason: string, evidence: Record<string, unknown> = {}): Result<T> => ({ status: 'unknown', reason, evidence })
+
+/**
+ * A navigation to the Site. A rejection that is not a timeout, a System error or a cancel is the network failing
+ * (it does not resolve, the connection drops): a site failure, decided by the error's class and the signal.
+ */
+export async function navigated(signal: AbortSignal | undefined, go: () => Promise<unknown>): Promise<void> {
+  try {
+    await go()
+  } catch (error) {
+    if (signal?.aborted || error instanceof errors.TimeoutError || error instanceof ProviderError || error instanceof Failure) throw error
+    throw new ProviderError('network', `the Site could not be reached: ${(error as Error).message.split('\n')[0] ?? ''}`)
+  }
+}
 
 /** An engine failure the page explains: kept as a result with its kind; anything else is the caller's (an abort, a bug). */
 async function expected<T>(run: () => Promise<Result<T>>): Promise<Result<T>> {
@@ -92,6 +108,8 @@ export interface Binding {
 }
 
 /** The bindings a Site cannot do without; every other binding is optional and the Procedures work around its absence. */
+/** The optional element of a stream error shown in the conversation itself, in no answer (ChatGPT's map has it; a map without it never ends a wait on one). */
+const STREAM_ERROR = 'thread.stream-error'
 const REQUIRED = new Set(['auth.signedIn', 'composer.clear', 'composer.insert', 'composer.send'])
 
 /** Every id of the map that the Procedures use: the site, modes, answer and attach sections and `auth`, `composer` and `model`. */
@@ -215,7 +233,8 @@ export class Procedures {
     return expected(async () => {
       const { engine, map } = this
       const { auth } = map
-      if (!atOrigin(this.page.url(), this.origin)) await this.page.goto(homeUrl(this.map, this.origin), { waitUntil: 'domcontentloaded' })
+      if (!atOrigin(this.page.url(), this.origin))
+        await navigated(this.options.signal, () => this.page.goto(homeUrl(this.map, this.origin), { waitUntil: 'domcontentloaded' }))
       const holds = async (id: string): Promise<boolean> => !!map.states[id] && (await engine.state(id))
       // A challenge or an error page that shows beside the app is what the page is: they are looked for first.
       const order = [auth.challenge, auth.errorPage, auth.signedIn, auth.signedOut]
@@ -257,7 +276,7 @@ export class Procedures {
    */
   openChat(options: { temporary?: 'required' | 'preferred' } = {}): Promise<Result> {
     return expected(async () => {
-      if (!(await this.newChat())) await this.page.goto(homeUrl(this.map, this.origin), { waitUntil: 'domcontentloaded' })
+      if (!(await this.newChat())) await navigated(this.options.signal, () => this.page.goto(homeUrl(this.map, this.origin), { waitUntil: 'domcontentloaded' }))
       const wanted = options.temporary
       if (!wanted) return done({ temporary: false })
       const entry = this.map.site!.temporaryChat
@@ -653,6 +672,8 @@ export class Procedures {
         if (container && answer.error && (await engine.stateIn(answer.error, container))) {
           return failed('site error: the answer did not load', { kind: 'site-error', retryable: true, turns })
         }
+        if (!container && turns === baseline.turns && (await this.streamErrorAfterPrompt(baseline)))
+          return failed('site error: the answer did not load', { kind: 'site-error', retryable: true, turns })
         if (map.states[map.auth.challenge] && (await engine.state(map.auth.challenge)))
           return failed('the site shows a challenge', { kind: 'challenge', turns })
         if (map.states[map.auth.errorPage] && (await engine.state(map.auth.errorPage)))
@@ -732,6 +753,32 @@ export class Procedures {
   /** Whether the page is still loading (or being replaced): the page's own readiness, never a wait on it. */
   private async loading(): Promise<boolean> {
     return this.page.evaluate(() => document.readyState !== 'complete').catch(() => true)
+  }
+
+  /**
+   * The site's stream error shown in the conversation after the newest user turn of this send, with no assistant turn: the
+   * optional element `${STREAM_ERROR}` of the map (older maps have none). An error above the newest user turn is an old one.
+   */
+  private async streamErrorAfterPrompt(baseline: Baseline): Promise<boolean> {
+    const { engine, map } = this
+    if (!map.elements?.[STREAM_ERROR]) return false
+    if ((await engine.count(map.answer.userTurn!).catch(() => 0)) <= baseline.userTurns) return false
+    const error = await engine.resolve(STREAM_ERROR, 0).catch(() => undefined)
+    const user = await engine.resolve(map.answer.userTurn!, 0).catch(() => undefined)
+    if (!error || !user) return false
+    const errors = error.locator.filter({ visible: true })
+    if ((await errors.count().catch(() => 0)) === 0) return false
+    const handle = await user.locator
+      .filter({ visible: true })
+      .last()
+      .elementHandle({ timeout: 1000 })
+      .catch(() => null)
+    if (!handle) return false
+    // Document order: the user's heading precedes the error (the error follows it).
+    return errors
+      .last()
+      .evaluate((el, heading) => Boolean(heading.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING), handle)
+      .catch(() => false)
   }
 
   /** The newest turn's answer element: the matched turn, or its parent when the map says so. */

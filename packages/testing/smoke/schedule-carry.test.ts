@@ -4,6 +4,7 @@
  * sends nothing (exit 0).
  */
 import assert from 'node:assert/strict'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -177,4 +178,222 @@ test('--check on a Schedule that names a repository twice counts its Ready Items
     writeFileSync(patch, FAKES_ON)
     await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
   }
+})
+
+test('a Pass whose first Item cannot be resubmitted records it failed and still carries the second Item', { timeout: 180_000 }, async () => {
+  const hold = join(home, 'resubmit-hold')
+  rmSync(hold, { force: true })
+  // The first implement run fails once; every run waits for the hold file first.
+  await cli.start({
+    env: { SYSTEM_FAKE_LOG: log, SYSTEM_FAKE_HOLD_AT: 'implement', SYSTEM_FAKE_HOLD_FILE: hold, SYSTEM_FAKE_FAIL: 'implement', SYSTEM_FAKE_FAIL_TIMES: '1' },
+  })
+  const repo = repository('resubmit', 'm-2', 'Second item')
+  const git = (...args: string[]) => gitIn(repo, args)
+  writeFileSync(join(repo, 'one.txt'), 'Anchor: here\n')
+  writeFileSync(
+    join(repo, '.system', 'items', 'm-1.yaml'),
+    stringify({
+      id: 'm-1',
+      title: 'First item',
+      goal: 'Carry out m-1',
+      anchors: [{ path: 'one.txt', excerpt: 'Anchor:' }],
+      files: [{ path: 'README.md', why: 'smoke test' }],
+      tests: [{ path: 'tests/m-1.test.ts', name: 'm-1' }],
+      entryNone: 'smoke test',
+      doneWhen: [{ text: 'it passes' }],
+    }),
+  )
+  git('add', '.')
+  git('commit', '--quiet', '-m', 'add m-1')
+  rmSync(log, { force: true })
+  rmSync(sent, { force: true })
+  const run = cli.runAsync(['items', 'carry', '--schedule', schedule('resubmit', repo)], { env: notifier })
+  for (let i = 0; i < 600 && lines(log).length === 0; i += 1) await new Promise((done) => setTimeout(done, 100))
+  assert.equal(lines(log).length, 1, run.stderr())
+  // The first Work's Anchor goes away while it waits, so the Host refuses the retry's submit.
+  writeFileSync(join(repo, 'one.txt'), 'gone\n')
+  git('commit', '--quiet', '-am', 'drop the anchor')
+  writeFileSync(hold, '')
+  const ran = await run.done
+  assert.match(ran.stderr, /m-1 failed:/)
+  assert.doesNotMatch(ran.stderr, /m-2 failed:/)
+  // The stub Worker's Work ends `succeeded`, which the Pass counts apart from merged; what matters is that m-2 ran to its end.
+  const report = cli.run(['artifact', 'cat', ran.stdout.trim()]).stdout
+  assert.match(report, /\| m-1 \|[^\n]*\| work:[0-9a-f-]+ \| failed \|/)
+  assert.match(report, /\| m-2 \|[^\n]*\| work:[0-9a-f-]+ \| succeeded \|/)
+  assert.match(report, /- m-1: Item m-1 needs Anchors/)
+  assert.equal(lines(sent).length, 1, ran.stderr)
+})
+
+test('a Pass whose submit is refused leaves the Item unclaimed', { timeout: 180_000 }, async () => {
+  await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
+  const repo = repository('refused', 'r-1', 'Refused submit')
+  // task.new accepts the Item, but work.submit refuses a Workflow whose verifier no plugin provides, after the Pass took the Claim.
+  writeFileSync(
+    join(repo, 'workflows', 'develop.yaml'),
+    stringify({
+      schema: 'system.workflow/v1',
+      id: 'develop',
+      version: 1,
+      steps: [
+        { id: 'implement', capabilities: ['repo.write', 'develop.implement', 'tier.standard'], inputs: { task: '$work.input' }, outputs: ['change'] },
+        { id: 'check', dependsOn: ['implement'], verify: { capability: 'no.such.verifier', subject: '$steps.implement.change', criteria: 'x-v1' } },
+      ],
+    }),
+  )
+  gitIn(repo, ['add', '.'])
+  gitIn(repo, ['commit', '--quiet', '-m', 'workflow nobody can verify'])
+  const ran = system(['items', 'carry', '--schedule', schedule('refused', repo)])
+  assert.match(ran.stderr, /r-1 failed:/, ran.stderr)
+  const status = JSON.parse(cli.run(['status', '--json', '--repo', repo, '--item', 'r-1']).stdout) as {
+    items: { id: string; state: string; claimedBy?: string }[]
+  }
+  const item = status.items.find((i) => i.id === 'r-1')!
+  assert.equal(item.claimedBy, undefined)
+  assert.equal(item.state, 'todo')
+})
+
+test('a Pass started while the Host drives a running Work with only its admission event waits for it and does not ask to run it', {
+  timeout: 180_000,
+}, async () => {
+  const hold = join(home, 'drive-hold')
+  rmSync(hold, { force: true })
+  rmSync(log, { force: true })
+  await cli.start({ env: { SYSTEM_FAKE_LOG: log, SYSTEM_FAKE_HOLD_AT: 'implement', SYSTEM_FAKE_HOLD_FILE: hold } })
+  const workflow = join(import.meta.dirname, '..', '..', 'workflows', 'develop.yaml')
+  const submit = (repo: string, item: string) => {
+    const task = cli
+      .run(['task', 'new', '--text', `Carry out ${item}`, '--repo', repo, '--item', item])
+      .stdout.trim()
+      .split('\n')
+      .at(-1)!
+    return cli.runAsync(['work', 'submit', '--workflow', workflow, '--input', task])
+  }
+  // The only Account is busy on a held Worker, so the second Work waits for a slot with just its admission event.
+  const busy = submit(repository('drive-busy', 'd-0', 'Holds the Account'), 'd-0')
+  for (let i = 0; i < 600 && lines(log).length === 0; i += 1) await new Promise((done) => setTimeout(done, 100))
+  assert.equal(lines(log).length, 1, busy.stderr())
+  const repo = repository('drive', 'd-1', 'Driven by the Host')
+  const waiting = submit(repo, 'd-1')
+  let work = ''
+  for (let i = 0; i < 600 && !work; i += 1) {
+    await new Promise((done) => setTimeout(done, 100))
+    const status = JSON.parse(cli.run(['status', '--json', '--repo', repo, '--item', 'd-1']).stdout) as { items: { id: string; workId?: string }[] }
+    work = status.items.find((i) => i.id === 'd-1')?.workId ?? ''
+  }
+  assert.ok(work, waiting.stderr())
+  const run = cli.runAsync(['items', 'carry', '--repo', repo], { env: notifier })
+  await new Promise((done) => setTimeout(done, 2000))
+  writeFileSync(hold, '')
+  const ran = await run.done
+  assert.doesNotMatch(ran.stderr, /already being run/)
+  assert.doesNotMatch(ran.stderr, /d-1 failed/)
+  // The stub Worker's Work ends `succeeded`, never merged, so the Pass exits 1 as for any such Work; what matters is that it followed d-1 to its end.
+  const report = cli.run(['artifact', 'cat', ran.stdout.trim()]).stdout
+  assert.match(report, /\| d-1 \|[^\n]*\| work:[0-9a-f-]+ \| succeeded \|/, ran.stderr)
+  await busy.done
+  await waiting.done
+})
+
+/** Another process that holds the Pass lock of `repos` (as a running Pass does) until it is killed. */
+async function holdLock(repos: string[]): Promise<ChildProcess> {
+  const lockUrl = new URL('../../schedule/src/lock.ts', import.meta.url).href
+  const child = spawn(
+    process.execPath,
+    [
+      '-e',
+      `import(${JSON.stringify(lockUrl)}).then(async ({ acquirePassLock }) => { const l = await acquirePassLock(${JSON.stringify(home)}, ${JSON.stringify(repos)}); if (l.busy.length) process.exit(2); process.stdout.write('locked\\n'); setInterval(() => {}, 60000); })`,
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+  await new Promise<void>((resolve, reject) => {
+    let out = ''
+    child.stdout!.on('data', (chunk) => {
+      out += chunk.toString()
+      if (out.includes('locked')) resolve()
+    })
+    child.once('exit', (code) => reject(new Error(`holder exited early: ${code}`)))
+  })
+  return child
+}
+
+const killed = (child: ChildProcess) =>
+  new Promise<void>((done) => (child.exitCode !== null ? done() : (child.once('exit', () => done()), child.kill('SIGKILL'))))
+
+test('a Pass over two repositories, one of them held by another Pass, carries the free one and names the held one', { timeout: 180_000 }, async () => {
+  await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
+  const held = repository('lock-held', 'l-1', 'Held repository')
+  const free = repository('lock-free', 'l-2', 'Free repository')
+  const holder = await holdLock([held])
+  try {
+    rmSync(log, { force: true })
+    const res = system(['items', 'carry', '--repo', held, '--repo', free])
+    // The stub Worker's Work ends `succeeded`, never merged, so the Pass exits 1 for the carried repository alone.
+    assert.equal(res.status, 1, res.stderr)
+    assert.ok(res.stderr.includes(`another pass is already running for ${held}`), res.stderr)
+    assert.ok(!res.stderr.includes(`running for ${free}`), res.stderr)
+    assert.match(res.stdout.trim(), /^sha256:[0-9a-f]{64}$/, res.stderr)
+    assert.equal(lines(log).length, 1)
+    const state = (repo: string, id: string) =>
+      (JSON.parse(system(['status', '--repo', repo, '--item', id, '--json']).stdout) as { items: { state: string; claimedBy?: string }[] }).items[0]!
+    assert.equal(state(held, 'l-1').state, 'todo')
+    assert.equal(state(held, 'l-1').claimedBy, undefined)
+    // The Item of the free repository got its Work; the held one got none.
+    const works = JSON.parse(system(['work', 'list', '--json']).stdout) as { item?: string }[]
+    assert.equal(works.filter((w) => w.item === 'l-2').length, 1)
+    assert.equal(works.filter((w) => w.item === 'l-1').length, 0)
+  } finally {
+    await killed(holder)
+  }
+})
+
+test('a Pass whose repositories are all held by another Pass carries nothing and exits 0', async () => {
+  const a = repository('lock-all-a', 'la-1', 'Held A')
+  const b = repository('lock-all-b', 'lb-1', 'Held B')
+  const holder = await holdLock([a, b])
+  try {
+    rmSync(log, { force: true })
+    rmSync(sent, { force: true })
+    const res = system(['items', 'carry', '--repo', a, '--repo', b])
+    assert.equal(res.status, 0, res.stderr)
+    assert.ok(res.stderr.includes(`another pass is already running for ${a}`), res.stderr)
+    assert.ok(res.stderr.includes(`another pass is already running for ${b}`), res.stderr)
+    assert.equal(res.stdout, '')
+    assert.deepEqual(lines(log), [])
+    assert.deepEqual(lines(sent), [])
+  } finally {
+    await killed(holder)
+  }
+})
+
+test("carrying one Item while another process holds its repository's lock claims nothing and says another pass is running", async () => {
+  const repo = repository('carry-one-held', 'c-1', 'Held for carry one')
+  const holder = await holdLock([repo])
+  try {
+    rmSync(log, { force: true })
+    const res = system(['items', 'carry', 'c-1', '--repo', repo])
+    assert.equal(res.status, 0, res.stderr)
+    assert.ok(res.stderr.includes(`another pass is already running for ${repo}`), res.stderr)
+    assert.equal(res.stdout, '')
+    assert.deepEqual(lines(log), [])
+    const items = (JSON.parse(system(['status', '--repo', repo, '--item', 'c-1', '--json']).stdout) as { items: { state: string; claimedBy?: string }[] }).items
+    assert.equal(items[0]!.state, 'todo')
+    assert.equal(items[0]!.claimedBy, undefined)
+    const works = JSON.parse(system(['work', 'list', '--json']).stdout) as { item?: string }[]
+    assert.equal(works.filter((w) => w.item === 'c-1').length, 0)
+  } finally {
+    await killed(holder)
+  }
+})
+
+test('carrying one Item with the lock free carries it and releases the lock', { timeout: 180_000 }, async () => {
+  await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
+  const repo = repository('carry-one-free', 'c-2', 'Free for carry one')
+  const res = system(['items', 'carry', 'c-2', '--repo', repo])
+  assert.equal(res.status, 1, res.stderr)
+  assert.doesNotMatch(res.stderr, /another pass is already running/)
+  assert.equal((JSON.parse(res.stdout) as { item: string }).item, 'c-2')
+  // The lock is released: a holder can take it now.
+  const holder = await holdLock([repo])
+  await killed(holder)
 })

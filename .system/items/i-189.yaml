@@ -1,0 +1,96 @@
+title: A Schedule file of kind work parses (workflow, repository, questions, at)
+  and gets its timer units
+goal: "Today `parseSchedule` throws 'kind: work is not built yet' for any `kind:
+  work` file (packages/schedule/src/schedule.ts), so `system init` fails on such
+  a file and writes no units. Wanted (ADR-0046, i-187): `kind: work` parses to a
+  `WorkSchedule { kind: 'work', workflow: string, repository?: string,
+  questions: string[], at: string[] }` and `parseSchedule`/`readSchedule` return
+  `ItemsSchedule | WorkSchedule`. Strict: keys are exactly kind, workflow,
+  repository, questions, at; any other key (maxParallel, checkAt, repositories,
+  task) is 'unknown key'. `workflow` is a non-empty string; `repository` is
+  optional, an absolute path or ~/... (expanded like the items kind);
+  `questions` is a non-empty list of non-empty strings (each trimmed-nonempty);
+  `at` as for items (string or list, each checked by the calendar checker). Each
+  bad case throws an Error that names the field. A `kind: items` file reads
+  exactly as before (its key set is unchanged: `repositories` still required
+  there, and `workflow`/`questions` unknown there). `system init` writes
+  `system-schedule-<name>.service` and `.timer` for a work Schedule from its
+  `at` (no check unit, as it has no checkAt); `initInstall`'s reader type stays
+  `{ at, checkAt? }`. `carrySchedule` (packages/schedule/src/scheduled.ts)
+  narrows on `kind`: for `kind: work` it fails the pass path as before (stderr,
+  notifier line, exit 1) with the cause 'kind: work firing is not built yet'
+  until the next Item (i-198) replaces that line; `--check` on a work Schedule
+  is refused with 'a work Schedule has no check'. The previous release refuses
+  kind: work, and no stored record or public file gains a key, so no two-release
+  step. Update the docs that say 'refused as not built yet':
+  docs/operations/scheduled-session.md (key table: add the work keys),
+  packages/schedule/README.md (two places), packages/cli/README.md line, and the
+  doc comment at the top of schedule.ts. Two calls at once: parsing is pure."
+anchors:
+  - path: packages/schedule/src/schedule.ts
+    excerpt: "  if (map.kind === 'work') throw new Error('kind: work is not built
+      yet (a Schedule carries Items: kind: items)')"
+  - path: packages/schedule/src/scheduled.ts
+    excerpt: "    const schedule = readSchedule(file)"
+  - path: packages/schedule/tests/schedule.test.ts
+    excerpt: "test('kind: work parses and is refused as not built yet', () => {"
+  - path: packages/testing/smoke/schedule-init.test.ts
+    excerpt: "  assert.match(ran.stderr, /daily\\.yaml: kind: work is not built yet/)"
+files:
+  - path: packages/schedule/src/schedule.ts
+    why: WorkSchedule type, strict parse of the work keys, union return
+  - path: packages/schedule/src/scheduled.ts
+    why: narrow on kind; a work Schedule fails the pass path with a stated cause and
+      has no --check
+  - path: packages/schedule/src/index.ts
+    why: export WorkSchedule
+  - path: packages/schedule/tests/schedule.test.ts
+    why: replace the 'refused' test with work parse and refusal cases
+  - path: packages/testing/smoke/schedule-init.test.ts
+    why: a work Schedule gets its units through `system init`; the not-parsing case
+      uses another bad file
+  - path: docs/operations/scheduled-session.md
+    why: key table
+  - path: packages/schedule/README.md
+    why: two lines that say refused
+  - path: packages/cli/README.md
+    why: "the Schedule kind: work line"
+tests:
+  - path: packages/schedule/tests/schedule.test.ts
+    name: a work Schedule keeps workflow, repository, questions in order and every
+      at; its bad keys and values are refused by name
+    redFirst: true
+  - path: packages/testing/smoke/schedule-init.test.ts
+    name: "init writes the service and timer of a kind: work Schedule and no check
+      unit"
+    redFirst: true
+entry: "packages/testing/smoke/schedule-init.test.ts: `system init` through the
+  real CLI with a kind: work file in the Schedules directory"
+doneWhen:
+  - text: "A kind: work file with workflow, questions and at parses; unknown keys,
+      an empty questions list, a non-string question and a missing workflow are
+      each refused with the field named"
+    test:
+      path: packages/schedule/tests/schedule.test.ts
+      name: a work Schedule keeps workflow, repository, questions in order and every
+        at; its bad keys and values are refused by name
+  - text: "`system init` writes the service and timer units for a work Schedule and
+      none for a check"
+    test:
+      path: packages/testing/smoke/schedule-init.test.ts
+      name: "init writes the service and timer of a kind: work Schedule and no check
+        unit"
+after:
+  - i-187
+  - i-188
+intent: c8daab689223
+tier: standard
+invariants:
+  - "A kind: items file parses to the same value as before"
+  - Every key set is strict
+  - The calendar check is the existing one (systemd-analyze when on the PATH)
+outOfScope:
+  - Firing a work Schedule (i-198)
+  - Writing the operator's schedule file
+  - A new key in any `.system/*` file
+id: i-189

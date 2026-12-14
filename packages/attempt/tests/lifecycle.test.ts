@@ -3,7 +3,7 @@
  * with a stand-in turn in place of a Runtime.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -190,6 +190,16 @@ test('a declared output the turn did not write fails the attempt, naming it; one
   assert.equal(web.result.retryable, true)
 })
 
+test('i-46: a missing or empty output result and a thrown Worker carry failure kind adapter with cause no-output or worker-threw', async () => {
+  const missing = await run(request(['a']), async () => ({ captured: { outputs: {}, missing: ['a'] } }), { outputNoun: 'block', files: false })
+  assert.deepEqual(missing.result.failure, { kind: 'adapter', cause: 'no-output' })
+  const empty = await run(request(['a']), async () => ({ captured: { outputs: {}, missing: [], empty: ['a'] } }), { outputNoun: 'block', files: false })
+  assert.equal(empty.result.status, 'failed')
+  assert.deepEqual(empty.result.failure, { kind: 'adapter', cause: 'no-output' })
+  const own = await run(request([]), async () => ({ failure: 'x', fields: { kind: 'site' } }))
+  assert.deepEqual(own.result.failure, { kind: 'site' })
+})
+
 test("the turn's own failure fails the attempt with the usage and summary it reported", async () => {
   const { result } = await run(request([]), async () => ({ failure: 'x/y exit 1: boom', usage: { inputTokens: 1 } as never, summary: { tools: 0 } as never }))
   assert.equal(result.status, 'failed')
@@ -316,6 +326,28 @@ test('the Account token is masked by value, in the log, the failure reason and t
   assert.match(r.result.reason!, /^exit 1: bad /)
 })
 
+test('the final message and finalResult carry no secret and unchanged text stays byte for byte', async () => {
+  const secret = 'plain-account-secret-value'
+  const finalResult = { status: 'blocked', reason: `saw ${secret}`, nested: { list: [`key ${TOKEN}`] } } as never
+  const r = await run(request([]), async () => ({ message: `I echo ${secret} and ${TOKEN}`, finalResult }), { secrets: [secret] })
+  assert.ok(!r.result.message!.includes(secret), r.result.message)
+  assert.ok(!r.result.message!.includes('A1b2C3d4E5f6'), r.result.message)
+  const text = JSON.stringify(r.result.finalResult)
+  assert.ok(!text.includes(secret) && !text.includes('A1b2C3d4E5f6'), text)
+  assert.match(r.result.message!, /^I echo /)
+
+  const plain = { status: 'done', reason: 'all good  ' } as never
+  const same = await run(request([]), async () => ({ message: 'fine\n  text ', finalResult: plain }), { secrets: [secret] })
+  assert.equal(same.result.message, 'fine\n  text ')
+  assert.deepEqual(same.result.finalResult, plain)
+  const none = await run(request([]), async () => ({}), { secrets: [secret] })
+  assert.equal('message' in none.result, false)
+  assert.equal('finalResult' in none.result, false)
+
+  const failed = await run(request([]), async () => ({ failure: 'x', message: `m ${secret}`, finalResult }), { secrets: [secret] })
+  assert.ok(!JSON.stringify(failed.result).includes(secret))
+})
+
 test('a token in a large log is still masked', async () => {
   const filler = 'x'.repeat(100)
   const line = (n: number) => `${filler} ${n}\n`
@@ -348,4 +380,277 @@ test('a non-secret line is unchanged', async () => {
   const r = await run(request([]), async () => ({ failure: 'exit 1: boom' }), { log: () => log })
   assert.equal(await stored(r), log)
   assert.equal(r.result.reason, 'exit 1: boom')
+})
+
+async function setupAttempt() {
+  const { makeRepo } = await import('../../testing/support/repo.ts')
+  const { GIT_TREE_KIND, TASK_KIND, gitTreeSchema, snapshot, taskSchema } = await import('@system/work')
+  const { memoryArtifacts: memory } = await import('../../testing/support/memory.ts')
+  const repository = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'pnpm-lock.yaml': 'lock: 1\n', 'a.txt': 'a' } }).dir
+  const attempt = async (
+    setup: NonNullable<Parameters<typeof runAttempt>[0]['setup']> | undefined,
+    extra: Partial<Parameters<typeof runAttempt>[0]> = {},
+    signal = new AbortController().signal,
+  ) => {
+    const { artifacts } = memory({ ...TASK_KIND, content: taskSchema }, { ...GIT_TREE_KIND, content: gitTreeSchema })
+    const producer = { type: 'operator' as const, ref: 'tester' }
+    const base = (await artifacts.put({ ...GIT_TREE_KIND, content: await snapshot(repository), classification: 'local-private', producer })).id
+    const task = (await artifacts.put({ ...TASK_KIND, content: { instructions: 'x', base }, inputs: [base], classification: 'local-private', producer })).id
+    const req: WorkerRequest = { ...request(['change']), capabilities: ['repo.write'], inputs: { task }, signal }
+    const order: string[] = []
+    const result = await runAttempt({
+      artifacts,
+      ref: 'x/y',
+      executor,
+      request: req,
+      dir: join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_')),
+      cancelReason: 'cancelled; stopped',
+      log: () => 'log\n',
+      ...(setup ? { setup: async (dir, o) => (order.push('setup'), existsSync(join(dir, 'a.txt')) || assert.fail('no worktree'), setup(dir, o)) } : {}),
+      ...extra,
+      turn: async () => (order.push('turn'), {}),
+    })
+    return { result, order }
+  }
+  return attempt
+}
+
+test('setup runs after prepare and before the turn, is skipped for a linked workspace, and a failure never starts the turn', async () => {
+  const attempt = await setupAttempt()
+  const passed = await attempt(async () => ({ ran: ['install'] }))
+  assert.deepEqual(passed.order, ['setup', 'turn'])
+
+  const none = await attempt(undefined)
+  assert.deepEqual(none.order, ['turn'], 'no service: nothing runs')
+
+  const cache = join(root, 'cache-setup')
+  mkdirSync(cache)
+  const linked = await attempt(async () => ({ ran: [] }), { dependencies: { cache, install: async () => {} } })
+  assert.deepEqual(linked.order, ['turn'], 'a linked pnpm workspace is already prepared')
+
+  const failed = await attempt(async () => ({ failed: { check: 'install', reason: 'install failed: boom' } }))
+  assert.deepEqual(failed.order, ['setup'], 'the Worker is never started')
+  assert.equal(failed.result.status, 'failed')
+  assert.equal(failed.result.reason, 'setup check install failed before the Worker started: install failed: boom')
+  assert.deepEqual(failed.result.failure, { kind: 'toolchain', check: 'install', cause: 'setup' })
+  assert.equal(failed.result.usage, undefined)
+
+  const cancel = new AbortController()
+  const stopped = await attempt(
+    (_dir, o) =>
+      new Promise((resolve) => {
+        o.signal?.addEventListener('abort', () => resolve({ failed: { check: 'install', reason: 'install (stopped)' } }), { once: true })
+        cancel.abort()
+      }),
+    {},
+    cancel.signal,
+  )
+  assert.equal(stopped.result.status, 'cancelled')
+  assert.deepEqual(stopped.order, ['setup'])
+})
+
+test('a setup longer than the stall limit that keeps reporting output is not a stall, a silent one is', async () => {
+  const attempt = await setupAttempt()
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  const printing = await attempt(
+    async (_dir, o) => {
+      for (let i = 0; i < 12; i++) o.activity?.(), await wait(20)
+      return { ran: ['install'] }
+    },
+    { stallMs: 100 },
+  )
+  assert.deepEqual(printing.order, ['setup', 'turn'])
+  assert.notEqual(printing.result.failure?.kind, 'timeout')
+
+  const silent = await attempt(
+    (_dir, o) =>
+      new Promise((resolve) =>
+        o.signal?.addEventListener('abort', () => resolve({ failed: { check: 'install', reason: 'install (stopped)' } }), { once: true }),
+      ),
+    { stallMs: 100 },
+  )
+  assert.deepEqual(silent.order, ['setup'])
+  assert.equal(silent.result.status, 'failed')
+  assert.deepEqual(silent.result.failure, { kind: 'timeout' })
+})
+
+test('a stop during a setup that does not itself react to the signal starts no turn', async () => {
+  const attempt = await setupAttempt()
+  const late = new AbortController()
+  const ignored = await attempt(async () => (late.abort(), { ran: [] }), {}, late.signal)
+  assert.equal(ignored.result.status, 'cancelled')
+  assert.deepEqual(ignored.order, ['setup'], 'no turn after a stop in setup')
+})
+
+test('a read-only tree left under the attempt home does not turn a succeeded attempt into a rejection and is removed', async () => {
+  const req = request(['report'])
+  const dir = join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_'))
+  const mod = join(dir, 'home', 'go', 'pkg', 'mod')
+  try {
+    const { result } = await run(req, async (ctx) => {
+      writeFileSync(join(ctx.ws.outputs, 'report'), 'done')
+      mkdirSync(mod, { recursive: true })
+      writeFileSync(join(mod, 'f'), 'x')
+      chmodSync(mod, 0o555)
+      return {}
+    })
+    assert.equal(result.status, 'succeeded', result.reason)
+    assert.ok(result.outputs.report)
+    assert.equal(existsSync(dir), false, 'the attempt directory is gone')
+  } finally {
+    // The fixture removes itself whatever the code under test did.
+    if (existsSync(mod)) chmodSync(mod, 0o755)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a capture that outlasts the time limit and the stall clock after the turn ended does not turn a finished attempt into a timeout', async () => {
+  const { artifacts } = memoryArtifacts()
+  const slow = new Proxy(artifacts, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      return typeof value === 'function' && String(key).startsWith('put')
+        ? async (...args: unknown[]) => (await new Promise((r) => setTimeout(r, 150)), value.apply(target, args))
+        : typeof value === 'function'
+          ? value.bind(target)
+          : value
+    },
+  })
+  const req = request(['report'])
+  const result = await runAttempt({
+    artifacts: slow,
+    ref: 'x/y',
+    executor,
+    request: req,
+    dir: join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_')),
+    timeoutMs: 50,
+    stallMs: 400,
+    cancelReason: 'cancelled; stopped',
+    log: () => 'log\n',
+    turn: async (ctx) => {
+      writeFileSync(join(ctx.ws.outputs, 'report'), 'done')
+      ctx.activity()
+      return { usage: { input: 1, output: 1 } } as never
+    },
+  })
+  assert.equal(result.status, 'succeeded', result.reason)
+  assert.ok(result.outputs.report)
+})
+
+test('a capture that makes no progress for the stall limit ends the attempt as a stall, and one that keeps storing outputs is not cut', async () => {
+  const slowPuts = (ms: number | 'never') => {
+    const { artifacts } = memoryArtifacts()
+    return new Proxy(artifacts, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target)
+        return typeof value === 'function' && String(key).startsWith('put')
+          ? (...args: unknown[]) => (ms === 'never' ? new Promise(() => {}) : new Promise((r) => setTimeout(r, ms)).then(() => value.apply(target, args)))
+          : typeof value === 'function'
+            ? value.bind(target)
+            : value
+      },
+    })
+  }
+  const go = (artifacts: ReturnType<typeof slowPuts>, outputs: string[]) => {
+    const req = request(outputs)
+    return runAttempt({
+      artifacts,
+      ref: 'x/y',
+      executor,
+      request: req,
+      dir: join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_')),
+      stallMs: 100,
+      cancelReason: 'cancelled; stopped',
+      log: () => 'log\n',
+      turn: async (ctx) => {
+        for (const slot of outputs) writeFileSync(join(ctx.ws.outputs, slot), 'done')
+        ctx.activity()
+        return { usage: { input: 1, output: 1 } } as never
+      },
+    })
+  }
+  const hung = await go(slowPuts('never'), ['report'])
+  assert.equal(hung.status, 'failed')
+  assert.match(hung.reason!, /^attempt stalled: no output for /)
+  assert.equal(hung.failure?.kind, 'timeout')
+  const steady = await go(slowPuts(60), ['a', 'b', 'c'])
+  assert.equal(steady.status, 'succeeded', steady.reason)
+})
+
+test('a capture given up by the stall clock keeps its workspace until it settles, and the stall result does not wait for it', async () => {
+  const { artifacts } = memoryArtifacts()
+  let release: () => void = () => {}
+  const held = new Promise<void>((r) => (release = r))
+  const heldPuts = new Proxy(artifacts, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      return typeof value === 'function' && String(key).startsWith('put')
+        ? (...args: unknown[]) => held.then(() => value.apply(target, args))
+        : typeof value === 'function'
+          ? value.bind(target)
+          : value
+    },
+  })
+  const req = request(['report'])
+  const dir = join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_'))
+  const result = await runAttempt({
+    artifacts: heldPuts,
+    ref: 'x/y',
+    executor,
+    request: req,
+    dir,
+    stallMs: 100,
+    cancelReason: 'cancelled; stopped',
+    log: () => 'log\n',
+    turn: async (ctx) => {
+      writeFileSync(join(ctx.ws.outputs, 'report'), 'done')
+      ctx.activity()
+      return { usage: { input: 1, output: 1 } } as never
+    },
+  })
+  assert.equal(result.status, 'failed')
+  assert.match(result.reason!, /^attempt stalled: no output for /)
+  assert.equal(result.failure?.kind, 'timeout')
+  assert.equal(existsSync(dir), true, 'the directory stays while the given-up put runs')
+  release()
+  for (let i = 0; i < 500 && existsSync(dir); i++) await new Promise((r) => setTimeout(r, 20))
+  assert.equal(existsSync(dir), false, 'the directory is removed once the put settled')
+})
+
+test('a throwing teardown and a cleanup that cannot remove the directory each log one warning naming the attempt, and the result stands', async () => {
+  const secret = 'sk-secret-token-value'
+  const parent = join(root, 'warn-parent')
+  mkdirSync(parent)
+  const req = request([])
+  const lines: string[] = []
+  const dir = join(parent, 'attempt')
+  try {
+    const { result } = await run(req, async () => ({ message: 'done' }), {
+      dir,
+      files: false,
+      secrets: [secret],
+      warn: (line: string) => {
+        lines.push(line)
+        throw new Error('a throwing hook changes nothing')
+      },
+      teardown: async () => {
+        chmodSync(parent, 0o555)
+        throw new Error(`teardown broke with ${secret}`)
+      },
+    } as Partial<Parameters<typeof runAttempt>[0]>)
+    assert.equal(result.status, 'succeeded')
+    assert.equal(result.message, 'done')
+  } finally {
+    chmodSync(parent, 0o755)
+  }
+  assert.equal(lines.length, 2, lines.join('\n'))
+  assert.ok(lines[0]!.includes(req.attemptId) && lines[0]!.includes('teardown broke with'))
+  assert.ok(lines[1]!.includes(req.attemptId))
+  assert.ok(lines.every((l) => !l.includes(secret)))
+
+  const ok: string[] = []
+  await run(request([]), async () => ({}), { files: false, warn: (l: string) => ok.push(l), teardown: async () => {} } as Partial<
+    Parameters<typeof runAttempt>[0]
+  >)
+  assert.deepEqual(ok, [])
 })

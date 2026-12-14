@@ -24,7 +24,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { releaseEntry } from './service.mjs'
 import { parse, stringify } from 'yaml'
 import { PENDING } from './records.mjs'
@@ -258,6 +258,32 @@ async function rehearse(scratch) {
       .map((line) => line.split('passed: ').at(1)?.trim())
       .findLast((id) => id?.startsWith('work:'))
     if (!installWork) throw new Failed('the update passed its afterInstall checks but named no Work for them')
+
+    // Item i-52: the new release writes a row of its `commands` table (a `defect.add` with a commandId, over the operator socket) before the
+    // revert, so the revert goes through a store that holds a table the previous release may not declare; it must still start and read.
+    const protocol = join(install, 'current', 'packages', 'host-protocol', 'lib')
+    const asked = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `const { connectHello, VERSION } = await import(${JSON.stringify(pathToFileURL(join(protocol, 'index.js')).href)})
+const { operatorSocketPath } = await import(${JSON.stringify(pathToFileURL(join(protocol, 'socket.js')).href)})
+const client = await connectHello(operatorSocketPath(process.env.DSH_HOME), { version: VERSION, caller: { type: 'human', operatorId: 'rehearsal' } })
+const params = { subject: 'i-52', foundBy: 'rehearsal', reason: 'a row of the commands table', guardrail: 'none: rehearsal', date: '2026-12-13', commandId: 'rehearsal-i-52' }
+const first = await client.call('defect.add', params)
+const again = await client.call('defect.add', params)
+client.close()
+if (first.defect !== again.defect) throw new Error('the repeat gave another Artifact')
+console.log(first.defect)`,
+      ],
+      { env, encoding: 'utf8' },
+    )
+    if (asked.status !== 0)
+      throw new Failed(
+        `the new release could not run a defect.add with a commandId before the revert:\n${asked.stderr.trim().split('\n').slice(-4).join('\n')}`,
+      )
+    log(`ok: the new release wrote a \`commands\` row with defect.add (${asked.stdout.trim().slice(0, 19)}...) before the revert`)
 
     // Item i-51: a revert asks the target release whether it reads the store. When the last release has `tolerant.ts` (it answers `unreadable`),
     // a Work the new release wrote with a key the last release does not know must make `update --to` refuse, `current` unchanged; with the

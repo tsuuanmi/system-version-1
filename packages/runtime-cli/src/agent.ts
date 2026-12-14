@@ -11,6 +11,7 @@ import { basename, dirname, join } from 'node:path'
 import type { Artifacts } from '@system/artifacts/contract'
 import type { Tier, WorkerRequest, WorkerResult } from '@system/work'
 import { CLOCKS, requestedTier, writesRepository, type WorkerPort } from '@system/work/contract'
+import { git, removeWorktree } from '@system/git'
 import { adapterFor } from './adapters/index.ts'
 import {
   SANDBOX_LAYER_UNAVAILABLE,
@@ -19,9 +20,11 @@ import {
   minutesToMs,
   readIdentity,
   realHost,
+  restoreWrite,
   runAttempt,
   startCommand,
   startOf,
+  type AttemptSetupHook,
   type Confiner,
   type SandboxHost,
   type Spawner,
@@ -75,7 +78,28 @@ export interface AttemptBudget {
 }
 
 /** Where the CLI's process ID is kept while an attempt runs, so a later Host can tell whether it is gone. */
-const pidFile = (attemptsDir: string, attemptId: string) => join(attemptsDir, `${attemptId.replace(/[^a-z0-9-]/gi, '_')}.pid`)
+const attemptName = (attemptId: string) => attemptId.replace(/[^a-z0-9-]/gi, '_')
+const pidFile = (attemptsDir: string, attemptId: string) => join(attemptsDir, `${attemptName(attemptId)}.pid`)
+
+/**
+ * Remove a lost attempt's directory and its worktree registration once its process is gone (the live run's `finally` did that for
+ * an attempt this Host ran). The repository is found from the worktree's own git link. A failure is swallowed: the slot is freed anyway.
+ */
+async function removeLeftovers(attemptsDir: string, attemptId: string): Promise<void> {
+  const dir = join(attemptsDir, attemptName(attemptId))
+  try {
+    if (!existsSync(dir)) return
+    restoreWrite(dir)
+    const work = join(dir, 'work')
+    if (existsSync(join(work, '.git'))) {
+      const common = (await git(work, ['rev-parse', '--path-format=absolute', '--git-common-dir']).catch(() => '')).trim()
+      if (common) await removeWorktree(common, work)
+    }
+    rmSync(dir, { recursive: true, force: true })
+  } catch {
+    /* left for the operator; the attempt is gone all the same */
+  }
+}
 
 export interface AgentWorkerOptions {
   /** How long a stopped attempt's process gets to end before it is killed; default `CLOCKS.attemptGraceMs`. */
@@ -84,10 +108,14 @@ export interface AgentWorkerOptions {
   drainMs?: number
   /** DSH's Sandbox, asked for at each attempt of an Account whose `sandbox` is set; default none. */
   sandbox?: () => Confiner | undefined
+  /** The verifiers plugin's `attemptSetup`, asked for at each attempt: the base's setup checks run on the worktree before the Worker starts (i-135); default none. */
+  attemptSetup?: () => AttemptSetupHook | undefined
   /** The host's facts the Sandbox policy needs; a test injects them. */
   host?: SandboxHost
   /** The operator's data paths per repository (the row's `attemptData`): an Attempt whose base is that repository gets the variables, and the paths read-only. */
   attemptData?: Record<string, Record<string, string>>
+  /** The row's logger: a swallowed teardown or cleanup failure of an attempt is one warning line. */
+  logger?: { warn(format: string, ...args: unknown[]): void }
 }
 
 /** The entry of `attemptData` for the Attempt's base repository; none for another repository or for no base. */
@@ -117,10 +145,14 @@ export function agentWorker(account: Account, artifacts: Artifacts, spawner: Spa
     run: (request) => attempt(account, artifacts, spawner, attemptsDir, request, options),
     async gone(attemptId) {
       const file = pidFile(attemptsDir, attemptId)
-      if (!existsSync(file)) return true
+      if (!existsSync(file)) {
+        await removeLeftovers(attemptsDir, attemptId)
+        return true
+      }
       const id = readIdentity(readFileSync(file, 'utf8'))
       if (id && !exited(id.pid, id.start)) return false
       rmSync(file, { force: true })
+      await removeLeftovers(attemptsDir, attemptId)
       return true
     },
     async end(attemptId) {
@@ -147,6 +179,7 @@ export function agentWorker(account: Account, artifacts: Artifacts, spawner: Spa
         }
         if (await stopped(wait)) {
           rmSync(file, { force: true })
+          await removeLeftovers(attemptsDir, attemptId)
           return true
         }
       }
@@ -161,7 +194,15 @@ async function attempt(
   spawner: Spawner,
   attemptsDir: string,
   request: WorkerRequest,
-  { graceMs = CLOCKS.attemptGraceMs, drainMs = CLOCKS.drainMs, sandbox = () => undefined, host = realHost(), attemptData }: AgentWorkerOptions,
+  {
+    graceMs = CLOCKS.attemptGraceMs,
+    drainMs = CLOCKS.drainMs,
+    logger,
+    sandbox = () => undefined,
+    attemptSetup = () => undefined,
+    host = realHost(),
+    attemptData,
+  }: AgentWorkerOptions,
 ): Promise<WorkerResult> {
   const tier = requestedTier(request.capabilities)
   const model = tier ? account.models?.[tier] : account.models?.standard
@@ -179,20 +220,23 @@ async function attempt(
   let stdout = () => ''
   let promptText: string | undefined
   const secrets = [await account.token?.()]
+  const setup = attemptSetup()
   const run = () =>
     runAttempt({
       secrets,
+      ...(logger ? { warn: (line: string) => logger.warn('%s', line) } : {}),
       ...(account.sandbox ? { dependencies: { cache: join(dirname(attemptsDir), 'node-modules-cache') } } : {}),
       artifacts,
       ref: account.ref,
       executor,
       request,
-      dir: join(attemptsDir, request.attemptId.replace(/[^a-z0-9-]/gi, '_')),
+      dir: join(attemptsDir, attemptName(request.attemptId)),
       timeoutMs: minutesToMs(account.attemptTimeoutMinutes),
       stallMs: minutesToMs(account.attemptStallMinutes),
       cancelReason: 'cancelled; the agent was stopped',
       log: () => stdout(),
       reopen,
+      ...(setup ? { setup } : {}),
       prompt: () => promptText,
       turn: async (ctx) => {
         const { ws } = ctx

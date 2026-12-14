@@ -3,17 +3,18 @@
  * power, insert, attach, send, wait, read. Nothing here knows a selector or a Site's name: the map is the Procedures'. The
  * pre-send checks (`requireSignedIn`, `enterChat`) are also what the login and the recheck run, so there is one page logic.
  */
-import { errors, type Page } from 'patchright-core'
-import { bindsPower, Procedures, ProviderError, type PowerTier, type ProviderErrorKind, type Result, type UiMap } from './driver/index.ts'
+import type { Page } from 'patchright-core'
+import { bindsPower, navigated, Procedures, ProviderError, type PowerTier, type ProviderErrorKind, type Result, type UiMap } from './driver/index.ts'
 import { clockMs, procedureMap, type WebConfig } from './config.ts'
 import type { Evidence } from './evidence.ts'
 import { Failure } from './failure.ts'
 
 /** The Procedures of `map` on `page`, on the clocks of the Account. */
-export function proceduresOf(page: Page, web: WebConfig, map: UiMap, onDrift?: (line: string) => void): Procedures {
+export function proceduresOf(page: Page, web: WebConfig, map: UiMap, onDrift?: (line: string) => void, signal?: AbortSignal): Procedures {
   return new Procedures(page, procedureMap(web, map), {
     origin: new URL(web.url).origin,
     readyMs: clockMs(web, 'load'),
+    ...(signal ? { signal } : {}),
     ...(onDrift ? { engine: { onDrift: (event) => onDrift(`ui drift: ${event.kind} of ${event.element}`) } } : {}),
   })
 }
@@ -50,19 +51,6 @@ function authFailure(map: UiMap, auth: Result): ProviderError {
         return error as ProviderError
       }
       return new ProviderError('ui_drift', `${map.provider}: ${auth.reason ?? auth.status}`)
-  }
-}
-
-/**
- * A navigation to the Site. A rejection that is not a timeout, a System error or a cancel is the network failing
- * (it does not resolve, the connection drops): a site failure, decided by the error's class and the signal.
- */
-export async function navigated(signal: AbortSignal | undefined, go: () => Promise<unknown>): Promise<void> {
-  try {
-    await go()
-  } catch (error) {
-    if (signal?.aborted || error instanceof errors.TimeoutError || error instanceof ProviderError || error instanceof Failure) throw error
-    throw new ProviderError('network', `the Site could not be reached: ${(error as Error).message.split('\n')[0] ?? ''}`)
   }
 }
 
@@ -155,7 +143,7 @@ export async function genericTurn(port: TurnPort): Promise<{ text: string; block
     return need(result, result.status === 'unknown' ? 'timeout' : kind)
   }
   await staged('open', () => navigated(port.signal, () => page.goto(web.url, { waitUntil: 'domcontentloaded' })))
-  const procedures = proceduresOf(page, web, map, port.note)
+  const procedures = proceduresOf(page, web, map, port.note, port.signal)
   /** Nothing is left in the composer as a draft when the prompt was not sent. */
   const unsent = async <T>(run: () => Promise<T>): Promise<T> => {
     try {

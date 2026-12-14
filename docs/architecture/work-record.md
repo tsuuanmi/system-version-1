@@ -40,7 +40,7 @@ and `terminal` events (and in `verdict@1`, an additive optional field, so no ver
 controller's own failures carry `noChange` on `observed` and `hold` (`approval`, `inconclusive`)
 on `terminal`. A `terminal` that an accept step decided (`succeeded` or `failed`) names it in an optional `accept`, and the fold sets that step's state to the outcome (accstate-1); a held, cancelled or earlier-ended Work leaves the accept step `pending`, as does a record stored without the field. `outside.ts` and `failureClass` (measures.ts) read the fields and never a reason's words, so
 a rewording changes no class and no hold. A record written before the fields (including the
-retired `cause` and `rateLimited` marks, which still load) has no `failure` and classes `unrecorded` (counted apart, never recurring; `unknown` is a failure with fields System could not place);
+retired `cause` and `rateLimited` marks, which still load) has no `failure`; it is placed at read time from the event's other typed fields (`failures.ts`) and classes `unrecorded` only when none places it (`unknown` is a failure with fields System could not place);
 nothing is read back from its text. A failed attempt whose `failure.kind` is `toolchain` or
 `adapter` keeps the step `pending` in `fold` so the controller tries another Account.
 A succeeded attempt clears the step's `partial` in `fold`, so a retry's `previous` is the latest change, never an older failed attempt's partial.

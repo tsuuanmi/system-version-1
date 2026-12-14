@@ -3,9 +3,9 @@
  * profile: it reads git only, so a throwaway DSH home with nothing in it is enough.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { after, test } from 'node:test'
 import { stringify } from 'yaml'
 import { systemCli } from '../support/cli.ts'
@@ -95,5 +95,101 @@ test('bootstrap CLI refuses an absent Item directory once and accepts tracked .g
   } finally {
     await cli.stop()
     rmSync(other, { recursive: true, force: true })
+  }
+})
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  test(`bootstrap check interrupted during the docs check leaves no worktree, no scratch directory and no running docs check (${signal})`, async () => {
+    const repoDir = mkdtempSync(join(tmpdir(), 'bootstrap-signal-'))
+    const at = (...args: string[]) => gitIn(repoDir, args)
+    const pidFile = join(repoDir, '..', `${basename(repoDir)}.pid`)
+    const scratchBefore = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('system-bootstrap-')))
+    try {
+      at('init', '-q', '-b', 'dev')
+      at('remote', 'add', 'origin', 'https://github.com/o/r.git')
+      mkdirSync(join(repoDir, '.system', 'items'), { recursive: true })
+      mkdirSync(join(repoDir, 'scripts'))
+      writeFileSync(join(repoDir, '.system', 'checks.yaml'), 'checks:\n  - name: unit\n    run: "true"\n')
+      writeFileSync(join(repoDir, '.system', 'items', '.gitkeep'), '')
+      writeFileSync(join(repoDir, 'scripts', 'docs.py'), `import os, time\nopen(${JSON.stringify(pidFile)}, 'w').write(str(os.getpid()))\ntime.sleep(600)\n`)
+      at('add', '-A')
+      at('commit', '-q', '-m', 'x')
+      const worktrees = () => at('worktree', 'list', '--porcelain')
+      const before = worktrees()
+
+      const running = cli.runAsync(['bootstrap', 'check', '--repo', repoDir])
+      for (let i = 0; i < 600 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 50))
+      assert.ok(existsSync(pidFile), 'docs.py never started')
+      const pid = Number(readFileSync(pidFile, 'utf8'))
+      running.child.kill(signal)
+      const ran = await running.done
+
+      assert.notEqual(ran.status, 0, ran.stdout + ran.stderr)
+      assert.doesNotMatch(ran.stdout, /^docs:/m)
+      assert.equal(worktrees(), before)
+      assert.deepEqual(
+        readdirSync(tmpdir()).filter((n) => n.startsWith('system-bootstrap-') && !scratchBefore.has(n)),
+        [],
+      )
+      assert.throws(() => process.kill(pid, 0), /ESRCH/)
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true })
+      rmSync(pidFile, { force: true })
+    }
+  })
+}
+
+/** A temporary repository on `dev` whose scripts/docs.py is `script`. */
+function repoWithDocs(script: string): string {
+  const repoDir = mkdtempSync(join(tmpdir(), 'bootstrap-docs-'))
+  const at = (...args: string[]) => gitIn(repoDir, args)
+  at('init', '-q', '-b', 'dev')
+  at('remote', 'add', 'origin', 'https://github.com/o/r.git')
+  mkdirSync(join(repoDir, '.system', 'items'), { recursive: true })
+  mkdirSync(join(repoDir, 'scripts'))
+  writeFileSync(join(repoDir, '.system', 'checks.yaml'), 'checks:\n  - name: unit\n    run: "true"\n')
+  writeFileSync(join(repoDir, '.system', 'items', '.gitkeep'), '')
+  writeFileSync(join(repoDir, 'scripts', 'docs.py'), script)
+  at('add', '-A')
+  at('commit', '-q', '-m', 'x')
+  return repoDir
+}
+
+test('a docs check that prints more than 16 MiB and exits 0 passes', () => {
+  const repoDir = repoWithDocs('import sys\nline = "x" * 1023 + "\\n"\nfor _ in range(20 * 1024):\n    sys.stdout.write(line)\nsys.exit(0)\n')
+  try {
+    const ran = cli.run(['bootstrap', 'check', '--repo', repoDir])
+    assert.equal(ran.status, 0, ran.stdout.slice(-500) + ran.stderr.slice(-500))
+    assert.match(ran.stdout, /^docs: ok$/m)
+  } finally {
+    rmSync(repoDir, { recursive: true, force: true })
+  }
+})
+
+test('SIGTERM to `system bootstrap check` ends a process the docs script started', async () => {
+  const pidFile = join(tmpdir(), `bootstrap-grandchild-${process.pid}.pid`)
+  const repoDir = repoWithDocs(
+    `import subprocess, time\np = subprocess.Popen(['sleep', '600'])\nopen(${JSON.stringify(pidFile)}, 'w').write(str(p.pid))\ntime.sleep(600)\n`,
+  )
+  try {
+    const running = cli.runAsync(['bootstrap', 'check', '--repo', repoDir])
+    for (let i = 0; i < 600 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 50))
+    assert.ok(existsSync(pidFile), 'docs.py never started its child')
+    const pid = Number(readFileSync(pidFile, 'utf8'))
+    running.child.kill('SIGTERM')
+    const ran = await running.done
+    assert.notEqual(ran.status, 0, ran.stdout + ran.stderr)
+    for (let i = 0; i < 100; i++) {
+      try {
+        process.kill(pid, 0)
+      } catch {
+        break
+      }
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    assert.throws(() => process.kill(pid, 0), /ESRCH/)
+  } finally {
+    rmSync(repoDir, { recursive: true, force: true })
+    rmSync(pidFile, { force: true })
   }
 })

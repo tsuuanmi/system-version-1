@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer as createNetServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fakeAgent, repo, systemCli } from '../support/cli.ts'
@@ -47,6 +48,10 @@ const server = createServer((req, res) => {
   if (req.url === '/lt') {
     res.writeHead(200, { 'content-type': 'text/html' })
     return res.end('<p>the check is x &lt; y and z &gt; w in general</p>')
+  }
+  if (req.url === '/part') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return res.end('<p>System verifies other things entirely.</p>')
   }
   if (req.url === '/multiple') {
     res.writeHead(300)
@@ -148,6 +153,15 @@ after(async () => {
   rmSync(home, { recursive: true, force: true })
 })
 
+/** A loopback port nothing listens on (port 1 is a fetch-restricted "bad port", which fails without a code). */
+const closedPort = () =>
+  new Promise<number>((resolve) => {
+    const s = createNetServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as { port: number }
+      s.close(() => resolve(port))
+    })
+  })
+
 /** The ID `task new` prints; a command that did not exit 0 fails here, with its stderr, not two calls later as an invalid input. */
 const newId = async (args: string[]) => {
   const made = await system(['task', 'new', ...args])
@@ -170,8 +184,8 @@ function researchPinned(criteria: string): string {
   const dir = mkdtempSync(join(home, 'research-'))
   const file = join(dir, 'research.yaml')
   const bundled = readFileSync(RESEARCH, 'utf8')
-  const pinned = bundled.replace('criteria: citations-v5', `criteria: ${criteria}`)
-  assert.notEqual(pinned, bundled, 'research.yaml pins citations-v5')
+  const pinned = bundled.replace(/criteria: citations-v\d+/, `criteria: ${criteria}`)
+  assert.match(bundled, /criteria: citations-v\d+/, 'research.yaml pins a citations-vN')
   // The file's relative references (prompts) keep working from its own directory.
   cpSync(join(repo, 'packages', 'workflows', 'prompts'), join(dir, 'prompts'), { recursive: true })
   writeFileSync(file, pinned)
@@ -352,7 +366,7 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(record.events.find((e) => e.type === 'verified')!.verdict, 'pass')
   })
 
-  test('through a real Host, the check-run of a check that timed out names the hung test file its runner printed after the interrupt', async () => {
+  test("a hung check's output tails are check-output blobs named by its check-run@2, and work trace shows them", async () => {
     // A wrapper runs `node --test` with spawnSync over a hung first file and much later output: the interrupt kills the wrapper at once.
     const files: Record<string, string> = {
       'wrap.mjs':
@@ -379,8 +393,15 @@ describe('verify', { concurrency: true }, () => {
     assert.deepEqual((verdict.envelope.content as { failure?: unknown }).failure, { kind: 'check', check: 'hung', cause: 'timeout' })
     const run = await artifact(verified.evidence![0]!)
     assert.equal(run.envelope.content.timedOut, true)
-    assert.match(String(run.envelope.content.stdoutTail), /failing tests/)
-    assert.match(String(run.envelope.content.stdoutTail), /t\/a-hang\.test\.mjs/)
+    assert.equal(run.envelope.kind, 'check-run')
+    assert.equal('stdoutTail' in run.envelope.content || 'stderrTail' in run.envelope.content, false)
+    const blob = await artifact(String(run.envelope.content.stdout))
+    assert.equal(blob.envelope.kind, 'check-output')
+    const text = (await system(['artifact', 'cat', String(run.envelope.content.stdout)])).stdout
+    assert.match(text, /failing tests/)
+    assert.match(text, /t\/a-hang\.test\.mjs/)
+    const trace = await system(['work', 'trace', ran.stdout.trim()])
+    assert.match(trace.stdout, /t\/a-hang\.test\.mjs/)
   })
 
   test('i-42: a failed unit check reports its file and test through a real Host, in the Sandbox', async () => {
@@ -481,6 +502,21 @@ describe('verify', { concurrency: true }, () => {
     )
   })
 
+  test('through a real Host, a citation source on a closed port is unreadable with fetch failed: ECONNREFUSED', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      RESEARCH,
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=http://127.0.0.1:${await closedPort()}/`),
+    ])
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.find((e) => e.type === 'verified' && e.stepId === 'citations')!
+    const evidence = await artifact(verified.evidence![0]!)
+    assert.equal((evidence.envelope.content.results as { error?: string }[])[0]?.error, 'fetch failed: ECONNREFUSED', JSON.stringify(evidence))
+  })
+
   test('citeaddr-1: through a real Host, a citation whose URL is on 100.100.100.200 is unreachable as an internal address', async () => {
     const ran = await system(['work', 'submit', '--workflow', RESEARCH, '--input', await task('FAKE:outputs FAKE:cite=http://100.100.100.200/x')])
     const record = await show(ran.stdout.trim())
@@ -568,11 +604,99 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(ran.status, 1, ran.stderr)
     const record = await show(ran.stdout.trim())
     assert.equal(record.state.status, 'failed', JSON.stringify(record))
-    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v5')
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v7')
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations')
     assert.equal(verified.at(-1)!.verdict, 'fail')
     const verdict = await artifact(verified.at(-1)!.verdictId!)
     assert.match(String(verdict.envelope.content.reason), /s2/)
+  })
+
+  test('i-45: through a real Host, a failed citation check is a recorded failure of class change:citations:, not unrecorded', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      RESEARCH,
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:cite2=${site}/other`),
+    ])
+    assert.equal(ran.status, 1, ran.stderr)
+    const workId = ran.stdout.trim()
+    const report = await system(['work', 'report', workId])
+    assert.equal(report.status, 0, report.stderr)
+    const parsed = JSON.parse(report.stdout) as { unrecordedFailures: number; failures: { failure?: { check?: string; cause?: string } }[] }
+    assert.equal(parsed.unrecordedFailures, 0)
+    assert.ok(
+      parsed.failures.some((f) => f.failure?.check === 'citations' && f.failure.cause === 'no-quote-words'),
+      report.stdout,
+    )
+    // The Work failed the same citation check twice, so its class recurs in the range report.
+    const range = JSON.parse((await system(['work', 'report', '--since', '2000-01-01'])).stdout) as { recurringClasses: { class: string }[] }
+    assert.ok(
+      range.recurringClasses.some((c) => c.class === 'change:citations:'),
+      JSON.stringify(range.recurringClasses),
+    )
+  })
+
+  test('cite7-1: through a real Host, a research citation step pinned to citations-v7 fails (below-ratio) when one of three readable sources is confirmed and the others only partly, and retries once', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      researchPinned('citations-v7'),
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:cite2=${site}/part FAKE:cite3=${site}/part`),
+    ])
+    assert.equal(ran.status, 1, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v7')
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations')
+    // The first fail reopened investigate once; the second ends the Work.
+    assert.equal(verified.length, 2, JSON.stringify(record))
+    for (const v of verified) assert.equal(v.verdict, 'fail')
+    const verdict = await artifact(verified.at(-1)!.verdictId!)
+    assert.equal(verdict.envelope.content.verdict, 'fail')
+    assert.deepEqual(verdict.envelope.content.failure, { kind: 'check', check: 'citations', cause: 'below-ratio' })
+    const reopened = record.events.filter((e) => e.type === 'reopened' && e.stepId === 'investigate')
+    assert.equal(reopened.length, 1, JSON.stringify(record))
+    assert.equal((reopened[0] as { failure?: string }).failure, verified[0]!.verdictId)
+  })
+
+  test('cite7-3: through a real Host, the bundled research Workflow records citations-v7 and reopens investigate once after a below-ratio fail', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      RESEARCH,
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:cite2=${site}/part FAKE:cite3=${site}/part`),
+    ])
+    assert.equal(ran.status, 1, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    assert.equal(record.state.status, 'failed', JSON.stringify(record))
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v7')
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations')
+    assert.equal(verified.length, 2, JSON.stringify(record))
+    for (const v of verified) assert.equal(v.verdict, 'fail')
+    const verdict = await artifact(verified.at(-1)!.verdictId!)
+    assert.deepEqual(verdict.envelope.content.failure, { kind: 'check', check: 'citations', cause: 'below-ratio' })
+    assert.equal(record.events.filter((e) => e.type === 'reopened' && e.stepId === 'investigate').length, 1, JSON.stringify(record))
+  })
+
+  test('cite7-2: through a real Host, a citations-v7 step whose only sources are unreadable stays inconclusive (unreadable)', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      researchPinned('citations-v7'),
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/pdf FAKE:cite2=${site}/multiple`),
+    ])
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'inconclusive', JSON.stringify(record))
+    const verdict = await artifact(verified.verdictId!)
+    assert.deepEqual(verdict.envelope.content.failure, { kind: 'check', check: 'citations', cause: 'unreadable' })
   })
 
   test('cite6-1: through a real Host, a research citation step pinned to citations-v6 passes one good source beside a PDF and a 300 without Location, which are listed as unreadable', async () => {
@@ -590,7 +714,7 @@ describe('verify', { concurrency: true }, () => {
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
     assert.equal(verified.verdict, 'pass', JSON.stringify(record))
     const verdict = await artifact(verified.verdictId!)
-    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '9')
+    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '10')
     assert.match(String(verdict.envelope.content.reason), /unreadable, not counted: s2 .*s3 /)
     const evidence = await artifact(verified.evidence![0]!)
     assert.deepEqual(
@@ -673,7 +797,7 @@ describe('verify', { concurrency: true }, () => {
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
     assert.equal(verified.verdict, 'pass', JSON.stringify(record))
     const verdict = await artifact(verified.verdictId!)
-    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '9')
+    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '10')
   })
 
   test('citestall-1: through a real Host, a citation whose page is a megabyte of unclosed tags reaches its verdict and the Host keeps answering', async () => {

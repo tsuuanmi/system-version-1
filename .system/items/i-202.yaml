@@ -1,0 +1,52 @@
+title: A work Schedule's skip line says when the last Work is held, not running
+goal: "A `kind: work` Schedule skips a firing while its last Work is running or
+  held, and its one stdout line says \"still running\" in both cases. A held
+  Work (an approval, or the Outside hold after three failures, i-201) never
+  moves by itself, so an unattended Schedule stalls with a line that says
+  nothing is wrong. The skip line names the Work's state: `still running` for
+  running, `held, needs the operator` for held. The header comment of
+  schedule.ts still says firing a work Schedule is not built; it is built
+  (i-198), so the comment says so."
+anchors:
+  - path: packages/schedule/src/work-schedule.ts
+    excerpt: "const skipped = (id: string) => io.out(`${date} ${firing.name}:
+      skipped, Work ${id} still running\\n`)"
+  - path: packages/schedule/src/work-schedule.ts
+    excerpt: if (record.state.status === 'running' || record.state.status === 'held') {
+  - path: packages/schedule/src/schedule.ts
+    excerpt: "repositories; `kind: work` asks named questions of one Workflow
+      (`workflow`, `repository`, `questions`, `at`); firing it is not built
+      yet."
+  - path: packages/testing/smoke/schedule-work.test.ts
+    excerpt: "assert.match(skipped.stdout, new
+      RegExp(`^\\\\d{4}-\\\\d\\\\d-\\\\d\\\\d ask: skipped, Work ${running}
+      still running\\\\n$`))"
+files:
+  - path: packages/schedule/src/work-schedule.ts
+    why: the skip line names running or held from record.state.status
+  - path: packages/schedule/src/schedule.ts
+    why: the header comment no longer says firing is not built
+  - path: packages/testing/smoke/schedule-work.test.ts
+    why: a firing while the last Work is held prints the held line; the running case
+      keeps its line
+tests:
+  - path: packages/testing/smoke/schedule-work.test.ts
+    name: a firing while the last Work is held says it is held
+    redFirst: true
+entry: packages/testing/smoke/schedule-work.test.ts
+doneWhen:
+  - text: "Through a real Host, a firing whose last Work is held prints `<date>
+      <name>: skipped, Work <id> held, needs the operator`, exits 0 and submits
+      nothing; a firing whose last Work runs still prints `still running`."
+    test:
+      path: packages/testing/smoke/schedule-work.test.ts
+      name: a firing while the last Work is held says it is held
+intent: c8daab689223
+invariants:
+  - A held or running last Work still skips the firing and submits nothing; the
+    position file is not changed by a skip.
+  - The exit status of a skipped firing stays 0.
+outOfScope:
+  - A notification for a held Work; retrying or cancelling the held Work.
+  - The window between work.submit and writePosition.
+id: i-202

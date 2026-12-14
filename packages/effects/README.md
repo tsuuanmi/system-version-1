@@ -40,7 +40,7 @@ and applies it. An operator configures the row in the composition.
 
 Every config field, its unit and default are described on `Config` in [src/index.ts](src/index.ts). The row in
 [`packages/bundle/cordis.patch.yml`](../bundle/cordis.patch.yml) sets `remote`, `base`, `mergeInto`, `apiUrl` and
-`tokenRef`; `apiBackstopMs` and `repository` are optional.
+`tokenRef`; `apiBackstopMs`, `mergeRounds` (default 20: how many merge rounds follow a moving base) and `repository` are optional.
 
 ```yaml
 - id: effects
@@ -100,7 +100,7 @@ that holds the base's tip goes in as it is. Any other is merged with the tip by 
 
 - **Re-check skipped when disjoint:** when the target moved but no check of the pinned checks file (`paths` and `on:` as
   the verifier reads them, `merge_group`) selects both a file the Work changed and a file the target changed since the
-  Work's base, the re-check is skipped and the merge record says `re-check skipped: disjoint (<checks>)` (ckt-6).
+  Work's base, the re-check is skipped and the merge record says `re-check skipped: disjoint (<checks>)` (ckt-6). A check without `paths` that runs on `merge_group` (`tools` in this repository's own checks) selects every file, so it makes every merge overlap and the skip is not taken.
 - **The re-check is a verification like any other** (`mergeCheck`): it runs the verifier ref and version pinned at
   admission, binds subject, criteria and evidence through Verification (`packages/work/src/verification.ts`, shared with
   the controller) (a pass without stored evidence is refused) and stores a verdict Artifact per check, named in
@@ -112,8 +112,8 @@ that holds the base's tip goes in as it is. Any other is merged with the tip by 
   the paths and that `system approve <work>` approves that commit (a change that already holds the tip is held too,
   without a check). When the tip's `.system/checks.yaml` is there but cannot be read for its gates (the format's parser
   refuses it, or git fails), every file of the change is held the same way (fail closed); no file at all is no gates.
-- **The checked merge** (ADR-0027 decision 2, speed-4) is pushed as it is (`checkedMerge`, the first evidence of the required verdict of a `merge` checks step) while the base's tip is still its parent, with no check; the reason says `pushed the checked merge`. A moved tip builds and checks a new merge as above.
-- **The approved commit** is pushed as it is (`approvedMerge`) while the base is still its parent, and an Approval given
+- **The checked merge** (ADR-0027 decision 2, speed-4) is pushed as it is (`checkedMerge`, the first evidence of the required verdict of a `merge` checks step) only while the base's tip is still its parent and it holds the change, with no check; the reason says `pushed the checked merge`. Otherwise (a moved tip or a commit that does not hold the change) a new merge is built and checked as above.
+- **The approved commit** is pushed as it is (`approvedMerge`) only while the base is still its parent and it is the change or holds the change; otherwise the merge is built and checked again, and an Approval given
   for another commit counts for nothing. A gate-path Approval is of the change's own commit (Item gate-3): when the base
   moved, the change is merged and its merge checks run again, and no second Approval is asked while the change's commit
   is the approved one and the `gates:` list at the new tip selects no file of it that the list the Approval was given

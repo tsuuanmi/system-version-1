@@ -1680,6 +1680,19 @@ test("a Worker's failure is recorded with its failed attempt, and only a failed 
   assert.equal(done.id !== '', true)
 })
 
+test('i-46: a Worker that throws is recorded with failure kind adapter, cause worker-threw', async () => {
+  const h = harness({
+    worker: {
+      async run() {
+        throw new Error('boom')
+      },
+    },
+  })
+  const done = await runRetrying(h)
+  const observed = done.events.find((e) => e.type === 'observed')
+  assert.deepEqual(observed?.type === 'observed' ? observed.failure : undefined, { kind: 'adapter', cause: 'worker-threw' })
+})
+
 /** `failing` names the checks to fail once; `producers` maps a check to the step whose sources it must judge to fail: a check wired to another step's answer then passes. */
 type LaneWorker = [ref: string, provider: string, capabilities: string[]]
 function lanesHarness(failing: Set<string>, producers: Record<string, string> = {}, workers?: LaneWorker[]) {
@@ -1921,5 +1934,55 @@ test("a failed attempt's error is thrown only after the sibling attempts of the 
   assert.ok(
     memory.rows.get(admitted.id)!.events.some((e) => e.type === 'observed' && e.stepId === 'right'),
     'the sibling was observed before the throw',
+  )
+})
+
+test('a cancel asked while a failing drive waits for its attempts leaves the Work cancelled', async () => {
+  const memory = memoryWorkTable()
+  const table: WorkTable = {
+    ...memory,
+    update: (key, fn) =>
+      memory.update(key, (record) => {
+        const next = fn(record)
+        if (next.events.some((e) => e.type === 'observed' && e.stepId === 'left')) throw new Error('store write failed')
+        return next
+      }),
+  }
+  let started!: () => void
+  const rightStarted = new Promise<void>((resolve) => (started = resolve))
+  const h = harness({
+    table,
+    worker: {
+      maxConcurrentAttempts: 2,
+      async run(request) {
+        if (request.stepId === 'right') {
+          started()
+          await new Promise((resolve) => request.signal.addEventListener('abort', resolve, { once: true }))
+          return { status: 'cancelled', outputs: {} }
+        }
+        const out = id(`${request.attemptId}/out`)
+        h.specs.stored.add(out)
+        return { status: 'succeeded', outputs: Object.fromEntries(request.outputs.map((slot) => [slot, out])) }
+      },
+    },
+  })
+  const spec = resolve(parseWorkflow(SIBLINGS), h.capabilities.available())
+  const admitted = await h.controller.admit({ spec, input: await input(h), caller, source: { kind: 'workflow-file', path: 'siblings.yaml' } })
+  const outcome = h.controller.run(admitted.id).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  await rightStarted
+  for (let n = 0; n < 50; n++) await new Promise((resolve) => setImmediate(resolve))
+  const command = { id: 'cmd-cancel', args: admitted.id }
+  assert.equal(await h.controller.cancel(admitted.id, { reason: 'stop', caller }, command), 'requested')
+  const error = await outcome
+  assert.ok(error instanceof Error && error.message === 'store write failed')
+  const record = memory.rows.get(admitted.id)!
+  assert.equal(record.state.status, 'cancelled')
+  assert.equal(record.events.filter((e) => e.type === 'terminal').length, 1)
+  assert.deepEqual(
+    record.receipts?.map((r) => [r.commandId, r.result.status]),
+    [['cmd-cancel', 'cancelled']],
   )
 })

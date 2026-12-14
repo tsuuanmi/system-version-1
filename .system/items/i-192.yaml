@@ -1,0 +1,75 @@
+title: A lost attempt's leftovers are removed even when its tree is read-only
+goal: "Intent c8daab689223 (decision 7, lost attempts). `removeLeftovers`
+  (packages/runtime-cli/src/agent.ts, i-186) removes a lost attempt's worktree
+  registration with `removeWorktree(common, work)` and then `rmSync(dir, {
+  recursive: true, force: true })`, all inside one try whose catch swallows the
+  error. A read-only tree (a Go module cache, read-only by design) makes both
+  fail: git cannot delete the worktree directory and rmSync gets EACCES, the
+  catch hides it, and the directory and the worktree registration stay for good
+  while `gone()` reports true (the slot is freed). The live path already copes:
+  `cleanup(ws)` in packages/attempt/src/workspace.ts calls its `restoreWrite`
+  (i-180: owner write and search permission on every directory, never following
+  a symlink) before removing. Wanted: `removeLeftovers` restores write
+  permission under the attempt directory first (same function, exported from
+  @system/attempt and used here, not a copy), then removes the worktree
+  registration and the directory, so a read-only leftover is removed like any
+  other. A path that is already gone, a symlink out of the tree (never entered
+  or changed) and a directory not owned by the Host are as in `restoreWrite`
+  today; a failure that still remains stays swallowed as now (the attempt is
+  gone all the same) but the pid-file and `gone`/`end` return values do not
+  change. Two `gone` calls for one attempt at once: both finish, the second
+  finding nothing to remove. Before this release the leftover of a read-only
+  tree stayed forever."
+anchors:
+  - path: packages/runtime-cli/src/agent.ts
+    excerpt: "      if (common) await removeWorktree(common, work)"
+  - path: packages/runtime-cli/src/agent.ts
+    excerpt: "    rmSync(dir, { recursive: true, force: true })"
+  - path: packages/attempt/src/workspace.ts
+    excerpt: "function restoreWrite(dir: string): void {"
+  - path: packages/attempt/src/index.ts
+    excerpt: export { capture, checkSize, cleanup, mediaTypeOf, prepare, treeSlot,
+      type Reopen, type Workspace } from './workspace.ts'
+files:
+  - path: packages/attempt/src/workspace.ts
+    why: export restoreWrite
+  - path: packages/attempt/src/index.ts
+    why: re-export restoreWrite for the Runtime
+  - path: packages/runtime-cli/src/agent.ts
+    why: removeLeftovers restores write permission on the attempt directory before
+      removing the worktree and the directory
+  - path: packages/runtime-cli/tests/agent.test.ts
+    why: a lost attempt with a read-only subtree (mode 0o500 directories) is removed
+      by gone
+tests:
+  - path: packages/runtime-cli/tests/agent.test.ts
+    name: gone removes the leftovers of a lost attempt whose tree holds read-only
+      directories
+    redFirst: true
+entryNone: The case is a lost attempt (a Host restart that left an attempt
+  directory with a read-only module cache) reconciled by the Host calling the
+  Worker port's `gone`; no CLI, Host or MCP call can arrange a read-only tree
+  inside an attempt directory for a process that is already gone. The test calls
+  `agentWorker(...).gone`, the very function the Host calls, on a real git
+  worktree under the attempts directory
+doneWhen:
+  - text: After `gone(attemptId)` on a lost attempt whose work tree holds a
+      directory of mode 0o500 with a file inside, the attempt directory no
+      longer exists and the repository lists no extra worktree
+    test:
+      path: packages/runtime-cli/tests/agent.test.ts
+      name: gone removes the leftovers of a lost attempt whose tree holds read-only
+        directories
+after:
+  - i-190
+  - i-197
+intent: c8daab689223
+tier: economy
+invariants:
+  - Every git call goes through @system/git
+  - restoreWrite never follows a symlink
+  - gone and end return what they returned before
+outOfScope:
+  - Logging the failure that still remains
+  - Changing cleanup of the live attempt path
+id: i-192

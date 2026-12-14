@@ -11,7 +11,8 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSy
 import { execFile } from 'node:child_process'
 import { delimiter, dirname, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
-import { git } from '@system/git'
+import { git, isAncestor } from '@system/git'
+import { repoRef, tip } from '@system/work/contract'
 
 const run = promisify(execFile)
 
@@ -31,6 +32,21 @@ const pnpmInstall = async (dir: string, signal?: AbortSignal) => {
     maxBuffer: 64 * 1024 * 1024,
     env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ''}` },
   })
+}
+
+/**
+ * Whether `commit` is the tip of the remote's integration branch (as last fetched) or an ancestor of it. The install runs outside the Sandbox with the
+ * commit's lockfile and package scripts, so only a commit that is already integrated gets one. No remote-tracking ref, no remote or a repository that
+ * cannot be resolved is a no: the Attempt then runs without linked dependencies (its setup checks prepare inside its own limits).
+ */
+export async function isIntegrated(repository: string, commit: string): Promise<boolean> {
+  try {
+    const repo = await repoRef(repository)
+    const integration = await tip(repo, 'integration')
+    return integration !== undefined && (await isAncestor(repo.top, commit, integration))
+  } catch {
+    return false
+  }
 }
 
 /** Every `node_modules` directory of a tree, as paths relative to it (not entering one). */

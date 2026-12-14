@@ -69,7 +69,7 @@ and may name a milestone `branch` (`m/<name>`) for publish effects.
 | `@system/artifacts` | `file@1` (blob bytes) | [`packages/artifacts/src/artifacts.ts`](../../packages/artifacts/src/artifacts.ts) |
 | `@system/work` | `workflow-spec@1`, `task@1`, `item@1`, `git-tree@1`, `verdict@1`, `conversation@1` | [`controller-types.ts`](../../packages/work/src/controller-types.ts), [`kinds.ts`](../../packages/work/src/kinds.ts), [`item.ts`](../../packages/work/src/item.ts), [`conversation.ts`](../../packages/work/src/conversation.ts) |
 | `@system/work` (operator records) | `intent@1`, `escaped-defect@1`, `escaped-defect-withdrawal@1`, `confirmation@1`, `release-approval@1` | [`packages/work/src/operator-records.ts`](../../packages/work/src/operator-records.ts) |
-| `@system/verifiers` | `checks@1`, `check-run@1`, `check-run@2` and `check-output@1` (read only; nothing writes them yet), `citation-criteria@1`, `citation-check@1`, `plan-items-criteria@1`, `plan-items-check@1` | [`checks.ts`](../../packages/verifiers/src/checks.ts), [`citations.ts`](../../packages/verifiers/src/citations.ts), [`plan-items.ts`](../../packages/verifiers/src/plan-items.ts) |
+| `@system/verifiers` | `checks@1`, `check-run@1`, `check-run@2` and `check-output@1` (`code.required-checks` writes `@2` and the blobs; `install-check` still writes `check-run@1`), `citation-criteria@1`, `citation-check@1`, `plan-items-criteria@1`, `plan-items-check@1` | [`checks.ts`](../../packages/verifiers/src/checks.ts), [`citations.ts`](../../packages/verifiers/src/citations.ts), [`plan-items.ts`](../../packages/verifiers/src/plan-items.ts) |
 
 ## Determinism: three separate questions
 
@@ -88,7 +88,7 @@ and may name a milestone `branch` (`m/<name>`) for publish effects.
      hides `/home` and `$DSH_HOME/system`, mounts toolchain read-only, keeps
      network access, and binds `checkEnv` paths—read-only unless listed in
      `checkWritable`, which is shared mutable state across checks and Works).
-     It reuses an earlier passing `check-run@1` (held as evidence by a `pass`
+     It reuses an earlier passing `check-run` (held as evidence by a `pass`
      verdict) when its `key` matches
      ([`packages/verifiers/src/check-reuse.ts`](../../packages/verifiers/src/check-reuse.ts))
      and records `verifier.environment()` on `verified` events
@@ -126,8 +126,8 @@ and execution in
   ([`packages/work/src/kinds.ts`](../../packages/work/src/kinds.ts)) via
   `settleVerdict` and `putVerdict`, with `inputs: [subject, criteria, ...evidence]`
   and `subject: { type: 'artifact', ref: subject }`. For `code.required-checks`,
-  `evidence` names `check-run@1` Artifacts (plus the merged `git-tree@1` first
-  when `merge: true`).
+  `evidence` names `check-run@2` Artifacts (plus the merged `git-tree@1` first
+  when `merge: true`, and a `check-load@1` when `loadPressureMax` is set).
 - **Fail closed:** `askVerifier` refuses (`error` in the controller, `hold` in
   the merge queue) if the enabled verifier's `ref` or `version` differs from the
   admission pin, or `error` if the subject kind is not in `verifier.accepts` or
@@ -148,7 +148,7 @@ and execution in
 The four registered verifiers—`code.required-checks` (criteria
 `repo-checks-v1`, `repo-checks-v2`, `repo-checks-release-v1`,
 `satisfied-tests-v1`), `release.install-check` (`install-check-v1`),
-`research.citation-check` (`citations-v2` through `citations-v5`; `citations-v1`
+`research.citation-check` (`citations-v2` through `citations-v7`; `citations-v1`
 was removed), and `plan.items-check` (`plan-items-v1`)—are documented in
 [`@system/verifiers`](../../packages/verifiers/README.md). Brainstorm may
 succeed with no verifier (Artifact delivery only). `research.citation-check`

@@ -1,0 +1,93 @@
+title: An attempt never removes its worktree while a call it gave up on still
+  runs in it
+goal: "Found by review of f512b700..9b62a28e (i-195). After the Worker's turn,
+  `runAttempt` (packages/attempt/src/lifecycle.ts) waits for `capture`,
+  `o.settle` and the log and prompt puts through `guard`, which only stops
+  waiting when the stall clock fires: the given-up call keeps running. The
+  `finally` block then runs `cleanup(ws, warn)`
+  (packages/attempt/src/workspace.ts), which removes the git worktree and the
+  attempt directory, so it can delete the tree under `captureTree`'s git
+  commands (git add/commit against the shared object store) or under a settle
+  that still reads the workspace. Wanted: (1) when the stall clock gives up a
+  guarded call, the attempt's result is still returned at once as a stall,
+  exactly as i-195 made it (reason `attempt stalled: no output for <N> minutes`,
+  failure kind timeout, partial outputs kept); (2) the worktree removal and the
+  directory removal of that attempt start only after every call the attempt gave
+  up on has settled (resolved or rejected), never while one runs; returning the
+  result does not wait for that removal, which then runs on its own and reports
+  a failure through the same `warn` hook as today; (3) a given-up call that
+  never settles leaves the directory in place (a leftover, as a cleanup that
+  cannot remove it is today) and warns once naming the attempt; (4) with no
+  given-up call nothing changes: teardown then cleanup run before the result is
+  returned, as today, and the existing test that a throwing teardown and a
+  failing cleanup each warn keeps passing. Teardown (`o.teardown`) is not
+  delayed. Two attempts at once each wait only for their own calls. No fixed
+  time constant is added."
+anchors:
+  - path: packages/attempt/src/lifecycle.ts
+    excerpt: "  // Wait for a call of the Host's own, giving it up when the stall
+      clock fires; a late outcome of the given-up call is ignored."
+  - path: packages/attempt/src/lifecycle.ts
+    excerpt: "    if (ws) await cleanup(ws, warn)"
+  - path: packages/attempt/src/workspace.ts
+    excerpt: "      const captured = await captureTree(ws.base!.repository, ws.work,
+      ws.base!.commit, commitMessage(ws, request, slot), ws.carried)"
+  - path: packages/attempt/tests/lifecycle.test.ts
+    excerpt: test('a capture that makes no progress for the stall limit ends the
+      attempt as a stall, and one that keeps storing outputs is not cut', async
+      () => {
+  - path: packages/attempt/tests/lifecycle.test.ts
+    excerpt: test('a throwing teardown and a cleanup that cannot remove the
+      directory each log one warning naming the attempt, and the result stands',
+      async () => {
+files:
+  - path: packages/attempt/src/lifecycle.ts
+    why: remember each call `guard` gave up on; cleanup of the workspace runs after
+      they settle, without holding the result
+  - path: packages/attempt/tests/lifecycle.test.ts
+    why: "new test: a capture that stalls and settles later sees its workspace still
+      present until it settles, and the result is a stall returned before it
+      settles"
+tests:
+  - path: packages/attempt/tests/lifecycle.test.ts
+    name: a capture given up by the stall clock keeps its workspace until it
+      settles, and the stall result does not wait for it
+    redFirst: true
+  - path: packages/attempt/tests/lifecycle.test.ts
+    name: a capture that makes no progress for the stall limit ends the attempt as a
+      stall, and one that keeps storing outputs is not cut
+  - path: packages/attempt/tests/lifecycle.test.ts
+    name: a throwing teardown and a cleanup that cannot remove the directory each
+      log one warning naming the attempt, and the result stands
+entryNone: The case is a Host store call that stops answering after the Worker's
+  turn and later answers; no CLI, Host or MCP call can make the Host's own
+  Artifact store hang and resume at that point. The test runs `runAttempt`, the
+  lifecycle every Runtime goes through, with an Artifacts store whose put is
+  held by the test and released after the stall
+doneWhen:
+  - text: "With `stallMs` set, a capture whose put is held past the stall:
+      runAttempt returns a stall result while the put is still held, the attempt
+      directory still exists at that moment, and it is removed after the test
+      releases the put"
+    test:
+      path: packages/attempt/tests/lifecycle.test.ts
+      name: a capture given up by the stall clock keeps its workspace until it
+        settles, and the stall result does not wait for it
+  - text: The i-195 stall test and the teardown/cleanup warning test still pass
+      unchanged
+    test:
+      path: packages/attempt/tests/lifecycle.test.ts
+      name: a capture that makes no progress for the stall limit ends the attempt as a
+        stall, and one that keeps storing outputs is not cut
+tier: standard
+invariants:
+  - The stall result keeps the reason text and failure kind of a stalled turn
+    (i-195)
+  - The time limit stays off after the turn (i-184)
+  - A cancel during capture is still a cancel
+  - "No fixed time constant: only the Account's stallMs is used"
+outOfScope:
+  - Aborting the store's own calls or git processes
+  - A sweep of leftover attempt directories
+  - A new key in any config file or stored record
+id: i-203

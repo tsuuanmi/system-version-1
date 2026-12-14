@@ -15,7 +15,7 @@
  * - `signed-out`: the Account's sign-in is missing, expired or refused.
  * - `locked`: the Account has been locked or disabled by its provider.
  * - `adapter`: the Runtime's CLI could not run the attempt (a denied headless action, a bad structured result, a bad model).
- * - `toolchain`: the sandbox lacked the toolchain the repository asks for.
+ * - `toolchain`: the sandbox lacked the toolchain the repository asks for; also (`cause: 'setup'`) a setup check of the base that failed before the Worker started (i-135).
  * - `restart`: the Host stopped before the attempt reported. `conflict`: a merge conflict at publish. `load`: the base fails
  *   the check too, or the sandbox layer was unavailable. (`kind: 'check'` with `cause: 'base-broken'`: the base fails the check the same way; also Outside.) `attach`: the web Runtime could not attach its text.
  * - `no-change`: the Worker's attempt changed nothing (the controller's own failure); `cause: 'entry-test-unchanged'` when a develop change leaves as it is a test its Item's Done when names under `entryTests` (donetest-1).

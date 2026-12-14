@@ -15,7 +15,17 @@ import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, gitTreeSchema, snapshot, taskSc
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
-import { CHECKS_KIND, CHECK_RUN_KIND, checkRunSchema, checksSchema, requiredChecks, type CheckRun } from '../src/checks.ts'
+import {
+  CHECKS_KIND,
+  CHECK_OUTPUT_KIND,
+  CHECK_RUN_KIND,
+  CHECK_RUN_V2_KIND,
+  checkRunSchema,
+  checkRunV2Schema,
+  checksSchema,
+  requiredChecks,
+  type CheckRun,
+} from '../src/checks.ts'
 
 const { checks } = checksFileSchema.parse(parse(readFileSync(new URL('../../../.system/checks.yaml', import.meta.url), 'utf8')))
 const running = (word: string) => checks.filter((check) => new RegExp(`pnpm (${word})\\b`).test(check.run)).map((check) => check.name)
@@ -107,6 +117,8 @@ test('i-11: with merge: true a change that contains the tip runs the merge_group
       { ...GIT_TREE_KIND, content: gitTreeSchema },
       { ...CHECKS_KIND, content: checksSchema },
       { ...CHECK_RUN_KIND, content: checkRunSchema },
+      { ...CHECK_RUN_V2_KIND, content: checkRunV2Schema },
+      { ...CHECK_OUTPUT_KIND },
       { ...VERDICT_KIND, content: verdictSchema },
     )
     const producer = { type: 'operator' as const, ref: 'tester' }

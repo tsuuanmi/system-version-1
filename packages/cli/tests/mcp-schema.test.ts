@@ -51,6 +51,9 @@ test('system schema prints one entry per operation: name, summary, authority, ac
   assert.ok(Object.hasOwn(submit.params.properties, 'workflow'))
 })
 
+// The writes whose row says `idempotent` (i-53); `system schema` does not print the flag.
+const IDEMPOTENT_WRITES = ['intent.new', 'item.update', 'artifact.put', 'credentials.set']
+
 test('the printed table matches the registered MCP tools, with their annotations', async () => {
   // `approval.policy` is the Host's read for `system mcp` itself (mcpappr-4), not a tool.
   const schema = (await printed()).filter((o) => o.authority === 'caller' && o.name !== 'approval.policy')
@@ -61,7 +64,7 @@ test('the printed table matches the registered MCP tools, with their annotations
     assert.deepEqual(tool.inputSchema, op.params)
     assert.equal(tool.annotations.readOnlyHint, op.access === 'read')
     assert.equal(tool.annotations.destructiveHint, op.access === 'write' && op.destructive)
-    assert.equal(tool.annotations.idempotentHint, op.access === 'read')
+    assert.equal(tool.annotations.idempotentHint, op.access === 'read' || IDEMPOTENT_WRITES.includes(tool.name))
     assert.equal(tool.annotations.openWorldHint, false)
     assert.equal(tool.title, tool.annotations.title)
   }

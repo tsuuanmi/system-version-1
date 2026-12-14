@@ -3,7 +3,7 @@
  * asked only for this repository's Works of the Items some Item names in `released:`, and remembered per process.
  */
 import type { WorkRecord } from './record.ts'
-import type { Item } from './status-parse.ts'
+import type { Item } from './item.ts'
 import { factsOf } from './facts.ts'
 
 export type ReleaseHolds = (repository: string, commit: string) => Promise<boolean | undefined>

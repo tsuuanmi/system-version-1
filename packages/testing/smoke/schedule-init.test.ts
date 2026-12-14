@@ -56,12 +56,12 @@ test('init writes the units of each Schedule file, enables none, rewrites a chan
   assert.deepEqual(readFileSync(join(units, 'system-schedule-daily.timer'), 'utf8').match(/^OnCalendar=.*$/gm), ['OnCalendar=*-*-* 03:00'])
 })
 
-test('a Schedule file that does not parse (or is kind: work) writes no unit, keeps the existing ones and fails init', { timeout: 300_000 }, () => {
-  writeFileSync(join(schedules, 'daily.yaml'), 'kind: work\nat: daily\n')
+test('a Schedule file that does not parse writes no unit, keeps the existing ones and fails init', { timeout: 300_000 }, () => {
+  writeFileSync(join(schedules, 'daily.yaml'), 'kind: work\nat: daily\nworkflow: w\nquestions: [q]\nmaxParallel: 2\n')
   const before = readFileSync(join(units, 'system-schedule-daily.timer'), 'utf8')
   const ran = cli.run(['init'])
   assert.equal(ran.status, 1)
-  assert.match(ran.stderr, /daily\.yaml: kind: work is not built yet/)
+  assert.match(ran.stderr, /daily\.yaml: unknown key maxParallel/)
   assert.equal(readFileSync(join(units, 'system-schedule-daily.timer'), 'utf8'), before)
   rmSync(join(schedules, 'daily.yaml'))
   assert.equal(cli.run(['init']).status, 0)
@@ -89,5 +89,17 @@ test('sch-5: init writes the check units from checkAt and removes them when chec
   assert.equal(rewritten.status, 0, rewritten.stderr)
   assert.doesNotMatch(readFileSync(join(units, 'system-schedule-daily.service'), 'utf8'), /ExecStartPre/)
   rmSync(join(schedules, 'daily.yaml'))
+  assert.equal(cli.run(['init']).status, 0)
+})
+
+test('init writes the service and timer of a kind: work Schedule and no check unit', { timeout: 300_000 }, () => {
+  mkdirSync(schedules, { recursive: true })
+  writeFileSync(join(schedules, 'research.yaml'), 'kind: work\nworkflow: research\nquestions: [what?]\nat: "*-*-* 04:00"\n')
+  const ran = cli.run(['init'])
+  assert.equal(ran.status, 0, ran.stderr)
+  assert.deepEqual(names(), ['system-schedule-research.service', 'system-schedule-research.timer'])
+  assert.match(readFileSync(join(units, 'system-schedule-research.service'), 'utf8'), /items carry --schedule .*research\.yaml$/m)
+  assert.match(readFileSync(join(units, 'system-schedule-research.timer'), 'utf8'), /^OnCalendar=\*-\*-\* 04:00$/m)
+  rmSync(join(schedules, 'research.yaml'))
   assert.equal(cli.run(['init']).status, 0)
 })

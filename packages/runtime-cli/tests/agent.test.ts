@@ -5,8 +5,8 @@
  * SIGKILL after the grace.
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
@@ -40,13 +40,17 @@ import {
 } from '@system/work'
 import { CHECK_OUTPUT_KIND, CHECK_RUN_KIND, CHECK_RUN_V2_KIND, checkRunSchema, checkRunV2Schema } from '../../testing/support/check-run.ts'
 import { agentWorker, type Account } from '../src/agent.ts'
-import { CAPTURE_CUT_MARKER, capture, cleanup, lazyVersion, prepare, subprocessSpawner } from '@system/attempt'
+import { CAPTURE_CUT_MARKER, capture, cleanup, lazyVersion, prepare, recordingPid, subprocessSpawner } from '@system/attempt'
 import { prompt } from '../src/prompt.ts'
 import { reopen } from '../src/reopen.ts'
 
 const fake = join(dirname(fileURLToPath(import.meta.url)), 'fake-agent.mjs')
 const root = mkdtempSync(join(tmpdir(), 'system-agents-'))
 after(() => rmSync(root, { recursive: true, force: true }))
+
+/** The `citation-check` kind of @system/verifiers (the same layer, so not imported); a stand-in schema that accepts the content as given. */
+const CITATION_CHECK_KIND = { kind: 'citation-check', schemaVersion: 1 } as const
+const citationCheckSchema = { safeParse: (data: unknown) => ({ success: true, data }) } as never
 
 const memory = () => memoryArtifacts({ ...TASK_KIND, content: taskSchema }, { ...GIT_TREE_KIND, content: gitTreeSchema })
 function repo(): string {
@@ -558,6 +562,92 @@ test('a lost attempt is gone when its pid file is absent or names no process, an
   assert.equal(existsSync(file), false)
 })
 
+test("gone and end remove a settled lost attempt's directory and locked worktree, and keep them while the process still runs", async () => {
+  const { artifacts } = memory()
+  const attempts = join(root, 'attempts-sweep')
+  const repository = repo()
+  const worker = agentWorker(account('claude-code'), artifacts, processSpawner, attempts)
+  const base = git(repository, 'rev-parse', 'HEAD').trim()
+  const worktrees = () => git(repository, 'worktree', 'list', '--porcelain')
+  const leave = (id: string) => {
+    const dir = join(attempts, id.replace(/[^a-z0-9-]/gi, '_'))
+    mkdirSync(join(dir, 'in'), { recursive: true })
+    git(repository, 'worktree', 'add', '--detach', '--quiet', '--lock', join(dir, 'work'), base)
+    return dir
+  }
+  const id = 'attempt:lost-live'
+  const dir = leave(id)
+  const work = join(dir, 'work')
+  const file = pidFileOf(attempts, id)
+  // The CLI of a Host that is gone: a live process leading its group, with the identity the spawner records.
+  const [command, ...args] = recordingPid({ argv: ['sleep', '60'], pidFile: file } as Parameters<typeof recordingPid>[0])
+  const child = spawn(command!, args, { detached: true, stdio: 'ignore' })
+  await appears(file, 'the pid file')
+  const sibling = leave('attempt:lost-other')
+  assert.equal(await worker.gone!(id), false)
+  assert.ok(existsSync(dir) && worktrees().includes(work), 'kept while the process runs')
+  const full = readFileSync(file, 'utf8')
+  writeFileSync(file, String(child.pid))
+  assert.equal(await worker.end!(id), false, 'unverifiable: not signalled')
+  assert.ok(existsSync(dir) && worktrees().includes(work), 'and nothing is removed')
+  writeFileSync(file, full)
+  assert.equal(await worker.end!(id), true)
+  assert.equal(existsSync(dir), false, 'the directory is removed')
+  assert.ok(!worktrees().includes(work), 'and so is the worktree registration')
+  assert.ok(existsSync(sibling) && worktrees().includes(join(sibling, 'work')), "another attempt's leftovers are not touched")
+  assert.equal(await worker.gone!(id), true, 'a second call finds nothing to do')
+  assert.equal(await worker.end!(id), false)
+})
+
+test('gone removes the leftovers of a lost attempt whose process is already gone, and a half-removed one', async () => {
+  const { artifacts } = memory()
+  const attempts = join(root, 'attempts-sweep-gone')
+  const repository = repo()
+  const worker = agentWorker(account('claude-code'), artifacts, processSpawner, attempts)
+  const base = (await git(repository, 'rev-parse', 'HEAD')).trim()
+  const leave = (id: string) => {
+    const dir = join(attempts, id.replace(/[^a-z0-9-]/gi, '_'))
+    mkdirSync(dir, { recursive: true })
+    git(repository, 'worktree', 'add', '--detach', '--quiet', '--lock', join(dir, 'work'), base)
+    return dir
+  }
+  const dir = leave('attempt:lost-1')
+  writeFileSync(join(attempts, 'attempt_lost-1.pid'), '2147483646')
+  assert.equal(await worker.gone!('attempt:lost-1'), true)
+  assert.equal(existsSync(dir), false)
+  assert.ok(!git(repository, 'worktree', 'list', '--porcelain').includes(join(dir, 'work')))
+  // Half removed: a directory without its worktree, and a worktree whose directory was removed.
+  mkdirSync(join(attempts, 'attempt_half'), { recursive: true })
+  assert.equal(await worker.gone!('attempt:half'), true)
+  assert.equal(existsSync(join(attempts, 'attempt_half')), false)
+  const orphan = leave('attempt:orphan')
+  rmSync(orphan, { recursive: true, force: true })
+  assert.equal(await worker.gone!('attempt:orphan'), true)
+  assert.equal(await worker.gone!('attempt:nothing-at-all'), true)
+  // A name outside attemptsDir is never reached.
+  assert.equal(await worker.gone!('../../escape'), true)
+  assert.ok(existsSync(attempts))
+})
+
+test('gone removes the leftovers of a lost attempt whose tree holds read-only directories', async () => {
+  const { artifacts } = memory()
+  const attempts = join(root, 'attempts-readonly')
+  const repository = repo()
+  const worker = agentWorker(account('claude-code'), artifacts, processSpawner, attempts)
+  const base = git(repository, 'rev-parse', 'HEAD').trim()
+  const dir = join(attempts, 'attempt_ro')
+  mkdirSync(dir, { recursive: true })
+  const work = join(dir, 'work')
+  git(repository, 'worktree', 'add', '--detach', '--quiet', work, base)
+  mkdirSync(join(work, 'mod', 'sub'), { recursive: true })
+  writeFileSync(join(work, 'mod', 'sub', 'f.go'), 'package x')
+  chmodSync(join(work, 'mod', 'sub'), 0o500)
+  chmodSync(join(work, 'mod'), 0o500)
+  assert.equal(await worker.gone!('attempt:ro'), true)
+  assert.equal(existsSync(dir), false)
+  assert.ok(!git(repository, 'worktree', 'list', '--porcelain').includes(work))
+})
+
 const pidFileOf = (dir: string, attemptId: string) => join(dir, `${attemptId.replace(/[^a-z0-9-]/gi, '_')}.pid`)
 /** Wait (bounded) until a process is gone. */
 async function dies(pid: number, what: string): Promise<void> {
@@ -897,6 +987,25 @@ test('lazyVersion spawns `<command> --version` once, on first use', async () => 
   assert.deepEqual(spawned, [['/bin/fake', '--version']])
 })
 
+test('lazyVersion asks again after a probe that failed, and keeps the first version it gets', async () => {
+  let spawned = 0
+  const subprocess = {
+    spawn() {
+      spawned += 1
+      if (spawned === 1) throw new Error('ENOENT')
+      return {
+        done: Promise.resolve({ exitCode: 0, signal: null }),
+        collected: { stdout: { readFrom: () => ({ text: 'Google Chrome 999.0.0.0\n', nextOffset: 0, lossy: false }) } },
+      }
+    },
+  } as unknown as Parameters<typeof lazyVersion>[0]
+  const version = lazyVersion(subprocess, '/bin/fake')
+  assert.equal(await version(), '')
+  assert.deepEqual(await Promise.all([version(), version()]), ['Google Chrome 999.0.0.0', 'Google Chrome 999.0.0.0'])
+  assert.equal(await version(), 'Google Chrome 999.0.0.0')
+  assert.equal(spawned, 2)
+})
+
 test('subprocessSpawner keeps the 64 MiB capture limit and marks a cut log in its last line', () => {
   let seenMaxBytes: number | undefined
   const subprocess = {
@@ -1198,6 +1307,69 @@ test('a reopen after a failing check-run@2 writes its tails from the blobs into 
     assert.deepEqual(files, ['failure-1-unit.txt'])
     const text = readFileSync(join(ws.inputs, files[0]!), 'utf8')
     assert.match(text, /--- stdout \(tail\) ---\nAssertionError: 2 !== 3\n\n--- stderr \(tail\) ---\nstderr words\n$/)
+  } finally {
+    await cleanup(ws)
+  }
+})
+
+test("a reopen after a failing citation-check writes each unconfirmed source's passage into in/failure-1-citations.txt", async () => {
+  const { artifacts } = memoryArtifacts(
+    { ...TASK_KIND, content: taskSchema },
+    { ...GIT_TREE_KIND, content: gitTreeSchema },
+    { ...VERDICT_KIND, content: verdictSchema },
+    { ...CITATION_CHECK_KIND, content: citationCheckSchema },
+  )
+  const producer = { type: 'system' as const, ref: 'test' }
+  const input = await task(artifacts, 'fix it', repo())
+  const evidence = (
+    await artifacts.put({
+      ...CITATION_CHECK_KIND,
+      content: {
+        problems: [],
+        results: [
+          { id: 's1', url: 'https://a.example/ok', status: 200, found: true, readable: true, wordRatio: 1, passage: 'found passage' },
+          { id: 's2', url: 'https://b.example/near', status: 200, found: false, readable: true, wordRatio: 0.42, passage: 'the nearest words on page' },
+          { id: 's3', url: 'https://c.example/gone', status: 404, found: false, readable: false, error: 'not found page' },
+        ],
+      },
+      classification: 'local-private',
+      producer,
+    })
+  ).id
+  const subject = (await artifacts.put({ ...TASK_KIND, content: { instructions: 's' }, classification: 'local-private', producer })).id
+  const verdict = (
+    await artifacts.put({
+      ...VERDICT_KIND,
+      content: {
+        subject,
+        criteria: subject,
+        capability: 'research.citations',
+        verifier: { ref: 'v', version: '1' },
+        verdict: 'fail',
+        reason: 'unconfirmed',
+        evidence: [evidence, 'sha256:' + '0'.repeat(64)],
+      },
+      inputs: [subject, evidence],
+      classification: 'local-private',
+      producer,
+    })
+  ).id
+  const req = request({ task: input, failure: verdict }, ['change'])
+  const ws = await prepare(artifacts, req, join(root, 'ws-failure-citations'), undefined, reopen)
+  try {
+    const files = readdirSync(ws.inputs).filter((f) => f.startsWith('failure-'))
+    assert.deepEqual(files, ['failure-1-citations.txt'])
+    const text = readFileSync(join(ws.inputs, files[0]!), 'utf8')
+    assert.ok(!text.includes('s1') && !text.includes('found passage'))
+    assert.match(text, /s2/)
+    assert.match(text, /https:\/\/b\.example\/near/)
+    assert.match(text, /200/)
+    assert.match(text, /42%/)
+    assert.ok(text.includes('the nearest words on page'))
+    assert.match(text, /s3/)
+    assert.match(text, /https:\/\/c\.example\/gone/)
+    assert.ok(text.includes('not found page'))
+    assert.ok(prompt(ws, req).includes(join(ws.inputs, 'failure-1-citations.txt')))
   } finally {
     await cleanup(ws)
   }

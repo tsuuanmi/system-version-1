@@ -142,6 +142,8 @@ The Workflow `research-source` is retired (operator, 2026-12-07; 11 Works, the l
 
 The `system items migrate` command, `migrateItems` and `migrateStatus` are retired (operator, Item i-28): the migration to Item files is done, nothing else called them, and `plan.yaml` now proposes Item YAML only (a base without a tracked `.system/items/` is refused); the stored `status-lines` criteria of earlier plan Works still parse, but `packages/verifiers/src/pinned-item-lines.ts` is deleted (Item i-142): the controller refuses their pin `plan.items-check@1` against version 2 before `verify` runs, so nothing reached the decoder.
 
+`packages/work/src/status-parse.ts`, `parseStatus` and `parseItemLines` are retired (operator, Item i-30): no Item source reads a STATUS.md any more. `ITEM_ID`, the `Item`/`ParsedStatus` types and the dependency helpers (`dependencyProblems`, `cyclic`, `blockedBy`, `blockedText`) moved unchanged into `packages/work/src/item.ts`; the line-only Anchor and Done-when helpers (`anchorProblems`, `titleAnchors`, `pathsOf`, `doneWhenTests`) had no caller left and are deleted. Trend (`git diff --numstat` of `packages/`): non-test source 144 lines added, 378 deleted (-234); test lines 68 added, 239 deleted (-171); docs about 15 lines changed. The stored Task and Work read paths are untouched.
+
 `ProviderErrorKind` values `conversation_lost`, `input_dropped`, `reconciliation_failed`, `internal`, `egress_denied` and `worker_changed` are deleted (`wfail-4`): ported from System 1, nothing raises them.
 
 ## 3. Open work

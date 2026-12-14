@@ -50,7 +50,10 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   link to another, and nothing changes it after its checks;
 - when the Host's systemd user unit exists, it runs the new release's own
   composition with the overlays read from the unit `system init` wrote (`node <entry> --patch <overlay> --dump-config`,
-  where `<entry>` is the `bin` field of the release's `packages/cli/package.json`); when that exits non-zero, it prints
+  where `<entry>` is the `bin` field of the release's `packages/cli/package.json`) and then `--check-config`, which
+  resolves every plugin's `config` through that plugin's own `Config` Schema as the Host does at start (DSH's dump does
+  not validate; it skips a plugin that is disabled, whose `config` holds an expression (`!!js`), or whose module cannot
+  be loaded); when either exits non-zero, it prints
   its output, leaves `current` where it was and exits 1;
 - it checks that commit by a Work, `packages/workflows/verify.yaml` on a task whose
   base is the commit, and prints the Work ID: the evidence, bound to the exact
@@ -65,9 +68,9 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   releases; the first install checks the whole commit. When the release that runs now knows the
   criteria `repo-checks-release-v1`, the check is of the event `release` (a check's `on:`), by a
   workflow `update` writes; otherwise `verify.yaml` (event `pull_request`).
-  This repository's release check runs `upgrade` and `install-guide`, which a Work's
-  checks step does not run; the merge into `dev` (`merge_group`) runs them too, so the
-  release check reuses those passes for the same tree (inst-4,
+  This repository's release check runs `upgrade` and `install-guide`, both
+  `on: [merge_group, release]` with `paths`: a Work's checks step runs them when their `paths` select its files (a
+  change to be merged is also checked on `merge_group`), and the release check reuses a pass for the same tree (inst-4,
   [ADR-0014](../decisions/ADR-0014-checks-in-tiers-by-event.md)); a
   failure there leaves `current` where it was, and `system work report` counts it as a
   late-caught defect;
@@ -91,7 +94,7 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   PATH, and prints the Work ID (a Verdict bound to the commit). When one fails
   it switches `current` back to the release before, asks the Host to run it, and
   names the failed check. A `git show` of that file that ends non-zero stops the
-  update with status 1 and `current` unchanged. Releases other than the current one and the one
+  update and `update --to` alike with status 1 and `current` unchanged. Releases other than the current one and the one
   before are removed;
 - `~/.system/pending-install-check.json` is the Install record
   ([GLOSSARY](../../GLOSSARY.md)): from the first step it names the commit and
@@ -105,15 +108,17 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   passed starts no second release check Work. Another commit's record is
   replaced, and an Install that finishes removes it;
 - the switch first adds to the record the release before, the workflow and
-  `installCheck: pending`; a passed check removes the record, and a failed one
-  or a Host that does not come up switches `current` back and keeps the record
-  without them. When `system update` is killed after the switch (the Host may
+  `installCheck: pending`; a passed check removes the record; a failed check
+  switches `current` back and keeps the record with `installCheck: { work, verdict: 'failed' }` and without
+  `previous` and `workflow`; a Host that does not come up switches `current` back and clears `previous`, `workflow`
+  and `installCheck` (the record keeps the steps that passed). When `system update` is killed after the switch (the Host may
   wait a long time for a running attempt), the Host that starts on that release
   finds the pending check for its own commit and runs
   `system update --finish-pending` itself: the same check and the same switch
   back, with no session. A live `system update` completes its own check, and
   one run again on the commit already current leaves the check to a live
-  updater, and finishes it itself when that updater is gone.
+  updater, and finishes it itself when that updater is gone, naming its own pid in the record
+  while it does, so a Host that starts then leaves the check to it.
 
 While it upgrades the Host starts no new attempt and lets the running ones
 finish; Works can still be submitted and wait. The log lines, exit status,
@@ -186,6 +191,14 @@ system` stops the Host at once and interrupts them. What the Host then runs agai
 for `system work run`, is in [Stop, restart, status](install-and-update.md#stop-restart-status). A release
 refuses a store whose records it does not know only if a later release changed the record schema (`git diff
 <commit>..<later> -- packages/work/src/record.ts packages/artifacts/src` shows it).
+
+### A revert past `check-run@2` (Item i-133; RES-0055)
+
+From the release of Item i-133, `code.required-checks` stores each check run as a `check-run@2` naming two
+`check-output@1` blobs. The release before knows only `check-run@1`: its reuse index and `failedBefore` read every
+`check-run` Artifact and throw `unknown-kind` on a `@2`, so after a revert `code.required-checks` throws until
+the `@2` records are gone. This is a one-way step, settled as one release for a new Artifact kind; the `doctor --store`
+check above does not name these records. Revert past this release only for a store whose `check-run@2` records are removed.
 
 ## The dev branch
 

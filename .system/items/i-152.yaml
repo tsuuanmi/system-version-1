@@ -1,0 +1,68 @@
+title: A submit resent after its admission failed past the record write never
+  overwrites the stored Work
+goal: "Found in the review of packages/work (2026-12-13). `Controller.admit`
+  writes the Work record (`await this.table.put(id, ...)`) and then runs `await
+  decision?.taken()` (deletes the Item's claim) and `this.changed(record)`. If
+  either throws, `Host.submit` rejects; since i-54 the `once` of `submit` never
+  calls `begin`, so `forgetRefusal` drops the commandId from memory. A resend
+  with the same commandId derives the same workId (`workIdOf`) and runs `admit`
+  again: `table.put` replaces the stored record, including every event a
+  `work.run` already appended in between, with a fresh `admitted` record (work
+  lost, and receipts and attempts forgotten). `admit` itself documents that the
+  caller makes sure the workId is not taken, and `once` no longer does. Before
+  i-54 the rejection was remembered in memory and the resend got the same error.
+  Wanted: whatever throws after the record was written, a resend with the same
+  commandId and the same arguments never rewrites the stored record: it answers
+  with the stored Work as it is now (or with the original error), and its events
+  are untouched. Cases: (1) claim delete throws once, then resend: the Work
+  keeps the events a run appended; (2) resend with different arguments:
+  `different arguments` refusal as today; (3) a submit that failed BEFORE the
+  record was written (refused by the gate, a bad spec): still not remembered, a
+  resend is decided again (i-54); (4) two resends at once: one record, no
+  overwrite. Without a commandId every submit is a new Work as today."
+anchors:
+  - path: packages/work/src/controller.ts
+    excerpt: "    await this.table.put(id, workRecordSchema.parse(record))"
+  - path: packages/work/src/controller.ts
+    excerpt: "    await decision?.taken()"
+  - path: packages/work/src/host.ts
+    excerpt: "      return this.lane(`submit ${workId ?? 'new Work'}`, () =>
+      this.controller.admit(admission, { workId, command, decide }))"
+  - path: packages/work/src/host.ts
+    excerpt: "      if (!began() && this.commands.get(commandId) === entry)
+      this.commands.delete(commandId)"
+files:
+  - path: packages/work/src/controller.ts
+    why: admit does not replace a record that exists under the given workId
+  - path: packages/work/src/host.ts
+    why: submit answers a resend whose record exists from that record
+  - path: packages/work/tests/host.test.ts
+    why: claims table whose delete throws once; submit, run, resend
+tests:
+  - path: packages/work/tests/host.test.ts
+    name: a submit resent after its claim delete failed keeps the events of the Work
+      it already wrote
+    redFirst: true
+entryNone: the case needs the claim delete (or the change notice) to throw after
+  the record is written; no CLI, Host or MCP call over real stores can make that
+  write fail. The test calls Host.submit, the same operation the MCP front calls
+doneWhen:
+  - text: after a submit rejected past the record write, a run appended events, and
+      the same commandId is sent again, the stored Work still holds those events
+    test:
+      path: packages/work/tests/host.test.ts
+      name: a submit resent after its claim delete failed keeps the events of the Work
+        it already wrote
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - A refusal that began nothing is still not remembered (i-54)
+  - The Work ID derives from the commandId as today
+  - Two Works for one Item without a commandId are still refused by the gate
+    unless forced
+outOfScope:
+  - Making the claim delete retry
+  - Other operations that use once
+id: i-152
+after:
+  - i-148

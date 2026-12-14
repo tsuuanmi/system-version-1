@@ -1,0 +1,84 @@
+title: A row reloaded during a sign-in leaves the next session busy until the
+  sign-in ends
+goal: "On dev, `BrowserSession.reserve` (packages/runtime-web/src/session.ts)
+  ends the session's own Chrome and returns, and the sign-in then runs its own
+  Chrome on the same profile (`login` in packages/runtime-web/src/index.ts holds
+  the reservation across `webLogin`; `loginRemote` across a remote sign-in).
+  When the row is reloaded meanwhile, the unload effect disposes the session:
+  `dispose()` clears `reserved`, and `ending()` resolves as soon as the
+  session's own Chrome (already ended by `reserve`) is gone, so it does not wait
+  for the sign-in's Chrome. `sessionOf` then creates a new session whose
+  `before` is that `ending()` and whose own `reserved` is unset, so `busy()` is
+  `undefined` and the Worker shows as available. A manual `system workers login`
+  Chrome is not stopped by the unload at all (it runs up to the `login` clock)
+  and a remote one is cancelled without being awaited (`void remote.cancel()`).
+  The next attempt's tab reaches `launch`, where `profileHolder` refuses with
+  `the profile ... is held by a running Chrome (pid N); not launching on it`;
+  that is `browser_failed`, failure `adapter`, so the Account is excluded for
+  that step and the failure is charged as an adapter fault. No second Chrome
+  runs on the profile (the lock check holds), but the routing is wrong. Wanted
+  behaviour: while a sign-in of an Account that the unloaded row started is
+  still running, the new session for the same profile is busy with the same
+  reason the sign-in gave (`busy()` returns it, `tab()` is refused with it and
+  the Worker shows as not available, exactly as for a reservation made on that
+  session itself), and once the sign-in's release is called the new session
+  serves tabs again without another reload. A sign-in that ends before the
+  reload changes nothing. Two reloads in a row: the third session is busy too
+  while the same sign-in runs. A sign-in started after the reload is reserved on
+  the new session as today. The previous release had the same gap; no earlier
+  behaviour is kept. Do not make a session or an attempt wait for the sign-in's
+  end (a manual one can run 30 minutes): it is refused with the reason, like a
+  reserved session is today."
+anchors:
+  - path: packages/runtime-web/src/session.ts
+    excerpt: "    return this.disposed ? DISPOSED : this.reserved"
+  - path: packages/runtime-web/src/session.ts
+    excerpt: "      this.reserved = undefined"
+  - path: packages/runtime-web/src/session.ts
+    excerpt: "  else sessions.set(profile, (session = new BrowserSession(options,
+      session?.ending())))"
+  - path: packages/runtime-web/src/index.ts
+    excerpt: "    const release = await session.reserve(`a sign-in of ${ref} is
+      running`)"
+  - path: packages/runtime-web/tests/session.unit.test.ts
+    excerpt: test('disposing a session whose Chrome is still starting leaves no
+      browser behind, and releases a sign-in reservation', async () => {
+files:
+  - path: packages/runtime-web/src/session.ts
+    why: a session that is disposed while reserved hands its open reservation
+      (reason and release) to the session `sessionOf` makes next, which reports
+      it as busy until released
+  - path: packages/runtime-web/tests/session.unit.test.ts
+    why: pins the reload during a sign-in; the existing dispose test says the
+      reservation is released at dispose, which this changes only for a sign-in
+      still running; read it and keep its other assertions
+tests:
+  - path: packages/runtime-web/tests/session.unit.test.ts
+    name: a session made after a dispose during a sign-in is busy with the sign-in's
+      reason until the sign-in's release
+    redFirst: true
+entryNone: no CLI, Host or MCP call can reload one registered row between a
+  sign-in's reservation and its release with a controlled Chrome; the test
+  drives sessionOf and BrowserSession of this package with the stand-in launcher
+  the file already uses, the objects the Host's login and unload effects call
+doneWhen:
+  - text: "reserve('sign-in') on session A, dispose A, sessionOf for the same
+      profile gives B: `B.busy()` is the sign-in's reason and `B.tab()` fails
+      with it; after A's release is called, `B.busy()` is undefined and
+      `B.tab()` opens a tab"
+    test:
+      path: packages/runtime-web/tests/session.unit.test.ts
+      name: a session made after a dispose during a sign-in is busy with the sign-in's
+        reason until the sign-in's release
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - "A profile is one Chrome at a time: the lock check stays"
+  - Compose lock, tab counting and the idle clock are unchanged
+  - A disposed session still refuses every tab and sign-in (DISPOSED)
+outOfScope:
+  - Stopping a manual sign-in's Chrome on unload
+  - The remote sign-in map (`remotes`) being lost on reload and `loginWait`
+    answering that none runs
+  - Waiting for the sign-in to end
+id: i-164

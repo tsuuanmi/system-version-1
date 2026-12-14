@@ -647,14 +647,14 @@ test("an Attempt through the agent's entry gets its own `system` from the instal
       true,
       'claude-code',
       () => localSandbox(),
-      { agentScript: systemScript('system checks preflight; echo "PATH=$PATH"') },
+      { agentScript: systemScript('system checks preflight; echo "path $PATH"') },
     )
     try {
       const result = await s.worker.run(s.request)
       assert.equal(result.status, 'succeeded', result.reason)
       assert.match(result.message ?? '', /release-ran checks preflight/)
       // The whole PATH baseEnv gave follows the script's directory.
-      const path = /PATH=(\S+)/.exec(result.message ?? '')?.[1] ?? ''
+      const path = /path (\S+)/.exec(result.message ?? '')?.[1] ?? ''
       assert.ok(path.includes('/.system-bin:'), path)
       assert.ok(path.slice(path.indexOf('/.system-bin:') + '/.system-bin:'.length).startsWith(piped.join(':')), path)
     } finally {
@@ -670,7 +670,7 @@ test("an Attempt through the agent's entry gets its own `system` from the instal
 test("an Attempt reads the operator's data path of its repository read-only and gets its variable; another repository's Attempt gets neither", {
   skip,
 }, async () => {
-  const probe = systemScript('echo "V=$DATA_DIR;"; cat "$DATA_DIR/panel.txt"; (echo x > "$DATA_DIR/w.txt") 2>/dev/null && echo "WROTE" || echo "READONLY"')
+  const probe = systemScript('echo "dir $DATA_DIR;"; cat "$DATA_DIR/panel.txt"; (echo x > "$DATA_DIR/w.txt") 2>/dev/null && echo "WROTE" || echo "READONLY"')
   const run = async (entryFor: (repository: string) => string, data: string[]) => {
     const s = await setup(
       (h) => ({ ...realHost(), home: () => h }),
@@ -697,13 +697,13 @@ test("an Attempt reads the operator's data path of its repository read-only and 
     }
   }
   const own = await run((r) => r, [])
-  assert.match(own.message, new RegExp(`V=${own.dir};`))
+  assert.match(own.message, new RegExp(`dir ${own.dir};`))
   assert.match(own.message, /panel-contents/)
   assert.match(own.message, /READONLY/)
   assert.doesNotMatch(own.message, /WROTE/)
   assert.equal(existsSync(join(own.dir, 'w.txt')), false)
   const other = await run(() => join(root, 'another-repository'), [])
-  assert.doesNotMatch(other.message, /V=\/|panel-contents/)
+  assert.doesNotMatch(other.message, /dir \/|panel-contents/)
 })
 
 test("an Attempt cannot see another user's home next to the passwd home, except the data and the toolchain bound from it (Item sbxhome-1)", {
@@ -763,13 +763,13 @@ test("with no install on PATH the Runtime's PATH is the one baseEnv gave", { ski
       true,
       'claude-code',
       () => localSandbox(),
-      { agentScript: systemScript('echo "PATH=$PATH"') },
+      { agentScript: systemScript('echo "path $PATH"') },
     )
     try {
       const result = await s.worker.run(s.request)
       assert.equal(result.status, 'succeeded', result.reason)
       assert.doesNotMatch(result.message ?? '', /\.system-bin/)
-      assert.match(result.message ?? '', new RegExp(`PATH=([^:]*:)*${(saved.path ?? '').split(':')[0]!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
+      assert.match(result.message ?? '', new RegExp(`path ([^:]*:)*${(saved.path ?? '').split(':')[0]!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
     } finally {
       s.close()
     }

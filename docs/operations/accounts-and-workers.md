@@ -81,7 +81,7 @@ A Worker's Attempt gets the same for its own repository through the `runtime-cli
 These validations run only with a Sandbox (the check that a `*_HOME` or `*_DIR` path exists runs without one).
 A revert to the release before loads a row with `checkWritable` (schemastery keeps a key it does not know; checked on 2026-12-08), ignores it and binds no `checkEnv` path; passes made under a writable path are not reused there.
 
-The names allowed, what a `check-run@1` records and `maxConcurrentChecks` (how many
+The names allowed, what a `check-run` records and `maxConcurrentChecks` (how many
 `code.required-checks` runs go at once on the machine) are in the
 [verifiers README](../../packages/verifiers/README.md); the others show as waiting for a check slot in `work show`
 and `system status`.
@@ -112,7 +112,9 @@ waits when no other Account is left, until a later read succeeds. A quota that i
 merely unknown (no window, a web Account) does not make an Account unavailable.
 A step that fails with such a text is an Outside failure with cause `signed-out`.
 An Antigravity Account has no quota read (System runs `agy` only for an attempt), so
-a sign-out is found by a failed attempt, which marks the Account until a later attempt succeeds.
+a sign-out is found by a failed attempt, which marks the Account. While marked the Account is
+unavailable and takes no step, so no later attempt can clear the mark; it ends when the credential
+its `tokenRef` names changes or on `system workers recheck <ref>`.
 
 An attempt that fails with the provider's lock (failure kind `locked`: Antigravity's "disabled in this
 account for violation of Terms of Service") stores the lock under the Account's ref in the `system_agents`
@@ -138,8 +140,8 @@ file the limit is off, and `system doctor` says `cpu pressure: not available`.
 
 `system workers` ends with one line that says whether there is room for more
 parallel Works; `--repo <path>` (repeatable) adds the Ready Items of that
-project's `STATUS.md`. An Item a session has claimed is not Ready, and a
-`STATUS.md` that cannot be read shows its error, not 0. It is information for
+project's `.system/items/` on the integration branch. An Item a session has claimed is not Ready, and a
+repository whose Items cannot be read shows its error, not 0. It is information for
 you: the Host never picks an Item.
 
 ```
@@ -203,6 +205,18 @@ home, so with several attempts at once the last refresh is the one kept.
 A Host that stops with attempts running holds their Account slots until the
 process is gone ([host.md](../architecture/host.md)). If a
 slot never clears, find the process with `pgrep -fa claude` or `pgrep -fa codex`.
+
+## Before a Worker starts
+
+When the verifiers plugin is loaded, an Attempt that has a base worktree runs the checks of the base commit's
+`.system/checks.yaml` that are setup (`setup: true`, or `install` and `build` in a file with no `setup` key) in its
+worktree, one after another, before the Worker's turn (a retry or reopen runs them again in its new worktree).
+They run with the verifier's `checkEnv` and `checkWritable`, so the operator's cache is the one a verify uses; the
+Worker gets no write access to it. They count toward the Attempt's time limit and stall clock, and a cancel stops
+them. A failing setup check ends the Attempt `failed` with `{kind: 'toolchain', check, cause: 'setup'}` and the Worker
+never starts; that is an Outside failure, retried on another Account and held after three in a row. An Attempt
+whose pnpm `node_modules` was linked from the cache (a sandboxed Account) runs no setup. A file with no setup check,
+no file, or a Host without the verifiers plugin runs nothing.
 
 ## Antigravity Accounts
 
@@ -370,7 +384,9 @@ System's own records: it stores a fixed Research question (a `task@1`, the same
 Artifact ID every time; its answer cites an English Wikipedia page the citation
 verifier can read, so it measures the Website Worker and not a third-party site)
 and runs `packages/workflows/research.yaml` on it once on each registered `web` Account,
-printing one line per Work: Account, Work ID, status, seconds.
+printing one line per Work: Account, Work ID, status, seconds. Each run spends at least one
+prompt of every `web` Account's quota (a reopened step spends more), so the timer's twelve
+runs a day spend at least twelve of each; the cadence is the timer file's.
 
 ```
 packages/runtime-web/bin/web-canary                              # run it now

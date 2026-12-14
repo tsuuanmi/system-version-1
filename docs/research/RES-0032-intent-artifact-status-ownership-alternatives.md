@@ -23,7 +23,7 @@ the System ledger. The desired future relationship is developed in
 System baseline on dev 123741c094c1:
 [PLAN](../../PLAN.md), [.system/items/](../../.system/items/),
 [operator records](../../packages/work/src/operator-records.ts),
-[status parser](../../packages/work/src/status-parse.ts),
+status parser (`packages/work/src/status-parse.ts`, deleted by Item i-30),
 [Work gate](../../packages/work/src/gate.ts),
 [status derivation](../../packages/work/src/status.ts),
 [Project status](../../packages/work/src/project-status.ts),

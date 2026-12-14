@@ -123,7 +123,7 @@ A Worker attempt is not an external effect; external effects are never re-run bl
 ### Input kinds
 
 [src/kinds.ts](src/kinds.ts): `task@1` (`instructions`, optional `base`, optional `context`: Artifacts the Worker
-reads as data, also listed as the task's inputs, optional `item`: the Item of the repository's `STATUS.md`; i-13: the Task of an Item also carries, in `context` and by one line each in its instructions, the results of the Items it names directly in `after` that a succeeded Work on a Workflow with no effect step finished) and
+reads as data, also listed as the task's inputs, optional `item`: the Item of the repository's `.system/items/`; i-13: the Task of an Item also carries, in `context` and by one line each in its instructions, the results of the Items it names directly in `after` that a succeeded Work on a Workflow with no effect step finished) and
 `git-tree@1` (`repository`, `commit`, `tree`, `parent`), registered by this row.
 
 [src/operator-records.ts](src/operator-records.ts): the operator's records: `intent@1` (`title`, Markdown `body`, optional `supersedes`: a stored `intent@1`), what the operator settled with a
@@ -153,10 +153,10 @@ web row's `timeouts` and a verifier's criteria are left out).
 
 - **Failure schema** (`failure@1`, [src/failure.ts](src/failure.ts)): `{ kind, check?, test?, cause?, resetsAt? }`
   with `kind` one of `check`, `timeout`, `quota`, `signed-out`, `adapter`, `toolchain`, `restart`, `conflict`,
-  `load`, `attach`, `no-change`. It rides on the `observed`, `verified`, `effect-observed` and `terminal` events and
+  `load`, `attach`, `no-change`, `site`, `process`, `locked`. It rides on the `observed`, `verified`, `effect-observed` and `terminal` events and
   in the Verdict Artifact (`verdict@1`, an additive optional field).
 - **Outside failure causes** ([src/outside.ts](src/outside.ts)): `quota`, `restart`, `conflict`, `load`,
-  `slow-host`, `attach`, `signed-out`, `toolchain`, `adapter`; an event with no `failure` is `unrecorded`. `flaky` and `process` are placed by `summarize`, not by this module.
+  `base-broken`, `unstable`, `slow-host`, `attach`, `signed-out`, `toolchain`, `adapter`, `site`, `process`, `locked`; an event with no `failure` is placed from its other typed fields (`failures.ts`) and is `unrecorded` only when none places it. `flaky` (and `process` for a `no-change` after a correct change) are placed by `summarize`, not by this module.
 - **Refusals:** `WorkError` ([src/errors.ts](src/errors.ts)) for admission, run, cancel, retry and decide; the Item
   gate's refusals (Ready, Blocked, busy, claimed) come from [src/gate.ts](src/gate.ts); `profileMigration` refuses a
   profile that still patches the rows `agents` or `web-worker` (`system doctor` calls it).
@@ -195,8 +195,8 @@ every Work-changing decision through a commit lane.
 | [`src/next-move.ts`](src/next-move.ts) | The controller's next move as a pure decision over a record and its pinned spec. |
 | [`src/hold.ts`](../cli/src/hold.ts) | `holdDecision`: a pure statement of what a held Work awaits, the options and the command for each (printed by `work show` and `approve`). |
 | [`src/facts.ts`](src/facts.ts) | `factsOf(record)`: what readers ask of a folded Work record, answered once and read-only (the fold is untouched): its Item, `admittedAt`, `lastEventAt`, whether it merged into `dev` and the `mergeCommit`, whether it ended Satisfied, whether it succeeded on a spec with no effect step (`finishedItem`: the admitted event's `effectless`, which finishes its Item though nothing merged), its last Worker Account (and every Account), the Artifact of its last failing verdict and its usage totals (`costKnown` says whether every attempt reported a cost). A module that needs one of these calls it instead of searching the events itself. |
-| [`src/status.ts`](src/status.ts) | A project's status: `parseStatus` (in [`src/status-parse.ts`](src/status-parse.ts), import-free; `strict` throws on any problem; `(after: id, id)` and `(released: id, id)` make an Item Blocked) `itemLines` (done, doing, todo from the Work records, a `done` line naming its Works' Outside failures when there are any) and `itemNote` (what a Worker is told of an Item). |
-| [`src/project-status.ts`](src/project-status.ts) | `projectStatus`: the one STATUS.md reader of the Host (Items, notes and Ready count from one shared `statusContext`; release holds built once by [`src/release-map.ts`](src/release-map.ts), asked only for `released:` dependencies of the repository); see [the runbook](../../docs/operations/using-system.md#the-status-of-a-project). |
+| [`src/status.ts`](src/status.ts) | A project's status: the `Item` types and `blockedBy`/`blockedText` (from [`src/item.ts`](src/item.ts), with `ITEM_ID`, `dependencyProblems` and `cyclic`; `after` and `released` make an Item Blocked), `itemLines` (done, doing, todo from the Work records, a `done` line naming its Works' Outside failures when there are any) and `itemNote` (what a Worker is told of an Item). |
+| [`src/project-status.ts`](src/project-status.ts) | `projectStatus`: the one Item reader of the Host (Items, notes and Ready count from one shared `statusContext`; release holds built once by [`src/release-map.ts`](src/release-map.ts), asked only for `released:` dependencies of the repository); see [the runbook](../../docs/operations/using-system.md#the-status-of-a-project). |
 | [`src/failure.ts`](src/failure.ts) | The failure schema (`failure@1`, `failureSchema`). Producers write it: the checks Verifier into its Verdict, a Runtime adapter into the attempt, the controller for a lost attempt, a hold or a conflict at publish. Standards considered: RFC 9457 problem details, JUnit and TAP, HTTP status semantics; none carries a quota reset or an account state. |
 | [`src/outside.ts`](src/outside.ts) | `outsideCause`: the one place where a recorded failure's fields are classed as an Outside failure ([GLOSSARY](../../GLOSSARY.md)) with its cause (a check's own timeout in a verdict is a change failure unless the base fails it too). It never reads a reason: an event with no `failure` (every record written before the schema, whose `cause` and `rateLimited` marks are no longer read) is `unrecorded` (`unknown` is a failure with fields that are neither Outside nor of the change), and replays and loads as before. |
 | [`src/failures.ts`](src/failures.ts) | The one home of failure classification: `classify` (`{kind, cause, class}` per failure), `isChangeFailure`, `flaky` (one meaning, read from the `flaky` field of a verdict: the Verifier's re-run passed, or another Work passed the same tree) and `failureClass`, the Recurring-failure class from the same fields. |
@@ -205,7 +205,7 @@ every Work-changing decision through a commit lane.
 | [`src/admission.ts`](src/admission.ts) | `AccountAdmission`: the quota waits and their timers (and the default length of a limit), limited Accounts and today's attempt counts; the controller asks it which Account may take a step. |
 | [`src/pressure.ts`](src/pressure.ts) | The CPU pressure reader (`/proc/pressure/cpu`, "some avg60") `AccountAdmission` checks first: above `admission.maxCpuPressure` no Account is asked and the step waits. |
 | [`src/live.ts`](src/live.ts) | `LiveAttempts`: each running Worker attempt's start, last activity and the `progress` its Worker reported (in memory only, never an event), and the stall notice after `stallMinutes` (the row's config, default 10): a `WorkChange` of type `stalled`, once until it reports again. |
-| [`src/gate.ts`](src/gate.ts) | The Item gate: `readStatus` (`STATUS.md` on `dev`, git behind one function a test replaces), and the one answer to "may this Item get a Task, a Claim or a Work?" (Ready, Blocked, busy, claimed; the Claim table; every refusal message). `Host.submit` reads before the commit lane and decides inside it. |
+| [`src/gate.ts`](src/gate.ts) | The Item gate: `readStatus` (`.system/items/` on `dev`, git behind one function a test replaces), and the one answer to "may this Item get a Task, a Claim or a Work?" (Ready, Blocked, busy, claimed; the Claim table; every refusal message). `Host.submit` reads before the commit lane and decides inside it. |
 | [`src/gates.ts`](../effects/src/gates.ts) | Gate paths: a change touching one is held for the Operator's Approval after its checks pass; the list is the `gates:` of `.system/checks.yaml` read from the base commit. |
 | [`src/host.ts`](src/host.ts) | `Host` ([the Host](../../docs/architecture/host.md), H2, in process): takes the Host lock, owns the controller, runs every Work-changing operation through the commit lane, answers repeated `commandId`s from receipts, and recovers on start. `Host.start`, `submit`, `claim`, `run`, `retry`, `cancel`, `decide`, `resume`, `close`, the read-only `view` (`get`, `list`, `replay`, `live`, `claims`...) and `slots` (`uncertain`, `settle`). |
 | [`src/host-lock.ts`](src/host-lock.ts) | `acquireHostLock`: an abstract Unix socket named after the canonical `DSH_HOME` (Linux only). |
@@ -245,6 +245,13 @@ lost attempts are all Worker attempts confirmed gone by `settle()`, with no effe
 [the Host](../../docs/architecture/host.md#start-stop-and-recovery)); any other waits for an explicit `run` or
 `retry`. Unlike `WorkController.run` on its own, which dispatches a lost attempt again at once.
 
+`Host.command(commandId, op, args, act)` gives the same once-per-`commandId` guarantee to the five operations that write outside a
+Work record: `item.new`, `defect.add`, `defect.withdraw`, `artifact.confirm` and `release.approve` (the hashed arguments are the
+params without `commandId`, plus the caller's `operatorId`). Besides the memory, its first successful result is one row
+`{ args, result }` of the `commands` table of the `system_work` domain, read again after a restart. The table grows one row per
+such write and is never pruned. A refusal is kept in memory only. If the row's write fails after the act succeeded, the result
+rejects: the act is done but a repeat after a restart would do it again (a small window). `item.claim` and `item.release` stay in memory only.
+
 ### Scheduling and slots
 
 A `drive` dispatches every ready step (pending, every `dependsOn` succeeded) whose Account routing chooses has a free
@@ -256,7 +263,9 @@ report or a slot to be freed. An Account is a Worker's `ref`; a `WorkerPort` off
 `Capabilities.accounts()`, and optionally `signIn(step)` and `recheck()`
 ([ADR-0018](../../docs/decisions/ADR-0018-runtimes-plug-into-the-worker-registry.md) decision 2), called by ref
 through `Capabilities.operateOn`; a Worker without one is "not supported by runtime X". A slot is reserved in the lane
-before `dispatched` is appended and released after `observed` is. Verifier and effect steps take none. Steps that
+before `dispatched` is appended and released after `observed` is. A verifier step takes a check slot of the verifier
+(`check:<ref>`, up to its `maxConcurrentChecks`) when it sets `maxConcurrentChecks` (and a verify waits when none is
+free), and takes none otherwise; an effect step takes none. Steps that
 find no slot wait in memory; a freed slot wakes the waiting Works in Work admission order. A step whose every free
 capable Account is over the quota ceiling waits as `waiting: quota` (no attempt spent) and is tried again when a slot
 frees, at the earliest reset or every 5 minutes, whichever comes first. A cancel, a failed step, a `fail` or `error`

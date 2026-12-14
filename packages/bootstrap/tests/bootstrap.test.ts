@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { bootstrapCheck, formatBootstrap } from '../src/bootstrap.ts'
@@ -196,4 +197,25 @@ test('item 6: the docs check is bounded by the backstop of the caller, wide by d
     undefined,
     'the default backstop does not end a check that is only slow',
   )
+})
+
+test('item 6: the backstop ends the whole group, so a process the script started is gone too', async () => {
+  const pidFile = join(tmpdir(), `bootstrap-backstop-${process.pid}.pid`)
+  const script = `import subprocess, time\np = subprocess.Popen(['sleep', '600'])\nopen(${JSON.stringify(pidFile)}, 'w').write(str(p.pid))\ntime.sleep(600)\n`
+  try {
+    const ended = (await bootstrapCheck(repository({ files: { 'scripts/docs.py': script } }), { docsBackstopMs: 1500 })).find((r) => r.name === 'docs')!
+    assert.match(ended.problem ?? '', /took longer than 1\.5 s/)
+    const pid = Number(readFileSync(pidFile, 'utf8'))
+    for (let i = 0; i < 100; i++) {
+      try {
+        process.kill(pid, 0)
+      } catch {
+        break
+      }
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    assert.throws(() => process.kill(pid, 0), /ESRCH/)
+  } finally {
+    rmSync(pidFile, { force: true })
+  }
 })

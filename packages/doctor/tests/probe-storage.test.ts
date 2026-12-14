@@ -46,3 +46,51 @@ test('probes of one store running together all read back what they wrote', async
   )
   assert.equal(rows.size, 0, 'a probe leaves no record behind')
 })
+
+/** A context whose table throws `fail` from the named call; `calls` records the deletes and closes. */
+function failingStore(fail: 'open' | 'put' | 'get' | 'delete', message: string) {
+  const calls = { deleted: [] as string[], closed: 0 }
+  const boom = () => {
+    throw new Error(message)
+  }
+  const context = {
+    get: (name: string) =>
+      name === 'storage'
+        ? { backend: { get: () => ({}) } }
+        : {
+            open: async () => {
+              if (fail === 'open') boom()
+              return {
+                table: () => ({
+                  put: async () => {
+                    if (fail === 'put') boom()
+                  },
+                  get: () => {
+                    if (fail === 'get') boom()
+                    return undefined
+                  },
+                  delete: async (key: string) => {
+                    calls.deleted.push(key)
+                    if (fail === 'delete') boom()
+                  },
+                }),
+                close: async () => {
+                  calls.closed++
+                },
+              }
+            },
+          },
+  }
+  return { calls, context }
+}
+
+test('a probe whose put or get throws resolves to a failed status carrying the error and still deletes its row', async () => {
+  for (const fail of ['open', 'put', 'get', 'delete'] as const) {
+    const { calls, context } = failingStore(fail, 'SQLITE_BUSY')
+    const status = await probeStorage(context as never)
+    assert.equal(status.ok, false, fail)
+    assert.match(status.detail, /SQLITE_BUSY/, fail)
+    if (fail !== 'open') assert.equal(calls.closed, 1, `${fail}: close ran`)
+    if (fail === 'get') assert.equal(calls.deleted.length, 1, `${fail}: row deleted`)
+  }
+})

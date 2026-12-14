@@ -7,12 +7,12 @@
 //
 // Under a Node older than 24.9 this file still has to load, to pick the newer Node: it statically imports only plain-JavaScript
 // modules of @system/install (service.mjs), and loads everything else after the choice.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { constants, homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { MIN_NODE, hostCommand, installEntry, installRoot, nodeChoice, supervise } from '@system/install/service'
+import { MIN_NODE, hostCommand, installEntry, installProfile, installRoot, nodeChoice, supervise } from '@system/install/service'
 import { remoteUrl } from './remote-url.ts'
 
 const PROFILE = 'system'
@@ -169,7 +169,22 @@ else if (args[0] === 'update' && args[1] === '--finish-pending')
   await finish(await installing(async () => (await import('@system/install')).finishPendingCheck(context)))
 else if (args[0] === 'update')
   await finish(await installing(async () => (await import('@system/install')).runUpdate(context, args.slice(1), () => remoteUrl(repo).catch(() => ''))))
-else if (thin(args)) {
+else if (args.includes('--check-config')) {
+  // Item safeup-2: DSH's composition (`--dump-config`), then each plugin's config through its own Schema; `system update` runs it.
+  const dumped = spawnSync(process.execPath, [dshBin, '--profile', PROFILE, ...args.filter((arg) => arg !== '--check-config'), '--dump-config'], {
+    encoding: 'utf8',
+    env: { ...process.env, DSH_HOME: home },
+    maxBuffer: 1 << 28,
+  })
+  if (dumped.status !== 0) {
+    process.stdout.write(`${dumped.stdout}${dumped.stderr}`)
+    await finish(dumped.status ?? 1)
+  }
+  const { profileLoader, rejectedConfigs } = await import('./config-check.ts')
+  const rejected = await rejectedConfigs(dumped.stdout, profileLoader([profileDir, join(repo, 'packages', 'bundle'), repo]))
+  if (rejected.length > 0) process.stdout.write(`${rejected.map((line) => `config rejected by its plugin's Schema: ${line}`).join('\n')}\n`)
+  await finish(rejected.length > 0 ? 1 : 0)
+} else if (thin(args)) {
   // The Host's thin client does not boot DSH: no profile is needed to ask a Host.
   const { main } = await import('./client.ts')
   // The MCP server is `@system/mcp`'s; the client takes it only for `system mcp`, so `system --help` and every other command do not load it.
@@ -199,5 +214,9 @@ else if (thin(args)) {
       }),
     )
   }
-  await finish(await dsh(['--profile', PROFILE, ...args]))
+  // The doctor boots as the Host's unit does (`--patch <install>/profile.yml`, see init.ts), unless the operator gave a patch of their own.
+  const profile = installProfile(repo, existsSync)
+  const withProfile =
+    args[0] === 'doctor' && profile !== undefined && existsSync(profile) && !args.some((arg) => arg === '--patch' || arg.startsWith('--patch='))
+  await finish(await dsh(['--profile', PROFILE, ...(withProfile ? ['--patch', profile] : []), ...args]))
 }

@@ -27,8 +27,8 @@ goal: "Measured on 2026-12-12 on the installed release: `system status` listed
   adds to `@system/git` (one git process for all of them)."
 anchors:
   - path: packages/work/src/project-status.ts
-    excerpt: "        const problems = anchors.length ? checkAnchors(anchors, (path)
-      => texts.get(path), '') : []"
+    excerpt: "      const problems = checkAnchors(anchors, (path) => texts.get(path),
+      '')"
   - path: packages/work/src/index.ts
     excerpt: "async function anchorProblemsAt(top: string, commit: string, file:
       ItemFile): Promise<string[]> {"

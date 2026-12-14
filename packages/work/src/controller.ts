@@ -217,7 +217,7 @@ export class WorkController implements Core {
       }
     }
     const item = this.itemOf(admission)
-    // The Item gate decides (refuses, or gives the note) from a STATUS.md the Host read before the lane; the controller reads no STATUS.md.
+    // The Item gate decides (refuses, or gives the note) from the Items the Host read before the lane; the controller reads no Item file.
     const decision = item ? options.decide?.(item) : undefined
     // A Task that names an Item is read with the Item's status and its earlier Works added to its context.
     const read = decision ? await this.specs.withNote(input!, decision.note, admission.caller) : input

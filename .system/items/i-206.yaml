@@ -1,0 +1,99 @@
+title: ChatGPT's "Error in message stream" with no answer turn ends the wait as
+  a site error at once
+goal: "Seen live on 2026-12-13: work:97635a09 (investigate on web/chatgpt/2)
+  failed only after 30 minutes with `the wait stage timed out after 1800 s:
+  chatgpt-web: no finished answer, and nothing moved for 1800000 ms`. Its
+  screenshot
+  (sha256:437de5e0196ede01f4a143aa152c51f227151b405162797cf7e295abe9c2fb8d)
+  shows the user's prompt, then, in place of any `ChatGPT said` turn, a red box
+  `Error in message stream` with a `Retry` button. `waitForAnswer`
+  (packages/runtime-web/src/driver/procedures.ts) looks for `answer.error` only
+  inside the newest answer container, and only once the turn count has grown
+  past the baseline; here no assistant turn ever appears, so the loop stays in
+  phase `no new turn` until the inactivity deadline. Wanted: after the prompt is
+  sent, a site error shown in the conversation after the newest user turn, with
+  no new assistant turn, ends the wait at once with the same result as today's
+  site error inside an answer: `site error: the answer did not load`, `kind:
+  'site-error'`, `retryable: true` (attempt failure `{ kind: 'site', cause:
+  'site_error' }`, evidence `siteError: true`, `waitEnded: 'site error'`). The
+  text is matched in the ChatGPT UI map YAML
+  (packages/runtime-web/ui/chatgpt.ui.yaml), the one place AGENTS.md allows UI
+  text; prefer a structural candidate (the box's role or its Retry button scoped
+  to the thread) where the live DOM offers one, and say in the element's
+  description that the DOM was not captured (the snapshot's text is redacted),
+  as `answer.error` does. An older site error further up the thread, before the
+  newest user turn, never ends a new wait. The error inside an answer container
+  (`This response couldn.t load`) keeps working as today. Never click Retry: a
+  resend is the caller's decision (a Worker's prompt is an attempt, AGENTS.md).
+  Keep the UI map N-1: add an element or candidate the previous release's map
+  loader accepts (an element the map does not have stays optional, as
+  `answer.error` is). Gemini's map is out of scope."
+anchors:
+  - path: packages/runtime-web/src/driver/procedures.ts
+    excerpt: "        const container = turns > baseline.turns ? await
+      this.container() : undefined"
+  - path: packages/runtime-web/src/driver/procedures.ts
+    excerpt: "        if (container && answer.error && (await
+      engine.stateIn(answer.error, container))) {"
+  - path: packages/runtime-web/ui/chatgpt.ui.yaml
+    excerpt: "      - { text: { en: '^This response couldn.t load' } }"
+  - path: packages/runtime-web/tests/fake-chatgpt.ts
+    excerpt: "  loadFailure?: boolean"
+  - path: packages/runtime-web/tests/attempt-happy.test.ts
+    excerpt: "test(\"the site's own error answer fails the attempt at once as a site
+      error, and the evidence says so\", { skip, timeout: 60_000 }, async () =>
+      {"
+files:
+  - path: packages/runtime-web/ui/chatgpt.ui.yaml
+    why: an element (or candidates) for the conversation-level stream error after
+      the newest user turn, with its description and live date
+  - path: packages/runtime-web/src/driver/procedures.ts
+    why: waitForAnswer checks that error while no new assistant turn exists, and
+      ends as site-error
+  - path: packages/runtime-web/tests/fake-chatgpt.ts
+    why: an option that shows `Error in message stream` with a Retry button after
+      the user's turn and never adds an answer turn
+  - path: packages/runtime-web/tests/attempt-happy.test.ts
+    why: "new test: the attempt fails at once as a site error on that page"
+  - path: packages/runtime-web/ui/README.md
+    why: name the new element in the table if it adds one
+tests:
+  - path: packages/runtime-web/tests/attempt-happy.test.ts
+    name: a stream error shown after the prompt with no answer turn fails the
+      attempt at once as a site error
+    redFirst: true
+  - path: packages/runtime-web/tests/attempt-happy.test.ts
+    name: the site's own error answer fails the attempt at once as a site error, and
+      the evidence says so
+entryNone: the smoke suite runs with SYSTEM_NO_BROWSER=1 and the package's tests
+  use a headed Chrome stand-in (skipped without one), so no CLI, Host or MCP
+  call can show ChatGPT's stream error. The test runs webWorker's attempt, the
+  one every web Work goes through, on the fake ChatGPT page
+doneWhen:
+  - text: "On the fake page that shows `Error in message stream` after the user's
+      turn and no answer turn, with an answer timeout far above the test's run
+      time, the attempt fails well before that timeout with reason `site error:
+      the answer did not load (retryable)`, failure `{ kind: 'site', cause:
+      'site_error' }` and evidence `siteError: true`; the page's Retry was never
+      clicked and one prompt was sent"
+    test:
+      path: packages/runtime-web/tests/attempt-happy.test.ts
+      name: a stream error shown after the prompt with no answer turn fails the
+        attempt at once as a site error
+  - text: The error inside an answer still fails as before
+    test:
+      path: packages/runtime-web/tests/attempt-happy.test.ts
+      name: the site's own error answer fails the attempt at once as a site error, and
+        the evidence says so
+tier: standard
+invariants:
+  - Retry is never clicked and the prompt is never resent by the driver
+  - A site error above the newest user turn never ends a later wait
+  - UI text is matched only in the UI map YAML
+  - The UI map stays readable by the previous release
+outOfScope:
+  - Gemini's UI map
+  - Retrying the attempt on another Account (the Host's existing retry rules
+    decide)
+  - The inactivity deadline's value
+id: i-206

@@ -257,6 +257,23 @@ test('the commit already current is nothing to do', async () => {
   assert.ok(!m.ran.some((line) => line.includes('corepack') || line.includes('task new')))
 })
 
+test('a rerun that finishes a pending install check of a dead updater records its own pid while the check runs', async () => {
+  const m = machine({ current: SHA })
+  m.written.set(
+    `/i/${PENDING}`,
+    JSON.stringify({ commit: SHA, previous: `releases/${OLD}`, task: 'sha256:task', workflow: '/i/install-check.yaml', updatePid: 2 ** 22 + 1 }),
+  )
+  const seen: unknown[] = []
+  const run = m.deps.run
+  m.deps.run = async (command: string, args: string[], cwd?: string) => {
+    if (args.includes('work') && args.some((a) => a.endsWith('install-check.yaml'))) seen.push(JSON.parse(m.written.get(`/i/${PENDING}`)!).updatePid)
+    return run(command, args, cwd)
+  }
+  assert.equal(await update(m.deps), 0)
+  assert.deepEqual(seen, [process.pid])
+  assert.equal(m.written.has(`/i/${PENDING}`), false)
+})
+
 test('the first install makes current and says how to start the Host, without asking one', async () => {
   const m = machine()
   assert.equal(await update(m.deps), 0)
@@ -894,6 +911,16 @@ test('revert: a failing afterInstall check switches back to the release it left'
   assert.equal(pendingIn(m.written), false)
 })
 
+test("revert: a failed git show of the target's checks file stops with status 1 and changes nothing", async () => {
+  const m = machine({ current: SHA, releases: [OLD, SHA], afterInstall: true, checksShow: 128 })
+  assert.equal(await update({ ...m.deps, to: OLD }), 1)
+  assert.equal(m.links.get('/i/current'), `releases/${SHA}`)
+  assert.equal(m.written.size, 0)
+  assert.equal(m.probes(), 0)
+  assert.ok(!m.ran.some((line) => line.includes('task new') || line.includes('work submit')))
+  assert.ok(m.log.some((l) => l.includes(OLD.slice(0, 12)) && l.includes('checks.yaml') && l.includes('128') && l.includes(`current stays releases/${SHA}`)))
+})
+
 test('revert: the release already current is nothing to do; a Host that never comes up switches back', async () => {
   const same = machine({ current: OLD, releases: [OLD, SHA] })
   assert.equal(await update({ ...same.deps, to: OLD }), 0)
@@ -952,6 +979,27 @@ test('safeup-1: when the new release composes with the Host unit overlays, the u
   assert.equal(await update({ ...m.deps, unit }), 0)
   assert.ok(m.ran.some((line) => line === `${process.execPath} /i/releases/${SHA}/packages/cli/lib/bin.js --patch /i/profile.yml --dump-config`))
   assert.equal(m.links.get('/i/current'), `releases/${SHA}`)
+})
+
+test("safeup-2: system update refuses a profile whose plugin config value the new release's Schema rejects, naming the plugin and key, and current does not move", async () => {
+  const unit = '/h/.config/systemd/user/system.service'
+  const m = machine({ current: OLD })
+  m.written.set(unit, '[Service]\nExecStart=/n /i/current/bin/system --patch /i/profile.yml host\n')
+  const run = m.deps.run
+  const rejection = 'work: approval.confirm expected boolean but got maybe\n'
+  m.deps.run = async (command: string, args: string[], cwd?: string) => {
+    if (command === process.execPath && args[0] === `/i/releases/${SHA}/packages/cli/lib/bin.js` && args.includes('--check-config')) {
+      m.ran.push([command, ...args].join(' '))
+      return { status: 1, stdout: rejection }
+    }
+    return run(command, args, cwd)
+  }
+  assert.equal(await update({ ...m.deps, unit }), 1)
+  assert.equal(m.links.get('/i/current'), `releases/${OLD}`)
+  assert.equal(m.probes(), 0)
+  assert.ok(m.ran.some((line) => line === `${process.execPath} /i/releases/${SHA}/packages/cli/lib/bin.js --patch /i/profile.yml --check-config`))
+  assert.ok(!m.ran.some((line) => line.includes('task new')))
+  assert.ok(m.log.some((line) => line.includes('work: approval.confirm') && line.includes('current stays')))
 })
 
 test('ADR-0024: the updater runs the new release through the bin field of its packages/cli/package.json, and --dump-config too', async () => {

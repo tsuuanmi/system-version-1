@@ -19,6 +19,38 @@ async function outputText(artifacts: Artifacts, id: string | undefined): Promise
 }
 
 /**
+ * A failing `citation-check` evidence Artifact as `in/failure-<n>-citations.txt`: each readable source not found with its HTTP status, word
+ * share and nearest passage, each unreadable source with its error, so the Worker sees what the page says and replaces a dead source.
+ * Returns the new count; any other kind or a missing Artifact writes nothing.
+ */
+function writeCitations(artifacts: Artifacts, ws: Workspace, id: string, n: number): number {
+  const check = artifacts.content<{
+    results: { id: string; url: string; status: number | null; found: boolean; error?: string; readable?: boolean; wordRatio?: number; passage?: string }[]
+  }>(id, 'citation-check')
+  if (!check) return n
+  const blocks: string[] = []
+  for (const r of check.results) {
+    if (r.found) continue
+    const head = [`source: ${r.id}`, `url: ${r.url}`, `status: ${r.status ?? 'none'}`]
+    if (r.readable === false) {
+      blocks.push([...head, `unreadable: ${r.error ?? `HTTP status ${r.status ?? 'none'}`}`, 'replace this source'].join('\n'))
+    } else {
+      blocks.push(
+        [...head, ...(r.wordRatio === undefined ? [] : [`words found: ${Math.round(r.wordRatio * 100)}%`]), 'nearest passage:', r.passage ?? ''].join('\n'),
+      )
+    }
+  }
+  if (!blocks.length) return n
+  const file = `failure-${n + 1}-citations.txt`
+  const text = `citation check: sources whose quote was not confirmed\n\n${blocks.join('\n\n')}\n`
+  const path = join(ws.inputs, file)
+  checkSize(`failure ${file}`, Buffer.byteLength(text))
+  writeFileSync(path, text, { mode: 0o400 })
+  ws.listed.push({ name: `failure-${n + 1}`, where: `${path} (failing citation check: each unconfirmed source's nearest passage, each unreadable source)` })
+  return n + 1
+}
+
+/**
  * Item reopen-1: each failing check-run Artifact of a failing verdict as `in/failure-<n>-<check>.txt` (its command, the commit it ran on,
  * its exit code and output tails), listed by name in the prompt, so a reopened step reads what failed, not only the reason line.
  */
@@ -38,7 +70,10 @@ async function writeFailingChecks(artifacts: Artifacts, ws: Workspace, verdict: 
       stdout?: string
       stderr?: string
     }>(id, 'check-run')
-    if (!run) continue
+    if (!run) {
+      n = writeCitations(artifacts, ws, id, n)
+      continue
+    }
     if (run.exitCode === 0 && !run.timedOut && !run.leftovers?.length) continue
     const file = `failure-${++n}-${run.name.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60)}.txt`
     const text = [

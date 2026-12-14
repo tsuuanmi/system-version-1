@@ -1,0 +1,67 @@
+title: The merge queue follows a moving base up to a wide configured bound, not
+  a constant 3 rounds
+goal: "Found by review of packages/effects at 6227a53c. `mergeIn` loops `for
+  (let round = 0; round < MERGE_ROUNDS; round++)` with `const MERGE_ROUNDS = 3`,
+  and ends with failed('<base> kept moving during 3 merges; run the step
+  again'). Each lost lease means other Works merged into the base, which is
+  progress by others, not a fault of this change; each round reruns the merge
+  re-check, which takes minutes, so with three other merges landing during one
+  re-check a correct change fails. A failed outcome without `rejected` is not
+  retried by `retry.onFail`, so the Work ends failed. AGENTS.md 'No petty
+  failures': every remaining bound is a wide backstop read from config, never a
+  constant. Wanted behaviour: the number of rounds is read from the effects
+  plugin `Config` (a key of the DSH profile plugin config, not of any
+  `.system/*.yaml` file, so the two-release rule does not apply), optional, with
+  a wide default (20) set where the other effects defaults are, described in the
+  schema like `apiBackstopMs`; the loop and the failed reason use that value.
+  Cases: a base that moves in each of 5 rounds and then holds still: the change
+  is merged (applied); a base that moves in every round: failed after the
+  configured number, with the reason naming that number; a profile without the
+  key: the default; a value below 1 is refused by the schema. Two Works at once:
+  each has its own loop. The previous release used 3; a profile that does not
+  set the key now gets the wider default. This Item comes after the one that
+  reads the base once more after the last round."
+anchors:
+  - path: packages/effects/src/github.ts
+    excerpt: const MERGE_ROUNDS = 3
+  - path: packages/effects/src/github.ts
+    excerpt: for (let round = 0; round < MERGE_ROUNDS; round++) {
+  - path: packages/effects/src/index.ts
+    excerpt: "apiBackstopMs: Schema.number()"
+  - path: packages/effects/src/github.ts
+    excerpt: "apiBackstopMs?: number"
+files:
+  - path: packages/effects/src/github.ts
+    why: PublishConfig gets an optional merge-rounds bound; the loop and the failure
+      reason read it, the constant goes
+  - path: packages/effects/src/index.ts
+    why: Config schema key with a wide default and a description
+  - path: packages/effects/tests/github.test.ts
+    why: pins a base that moves in 5 rounds, and the bound
+tests:
+  - path: packages/effects/tests/github.test.ts
+    name: "merge: a base that moves in five rounds is followed and merged; a
+      configured bound ends the loop as failed"
+    redFirst: true
+entryNone: the case needs the base to move during each of several merge rounds,
+  which no CLI, Host or MCP call can time; the test drives the exported
+  githubPublisher with a moving bare remote, the same function the Host calls
+doneWhen:
+  - text: with the base moving in 5 rounds, apply returns applied; with the bound
+      set to 2 and a base moving in every round, it returns failed naming 2
+    test:
+      path: packages/effects/tests/github.test.ts
+      name: "merge: a base that moves in five rounds is followed and merged; a
+        configured bound ends the loop as failed"
+after:
+  - i-174
+intent: 893ca27d3ac8
+tier: standard
+invariants:
+  - No new key in .system/*.yaml or any stored record
+  - A bound is a wide backstop read from config, never a constant
+  - Every git call goes through @system/git
+outOfScope:
+  - What happens after the last round (the previous Item)
+  - Choosing the round bound by elapsed time
+id: i-175

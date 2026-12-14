@@ -117,8 +117,21 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   ID derives from its `commandId`.
 - **Receipts in code (H2):** the receipt is the optional `receipts` field of the Work record, written
   with the event it caused ([work README](../../packages/work/README.md)). A repeat is answered from an index built
-  at start, so it survives a restart; a refusal is remembered only while the Host runs; a `run` cut short has no
-  receipt.
+  at start, so it survives a restart; a `run` cut short has no
+  receipt. A refusal of a command that began nothing is not remembered (i-54): the same `commandId` is decided again, so a refusal whose
+  cause has gone no longer blocks it; a failure after the command began driving its Work is remembered while the Host runs.
+  A `submit` that failed after its Work record was written (i-152) is not remembered either, but its resend never writes the record again: it
+  answers with the stored Work as it is, or is refused when its arguments differ.
+- **Commands outside a Work (i-52):** `item.new`, `defect.add`, `defect.withdraw`, `artifact.confirm` and `release.approve` honour
+  `commandId` through `Host.command`: same check, same refusal and same joining as above, and the first successful result is
+  also kept in the `commands` table of the `system_work` domain, so a repeat after a restart gives the same `i-<n>` (one file)
+  or Artifact ID. A `commandId` whose row a newer release wrote (unreadable here) is refused with `needs a newer release`
+  before the act runs, and the row is left as it is (i-148). `item.claim` and `item.release` stay in memory only.
+- **Repeat after a lost connection (i-53):** each table row says how a repeat is handled: `read`; `once` (the Host honours its
+  `commandId`, in memory or in the table); `idempotent` (a repeat gives the same result by content, `intent.new`, `item.update`,
+  `artifact.put`, `credentials.set`; MCP `idempotentHint`). After `NotAnswering` the client and `system mcp` send again only such a
+  row (a `once` row with its `commandId`); any other write (`item.claim`, `item.release`, `task.new`, `milestone.merge`, the Worker
+  sign-in rows) is sent once and the caller sees the error. The test `every write says how a repeat is handled` lists the exceptions.
 - **Implemented (H3), the socket and the operation table:** `packages/host-protocol`.
   Its README is the protocol (hello, 1 MiB frames, table rows, long calls) and the API reference, the latter generated
   from the
@@ -141,17 +154,17 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
     the Host client over the socket is `client.ts` of `@system/host-protocol`
     (`@system/host-protocol/client`), derived from the
     operation table (one `call(method, params)`; `system mcp` uses its call policy too), `client.ts` its entry, run by
-    the `system` entry for every command but `init`, `host` and `doctor`, without
+    the `system` entry for every command but `init`, `host`, `doctor` and `update`, without
     booting DSH). `buildProgram` is its commands; `doctor` and `host` are a program of their own (`buildHostProgram`),
     run in the DSH process.
   - It reads the Workflow file (a path, or the bare name of a bundled Workflow)
     and sends its contents. A call that changes
-    something carries a fresh `commandId`, sent once more with the same one
-    after a timeout ("not answering": no sign of life from the Host for `CLOCKS.callStallMs`,
+    something carries a fresh `commandId`; only when its row is `idempotent`, or `once` with its `commandId`, it is sent once more
+    (any other write is sent once) after a timeout ("not answering": no sign of life from the Host for `CLOCKS.callStallMs`,
     10 minutes by default; the client pings with `host.alive` while a call is pending,
     so a long call on a live connection is never cut); a write never goes over the
     read-only connection a Host upgrading to other code serves reads on.
-  - Following, exit codes (0, 1, 3, 5, 69, 130), Ctrl-C detaching (or
+  - Following, exit codes (0, 1, 3, 4, 5, 69, 130), Ctrl-C detaching (or
     `--cancel-on-interrupt`) and the "not running" line are in the
     [runbook](../operations/using-system.md#following-a-work-and-detaching).
   - `approve` and `deny` keep the terminal confirmation and send
@@ -194,9 +207,9 @@ reason `signed out`: routing skips it until a later read succeeds, and a step wh
 says `signed-out` is an Outside failure with that cause.
 A Worker attempt that fails with `signed-out` (the Account's sign-in is missing, expired or refused), `toolchain` (no usable Node or pnpm in the sandbox), `adapter`
 (headless tool denial, non-JSON structured final result, or invalid model selection), or `site` (ADR-0031: the Site a
-web Worker drives failed; readers accept it before any producer writes it) is tried again
+web Worker drives failed; `failureOf` in the web Worker writes it, with the causes `send_unknown`, `site_error`, `timeout` and `network`) is tried again
 on another capable Account; when no other Account is left, the Work fails with that reason.
-A `process` failure (ADR-0031: a UI map out of step with its Site) or a `locked` failure (lockkind-1: the provider has locked or disabled the Account; readers accept it before any producer writes it) is tried again on an Account of another
+A `process` failure (ADR-0031: a UI map out of step with its Site) or a `locked` failure (lockkind-1: the provider has locked or disabled the Account; `vendorFailure` in the CLI runtime writes it, with the cause `vendor-text`) is tried again on an Account of another
 Provider (the part of the ref before `/`): every Account of the failed one's Provider is excluded from the step, and
 with none of another Provider left the Work fails and the report counts it under that cause.
 A step reopened after a retryable failure (route-1) is routed first to an Account of a Runtime
@@ -241,7 +254,7 @@ agent session, to run it: one with a verifier run lost, an effect left `intended
 attempt whose process is not confirmed gone. At start the Host also carries on a Work that was only waiting (a slot, a
 quota, a step pending: no lost attempt, no unresolved effect), and one whose held publish the operator approved but whose effect is
 still `absent` (resumeok-1; an `unknown` or `intended` one that does not reconcile to absent is not). A held Work stays held. The third Outside failure in a
-row on a step (`attempt-lost` or `limited`, counted from the Work's events, reset when an attempt of the step finishes)
+row on a step (`attempt-lost`, `limited`, an attach or an adapter failure, counted from the Work's events, reset when an attempt of the step finishes)
 holds the Work instead of dispatching again (cm-2); only a human's Approval or retry goes on.
 
 **Implemented (sc-8):** after recovery `Host.start` runs again, without waiting, each Work whose lost attempts are all
@@ -321,8 +334,8 @@ attempt to do it.
   upgrading, for 3 s before it says "not running", and a client following a
   Work opens a closed connection again once. `system mcp` does the same for a
   call that finds its connection closed by a Host restart: it reconnects (with
-  that retry) and sends the call once more, a write with the `commandId` it made
-  before the first send, so the Host runs it once; a second failure is reported.
+  that retry) and sends the call once more, a `once` write with the `commandId` it made
+  before the first send, so the Host runs it once, an `idempotent` write as it is; a second failure is reported.
   A session keeps `system mcp` for days, so `system mcp` replaces itself
   ([ADR-0035](../decisions/ADR-0035-system-mcp-replaces-itself-and-serves-no-resource-subscriptions.md)):
   it looks at the install's `current` link on every request and every 30 s while idle, and when the link
@@ -374,7 +387,8 @@ guarantees and their tests are in the table below.
    another process the right to run a step. A caller may also cancel a held Work (superseded by another); it is
    refused, naming the step, when an effect of the Work is applied or not known. Approve and deny stay human acts.
    A cancel asked of a running Work lasts only for that run: one the run did not read (it ended held) is forgotten,
-   and a later `decide` or `run` does not apply it.
+   and a later `decide` or `run` does not apply it. A drive that exits with a failure while a cancel is pending records
+   the Work cancelled (i-153) before it throws the failure.
 8. **Operator:** a Work status, actual effect outcome and reason remain explainable after recovery.
 
 The implementation is a **trusted, single-operator prototype**. These invariants address correctness and durability,
@@ -390,7 +404,7 @@ before the code (Charter 12, fixture first).
 | One Host per home (ends the empty lock and stale-lock removal of 2026-11-06: no lock file exists to be empty, stale or moved) | Held for the lock (H2): `a second lock on the same home is refused, naming the home`, `a lock on another home is not refused`, `the home is canonical: a symlink to a held home is the same home`, `after release the home can be taken at once`, `a killed process releases the home by itself` (packages/work/tests/host-lock.test.ts). `system host` (H4a): `host-process.test.ts`, which also holds `the Host ignores the control files of the old mode and leaves them where they are; it makes no control directory` (H4b-2). |
 | No change from a stale copy (ends the stale snapshot of 2026-11-06: one process loads the store, so no second copy exists) | Held for the Host's commands (H2): `no copy of the store outlives its Host: a second Host is refused while one runs a Work, and the next one starts from what the first wrote`, `a cancel and the report of a held attempt in the same turn: both are recorded, in order, and the record replays`, `run and cancel submitted together: the cancel is decided first, so nothing is dispatched`, `two runs of one Work together: one drives it, the other is refused, nothing interleaves`, `writes of different Works never overlap: every change goes through the one lane`, `seed 1` to `seed 20: run, cancel and run again at random moments lose and repeat no event`, `the lane runs one section at a time, in order, and a failure does not block the next`, `a closed Host writes nothing, even when its attempt reports late` (host.test.ts); the controller itself by H1 in packages/work/tests/seam.test.ts. |
 | The five defects of 2026-11-06 stay fixed | The empty lock, stale-lock removal and the stale snapshot are the first two rows. The SQLite store-creation race and the profile config rewrite are in [packages/testing/smoke/README.md](../../packages/testing/smoke/README.md#regressions) (`concurrency.test.ts`, run through the Host). |
-| A lost reply is safe | Held in process (H2): `submitting twice with one commandId gives one Work; its ID derives from the commandId`, `the same run twice dispatches once`, `the same commandId with different arguments is refused`, `a refusal is remembered: the same retry again gives the same error, a different one is refused`, `a receipt is stored in the Work record, in the update of the event that caused it, and survives a restart`, the two cancel receipts and `records written before receipts are still valid; a record with them is too` (host.test.ts). Over the socket (H3): `the same work.submit with the same commandId gives one Work, and another body is refused`, `the same work.run with the same commandId while it runs answers at once and drives it once` (packages/host-protocol/tests/operations.test.ts). |
+| A lost reply is safe | Held in process (H2): `submitting twice with one commandId gives one Work; its ID derives from the commandId`, `the same run twice dispatches once`, `the same commandId with different arguments is refused`, `a refusal is remembered: the same retry again gives the same error, a different one is refused`, `a refusal that began nothing is not remembered: the same commandId is decided again, one that had begun keeps its failure`, `a receipt is stored in the Work record, in the update of the event that caused it, and survives a restart`, the two cancel receipts and `records written before receipts are still valid; a record with them is too` (host.test.ts). Over the socket (H3): `the same work.submit with the same commandId gives one Work, and another body is refused`, `the same work.run with the same commandId while it runs answers at once and drives it once` (packages/host-protocol/tests/operations.test.ts). |
 | Agents cannot approve | Held (H3, authority-1): `an agent connection is refused every operator method, and only those`, which iterates the table so a new row is covered, and `approval.decide needs a human even when its row is opened to agents` (packages/host-protocol/tests/operations.test.ts); the controller refuses an agent's decision too (effects.test.ts). |
 | Recovery is conservative for effects and unknown side effects; a settled Worker attempt is dispatched again | Held (H2, and the slot at H5, see the next row): `a lost Worker attempt confirmed gone at start is dispatched again without work run`, `a lost Worker attempt not confirmed gone is not dispatched again`, `replay is deterministic after automatic re-dispatch and another Host restart adds no event`, `a settled Worker attempt with an effect found absent at start is not dispatched again`, `a lost check (verifier) attempt confirmed gone at start is not dispatched again`, `a Work that finished is not marked, and a held Work stays held`, `an effect left intended is reconciled on start, and an applied one is not applied again`, `an effect found absent on start is published only by an explicit run`, `an effect whose outcome stays unknown holds the Work when it is run` (host.test.ts). The slot held until settled: `a Host killed with two attempts in flight: both are lost, their slots are held until settled, and nothing is dispatched by itself` and `a lost attempt whose Worker cannot confirm it gone keeps its slot` (packages/work/tests/slots.test.ts). |
 | New code replaces the Host without interrupting an attempt | Held (D): `a draining Host starts no new attempt, lets the running one finish, and names the Works it held`, `a Host that starts after a crash runs on the Work that was waiting, and not the one whose attempt was lost`, `a Work already driven when the Host starts is not run twice, and a held Work stays held` (packages/work/tests/upgrade.test.ts); `on new code a supervised Host starts nothing new, finishes its attempt, exits 75, and the next Host serves the new version and runs what was queued` (which includes a client call during the swap), `a client built from the new code upgrades an idle Host at once, and is told to retry`, `a change seen once is not enough: a build still writing the files does not restart the Host`, `a stop while the Host drains exits 0 and leaves nothing to continue`, `a connection retries while the Host is away, and says not running once the time is up` (packages/testing/tests/host-upgrade.test.ts); `the supervisor runs the Host again after exit 75; a Host that fails to come back is tried again, with backoff, three times` (packages/install/tests/service.test.ts). The update hold (inst-2): `inst-2: a Host holding Worker attempts for an update runs a verify-only Work (the release check), starts no Worker step, and starts it once the hold is lifted` (packages/work/tests/upgrade.test.ts), `inst-2: a hold whose update is gone, or one for the commit this Host already runs, holds nothing` (packages/install/tests/upgrade-hold.test.ts). |

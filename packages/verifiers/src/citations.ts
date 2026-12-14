@@ -43,6 +43,11 @@
  * The page text is decoded with the charset the response names: a byte order mark, else the `charset` of
  * Content-Type, else (HTML) a `<meta>` charset in the first 1024 bytes, else UTF-8; a label the platform
  * does not know reads as UTF-8. `contentHash` stays the hash of the raw bytes.
+ *
+ * `citations-v7` (verifier version 10): as v6, except that when at least one source is readable and the
+ * confirmed ratio is below `minConfirmedRatio` the verdict is `fail` (cause `below-ratio`, same reason), not
+ * `inconclusive`, so the Workflow's retry gives the report back to the Worker. With no source readable it
+ * stays `inconclusive` (`unreadable`).
  */
 import { createHash } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
@@ -260,7 +265,7 @@ function decodeCommon(text: string): string {
     .replace(/&#39;|&apos;/g, "'")
 }
 
-const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5', 'citations-v6']
+const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5', 'citations-v6', 'citations-v7']
 const USER_AGENT_V2 = 'System-citation-check/1.0 (+https://github.com/tsuuanmi/System)'
 const MAX_PASSAGE = 300
 
@@ -464,6 +469,25 @@ function decodeText(bytes: Buffer, contentType: string | null, html: boolean): s
 }
 
 /** Follows redirects itself (at most 10), checking every URL before the request. */
+/** Why a fetch threw, from structured fields only: Node's fetch always says `fetch failed` and keeps the cause in `cause` (a `code`, or an AggregateError's `errors`). */
+function fetchFailure(error: unknown): string {
+  const codeOf = (e: unknown): string | undefined => {
+    const code = (e as { code?: unknown } | null)?.code
+    return typeof code === 'string' && code !== '' ? code : undefined
+  }
+  const cause = (error as { cause?: unknown } | null)?.cause
+  const own = codeOf(cause)
+  if (own !== undefined) return own
+  const nested = (cause as { errors?: unknown } | null)?.errors
+  if (Array.isArray(nested)) {
+    const codes = [...new Set(nested.map(codeOf).filter((c): c is string => c !== undefined))]
+    if (codes.length > 0) return codes.join(', ')
+  }
+  const name = (error as Error | null)?.name
+  if (name === 'TimeoutError') return name
+  return (error as Error).message
+}
+
 async function fetchText(
   start: string,
   criteria: CitationCriteria,
@@ -510,7 +534,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
   const producer = { type: 'verifier' as const, ref: 'research.citation-check' }
   return {
     ref: 'research.citation-check',
-    version: '9',
+    version: '10',
     capabilities: ['research.citation-check'],
     accepts: ['file'],
     async criteria({ name }) {
@@ -534,7 +558,8 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
         }
       const problems: string[] = []
       const results: CheckResult[] = []
-      const isV6 = criteria.name === 'citations-v6'
+      const isV7 = criteria.name === 'citations-v7'
+      const isV6 = criteria.name === 'citations-v6' || isV7
       const isV5 = criteria.name === 'citations-v5' || isV6
       const isV4 = criteria.name === 'citations-v4' || isV5
       let parsed: z.infer<typeof sourcesSchemaV4> | undefined
@@ -595,7 +620,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
               ...(readable ? { wordRatio: near.ratio, passage: near.passage } : {}),
             })
           } catch (error) {
-            results.push({ id: source.id, url: source.url, status: null, found: false, error: `fetch failed: ${(error as Error).message}`, readable: false })
+            results.push({ id: source.id, url: source.url, status: null, found: false, error: `fetch failed: ${fetchFailure(error)}`, readable: false })
           }
         }
       }
@@ -613,14 +638,16 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
           producer,
         })
       ).id
-      const result = (verdict: VerifyResult['verdict'], reason: string): VerifyResult => ({
+      /** A verdict that is not a pass records why as `check: citations` and a cause code, so the report places it as a failure of the change. */
+      const result = (verdict: VerifyResult['verdict'], reason: string, cause?: string): VerifyResult => ({
+        ...(cause ? { failure: { kind: 'check', check: 'citations', cause } } : {}),
         verdict,
         reason,
         subject: request.subject,
         criteria: request.criteria,
         evidence: [evidence],
       })
-      if (problems.length) return result('fail', `the sources file is not acceptable: ${problems.join('; ')}`)
+      if (problems.length) return result('fail', `the sources file is not acceptable: ${problems.join('; ')}`, 'sources-file')
       const percent = (r: CheckResult) => `${Math.round((r.wordRatio ?? 0) * 100)}%`
       const unreadable = results.filter((r) => !r.readable).map((r) => `${r.id} (${r.error ?? `HTTP ${r.status}`})`)
       const wrong = counted.filter((r) => !r.found).map((r) => `${r.id} (HTTP ${r.status}, ${percent(r)} of the quote's words, needs ${loose * 100}%)`)
@@ -631,10 +658,14 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
       if (isV5) {
         const empty = counted.filter((r) => (r.wordRatio ?? 0) === 0)
         if (empty.length)
-          return result('fail', `a readable source holds none of its quote's words: ${empty.map((r) => `${r.id} (HTTP ${r.status}, 0%)`).join(', ')}; ${tally}`)
+          return result(
+            'fail',
+            `a readable source holds none of its quote's words: ${empty.map((r) => `${r.id} (HTTP ${r.status}, 0%)`).join(', ')}; ${tally}`,
+            'no-quote-words',
+          )
       }
-      if (confirmedRatio === undefined) return result('inconclusive', `no source could be read: ${unreadable.join(', ')}`)
-      if (confirmedRatio < minConfirmedRatio) return result('inconclusive', `${tally}; ${note}`)
+      if (confirmedRatio === undefined) return result('inconclusive', `no source could be read: ${unreadable.join(', ')}`, 'unreadable')
+      if (confirmedRatio < minConfirmedRatio) return result(isV7 ? 'fail' : 'inconclusive', `${tally}; ${note}`, 'below-ratio')
       return result('pass', note ? `${tally}; ${note}` : `all ${counted.length} quote(s) found at their URLs`)
     },
   }
