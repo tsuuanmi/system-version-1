@@ -577,6 +577,46 @@ test('a capture that makes no progress for the stall limit ends the attempt as a
   assert.equal(steady.status, 'succeeded', steady.reason)
 })
 
+test('a capture given up by the stall clock keeps its workspace until it settles, and the stall result does not wait for it', async () => {
+  const { artifacts } = memoryArtifacts()
+  let release: () => void = () => {}
+  const held = new Promise<void>((r) => (release = r))
+  const heldPuts = new Proxy(artifacts, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      return typeof value === 'function' && String(key).startsWith('put')
+        ? (...args: unknown[]) => held.then(() => value.apply(target, args))
+        : typeof value === 'function'
+          ? value.bind(target)
+          : value
+    },
+  })
+  const req = request(['report'])
+  const dir = join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_'))
+  const result = await runAttempt({
+    artifacts: heldPuts,
+    ref: 'x/y',
+    executor,
+    request: req,
+    dir,
+    stallMs: 100,
+    cancelReason: 'cancelled; stopped',
+    log: () => 'log\n',
+    turn: async (ctx) => {
+      writeFileSync(join(ctx.ws.outputs, 'report'), 'done')
+      ctx.activity()
+      return { usage: { input: 1, output: 1 } } as never
+    },
+  })
+  assert.equal(result.status, 'failed')
+  assert.match(result.reason!, /^attempt stalled: no output for /)
+  assert.equal(result.failure?.kind, 'timeout')
+  assert.equal(existsSync(dir), true, 'the directory stays while the given-up put runs')
+  release()
+  for (let i = 0; i < 500 && existsSync(dir); i++) await new Promise((r) => setTimeout(r, 20))
+  assert.equal(existsSync(dir), false, 'the directory is removed once the put settled')
+})
+
 test('a throwing teardown and a cleanup that cannot remove the directory each log one warning naming the attempt, and the result stands', async () => {
   const secret = 'sk-secret-token-value'
   const parent = join(root, 'warn-parent')

@@ -144,9 +144,13 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     }, o.stallMs)
   }
   // Wait for a call of the Host's own, giving it up when the stall clock fires; a late outcome of the given-up call is ignored.
+  const givenUp: Promise<unknown>[] = []
   const guard = <T>(call: Promise<T>): Promise<T | typeof STALL> => {
     call.catch(() => {})
-    return Promise.race([call, gate])
+    return Promise.race([call, gate]).then((v) => {
+      if (v === STALL) givenUp.push(call)
+      return v
+    })
   }
   const producer = { type: 'worker' as const, ref: o.ref }
   const put = async (data: Uint8Array, mediaType: string) => {
@@ -319,6 +323,21 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     } catch (error) {
       warn('teardown failed', error)
     }
-    if (ws) await cleanup(ws, warn)
+    if (ws) {
+      const w = ws
+      if (givenUp.length === 0) await cleanup(w, warn)
+      else {
+        // The tree is not removed under a call the attempt gave up on: cleanup starts once each has settled, and the result does not wait.
+        // One more stall period without that is a leftover, said once; the directory is removed still if the calls settle later.
+        const left = setTimeout(() => warn('the directory is left: a given-up call has not settled', 'cleanup is waiting for it'), o.stallMs)
+        left.unref()
+        void Promise.allSettled(givenUp)
+          .then(() => {
+            clearTimeout(left)
+            return cleanup(w, warn)
+          })
+          .catch(() => {})
+      }
+    }
   }
 }
