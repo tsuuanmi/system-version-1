@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
+import { createServer as createNetServer } from 'node:net'
 import { existsSync, readdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -1109,20 +1110,30 @@ test('an unreadable page is not counted: 2 readable confirmed and one 404 pass',
   assert.equal(evidence?.confirmedRatio, 1)
 })
 
+/** A loopback port nothing listens on (port 1 is a fetch-restricted "bad port", which fails without a code). */
+const closedPort = () =>
+  new Promise<number>((resolve) => {
+    const s = createNetServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as { port: number }
+      s.close(() => resolve(port))
+    })
+  })
+
 test('the reason names every unconfirmed source with why: quote not found, or unreadable', async () => {
+  const port = await closedPort()
   const { result } = await cite(
     {
       sources: [
         { id: 'ok', url: `${base}/article`, quote: 'system verifies citations', claims: ['c'] },
         { id: 'nf', url: `${base}/article`, quote: 'a sentence the page never says', claims: ['c'] },
-        { id: 'ff', url: 'http://127.0.0.1:1/x', quote: 'system verifies citations', claims: ['c'] },
+        { id: 'ff', url: `http://127.0.0.1:${port}/x`, quote: 'system verifies citations', claims: ['c'] },
       ],
     },
     criteriaWith({ minConfirmedRatio: 0.3 }),
   )
   assert.equal(result.verdict, 'pass', result.reason)
   assert.match(result.reason, /nf \(HTTP 200, 0% of the quote's words/)
-  assert.match(result.reason, /unreadable, not counted: ff \(fetch failed: /)
+  assert.match(result.reason, /unreadable, not counted: ff \(fetch failed: ECONNREFUSED\)/)
 })
 
 test('a ratio outside 0 to 1 is not valid criteria', () => {

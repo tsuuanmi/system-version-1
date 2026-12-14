@@ -342,7 +342,7 @@ is its scratch directory.
   - `pass`: at least `minConfirmedRatio` of the sources are confirmed.
   - `inconclusive`: fewer are.
   - **A pass can include unconfirmed quotes.** The verdict reason names each one and why ("HTTP 200, quote not found",
-    "fetch failed: ..."), and the evidence lists every result, so nothing is hidden.
+    "fetch failed: ECONNREFUSED": the code of the error's cause, or `TimeoutError`, else its message), and the evidence lists every result, so nothing is hidden.
 - **`citations-v2`** (the criteria name picks it).
   - **Criteria:** `minWordMatch` (default 0.8); `minConfirmedRatio` 0.5.
   - **Loose match** (`looseMatch`): page and quote are normalised as above, then split into words (letters and digits,

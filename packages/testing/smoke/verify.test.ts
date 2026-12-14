@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer as createNetServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fakeAgent, repo, systemCli } from '../support/cli.ts'
@@ -151,6 +152,15 @@ after(async () => {
   server.kill()
   rmSync(home, { recursive: true, force: true })
 })
+
+/** A loopback port nothing listens on (port 1 is a fetch-restricted "bad port", which fails without a code). */
+const closedPort = () =>
+  new Promise<number>((resolve) => {
+    const s = createNetServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as { port: number }
+      s.close(() => resolve(port))
+    })
+  })
 
 /** The ID `task new` prints; a command that did not exit 0 fails here, with its stderr, not two calls later as an invalid input. */
 const newId = async (args: string[]) => {
@@ -490,6 +500,21 @@ describe('verify', { concurrency: true }, () => {
       (evidence.envelope.content.results as { found: boolean }[]).map((r) => r.found),
       [true],
     )
+  })
+
+  test('through a real Host, a citation source on a closed port is unreadable with fetch failed: ECONNREFUSED', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      RESEARCH,
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=http://127.0.0.1:${await closedPort()}/`),
+    ])
+    const record = await show(ran.stdout.trim())
+    const verified = record.events.find((e) => e.type === 'verified' && e.stepId === 'citations')!
+    const evidence = await artifact(verified.evidence![0]!)
+    assert.equal((evidence.envelope.content.results as { error?: string }[])[0]?.error, 'fetch failed: ECONNREFUSED', JSON.stringify(evidence))
   })
 
   test('citeaddr-1: through a real Host, a citation whose URL is on 100.100.100.200 is unreachable as an internal address', async () => {
