@@ -1324,6 +1324,52 @@ test('sch-3: pass exits 1 and notifies with cause when the Host does not answer'
   }
 })
 
+test('a follower that rejects host-down while the Pass starts another Item leaves no unhandled rejection and ends the Pass with its report', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'system-pass-home-'))
+  const repo = makeRepo()
+  const listener = await startNotifyListener()
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown) => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+  try {
+    const submitted: string[] = []
+    const host = fakeHost(
+      {
+        status: () => ['[ ] a-1 First - todo: nobody', '[ ] a-2 Second - todo: nobody'],
+        'workers.list': () => ({ registered: ['claude/a'], accounts: [], room: { accounts: 2, free: 2, unknown: [], ready: [] } }),
+        'work.list': () => [],
+        'item.claim': () => ({ who: 'tan', at: 'T' }),
+        'task.new': async ({ item }) => {
+          if (item === 'a-2') await new Promise((done) => setTimeout(done, 50))
+          submitted.push(item!)
+          return { task: `sha256:t-${item}` }
+        },
+        'work.submit': () => ({ id: `work:${submitted.length}` }),
+        'artifact.put': () => ({ id: 'sha256:report-down' }),
+      },
+      {
+        run: async () => {
+          await new Promise((done) => setTimeout(done, 0))
+          throw new NotRunning('socket gone')
+        },
+      },
+    )
+    const file = join(home, 'pass.yaml')
+    writeFileSync(file, `kind: items\nrepositories:\n  - ${repo}\nat: daily\n`)
+    const res = await withNotifyEnv({ url: listener.url }, () => system(['items', 'carry', '--schedule', file], host, home))
+    await new Promise((done) => setTimeout(done, 20))
+    assert.deepEqual(unhandled, [])
+    assert.equal(res.code, 1)
+    assert.match(res.err, /not running/i)
+    assert.equal(listener.received.length, 1)
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+    await listener.close()
+    rmSync(repo, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test('sch-3: pass exits 1 and notifies with cause when a repository status cannot be read', async () => {
   const home = mkdtempSync(join(tmpdir(), 'system-pass-home-'))
   const repo = makeRepo()
