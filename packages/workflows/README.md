@@ -165,7 +165,7 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
 ### Observable outcomes and failures
 
 - An unknown bare name is refused, naming the bundled names and the path alternative.
-- A bare old name (`hygiene`, `integrate`, `plan-items`, `code-checks`, `checks`) is refused, naming its new name (wf-4).
+- A bare old name (`hygiene`, `ship`, `land`, `plan-items`, `code-checks`, `checks`, `critique`) is refused, naming its new name (wf-4); `integrate` is a live Workflow.
 
 -----
 

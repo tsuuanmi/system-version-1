@@ -11,6 +11,7 @@ import { Failure } from '../src/failure.ts'
 import { profileLockPid } from '../src/launch.ts'
 import { BrowserSession } from '../src/session.ts'
 import { failureOf, webWorker } from '../src/worker.ts'
+import { Procedures } from '../src/driver/index.ts'
 import { CHATGPT, MAP } from './chatgpt-site.ts'
 import { account, blocks, idleConfig, memory, root, site, skip, standInSession, web } from './attempt-support.ts'
 
@@ -231,4 +232,63 @@ test('a goto that rejects with a plain Error fails the request as kind network, 
     { signal: ac.signal },
   )
   assert.equal(cancelled.status, 'cancelled')
+})
+
+test('a goto inside checkAuth or openChat that rejects with a plain Error fails the request as kind network', async () => {
+  const config = idleConfig('profile-ask-procedure-goto')
+  const pageOf = (reject: () => Error, succeed = 1) => {
+    let calls = 0
+    return {
+      setDefaultNavigationTimeout: () => {},
+      // The turn's own navigation succeeds; the page stays off the Site's origin, so checkAuth navigates again.
+      goto: async () => {
+        if (++calls > succeed) throw reject()
+      },
+      evaluate: async () => ({ width: 1, height: 1 }),
+      isClosed: () => false,
+      url: () => 'about:blank',
+      frames: () => [],
+      on: () => {},
+      off: () => {},
+      removeListener: () => {},
+    }
+  }
+  const sessionOf = (reject: () => Error) => ({
+    tab: async () => ({
+      page: pageOf(reject),
+      shared: false,
+      facts: () => ({ initial: 0, closedInherited: 0, closedLate: 0, closeFailed: 0 }),
+      check: () => {},
+      compose: async (_s: AbortSignal | undefined, run: () => Promise<unknown>) => run(),
+      release: async () => undefined,
+    }),
+  })
+  const plain = await ask({ site: CHATGPT, web: config, session: sessionOf(() => new Error('net::ERR_CONNECTION_RESET')) as never }, { input: 'hello' })
+  assert.equal(plain.status, 'failed')
+  assert.equal(plain.error?.kind, 'network')
+  assert.deepEqual(failureOf(plain.error as never), { kind: 'site', cause: 'network' })
+
+  const timeout = await ask({ site: CHATGPT, web: config, session: sessionOf(() => new errors.TimeoutError('slow')) as never }, { input: 'hello' })
+  assert.equal(timeout.error?.code, 'timeout')
+
+  const ac = new AbortController()
+  const cancelled = await ask(
+    {
+      site: CHATGPT,
+      web: config,
+      session: sessionOf(() => {
+        ac.abort()
+        return new Error('aborted')
+      }) as never,
+    },
+    { input: 'hello' },
+    { signal: ac.signal },
+  )
+  assert.equal(cancelled.status, 'cancelled')
+
+  // openChat on a page that is not an empty home: the Procedure ends in the same typed failure.
+  const procedures = new Procedures(pageOf(() => new Error('net::ERR_NAME_NOT_RESOLVED'), 0) as never, MAP, { origin: new URL(config.url).origin })
+  const opened = await procedures.openChat()
+  assert.equal(opened.status, 'failed')
+  assert.equal(opened.evidence.error, 'network')
 })

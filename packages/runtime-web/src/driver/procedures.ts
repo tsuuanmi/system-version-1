@@ -10,7 +10,8 @@
  * Nothing is retried here: a prompt that may have been sent (`send` unknown) is never sent again,
  * and a site error is classified (`retryable`), never worked around.
  */
-import type { Locator, Page } from 'patchright-core'
+import { errors, type Locator, type Page } from 'patchright-core'
+import { Failure } from '../failure.ts'
 import { ProviderError } from './core/errors.ts'
 import { sleep } from './core/util.ts'
 import { linksIn, preWrapText } from './ui-ops/answers.ts'
@@ -51,6 +52,8 @@ export interface ProcedureOptions {
   /** How long the page may show nothing of the app (default: the map's `settings.readyMs`); a page still loading is waited for. */
   readyMs?: number
   engine?: EngineOptions
+  /** The caller's signal: a navigation that rejects after it aborted is a cancel, not the network failing. */
+  signal?: AbortSignal
 }
 
 export interface WaitOptions {
@@ -64,6 +67,19 @@ export interface WaitOptions {
 const done = <T>(evidence: Record<string, unknown>, value?: T): Result<T> => ({ status: 'ok', evidence, ...(value !== undefined ? { value } : {}) })
 const failed = <T = undefined>(reason: string, evidence: Record<string, unknown> = {}): Result<T> => ({ status: 'failed', reason, evidence })
 const unknown = <T = undefined>(reason: string, evidence: Record<string, unknown> = {}): Result<T> => ({ status: 'unknown', reason, evidence })
+
+/**
+ * A navigation to the Site. A rejection that is not a timeout, a System error or a cancel is the network failing
+ * (it does not resolve, the connection drops): a site failure, decided by the error's class and the signal.
+ */
+export async function navigated(signal: AbortSignal | undefined, go: () => Promise<unknown>): Promise<void> {
+  try {
+    await go()
+  } catch (error) {
+    if (signal?.aborted || error instanceof errors.TimeoutError || error instanceof ProviderError || error instanceof Failure) throw error
+    throw new ProviderError('network', `the Site could not be reached: ${(error as Error).message.split('\n')[0] ?? ''}`)
+  }
+}
 
 /** An engine failure the page explains: kept as a result with its kind; anything else is the caller's (an abort, a bug). */
 async function expected<T>(run: () => Promise<Result<T>>): Promise<Result<T>> {
@@ -215,7 +231,8 @@ export class Procedures {
     return expected(async () => {
       const { engine, map } = this
       const { auth } = map
-      if (!atOrigin(this.page.url(), this.origin)) await this.page.goto(homeUrl(this.map, this.origin), { waitUntil: 'domcontentloaded' })
+      if (!atOrigin(this.page.url(), this.origin))
+        await navigated(this.options.signal, () => this.page.goto(homeUrl(this.map, this.origin), { waitUntil: 'domcontentloaded' }))
       const holds = async (id: string): Promise<boolean> => !!map.states[id] && (await engine.state(id))
       // A challenge or an error page that shows beside the app is what the page is: they are looked for first.
       const order = [auth.challenge, auth.errorPage, auth.signedIn, auth.signedOut]
@@ -257,7 +274,7 @@ export class Procedures {
    */
   openChat(options: { temporary?: 'required' | 'preferred' } = {}): Promise<Result> {
     return expected(async () => {
-      if (!(await this.newChat())) await this.page.goto(homeUrl(this.map, this.origin), { waitUntil: 'domcontentloaded' })
+      if (!(await this.newChat())) await navigated(this.options.signal, () => this.page.goto(homeUrl(this.map, this.origin), { waitUntil: 'domcontentloaded' }))
       const wanted = options.temporary
       if (!wanted) return done({ temporary: false })
       const entry = this.map.site!.temporaryChat

@@ -897,6 +897,25 @@ test('lazyVersion spawns `<command> --version` once, on first use', async () => 
   assert.deepEqual(spawned, [['/bin/fake', '--version']])
 })
 
+test('lazyVersion asks again after a probe that failed, and keeps the first version it gets', async () => {
+  let spawned = 0
+  const subprocess = {
+    spawn() {
+      spawned += 1
+      if (spawned === 1) throw new Error('ENOENT')
+      return {
+        done: Promise.resolve({ exitCode: 0, signal: null }),
+        collected: { stdout: { readFrom: () => ({ text: 'Google Chrome 999.0.0.0\n', nextOffset: 0, lossy: false }) } },
+      }
+    },
+  } as unknown as Parameters<typeof lazyVersion>[0]
+  const version = lazyVersion(subprocess, '/bin/fake')
+  assert.equal(await version(), '')
+  assert.deepEqual(await Promise.all([version(), version()]), ['Google Chrome 999.0.0.0', 'Google Chrome 999.0.0.0'])
+  assert.equal(await version(), 'Google Chrome 999.0.0.0')
+  assert.equal(spawned, 2)
+})
+
 test('subprocessSpawner keeps the 64 MiB capture limit and marks a cut log in its last line', () => {
   let seenMaxBytes: number | undefined
   const subprocess = {
