@@ -3,7 +3,7 @@ type: operations
 status: active
 reviewed: 2026-11-29
 summary: The scheduled session: the deterministic caller, Schedules, the check before a pass and the notifier.
-covers: [packages/schedule/src/candidates.ts, packages/schedule/src/carry.ts, packages/schedule/src/check.ts, packages/schedule/src/docs-in-step.ts, packages/schedule/src/held.ts, packages/schedule/src/io.ts, packages/schedule/src/lock.ts, packages/schedule/src/notify.ts, packages/schedule/src/pass.ts, packages/schedule/src/report.ts, packages/schedule/src/repository.ts, packages/schedule/src/schedule.ts, packages/schedule/src/scheduled.ts, packages/schedule/src/workflow-choice.ts]
+covers: [packages/schedule/src/candidates.ts, packages/schedule/src/carry.ts, packages/schedule/src/check.ts, packages/schedule/src/docs-in-step.ts, packages/schedule/src/held.ts, packages/schedule/src/io.ts, packages/schedule/src/lock.ts, packages/schedule/src/notify.ts, packages/schedule/src/pass.ts, packages/schedule/src/report.ts, packages/schedule/src/repository.ts, packages/schedule/src/schedule.ts, packages/schedule/src/scheduled.ts, packages/schedule/src/work-schedule.ts, packages/schedule/src/workflow-choice.ts]
 ---
 
 # The scheduled session
@@ -63,7 +63,7 @@ Schedule) is a file `~/.system/schedules/<name>.yaml` (under `SYSTEM_INSTALL` wh
 
 | Key | Meaning |
 | --- | --- |
-| `kind` | `items`: carry the Ready Items of `repositories`. `work`: ask `questions` of one `workflow` (firing it is not built yet: the Pass fails with that cause, and `--check` is refused, a work Schedule has no check). |
+| `kind` | `items`: carry the Ready Items of `repositories`. `work`: ask `questions` of one `workflow` (see [kind: work](#kind-work); `--check` is refused, a work Schedule has no check). |
 | `repositories` | Absolute paths (or `~/...`), in the order the pass reads them. |
 | `at` | One or more systemd calendar expressions (a string or a list); each is checked with `systemd-analyze calendar` when that is on the `PATH`. |
 | `workflow` | `kind: work` only, required: the name of the Workflow. |
@@ -95,6 +95,21 @@ keeps its earlier units.
 Enable a timer with `systemctl --user enable --now system-schedule-<name>.timer`, inspect it with
 `systemctl --user list-timers 'system-schedule-*'` and `journalctl --user -u system-schedule-<name>`, and stop it with
 `systemctl --user disable --now system-schedule-<name>.timer`.
+
+<a id="kind-work"></a>
+### kind: work
+
+`system items carry --schedule <file>` on a work Schedule fires once: it takes `questions[next % length]`, stores a Task whose
+instructions are that question as written (with `repository` when the Schedule names one), submits one Work of the bundled
+`workflow` on it and runs it, then prints `{ schedule, question, work }` and exits 0. It does not wait for the Work, claims no
+Item and merges nothing; read the report with `system work show <id>`.
+
+The position is the file `<install>/schedule-state/<name>.json` (`{ next, work? }`; `SYSTEM_INSTALL` or `~/.system`), written
+atomically after the submit, so a submit the Host refuses leaves it and the next firing retries the same question. While the
+Work in `work` is running or held, a firing prints `<date> <name>: skipped, Work <id> still running`, changes nothing and exits 0
+(so does a firing while another one holds the lock). A Work that ended in any state, or one the Host does not know, does not skip.
+A Host that does not answer within the Pass's wait, an unknown Workflow or a state file that is not JSON of that shape fails the
+firing as a Pass fails (stderr, one notifier line, exit 1); a corrupt state file is kept, never reset.
 
 ## The check before a pass
 

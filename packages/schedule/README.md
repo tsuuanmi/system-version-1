@@ -37,8 +37,8 @@ The package uses the Host client of `@system/host-protocol/client`.
 `~/.system/schedules/<name>.yaml`: `kind: items`, `repositories`, `at`, `maxParallel`, `checkAt` (`ItemsSchedule`; the
 keys, the units `system init` writes for it and how to enable them are in the
 [scheduled session runbook](../../docs/operations/scheduled-session.md#schedules)). `at` and `checkAt` are checked with
-`systemd-analyze calendar` when it is on the `PATH`. `kind: work` (`workflow`, `repository`, `questions`, `at`; `WorkSchedule`) parses and gets its units from `at`; firing it is
-not built yet (the Pass fails with that cause) and `--check` on it is refused.
+`systemd-analyze calendar` when it is on the `PATH`. `kind: work` (`workflow`, `repository`, `questions`, `at`; `WorkSchedule`) parses and gets its units from `at`; a firing
+(`src/work-schedule.ts`) submits one Work for the next question and `--check` on it is refused.
 
 ### Observable outcomes and failures
 
@@ -70,6 +70,7 @@ exit 1. `carryItem` prints one JSON record and exits 0 only when the Item ended 
 | [`src/held.ts`](src/held.ts) | Held Works and how they are worded |
 | [`src/notify.ts`](src/notify.ts) | `notifyPass` |
 | [`src/scheduled.ts`](src/scheduled.ts) | `carrySchedule`, a Schedule file run as a Pass |
+| [`src/work-schedule.ts`](src/work-schedule.ts) | `fireWorkSchedule`, a `kind: work` firing: the position file, the skip while the last Work runs, `task.new` and `work.submit` |
 | [`src/check.ts`](src/check.ts) | `carryCheck` (`--check`) |
 | [`src/schedule.ts`](src/schedule.ts) | `parseSchedule`, `readSchedule` (the Schedule file) |
 | [`src/repository.ts`](src/repository.ts) | A repository's canonical path and whether a Work belongs to it |
@@ -105,4 +106,4 @@ Indirect consumer: nothing directly; a Pass stores the Task from the Item's line
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- **Schedule `kind: work`** — parses and gets its timer units, but firing it is not built yet.
+- **Schedule `kind: work`** — a firing submits one Work and does not wait for it; turning a report into an Item is not built.

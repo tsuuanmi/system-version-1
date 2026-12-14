@@ -1,6 +1,6 @@
 /** The Scheduled session: a Schedule file run as a Pass (or `--check`), every failure turned into stderr, one notifier line and exit 1. */
 import { basename } from 'node:path'
-import { CLOCKS, dshHomeFromEnv } from '@system/work/contract'
+import { CLOCKS, dshHomeFromEnv, installDir } from '@system/work/contract'
 import { errorLine, explain, type HostClient } from '@system/host-protocol/client'
 import { carryCheck } from './check.ts'
 import type { ItemsIo } from './io.ts'
@@ -8,6 +8,7 @@ import { notifyPass } from './notify.ts'
 import { carryPass } from './pass.ts'
 import { singleLine } from './report.ts'
 import { readSchedule } from './schedule.ts'
+import { fireWorkSchedule } from './work-schedule.ts'
 
 /** The part after `scheduled/` that the Host's `item.claim` accepts (packages/host-protocol/src/operations.ts). */
 const SCHEDULE_NAME = /^[A-Za-z0-9._-]+$/
@@ -42,10 +43,12 @@ export async function carrySchedule(host: HostClient, file: string, options: Car
     if (!SCHEDULE_NAME.test(scheduleName))
       throw new Error(`Schedule file ${basename(file)} has a name the Claim refuses: use only letters, digits, '.', '_' and '-' before .yaml`)
     const schedule = readSchedule(file)
-    if (schedule.kind === 'work') throw new Error(options.check ? 'a work Schedule has no check' : 'kind: work firing is not built yet')
-    if (options.check) return await carryCheck(host, schedule.repositories, { home, now }, io)
+    if (schedule.kind === 'work' && options.check) throw new Error('a work Schedule has no check')
+    if (schedule.kind === 'items' && options.check) return await carryCheck(host, schedule.repositories, { home, now }, io)
     const waitForHostMs = options.waitForHostMs ?? positiveEnvMs('SYSTEM_SCHEDULE_HOST_WAIT_MS') ?? CLOCKS.scheduleHostWaitMs
     const waitIntervalMs = options.waitIntervalMs ?? positiveEnvMs('SYSTEM_SCHEDULE_HOST_WAIT_INTERVAL_MS')
+    if (schedule.kind === 'work')
+      return await fireWorkSchedule(host, schedule, { name: scheduleName, install: installDir(), home, now, waitForHostMs, waitIntervalMs }, io)
     return await carryPass(
       host,
       schedule.repositories,
