@@ -30,7 +30,8 @@ anchors:
   - path: packages/cli/src/items-command.ts
     excerpt: "          return carryItem(host, id, options.repo[0] ?? '.', io)"
   - path: packages/schedule/src/pass.ts
-    excerpt: "    io.err(`another pass is already running for ${lock.busy}\\n`)"
+    excerpt: "  for (const repo of lock.busy) io.err(`another pass is already running for
+      ${repo}\\n`)"
 files:
   - path: packages/schedule/src/carry.ts
     why: carryItem takes the repository's Pass lock around its work and returns 0

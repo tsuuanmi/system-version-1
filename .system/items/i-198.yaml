@@ -44,7 +44,8 @@ anchors:
       input: created.task, run: true })).id"
   - path: packages/schedule/src/lock.ts
     excerpt: "export async function acquirePassLock(home: string, repositories:
-      string[]): Promise<{ release(): Promise<void> } | { busy: string }> {"
+      string[]): Promise<{ held: string[]; busy: string[]; release():
+      Promise<void> }> {"
   - path: packages/testing/smoke/schedule-carry.test.ts
     excerpt: "const system = (args: string[], env: Record<string, string> = {}) =>
       cli.run(args, { env: { ...notifier, ...env } })"
