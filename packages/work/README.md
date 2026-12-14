@@ -153,10 +153,10 @@ web row's `timeouts` and a verifier's criteria are left out).
 
 - **Failure schema** (`failure@1`, [src/failure.ts](src/failure.ts)): `{ kind, check?, test?, cause?, resetsAt? }`
   with `kind` one of `check`, `timeout`, `quota`, `signed-out`, `adapter`, `toolchain`, `restart`, `conflict`,
-  `load`, `attach`, `no-change`. It rides on the `observed`, `verified`, `effect-observed` and `terminal` events and
+  `load`, `attach`, `no-change`, `site`, `process`, `locked`. It rides on the `observed`, `verified`, `effect-observed` and `terminal` events and
   in the Verdict Artifact (`verdict@1`, an additive optional field).
 - **Outside failure causes** ([src/outside.ts](src/outside.ts)): `quota`, `restart`, `conflict`, `load`,
-  `slow-host`, `attach`, `signed-out`, `toolchain`, `adapter`; an event with no `failure` is placed from its other typed fields (`failures.ts`) and is `unrecorded` only when none places it. `flaky` and `process` are placed by `summarize`, not by this module.
+  `base-broken`, `unstable`, `slow-host`, `attach`, `signed-out`, `toolchain`, `adapter`, `site`, `process`, `locked`; an event with no `failure` is placed from its other typed fields (`failures.ts`) and is `unrecorded` only when none places it. `flaky` (and `process` for a `no-change` after a correct change) are placed by `summarize`, not by this module.
 - **Refusals:** `WorkError` ([src/errors.ts](src/errors.ts)) for admission, run, cancel, retry and decide; the Item
   gate's refusals (Ready, Blocked, busy, claimed) come from [src/gate.ts](src/gate.ts); `profileMigration` refuses a
   profile that still patches the rows `agents` or `web-worker` (`system doctor` calls it).
@@ -263,7 +263,9 @@ report or a slot to be freed. An Account is a Worker's `ref`; a `WorkerPort` off
 `Capabilities.accounts()`, and optionally `signIn(step)` and `recheck()`
 ([ADR-0018](../../docs/decisions/ADR-0018-runtimes-plug-into-the-worker-registry.md) decision 2), called by ref
 through `Capabilities.operateOn`; a Worker without one is "not supported by runtime X". A slot is reserved in the lane
-before `dispatched` is appended and released after `observed` is. Verifier and effect steps take none. Steps that
+before `dispatched` is appended and released after `observed` is. A verifier step takes a check slot of the verifier
+(`check:<ref>`, up to its `maxConcurrentChecks`) when it sets `maxConcurrentChecks` (and a verify waits when none is
+free), and takes none otherwise; an effect step takes none. Steps that
 find no slot wait in memory; a freed slot wakes the waiting Works in Work admission order. A step whose every free
 capable Account is over the quota ceiling waits as `waiting: quota` (no attempt spent) and is tried again when a slot
 frees, at the earliest reset or every 5 minutes, whichever comes first. A cancel, a failed step, a `fail` or `error`
