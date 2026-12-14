@@ -1,0 +1,112 @@
+title: A kind work Schedule firing submits one Work on the next question and
+  skips while the last runs
+goal: "After i-189 a `kind: work` Schedule parses but `carrySchedule`
+  (packages/schedule/src/scheduled.ts) fails its firing with 'kind: work firing
+  is not built yet'. Wanted (ADR-0046, i-187), `system items carry --schedule
+  <file>` on a work Schedule: read the state file
+  `<install>/schedule-state/<name>.json` (`{ next: number, work?: string }`;
+  install = SYSTEM_INSTALL or ~/.system, as the schedules directory is found;
+  absent = next 0, no work). If `work` is set, ask the Host (`work.show`); when
+  that Work is running or held (any non-ended status), print one stdout line
+  `<date> <name>: skipped, Work <id> still running`, change nothing, exit 0, no
+  notifier line. A previous Work that ended in any state, or that the Host does
+  not know, does not skip. Otherwise question = questions[next %
+  questions.length]; call `task.new` with `instructions: question` (and
+  `repository` when the Schedule names one; none otherwise), then `work.submit`
+  with the Workflow (a bundled name, resolved as the Item path resolves
+  workflows: look at `readWorkflowFile`/`workflowPathFor` in
+  packages/schedule/src/workflow-choice.ts and pass the same shape work.submit
+  takes in carry.ts `prepareWork`) with `input: task, run: true`, then write the
+  state file `{ next: (next % length) + 1, work: <id> }` atomically (write temp,
+  rename; create the directory), then print one JSON line `{ schedule, question:
+  <index>, work: <id> }` and exit 0. The state is written only after a Work is
+  submitted, so a refused submit leaves the position unchanged and the next
+  firing retries the same question. The Host wait is as for a Pass
+  (`waitForHostMs`, `SYSTEM_SCHEDULE_HOST_WAIT_MS`); a Host that does not
+  answer, an unknown Workflow, an unreadable state file (not JSON, wrong shape)
+  is stderr, one notifier line `<date> <name>: pass failed, cause: ...` and exit
+  1 as the existing catch does; a corrupt state file is never silently reset.
+  Two firings at once (a timer firing while a manual run is in progress): a lock
+  file `schedule-state/<name>.lock` taken with the pattern of `acquirePassLock`
+  in packages/schedule/src/lock.ts (read it) makes the second one print the
+  skipped line and exit 0. The question is the Task's instructions as written;
+  no repository Item is claimed and nothing is merged. The previous release
+  refuses kind: work, so there is no earlier behaviour. Update
+  docs/operations/scheduled-session.md (a 'kind: work' subsection: firing, the
+  position file, the skip, where to read the report: `system work show <id>`)
+  and the packages/schedule README source map."
+anchors:
+  - path: packages/schedule/src/scheduled.ts
+    excerpt: "export async function carrySchedule(host: HostClient, file: string,
+      options: CarryScheduleOptions, io: ItemsIo): Promise<number> {"
+  - path: packages/schedule/src/carry.ts
+    excerpt: "  return async () => (await host.call('work.submit', { ...workflow,
+      input: created.task, run: true })).id"
+  - path: packages/schedule/src/lock.ts
+    excerpt: "export async function acquirePassLock(home: string, repositories:
+      string[]): Promise<{ release(): Promise<void> } | { busy: string }> {"
+  - path: packages/testing/smoke/schedule-carry.test.ts
+    excerpt: "const system = (args: string[], env: Record<string, string> = {}) =>
+      cli.run(args, { env: { ...notifier, ...env } })"
+files:
+  - path: packages/schedule/src/work-schedule.ts
+    why: "the firing: state file, skip, task.new, work.submit, position advance"
+    new: true
+  - path: packages/schedule/src/scheduled.ts
+    why: "call the firing for kind: work in place of the not-built failure"
+  - path: packages/schedule/tests/work-schedule.test.ts
+    why: "unit cases over a fake Host: refused submit, corrupt state"
+    new: true
+  - path: packages/testing/smoke/schedule-work.test.ts
+    why: a firing through a real Host with the fake Worker and a stand-in Workflow
+    new: true
+  - path: docs/operations/scheduled-session.md
+    why: "the kind: work firing"
+  - path: packages/schedule/README.md
+    why: source map row
+tests:
+  - path: packages/testing/smoke/schedule-work.test.ts
+    name: firings of a work Schedule take the questions in order and wrap, and a
+      firing skips while its last Work still runs
+    redFirst: true
+  - path: packages/schedule/tests/work-schedule.test.ts
+    name: a refused submit leaves the position; a corrupt state file fails the
+      firing and is kept
+    redFirst: true
+entry: "packages/testing/smoke/schedule-work.test.ts: `system items carry
+  --schedule <file>` through the real CLI and a real Host with the fakes row, a
+  work Schedule whose Workflow the fake Worker can run, three firings over two
+  questions (first, second, first again) then a firing while a running or held
+  Work exists (skipped, exit 0, no new Work in `work list`)"
+doneWhen:
+  - text: Through a real Host, consecutive firings of a work Schedule with two
+      questions submit Works whose Tasks carry question 1, question 2, question
+      1 (the state file shows the position), and a firing while the previous
+      Work is running submits nothing and exits 0
+    test:
+      path: packages/testing/smoke/schedule-work.test.ts
+      name: firings of a work Schedule take the questions in order and wrap, and a
+        firing skips while its last Work still runs
+  - text: A submit the Host refuses leaves the state file unchanged, and a corrupt
+      state file fails the firing (exit 1, one notifier line) and is not
+      overwritten
+    test:
+      path: packages/schedule/tests/work-schedule.test.ts
+      name: a refused submit leaves the position; a corrupt state file fails the
+        firing and is kept
+after:
+  - i-189
+intent: c8daab689223
+tier: standard
+invariants:
+  - "A kind: items Schedule and a Pass behave as before"
+  - "No new key in a stored record or a public .system/* file: the position is
+    the state file under the install"
+  - No sleep or retry loop beyond the existing Host wait; no regex over English
+    text; no hardcoded paths (install from SYSTEM_INSTALL / the existing helper)
+outOfScope:
+  - Turning a report into an Item
+  - Writing the operator's schedule file
+  - Waiting for the Work to end
+  - A --check for a work Schedule
+id: i-198

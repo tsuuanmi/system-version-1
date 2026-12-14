@@ -1,0 +1,114 @@
+title: The research Workflow (and canary) pin citations-v7 and guide the Worker
+  after a failing check
+goal: "Today `packages/workflows/research.yaml` (version 11) pins `criteria:
+  citations-v5`, so a source set below `minConfirmedRatio` ends `inconclusive`
+  and the step `retry: { onFail: [investigate, citations], max: 1 }` never
+  reopens investigate for it; `packages/workflows/canary.yaml` uses
+  research.yaml with `inconclusive: fail`, so the canary just fails. After the
+  Item that adds `citations-v7` (i-193) and the Item that gives the reopened
+  Worker the passage (i-197), wanted: research.yaml pins `citations-v7` and its
+  version becomes 12; canary.yaml follows with no edit (it uses research.yaml;
+  its own version stays unless a test requires otherwise).
+  `packages/workflows/prompts/investigate.md` names `citations-v5` in its last
+  sentence (`(citations-v5) reads every bracket outside code as a source id.`)
+  and becomes `citations-v7`; it also tells a Worker that is given
+  `in/failure.json` and `in/failure-<n>-citations.txt` that each listed source
+  is one the check could not confirm: read the passage, then either replace the
+  quote with a sentence copied word for word from the page, or replace the
+  source with another page that holds it, or drop the claim and the source
+  together (every [id] and every source still matches). Cases: a first attempt
+  whose quotes are mostly absent now fails (below-ratio) and is reopened once
+  with the verdict as `failure`; a second failure ends the Work `failed` (retry
+  max 1); a first attempt with every quote found passes as before; no readable
+  source stays `inconclusive` (held, or failed in canary). research-lanes.yaml
+  and synthesise.yaml (and prompts/synthesise.md) stay on v5: out of scope.
+  RELEASE ORDER (decided from the code):
+  `packages/verifiers/tests/criteria-pins.test.ts` ('Workflows pin only criteria
+  versions the last release knows (Q0 rule)') reads the criteria names of the
+  release branch (`main`) and fails any bundled Workflow that pins a name it
+  lacks, because `system update` checks a release with the running Host's
+  verifiers; so this Item can be merged into dev only after the release that
+  contains i-193 is on main (no `known.add('citations-v7')` N-1 line: that was
+  the earlier citev5-1 shortcut, not wanted here). Stored Works pinned to v5
+  keep reading as before (the criteria Artifact holds its own name)."
+anchors:
+  - path: packages/workflows/research.yaml
+    excerpt: "      criteria: citations-v5"
+  - path: packages/workflows/research.yaml
+    excerpt: "version: 11"
+  - path: packages/workflows/prompts/investigate.md
+    excerpt: (citations-v5) reads every bracket outside code as a source id.
+  - path: packages/testing/smoke/verify.test.ts
+    excerpt: "  const pinned = bundled.replace('criteria: citations-v5', `criteria:
+      ${criteria}`)"
+files:
+  - path: packages/workflows/research.yaml
+    why: criteria citations-v7, version 12
+  - path: packages/workflows/prompts/investigate.md
+    why: name citations-v7 and say how to answer the failure files after a failing
+      citation check
+  - path: packages/testing/smoke/verify.test.ts
+    why: researchPinned replaces whatever citations-vN research.yaml pins (not the
+      literal v5); citev5-1 expects citations-v7; new test cite7-3 that the
+      bundled research Workflow retries once after a v7 below-ratio fail
+  - path: packages/testing/smoke/web-worker-off.test.ts
+    why: the criteria name its research Work records is citations-v7
+  - path: packages/work/tests/workflow.test.ts
+    why: the canary's research.citations criteria is citations-v7
+  - path: packages/work/tests/roles.test.ts
+    why: the investigate instructions state citations-v7 and the failure-file
+      guidance
+  - path: packages/testing/smoke/real-agents.test.ts
+    why: the title that names citations-v5 (and its assertion, if any) follows
+      research.yaml
+  - path: packages/workflows/README.md
+    why: the research and canary lines name citations-v7 and that a below-ratio
+      check is a fail that reopens investigate (lines naming `citations-v5` for
+      research; the lanes and synthesise lines stay)
+  - path: packages/verifiers/README.md
+    why: citations-v5 line `the Research Workflows use v5` and v7 line `no bundled
+      Workflow pins it yet` say research.yaml pins v7
+tests:
+  - path: packages/testing/smoke/verify.test.ts
+    name: "cite7-3: through a real Host, the bundled research Workflow records
+      citations-v7 and reopens investigate once after a below-ratio fail"
+    redFirst: true
+  - path: packages/work/tests/roles.test.ts
+    name: research investigate instructions state the bracket rule of citations-v7
+    redFirst: true
+  - path: packages/work/tests/workflow.test.ts
+    name: "i-4: canary.yaml resolves to research.yaml's steps under `research` and
+      an accept with inconclusive: fail"
+    redFirst: true
+entry: packages/testing/smoke/verify.test.ts cite7-3 (a real Host, `system work
+  submit --workflow packages/workflows/research.yaml` against the fake site with
+  three sources of which one is confirmed and two only partly)
+doneWhen:
+  - text: The bundled research.yaml records criteria `citations-v7`; a Work with one
+      of three readable sources confirmed has a `fail` verdict (below-ratio),
+      investigate is dispatched twice and the Work ends `failed`
+    test:
+      path: packages/testing/smoke/verify.test.ts
+      name: "cite7-3: through a real Host, the bundled research Workflow records
+        citations-v7 and reopens investigate once after a below-ratio fail"
+  - text: "The canary resolves to citations-v7 for research.citations with accept
+      `inconclusive: fail`, and the investigate instructions name citations-v7"
+    test:
+      path: packages/work/tests/roles.test.ts
+      name: research investigate instructions state the bracket rule of citations-v7
+after:
+  - i-193
+  - i-197
+released:
+  - i-193
+intent: c8daab689223
+tier: standard
+invariants:
+  - No Workflow other than research.yaml (and so canary) moves its criteria
+  - A stored Work pinned to citations-v5 keeps its recorded criteria and replays
+  - "The Q0 rule test is not weakened: no known.add line for citations-v7"
+outOfScope:
+  - research-lanes.yaml, synthesise.yaml and prompts/synthesise.md
+  - Any change to packages/verifiers/src
+  - Changing retry max
+id: i-200

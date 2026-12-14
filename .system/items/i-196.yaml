@@ -1,0 +1,80 @@
+title: "`system bootstrap check` ends the docs check's whole process group and
+  bounds no output"
+goal: "Found in `docsCheck` of packages/bootstrap/src/bootstrap.ts. It runs
+  `python3 <script> check` with `execFile`, and on SIGINT/SIGTERM (`onSignal`)
+  or the backstop (`timeout`, `killSignal: 'SIGKILL'`) it kills only that
+  python3 child, not what the script started: a `docs.py` that runs git or
+  another tool leaves those children alive after the command ended (they hold
+  the temporary worktree that is then removed). It also reads output with a
+  fixed `maxBuffer: 16 * 1024 * 1024`: a docs check that prints more fails with
+  ERR_CHILD_PROCESS_STDIO_MAXBUFFER, which the catch turns into `python3 ...
+  check failed` for a reason unrelated to the repository (AGENTS.md: no petty
+  failures, no fixed bound, a wide backstop from config only). Wanted behaviour:
+  (1) the docs check runs in its own process group and every way the check is
+  ended (the signal the command got, the backstop) ends the whole group, so no
+  process the script started outlives `system bootstrap check`; the results
+  already finished are returned with the Interrupted error as today; (2) output
+  is not bounded by a constant: a check that prints more than 16 MiB and exits 0
+  passes, and one that exits non-zero still reports the last lines of its output
+  (the tail kept as today: the last 8 lines of stdout and stderr), without
+  holding all output in memory beyond what the tail needs; (3) the backstop
+  stays (`docsBackstopMs`, from CLOCKS) and says `took longer than <n> s` as
+  today; (4) a script that ends by itself leaves no process behind; (5)
+  `python3` missing still says `python3 is not installed`. The release before
+  had the same single-process kill and the 16 MiB bound; nothing is kept from
+  them."
+anchors:
+  - path: packages/bootstrap/src/bootstrap.ts
+    excerpt: "      maxBuffer: 16 * 1024 * 1024,"
+  - path: packages/bootstrap/src/bootstrap.ts
+    excerpt: "    child?.kill('SIGKILL')"
+  - path: packages/bootstrap/src/bootstrap.ts
+    excerpt: "    const running = promisify(execFile)('python3', [script, 'check'], {"
+  - path: packages/bootstrap/tests/bootstrap.test.ts
+    excerpt: "test('item 6: the docs check is bounded by the backstop of the caller,
+      wide by default, and says so when it is ended', async () => {"
+files:
+  - path: packages/bootstrap/src/bootstrap.ts
+    why: docsCheck starts the script in its own process group, ends the group on a
+      signal or the backstop, and keeps only the tail of the output
+  - path: packages/testing/smoke/bootstrap-check.test.ts
+    why: "smoke through `system bootstrap check`: a docs.py with a grandchild and a
+      docs.py printing more than 16 MiB"
+  - path: packages/bootstrap/tests/bootstrap.test.ts
+    why: the backstop test keeps passing and also asserts the grandchild of a slow
+      script is gone
+tests:
+  - path: packages/testing/smoke/bootstrap-check.test.ts
+    name: a docs check that prints more than 16 MiB and exits 0 passes
+    redFirst: true
+  - path: packages/testing/smoke/bootstrap-check.test.ts
+    name: SIGTERM to `system bootstrap check` ends a process the docs script started
+    redFirst: true
+entry: "packages/testing/smoke/bootstrap-check.test.ts: `system bootstrap check`
+  through the real CLI on a repository whose scripts/docs.py prints a lot, or
+  starts a sleeping grandchild and records its pid"
+doneWhen:
+  - text: a `scripts/docs.py` that prints more than 16 MiB and exits 0 makes the
+      docs item pass
+    test:
+      path: packages/testing/smoke/bootstrap-check.test.ts
+      name: a docs check that prints more than 16 MiB and exits 0 passes
+  - text: after SIGTERM to `system bootstrap check` while the docs script runs, the
+      process the script started (its pid written to a file by the script) no
+      longer exists, and the command ends as interrupted as today
+    test:
+      path: packages/testing/smoke/bootstrap-check.test.ts
+      name: SIGTERM to `system bootstrap check` ends a process the docs script started
+intent: c8daab689223
+tier: standard
+invariants:
+  - The docs check still runs in a temporary worktree of the ref and leaves the
+    repository as it was
+  - The backstop still comes from the caller or CLOCKS and its message is
+    unchanged
+  - Process is found by pid or group, never by a pattern over command lines
+  - No total-time limit added; no fixed output bound
+outOfScope:
+  - bootstrap-plan.ts's own python3 call
+  - The other bootstrap items (1 to 5)
+id: i-196

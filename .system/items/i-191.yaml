@@ -1,0 +1,83 @@
+title: "`system items carry <id>` takes its repository's Pass lock and exits as
+  a Pass overlap does"
+goal: "Today `carryItem` (packages/schedule/src/carry.ts) takes no lock: `system
+  items carry --item`-style carrying (`system items carry <id> --repo R`, wired
+  in packages/cli/src/items-command.ts to `carryItem(host, id, options.repo[0]
+  ?? '.', io)`) runs while a Pass holds R's lock. Both read the Item's status,
+  find no running Work, claim it and submit: the two race on the same Item (a
+  doubled claim or a refused submit, and a Pass that follows the Item that the
+  other carries). Wanted behaviour: `carryItem` takes the Pass lock of its
+  repository (the one `acquirePassLock` in packages/schedule/src/lock.ts gives a
+  Pass for that repository, so a Pass and a `carry <id>` exclude each other, and
+  two `carry <id>` on the same repository exclude each other too) before it
+  reads the status, and releases it when it ends. When the lock is held it does
+  what a Pass does when its repository is held today: writes `another pass is
+  already running for <repo>` on stderr, carries nothing and returns 0. Cases:
+  (1) lock free: unchanged output, exit codes and JSON record; (2) lock held by
+  a Pass or another `carry <id>`: the stderr line, no stdout record, nothing
+  claimed or submitted, exit 0; (3) an Item of another repository is not
+  affected by the lock of this one; (4) two `carry <id>` at once on one
+  repository: one carries, the other says the lock is held; (5) the lock is
+  released on every exit, including a skip, a Host error and an Item that ends
+  held; the kernel releases it when the process is SIGKILLed. The `home` for the
+  lock name comes from the same place `carryPass` gets it (`dshHomeFromEnv()` or
+  the CLI's `home`), no new path. The release before had no lock on this path,
+  so no earlier behaviour is kept for the held case."
+anchors:
+  - path: packages/schedule/src/carry.ts
+    excerpt: "export async function carryItem(host: HostClient, id: string,
+      repoPath: string, io: ItemsIo): Promise<number> {"
+  - path: packages/cli/src/items-command.ts
+    excerpt: "          return carryItem(host, id, options.repo[0] ?? '.', io)"
+  - path: packages/schedule/src/pass.ts
+    excerpt: "    io.err(`another pass is already running for ${lock.busy}\\n`)"
+files:
+  - path: packages/schedule/src/carry.ts
+    why: carryItem takes the repository's Pass lock around its work and returns 0
+      with the overlap line when it is held
+  - path: packages/cli/src/items-command.ts
+    why: passes the home to carryItem as it does to carryPass
+  - path: packages/testing/smoke/schedule-carry.test.ts
+    why: "smoke through the real CLI: `carry <id>` while another process holds the
+      repository's lock"
+tests:
+  - path: packages/testing/smoke/schedule-carry.test.ts
+    name: carrying one Item while another process holds its repository's lock claims
+      nothing and says another pass is running
+    redFirst: true
+  - path: packages/testing/smoke/schedule-carry.test.ts
+    name: carrying one Item with the lock free carries it and releases the lock
+    redFirst: false
+entry: "packages/testing/smoke/schedule-carry.test.ts: `system items carry <id>
+  --repo R` through the real CLI and a real Host, with a second process holding
+  R's lock through `acquirePassLock`"
+doneWhen:
+  - text: while another process holds the lock of repository R, `system items carry
+      <id> --repo R` writes `another pass is already running for <R>` on stderr,
+      prints no record, leaves the Item unclaimed with no Work, and exits 0
+    test:
+      path: packages/testing/smoke/schedule-carry.test.ts
+      name: carrying one Item while another process holds its repository's lock claims
+        nothing and says another pass is running
+  - text: with the lock free, `carry <id>` prints its JSON record and exits as
+      before, and a Pass started afterwards on the same repository is not
+      refused
+    test:
+      path: packages/testing/smoke/schedule-carry.test.ts
+      name: carrying one Item with the lock free carries it and releases the lock
+after:
+  - i-188
+intent: c8daab689223
+tier: standard
+invariants:
+  - The overlap message keeps its words and exit code 0, the same as a Pass
+  - The JSON record and exit codes of a carried or skipped Item are unchanged
+    when the lock is free
+  - "The lock name is the Pass lock's: one lock per canonical repository under
+    the home"
+  - A Pass still adopts running Works of its repository's Items
+outOfScope:
+  - How a Pass takes its locks (i-188)
+  - The `--check` path
+  - Any change to Item choice or claiming rules
+id: i-191
