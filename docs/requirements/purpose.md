@@ -201,9 +201,27 @@ Each criterion names the test that pins it today (`file`: "test name").
   the effect but before it was recorded: reconcile records it, nothing is
   applied again"; "an outcome reconciliation cannot establish holds the Work
   and applies nothing"; `packages/testing/smoke/publish-crash.test.ts`: all three crash points.
-- **Authority:** only a human at a terminal approves; a denial fails the Work.
+- **Authority:** an Approval is the Operator's, and a denial fails the Work. Built
+  today, a person confirms it at a terminal, or through `system mcp` at the
+  client's per-call prompt (`anthropic/requiresUserInteraction`,
+  [ADR-0036](../decisions/ADR-0036-an-approval-may-come-through-system-mcp.md)).
+  A form elicitation ([ADR-0039](../decisions/ADR-0039-an-approval-through-system-mcp-is-confirmed-by-a-form-elicitation.md))
+  is accepted but not built: `packages/mcp/src` sends none. Whether a client
+  shows the prompt is the client's (measured in
+  [MCP clients](../operations/mcp-clients.md)); the Host serves the approval
+  tools only to clients its `approval` policy lists.
+  While the profile sets `approval.confirm: false`
+  ([ADR-0045](../decisions/ADR-0045-approvals-through-mcp-may-skip-the-prompt.md)),
+  the calling session decides under the Operator's standing delegation: that is
+  a delegated Approval, not a per-call human confirmation. An agent or a pipe
+  outside these channels cannot approve. Each Approval records its channel
+  (`terminal`, or `mcp` with the client's name and version); the record does
+  not show whether the prompt was on, so a delegated `mcp` Approval cannot be
+  told apart from a confirmed one afterwards.
   `packages/testing/smoke/publish-approval.test.ts`: "marking the pull request ready waits for a
-  human at a terminal; an agent or a pipe cannot approve".
+  human at a terminal; an agent or a pipe cannot approve";
+  `packages/testing/smoke/authority.test.ts`: "mcpappr-4: ..." (prompted) and
+  "mcpnoask-1: ..." (`approval.confirm` false, recorded with channel `mcp`).
   `packages/runtime-cli/tests/runtimes.test.ts`: "an attempt's git over ssh is refused by GIT_SSH_COMMAND, without a
   network" (a Guardrail against accident, not a sandbox: an agent that unsets the variable gets past it). Egress limits:
   not pinned.

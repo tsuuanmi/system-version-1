@@ -135,8 +135,9 @@ the Work. **`system work retry --step <id>`** reruns a Worker step of failed,
 cancelled or held Work and resets every step after it, so a verdict never
 outlives its subject. On a verify step it asks the verifier again on the same
 subject with the same pinned criteria (PROP-0006 "verify again", [retired](../governance/retired.md)), as after a
-check failed for a reason outside the change; only a human asks it, so no
-agent keeps the luckiest of several runs; the earlier verdict stays in
+check failed for a reason outside the change; only the Operator asks it (a
+caller session only under ADR-0045's delegation), so no agent keeps the
+luckiest of several runs on its own; the earlier verdict stays in
 the record and no longer counts.
 The Host asks again by itself, once, for a Work held on an `inconclusive` verdict whose verifier's
 check environment (`VerifierPort.environment`, recorded in the verdict's `environment`) differs from the
@@ -197,9 +198,11 @@ retried.
 **Operator decisions:** Work held for an inconclusive verdict, an effect that
 needs approval, or `approval: operator` records the step it awaits.
 `system approve` / `system deny` record a `decided` event and run on or fail
-the Work; they need a human at a terminal (ADR-0004 decision 3).
+the Work; they are the Operator's, at a terminal (ADR-0004 decision 3) or through `system mcp`
+at the client's per-call prompt (ADR-0036), or delegated to the calling session under ADR-0045;
+ADR-0039's form elicitation is accepted, not built.
 
-**Outcomes:** every step done and every required verdict `pass` is
+**Terminal states:** every step done and every required verdict `pass` is
 `succeeded`; any `fail` or `error` verdict, a failed step, or a Worker missing
 at run time is `failed`; an `inconclusive` verdict or `approval: operator` is
 `held` for the operator. Missing evidence is never a pass, with or without an
