@@ -165,7 +165,7 @@ tool choices and validation rules.
 | Worker execution | coding adapter and tools | research adapter and search/tools |
 | Result artifact | patch/commit or checked tree | report + source references |
 | Verification | test results, review/landing policy | provenance and citation/claim checks |
-| Outcome | approved result, optionally landing | accepted report |
+| Accepted result | approved result, optionally landing | accepted report |
 
 Do not create a second engine just because the research workflow uses
 different tools and result formats. This is a release-blocking MVP proof.

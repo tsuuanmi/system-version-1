@@ -110,7 +110,8 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   command says once on stderr that it waits for the upgrade. A Host that is not
   running keeps the bound, and a caller without `onUpgrading` (the update's
   probe, `system mcp`) gets the refusal when the bound passes.
-- **Caller.** Every call records its caller: human at a terminal or agent.
+- **Caller.** Every call records its caller: human (at a terminal, or
+  through `system mcp`, recorded with channel `mcp`) or agent.
 - **Receipts.** `submit`, `run`, `retry`, `cancel` and `approve` carry a
   client `commandId`. A repeated `commandId` returns the stored result. The
   same `commandId` with different arguments is refused. A submitted Work's

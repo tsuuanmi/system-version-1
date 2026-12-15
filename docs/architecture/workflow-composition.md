@@ -197,9 +197,10 @@ retried.
 **Operator decisions:** Work held for an inconclusive verdict, an effect that
 needs approval, or `approval: operator` records the step it awaits.
 `system approve` / `system deny` record a `decided` event and run on or fail
-the Work; they need a human at a terminal (ADR-0004 decision 3).
+the Work; they are the Operator's, at a terminal (ADR-0004 decision 3) or through `system mcp`
+(ADR-0036, ADR-0039; delegated to the calling session under ADR-0045).
 
-**Outcomes:** every step done and every required verdict `pass` is
+**Terminal states:** every step done and every required verdict `pass` is
 `succeeded`; any `fail` or `error` verdict, a failed step, or a Worker missing
 at run time is `failed`; an `inconclusive` verdict or `approval: operator` is
 `held` for the operator. Missing evidence is never a pass, with or without an
