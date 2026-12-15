@@ -5,10 +5,10 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
-import { subprocessSpawner, type Confiner } from '@system/attempt'
+import type {} from '@deepseek-ai/dsh-subprocess' // the Context type of ctx.subprocess
+import { subprocessSpawner, type AttemptSetupHook, type Confiner } from '@system/attempt'
 import type { Artifacts } from '@system/artifacts/contract'
-import type { Capabilities } from '@system/work/contract'
+import type {} from '@system/work/contract' // the Context type of ctx.capabilities
 import {
   CHECKS_KIND,
   CHECK_OUTPUT_KIND,
@@ -93,7 +93,7 @@ export const Config: Schema<Config> = Schema.object({
 })
 
 export function apply(ctx: Context, config: Config): void {
-  const capabilities = ctx.get('capabilities') as Capabilities
+  const capabilities = ctx.get('capabilities')!
   const artifacts = ctx.get('artifacts') as Artifacts
   // `ctx.sandbox` is DSH's (the `sandbox-local` row); read when a check runs, so a check with none mounted is refused, never run unconfined.
   const sandbox = () => ctx.get('sandbox') as Confiner | undefined
@@ -111,7 +111,7 @@ export function apply(ctx: Context, config: Config): void {
     capabilities.registerVerifier(
       requiredChecks({
         artifacts,
-        spawner: subprocessSpawner(ctx.get('subprocess') as SubprocessRuntime),
+        spawner: subprocessSpawner(ctx.get('subprocess')!),
         checkEnv: config.checkEnv,
         checkWritable: config.checkWritable,
         maxConcurrentChecks: config.maxConcurrentChecks,
@@ -121,7 +121,7 @@ export function apply(ctx: Context, config: Config): void {
         procRoot: config.procRoot,
       }),
     ),
-    capabilities.registerVerifier(installCheck(artifacts, subprocessSpawner(ctx.get('subprocess') as SubprocessRuntime))),
+    capabilities.registerVerifier(installCheck(artifacts, subprocessSpawner(ctx.get('subprocess')!))),
     capabilities.registerVerifier(
       citationCheck(artifacts, {
         internalHosts: config.citationInternalHosts,
@@ -141,10 +141,10 @@ export function apply(ctx: Context, config: Config): void {
   ctx.provide(
     'attemptSetup',
     attemptSetup({
-      spawner: subprocessSpawner(ctx.get('subprocess') as SubprocessRuntime),
+      spawner: subprocessSpawner(ctx.get('subprocess')!),
       checkEnv: config.checkEnv,
       checkWritable: config.checkWritable,
       sandbox,
-    }),
+    }) satisfies AttemptSetupHook,
   )
 }

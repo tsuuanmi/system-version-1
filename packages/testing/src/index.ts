@@ -26,7 +26,7 @@ export interface Config {
 const VERDICTS = ['pass', 'fail', 'inconclusive', 'error'] as const
 
 export function apply(ctx: Context, config: Config = {}): void {
-  const capabilities = ctx.get('capabilities') as Capabilities
+  const capabilities = ctx.get('capabilities')!
   const artifacts = ctx.get('artifacts') as Artifacts
   const dispose = [
     artifacts.registerKind({
