@@ -210,3 +210,19 @@ restart protocol in [Host](host.md#start-stop-and-recovery) and upgrading in
 ([ledger](../governance/retired.md); its sources are listed in
 [ADR-0001](../decisions/ADR-0001-control-plane-on-dsh.md#evidence-and-follow-up)); the tests are the
 [Charter's](../requirements/purpose.md#success-means).
+
+## Client, execution and protocol boundaries (clarification, 2026-12-15)
+
+The control plane is **client-agnostic** and **provider-agnostic**, not a replacement for a client UI or agent runtime. The operator currently uses Claude clients through `system mcp`; MCP is the caller-facing interoperability boundary, with Host authorization enforced independently of client presentation. A future UI, ACP client, remote runtime or terminal manager is an adapter, not a new source of truth. [MCP client measurements](../operations/mcp-clients.md) describe feature-specific limitations.
+
+Keep protocol responsibilities separate:
+
+| Boundary | Prefer existing standard/foundation | System-specific responsibility |
+|---|---|---|
+| Caller -> System | MCP tools, resources, Tasks where negotiated; no bespoke caller protocol | Authorization, identity, admission, approvals and durable state |
+| Agent runtime -> agent client (where supported) | ACP; evaluate capability negotiation and session semantics per provider | Adapt observations to Work/Attempt and Artifact contracts; ACP is **not** a replacement for MCP |
+| Plugin composition/lifecycle | DSH/Cordis pinned host, service injection, config and lifecycle | Capability contracts, policies and safe in-flight Work handling |
+| CLI or provider-specific execution | Existing vendor CLI/API or adapter, not a pretend universal session API | Provider-instance identity, eligibility, evidence and safe retry |
+| Remote workspace/terminal | Existing tools (Herdr, Paradev, Paseo, T3 Code, Orca) when fit is proven | One authoritative Work ledger, exact-subject verification and reconciliation |
+
+Before adding a protocol bridge, record upstream version, supported methods, auth/trust boundary, lifecycle, cancellation, resume, error mapping, conformance tests and a fallback. Do not silently reinterpret ACP session completion as Work acceptance, or MCP task completion as Intent-level verification. The existing [seven-layer package rule](../decisions/ADR-0025-packages-sit-in-layers.md) and [plugin seam rule](../decisions/ADR-0017-plugin-boundaries-follow-dsh-seams.md) remain binding.
