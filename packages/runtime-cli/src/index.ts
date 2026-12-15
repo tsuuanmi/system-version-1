@@ -6,14 +6,14 @@
 import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { defineDomain, domainTable, type DomainFacility } from '@deepseek-ai/dsh-storage-domain'
-import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
+import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { createHash } from 'node:crypto'
-import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
+import type {} from '@deepseek-ai/dsh-subprocess' // the Context type of ctx.subprocess
 import type { Artifacts } from '@system/artifacts/contract'
 import type { Tier, WorkerPort } from '@system/work'
-import { CLOCKS, TIERS, systemPath, z, tierCapability, type Capabilities } from '@system/work/contract'
-import { subprocessSpawner, lazyVersion, type AttemptSetupHook, type Confiner } from '@system/attempt'
+import { CLOCKS, TIERS, systemPath, z, tierCapability } from '@system/work/contract'
+import { subprocessSpawner, lazyVersion, type Confiner } from '@system/attempt'
 import { agentWorker, type Account, type AttemptBudget } from './agent.ts'
 import { adapterFor } from './adapters/index.ts'
 import type { QuotaCache, QuotaReport } from './quota.ts'
@@ -170,8 +170,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
   const capabilities = ctx.get('capabilities')!
   const artifacts = ctx.get('artifacts') as Artifacts
-  const subprocess = ctx.get('subprocess') as SubprocessRuntime
-  const credentials = ctx.get('credentials') as CredentialProvider
+  const subprocess = ctx.get('subprocess')!
+  const credentials = ctx.get('credentials')!
   const attempts = systemPath(ctx, 'attempts')
   const statuses: AccountStatus[] = []
   // The first registered ref of each provider account (runtime:id).
@@ -254,7 +254,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (ceiling !== undefined && !(typeof ceiling === 'number' && ceiling >= 1 && ceiling <= 100))
     throw new Error(`quotaCeilingPercent is ${String(ceiling)}; it must be a number from 1 to 100`)
   // After the accounts are listed (as registering), which `system workers` serves while this awaits. Optional: a bare context (a test's) keeps no readings across a restart.
-  const domain = await (ctx.get('storageDomain') as DomainFacility | undefined)?.open(agentsDomain)
+  const domain = await ctx.get('storageDomain')?.open(agentsDomain)
   if (domain)
     ctx.effect(
       () => () => {
@@ -329,7 +329,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           ...signOutOnAttempt(
             agentWorker(resolved, artifacts, spawner, attempts, {
               sandbox: () => ctx.get('sandbox') as Confiner | undefined,
-              attemptSetup: () => ctx.get('attemptSetup') as AttemptSetupHook | undefined,
+              attemptSetup: () => ctx.get('attemptSetup'),
               attemptData: config.attemptData,
               logger: ctx.logger('system-runtime-cli'),
             }),

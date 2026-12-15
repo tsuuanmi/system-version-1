@@ -23,7 +23,19 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { ProtocolError, ProtocolErrorCode, Server, type JSONRPCMessage, type SubscriptionFilter, type Transport } from '@modelcontextprotocol/server'
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  CLIENT_INFO_META_KEY,
+  MissingRequiredClientCapabilityError,
+  PROTOCOL_VERSION_META_KEY,
+  ProtocolError,
+  ProtocolErrorCode,
+  Server,
+  SUBSCRIPTION_ID_META_KEY,
+  type JSONRPCMessage,
+  type SubscriptionFilter,
+  type Transport,
+} from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import type { Caller } from '@system/work'
 import { CLOCKS } from '@system/work/contract'
@@ -284,9 +296,6 @@ const withoutPrompt = <T extends object>(tool: T): T => {
   return rest as T
 }
 
-/** The client a request names (`clientInfo` in its envelope, MCP 2026-07-28), else the one the SDK holds from the session. */
-const CLIENT_INFO = 'io.modelcontextprotocol/clientInfo'
-
 /** The tool `approval.decide` (ADR-0036 decision 1): one or several held Works, one decision, one reason. */
 const decideTool = {
   name: DECIDE,
@@ -445,7 +454,7 @@ interface Request {
   params?: any
 }
 /** What the adapter answers: a result or an error. */
-type Answer = { result: Record<string, unknown> } | { error: { code: number; message: string } }
+type Answer = { result: Record<string, unknown> } | { error: { code: number; message: string; data?: unknown } }
 
 /** A refusal the Host answered (not UPGRADING, which is a Host that did not answer): this process's RpcError, or one of another release's class (same name, as `client.ts` matches it). */
 const answeredRefusal = (error: unknown): boolean =>
@@ -454,11 +463,19 @@ const answeredRefusal = (error: unknown): boolean =>
 
 /** The MCP Tasks extension of 2026-07-28, in `capabilities.extensions` and in a request's `clientCapabilities`. */
 const TASKS = 'io.modelcontextprotocol/tasks'
-const CLIENT_CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities'
 /** Whether a request offers the Tasks extension. */
 const offersTasks = (message: Request): boolean => {
-  const capabilities = message.params?._meta?.[CLIENT_CAPABILITIES] as { extensions?: Record<string, unknown> } | undefined
+  const capabilities = message.params?._meta?.[CLIENT_CAPABILITIES_META_KEY] as { extensions?: Record<string, unknown> } | undefined
   return !!capabilities?.extensions && typeof capabilities.extensions === 'object' && TASKS in capabilities.extensions
+}
+
+/** -32021 MissingRequiredClientCapability (basic/index) for a request that needs Tasks, with the `data.requiredCapabilities` it MUST carry, built by the SDK. */
+const tasksNotOffered = (method: string): { code: number; message: string; data?: unknown } => {
+  const missing = new MissingRequiredClientCapabilityError(
+    { requiredCapabilities: { extensions: { [TASKS]: {} } } },
+    `${method}: the client did not offer the ${TASKS} extension on this request`,
+  )
+  return { code: missing.code, message: missing.message, data: missing.data }
 }
 
 /** The MCP server of one connection: a client of the Host opened on its first call (`open`, as `home`'s caller). */
@@ -520,7 +537,7 @@ export function createMcpServer(
   const allowed = async (
     meta: unknown,
   ): Promise<{ name: string; version: string; on: Record<Kind, boolean>; confirm: boolean } | { why: string; down?: true }> => {
-    const asked = (meta as Record<string, { name?: unknown; version?: unknown } | undefined> | undefined)?.[CLIENT_INFO]
+    const asked = (meta as Record<string, { name?: unknown; version?: unknown } | undefined> | undefined)?.[CLIENT_INFO_META_KEY]
     const held = server.getClientVersion()
     const named = typeof asked?.name === 'string' ? { name: asked.name, version: typeof asked.version === 'string' ? asked.version : '' } : held
     if (!named?.name) return { why: 'the client did not name itself (clientInfo)' }
@@ -776,7 +793,7 @@ export function createMcpServer(
       return { result: { resultType: 'task', ...taskOf(id, record, now, now) } }
     }
     if (!message.method.startsWith('tasks/')) return undefined
-    if (!offersTasks(message)) return refuse(-32021, `${message.method}: the client did not offer the ${TASKS} extension on this request`)
+    if (!offersTasks(message)) return { error: tasksNotOffered(message.method) }
     if (message.method !== 'tasks/get' && message.method !== 'tasks/cancel') return undefined
     const taskId = message.params?.taskId
     if (typeof taskId !== 'string' || !taskId) return refuse(-32602, `${message.method}: taskId must be a Work ID`)
@@ -881,8 +898,6 @@ function taskOf(taskId: string, record: { state?: { status?: string; awaiting?: 
 const isRequest = (message: JSONRPCMessage): message is JSONRPCMessage & { id: string | number; method: string; params?: any } =>
   'method' in message && 'id' in message
 
-const PROTOCOL_VERSION = 'io.modelcontextprotocol/protocolVersion'
-
 /** The answer to a request that names no protocol version (-32602) or a 2025 `initialize`: the session predates MCP 2026-07-28 and reconnects. */
 const RECONNECT =
   'This session opened before `system mcp` moved to MCP 2026-07-28, or speaks an older MCP: it names no protocol version. Reconnect the server (`/mcp` in Claude Code).'
@@ -897,7 +912,6 @@ interface Listen {
   filter: SubscriptionFilter
 }
 
-const SUBSCRIPTION_ID = 'io.modelcontextprotocol/subscriptionId'
 /** The listens an exec hands to the next process: a JSON array of `Listen`. */
 const LISTENS_ENV = 'SYSTEM_MCP_LISTENS'
 
@@ -955,7 +969,9 @@ function stdioTransport(
     announceHanded: () => {
       for (const listen of handed)
         if (listens.has(keyOf(listen.id)) && listen.filter.toolsListChanged === true)
-          void wrapper.send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed', params: { _meta: { [SUBSCRIPTION_ID]: listen.id } } }).catch(() => {})
+          void wrapper
+            .send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed', params: { _meta: { [SUBSCRIPTION_ID_META_KEY]: listen.id } } })
+            .catch(() => {})
     },
   }
   const keyOf = (id: unknown) => `${typeof id}:${String(id)}`
@@ -990,7 +1006,7 @@ function stdioTransport(
   /** Delivers a message; resolves once the chain may go on, to the rest of a Tasks request (boxed: an async function would await a bare promise) that is still waiting for the Host. */
   const deliver = async (message: JSONRPCMessage): Promise<{ detached: Promise<void> } | undefined> => {
     if (isRequest(message)) {
-      if (message.params?._meta?.[PROTOCOL_VERSION] === undefined) {
+      if (message.params?._meta?.[PROTOCOL_VERSION_META_KEY] === undefined) {
         // basic/index `_meta`: a request missing a required field MUST get -32602 (an unsupported version is -32022, served by the SDK).
         // A 2025 `initialize` is a version no server of this era supports: -32022 with what is supported.
         const error =
@@ -1000,6 +1016,15 @@ function stdioTransport(
       }
       if (message.method === 'subscriptions/listen' && (message.params?.notifications as SubscriptionFilter | undefined)?.resourceSubscriptions !== undefined) {
         await wrapper.send({ jsonrpc: '2.0', id: message.id, error: { code: -32602, message: NO_RESOURCE_SUBSCRIPTIONS } })
+        return undefined
+      }
+      // Tasks "Task Status Notifications": a listen naming `taskIds` from a client that did not offer Tasks MUST get -32021 (the SDK drops the key).
+      if (
+        message.method === 'subscriptions/listen' &&
+        (message.params?.notifications as { taskIds?: unknown } | undefined)?.taskIds !== undefined &&
+        !offersTasks(message)
+      ) {
+        await wrapper.send({ jsonrpc: '2.0', id: message.id, error: tasksNotOffered(message.method) })
         return undefined
       }
     }

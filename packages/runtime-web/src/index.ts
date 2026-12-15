@@ -6,19 +6,10 @@
 import { isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
+import type {} from '@deepseek-ai/dsh-subprocess' // the Context type of ctx.subprocess
 import { lazyVersion } from '@system/attempt'
 import type { Artifacts } from '@system/artifacts/contract'
-import {
-  systemPath,
-  TIERS,
-  type Capabilities,
-  type MoveReport,
-  type RemoteSignIn,
-  type SignInReport,
-  type SignInStep,
-  type WorkerStatus,
-} from '@system/work/contract'
+import { systemPath, TIERS, type MoveReport, type RemoteSignIn, type SignInReport, type SignInStep, type WorkerStatus } from '@system/work/contract'
 import { CHROME_LOCK, discoverChrome, managedChromePath } from './chrome.ts'
 import { holderText, profileHolder } from './launch.ts'
 import { CLOCKS, webDefaults, type WebConfig } from './config.ts'
@@ -205,9 +196,9 @@ function accountProblem(account: Pick<AccountConfig, 'ref' | 'site'>): string | 
 }
 
 export function apply(ctx: Context, config: Config = {}): void {
-  const capabilities = ctx.get('capabilities') as Capabilities
+  const capabilities = ctx.get('capabilities')!
   const artifacts = ctx.get('artifacts') as Artifacts
-  const subprocess = ctx.get('subprocess') as SubprocessRuntime
+  const subprocess = ctx.get('subprocess')!
   const attempts = systemPath(ctx, 'attempts')
   const registry = loadSites((config.sites ?? []).map((file) => (isAbsolute(file) ? file : systemPath(ctx, file))))
   const webs = new Map<string, Registered>()

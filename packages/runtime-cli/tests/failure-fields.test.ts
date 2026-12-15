@@ -41,14 +41,16 @@ test('claude-code: without a status only the vendor text names the cause, and a 
 
 const codexEvents = (...events: object[]) => `${[{ type: 'turn.started' }, ...events].map((e) => JSON.stringify(e)).join('\n')}\n`
 
-test('codex: a typed error is the field; a message-only error goes through the vendor-text boundary; a plain failure has none', () => {
-  assert.deepEqual(
-    codex.parse(codexEvents({ type: 'error', message: 'x', error: { message: 'x', codex_error_info: 'usage_limit_exceeded' } }), { structured: false }).failure,
-    { kind: 'quota', cause: 'usage_limit_exceeded' },
-  )
-  assert.deepEqual(codex.parse(codexEvents({ type: 'turn.failed', error: { message: 'x', status: 401 } }), { structured: false }).failure, {
+// Codex's own words (openai/codex main, 2026-12-15): `protocol/src/error.rs` for the usage limit (a typographic apostrophe), `login/src/auth/manager.rs`
+// for a refresh token. `codex exec --json` carries only `message` on `error` and `turn.failed` (`ThreadErrorEvent`), so the message is all there is.
+const USAGE_LIMIT = 'You\u2019ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:04 PM.'
+const REFRESH_EXPIRED = 'Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.'
+
+test('codex: an error has only its message, read at the vendor-text boundary; a plain failure has no fields', () => {
+  assert.deepEqual(codex.parse(codexEvents({ type: 'error', message: USAGE_LIMIT }), { structured: false }).failure, { kind: 'quota', cause: 'vendor-text' })
+  assert.deepEqual(codex.parse(codexEvents({ type: 'turn.failed', error: { message: REFRESH_EXPIRED } }), { structured: false }).failure, {
     kind: 'signed-out',
-    cause: 'http-401',
+    cause: 'vendor-text',
   })
   assert.equal(
     codex.parse(codexEvents({ type: 'turn.failed', error: { message: 'Your workspace is out of credits' } }), { structured: false }).failure?.kind,
@@ -57,13 +59,13 @@ test('codex: a typed error is the field; a message-only error goes through the v
   assert.equal(codex.parse(codexEvents({ type: 'turn.failed', error: { message: 'the model refused' } }), { structured: false }).failure, undefined)
 })
 
-test('a codex error after the last turn.completed still fails with its typed kind', () => {
+test('a codex error after the last turn.completed still fails with its kind', () => {
   const done = { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } }
-  const error = { type: 'error', message: 'x', error: { message: 'x', codex_error_info: 'usage_limit_exceeded' } }
+  const error = { type: 'error', message: USAGE_LIMIT }
   const after = codex.parse(codexEvents(done, error), { structured: false })
   assert.equal(after.ok, false)
-  assert.equal(after.message, 'x')
-  assert.deepEqual(after.failure, { kind: 'quota', cause: 'usage_limit_exceeded' })
+  assert.equal(after.message, USAGE_LIMIT)
+  assert.deepEqual(after.failure, { kind: 'quota', cause: 'vendor-text' })
   const before = codex.parse(codexEvents(error, done), { structured: false })
   assert.equal(before.ok, true)
   assert.equal(before.failure, undefined)
