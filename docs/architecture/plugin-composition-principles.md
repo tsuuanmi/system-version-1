@@ -202,6 +202,6 @@ appropriate operator-reviewed ADR/test changes.
 - **DSH/Cordis**: selected plugin lifecycle, injection, configuration and composition mechanism. No new plugin framework or per-capability process is implied.
 - **Vendor APIs/CLIs and external workspaces**: retain provider-specific semantics behind narrow adapters. Reuse Git worktrees, terminals and remote session tools when they solve a measured gap; do not grant them authority over System's Work ledger or approvals.
 
-A plugin proposal must include a **standard/SDK version matrix**, supported/unsupported capabilities, session/attempt ID mapping, auth boundary, cancellation/reconnect/unknown-outcome behavior, exact-subject evidence mapping, conformance tests and rollback path. See the [MCP/ACP conformance audit](../research/2026-12-15-mcp-acp-plugin-conformance-audit.md).
+A plugin proposal must include a **standard/SDK version matrix**, supported/unsupported capabilities, session/attempt ID mapping, auth boundary, cancellation/reconnect/unknown-outcome behavior, exact-subject evidence mapping, conformance tests and rollback path. See the [MCP/ACP conformance audit](../research/RES-0059-package-and-protocol-conformance.md).
 
 The current packages should be audited **in place first**. In particular `@system/mcp`, `@system/runtime-cli`, `@system/runtime-web`, `@system/attempt`, `@system/host-protocol` and the Cordis bundle already exist; avoid duplicate abstractions and do not rename packages without an accepted ADR and layer-test update.
