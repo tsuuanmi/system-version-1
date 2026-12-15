@@ -3,7 +3,7 @@ id: ADR-0047
 type: decision
 status: proposed
 date: 2026-12-15
-summary: "Proposed, not accepted: a Machine of ADR-0040 may run macOS on Apple silicon itself, not a Linux virtual machine; the Host stays on Linux and nothing of System is installed or kept running on the Mac; a spike first shows that a headed Chrome started over `ssh` as the Machine's own user reaches a display; then the web Runtime, then checks and CLI attempts in a Seatbelt Sandbox after the stable release."
+summary: "Proposed, not accepted: a Machine of ADR-0040 may run macOS on Apple silicon itself; the policy (Linux Host and one store, one batch `ssh` per step with pinned keys, nothing of System kept on the Mac, every step confined, a macOS pass never standing for Linux) is split from seven spike gates (display over `ssh`, Keychain, Screen Sharing tunnel, boot identity and unknown end, signed Chrome, Sandbox negatives, cleanup) and from candidate mechanics that wait for them."
 related: [ADR-0007, ADR-0016, ADR-0023, ADR-0040, RES-0047, RES-0059]
 ---
 
@@ -37,32 +37,58 @@ ADR-0040 assumed about Linux and what each assumption becomes on a Mac, so the o
 
 ## Decision (proposed)
 
-1. **A Machine may run macOS on Apple silicon.** Its platform key is `darwin-arm64`. Everything ADR-0040 says holds:
-   one Host on Linux and one store, one batch `ssh` per step, pinned host keys, credentials signed in by hand on the
-   Machine, hashed bundles in and out.
-2. **Nothing of System runs on the Mac between steps.** No `launchd` agent or daemon: ADR-0040 decision 4 already
-   rules out a server there, so the Host's `systemd` service has no Mac counterpart to build.
-3. **First a spike, not code.** One test on the Mac Mini, by hand: as the Machine's own user, over `ssh` with no one
-   logged in at the console, start the locked Chrome (`--user-data-dir` in that user's home), drive it over the CDP pipe
-   as ADR-0040's spike did, and take a screenshot of a page. If it fails, record what macOS needs (automatic login of
-   that user, or the user being the console user) and bring it back to the operator before decision 4.
-4. **The web Runtime first** (ADR-0040 decision 9). Changes, all in `@system/runtime-web`:
-   - `chrome.lock.json` gains a `darwin-arm64` package (Google's signed macOS Chrome at the lock's version, with its
-     sha256), unpacked without `dpkg-deb`;
-   - `machine.ts` picks the package by the Machine's `uname -sm`, not a constant;
-   - no `Xvfb`: Chrome uses the Mac's own display; sign-in goes through macOS Screen Sharing (its VNC) reached over
-     an `ssh` tunnel, not `x11vnc`;
-   - `flock`, the `/proc` scan and `sha256sum` get Mac counterparts that the add-Machine check names when absent
-     (for example `shasum -a 256`, `lsof` for the holders of a lock file); which ones is for the Item, by test.
-5. **Checks and CLI attempts after the stable release** (ADR-0040 decision 10), in a Seatbelt Sandbox whose policy is
-   ADR-0023's allowlist (home hidden, `$DSH_HOME/system` hidden, read-only and single-file roots, the worktree
-   writable). Before writing a profile generator, `srt` is tried as the library that builds it (reuse first, RES-0059);
-   a test on the Mac asserts that the Sandbox refuses `~/.ssh` and the Account's credential of another Account.
-6. **A check on a Mac is not a check on Linux.** A check's verdict may differ by operating system, so a Mac Machine is
-   not given checks of a repository until that repository's checks name macOS as a platform they hold on; the
-   ADR-0040 open question of a check environment digest decides it.
-7. **The unknown-end probe** reads the Mac's boot ID from `sysctl kern.bootsessionuuid` and scans processes with
-   `ps`; both are machine-readable values, not English text.
+The record is split as the review of 2026-12-15 on pull request #1391 asked (finding 3): a policy that holds whatever
+the spike finds, gates the spike must pass, and mechanics that are candidates until their gate passes. Accepting this
+ADR would accept the policy and the gates, not the mechanics.
+
+### Policy
+
+1. **A Machine may run macOS on Apple silicon** (platform key `darwin-arm64`). Everything ADR-0040 decides holds for it.
+2. **The Host stays on Linux, with one authoritative store.** This record does not port the Host; its Linux-only
+   locks (`packages/work/src/host-lock.ts`, `packages/schedule/src/lock.ts`) stay as they are.
+3. **One batch `ssh` per step, pinned host keys, nothing of System between steps.** No `launchd` agent or daemon on
+   the Mac (ADR-0040 decision 4).
+4. **A step on the Mac runs confined.** A web Account's Chrome as the Machine's own user, as on a Linux Machine; a
+   check or CLI attempt in a Sandbox that passes the negative tests of gate G6. No Sandbox, no checks or CLI attempts.
+5. **A pass on macOS is evidence about macOS.** A verdict from a check run on the Mac is recorded with its platform and
+   never stands for Linux; a repository's checks run on a Mac only where the repository says they hold there
+   (ADR-0040's open question of a check environment digest).
+6. **The same order as ADR-0040 decision 9 and 10.** The web Runtime first; checks and CLI attempts after the stable
+   release. Each step waits for its gates.
+
+### Spike gates (each a test on the Mac Mini, recorded with its output before any Item is written for it)
+
+- **G1 Display.** As the Machine's own user, over `ssh`, with nobody logged in at the console, the locked Chrome
+  starts headed, reaches WindowServer, is driven over the CDP pipe and takes a screenshot. If it needs that user to be
+  logged in at the console (automatic login), the gate records it and the operator decides before G2.
+- **G2 Credential store.** Chrome on macOS encrypts cookies with a key in the user's login Keychain ("Chrome Safe
+  Storage"), not Linux's fixed key. The gate shows the Keychain is unlocked for an `ssh` session of that user, and
+  whether a profile can move between a Linux and a Mac Machine (ADR-0040 decision 8); if it cannot, a web Account on
+  the Mac is signed in there and never moved.
+- **G3 Sign-in channel.** macOS Screen Sharing is reachable only through an `ssh` tunnel to loopback, never on the
+  network; the gate shows a connection from another address is refused, and that the channel is closed after sign-in.
+- **G4 Identity and end.** A boot or session identity readable as a value (for example `sysctl kern.bootsessionuuid`)
+  and a process scan as structured output; the gate kills the local `ssh` mid-step and shows the probe of ADR-0040
+  decision 7 finds the Chrome gone or still there, with no blind retry and the Account's slot held until it is gone.
+- **G5 Chrome artifact.** The `darwin-arm64` Chrome comes from Google, is held to a sha256 in the lock, and its code
+  signature verifies (`codesign --verify`) before first use; a mismatch refuses the Machine.
+- **G6 Sandbox negatives.** Before any check or CLI attempt: tests on the Mac show the Sandbox refuses reading
+  `~/.ssh`, another Account's credential, the Host state directory and the hooks and config of the repository, and
+  refuses writes outside the attempt's worktree, matching `packages/runtime-cli/tests/sandbox.test.ts:171` on Linux.
+  Network: the Linux Sandbox reaches the network today (same test); the Mac matches it, and limiting it would be a
+  decision of its own. Seatbelt is not assumed equal to bubblewrap; only these tests say what it holds.
+- **G7 Cleanup.** After a step ends, cleanly or not, no Chrome, Screen Sharing session or temporary home of the step
+  is left; shown by the same scan as G4.
+
+### Candidate mechanics (not decided; each waits for its gate)
+
+- `chrome.lock.json` gains a `darwin-arm64` package, unpacked without `dpkg-deb` (G5).
+- `packages/runtime-web/src/machine.ts` picks the package by the Machine's `uname -sm` instead of `linux-x64` (line 75 at
+  `59c047c`).
+- No `Xvfb` or `x11vnc`: the Mac's own display and Screen Sharing (G1, G3).
+- Mac counterparts of `flock`, the `/proc` scan and `sha256sum`, named by the add-Machine check when absent (G4).
+- The Sandbox through Anthropic's `sandbox-runtime` (`srt`) as a library before a profile generator of System's own
+  (G6; reuse first, RES-0059).
 
 ## Considered
 
@@ -75,9 +101,9 @@ ADR-0040 assumed about Linux and what each assumption becomes on a Mac, so the o
 
 ## Consequences
 
-- Items, once accepted (Item IDs come from the Host, [ADR-0041](ADR-0041-the-host-allocates-item-ids.md)): the spike
-  of decision 3; `darwin-arm64` in the lock and the platform pick; the Mac counterparts of the shell steps and the
-  add-Machine check; the Seatbelt Sandbox with `srt` tried first; the checks rule of decision 6.
+- Items, once accepted (Item IDs come from the Host, [ADR-0041](ADR-0041-the-host-allocates-item-ids.md)): one for the
+  spike gates G1 to G5 and G7; then one per candidate mechanic whose gate passed; G6 and the Sandbox after the stable
+  release.
 - GLOSSARY's **Machine** gains "Linux or macOS" when an Item ships the first Mac step, not before.
 - [machines.md](../operations/machines.md) gains a macOS section with that Item.
 - Risk: an Account signed in on the Mac and used unattended; [RES-0047](../research/RES-0047-javis-os-study.md) records
