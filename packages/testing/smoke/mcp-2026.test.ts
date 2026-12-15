@@ -275,6 +275,18 @@ test('mcptask-1: a work.submit without the Tasks extension gets the Work record 
   }
 })
 
+test('mcptask-5: a subscriptions/listen naming taskIds from a client that did not offer Tasks gets -32021 with data.requiredCapabilities', async () => {
+  const mcp = rawMcp()
+  try {
+    // tasks.md "Task Status Notifications": a listen with `taskIds` from a client without the extension MUST get -32021.
+    const refused = await mcp.request('subscriptions/listen', { notifications: { taskIds: ['work:x'] } }, false)
+    assert.equal(refused.error?.code, -32021, JSON.stringify(refused))
+    assert.deepEqual(refused.error.data, { requiredCapabilities: { extensions: { [TASKS]: {} } } })
+  } finally {
+    mcp.close()
+  }
+})
+
 test("mcptask-2: through a real Host, tasks/cancel of a running Work's task cancels the Work and acknowledges; for an ended Work it acknowledges and changes nothing; an unknown ID gets -32602", async () => {
   const mcp = rawMcp()
   try {
