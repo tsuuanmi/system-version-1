@@ -194,3 +194,15 @@ This page sets no implementation order. The next step is research, in
 (what a pass proves today, and the first experiment); the later ideas
 are in [RES-0033](../research/RES-0033-intent-to-evidence-graph-vision.md).
 None of it may delay the usage-based [stable release gate](stability.md).
+
+## Operator experience: agnostic access and execution (proposed clarification, 2026-12-15)
+
+The intended experience spans **Mac Mini, workstation and server**, with the operator interacting from **phone, laptop or desktop**. These are different concerns: a **client** initiates and observes Work; an **execution machine** hosts processes; a **provider instance/account** supplies authorized AI capacity; a **project** owns context and permissions. No one identifier substitutes for another. An Intent and its evidence must survive changing any of these resources.
+
+**Agnostic** means System preserves durable work identity, policy and evidence across provider and machine changes, not that every provider offers identical capabilities. The Host should route by declared capabilities and known constraints, and expose uncertainty about quota/availability. Provider accounts must comply with service terms; no bypass of provider limits is intended.
+
+**No new client UI is required for this vision.** Claude Projects/Desktop/Mobile and the existing MCP entry point already serve the operator adequately. Future client applications or third-party agent workspaces are optional replaceable surfaces; none should own a second Work ledger. MCP client feature support (including Tasks and elicitation) varies by client and session: consult [measured MCP clients](../operations/mcp-clients.md).
+
+**Build core; reuse the rest.** The System-owned semantic core remains Intent, Item, Work/Attempt, Artifact, Verification, approvals, effects and recovery. DSH/Cordis supplies the chosen plugin/host foundation, and MCP supplies caller interoperability. External runtimes and workspaces may be temporary adapters after a contract/ROI test, without replacing core semantics. See [plugin principles](../architecture/plugin-composition-principles.md) and the [operator-needs research](../research/2026-12-15-user-needs-plugin-first-system.md) (in draft PR #1391 until merged).
+
+This section is **future direction, not implementation authorization**. The Charter's current scope, ADR-0012 caller authority, the stable-use gate and accepted ADRs still prevail. In particular, caller-led Item selection is current behavior; autonomous cross-project Intent admission is not.
