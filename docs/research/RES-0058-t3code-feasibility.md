@@ -3,7 +3,7 @@ id: RES-0058
 type: research
 status: active
 date: 2026-12-15
-summary: M0 inventory and M1 feasibility spike of T3 Code (pingdotgg/t3code at dadc1bc, server 0.1.16) as an external coding runtime behind System's WorkerPort, from its source and tests - launch idempotency, wait/read/stop, restart, authentication, evidence - with the verdict NO-GO for the deletion-first adapter of pull request 1379 (four blockers, net maintained code would grow) and the zero-code alternative.
+summary: M0 inventory and M1 feasibility spike of T3 Code (pingdotgg/t3code at dadc1bc, server 0.1.16) as an external coding runtime behind System's WorkerPort, from its source and tests - launch idempotency, wait/read/stop, restart, authentication, evidence - with the verdict NO-GO for the deletion-first adapter of pull request 1379 (four blockers, net maintained code would grow) and the zero-code alternative; then a source audit of runtime-cli, attempt, work, effects, testing, mcp and host-protocol against T3's techniques, with five findings and a ranked backlog.
 related: [RES-0015, RES-0030, ADR-0005, ADR-0016, ADR-0017, ADR-0020, ADR-0023, ADR-0025, ADR-0036, ADR-0040, ADR-0044]
 ---
 
@@ -93,3 +93,60 @@ the same four counts apply, so no Orca spike.
   limited to the clients the Host's `approval.policy` lists ([ADR-0036](../decisions/ADR-0036-an-approval-may-come-through-system-mcp.md)). Try it on real Works before any adapter.
 - **Reopen the adapter only when** an ADR accepts T3 running as a dedicated user or on another computer, T3 exposes the
   commit or diff of a thread to outside clients, and a real Work shows something `runtime-cli` cannot do.
+
+## Source audit of the System packages against T3 Code
+
+A second pass (2026-12-15, System `origin/dev` at `c319721`, T3 Code at `dadc1bc0`, `openai/codex` at `7cec1a5`) read
+the T3 techniques that the source map of #1379 names - the provider adapter contract and replay transcripts, the
+orchestrator's command receipts and their race test, the effect outbox, the MCP tool access recheck and the connection
+supervisor - against the System files that own the same concern. It found that System already holds most of them,
+one dead branch, one unused adapter method and three things to measure or record before any change.
+
+### Already held by System (no change)
+
+| Concern | T3 technique | System, with its test |
+| --- | --- | --- |
+| One result per command | Receipt per `commandId`; a reused id for another subject fails (`Orchestrator.receipt-race.test.ts`) | `work/src/host.ts` `once` and `command`: a receipt per `commandId`, different arguments refused (`sameCommand`); Work receipts live in the record, `item.new`'s in the commands table (`testing/smoke/command-id.test.ts`, 4 of 4 pass) |
+| Lost reply | `clientRequestId` replays a launch | `host-protocol/src/client.ts` `withCommandId` fixes the id before the first send, `repeatable` resends only a read, an `idempotent` row or a `once` row with an id (`mcp/src/mcp.ts` `forwarded`). `item.claim` and `item.release` keep their receipt in memory only, so they are rightly not resent (tested) |
+| Authority at commit time | `McpToolAccess` rechecks under the thread's lock (`McpToolAccess.race.test.ts`) | `host-protocol/src/operations.ts` `mcpAllowed` reads the approval policy on every call, on the Host |
+| Effect of unknown outcome | Outbox requeues replay-safe effects, cancels process-bound ones | `work/src/effects-run.ts` reconciles an `intended` or `unknown` effect by reading the remote before any apply; `effects/src/github.ts` is idempotent per Work |
+| Failure classes | Typed `failure.class` from the provider's own fields | `runtime-cli` reads Claude Code's `api_error_status` first, the vendor text only without it (`adapters/claude-code.ts` `failureOf`) |
+| Account identity | Provider instance isolation | `runtime-cli/src/index.ts` refuses two refs on one provider account |
+
+### Findings
+
+1. **The typed Codex failure branch never fires.** `adapters/codex.ts` `codexFailure` reads `codex_error_info` and
+   `status` on `error` and `turn.failed` events. `codex exec --json` writes neither: its `ThreadErrorEvent` holds only
+   `message` at `rust-v0.140.0`, `rust-v0.171.0` and `7cec1a5` (`codex-rs/exec/src/exec_events.rs`); the typed
+   `codexErrorInfo` T3 reads belongs to the app-server protocol, which System does not run. Every Codex quota or
+   sign-in failure is classed by `vendor-text.ts` (the usage-limit sentence is `protocol/src/error.rs`, "You've hit your
+   usage limit..."), and the tests that cover the branch feed it events Codex never writes.
+2. **`CliAdapter.accountId` has no caller** in `src` or `bin`: `register` reads the provider account itself
+   (`providerAccount`), and only `tests/identity.test.ts` calls the method. It also names the same value two ways.
+3. **Claude Code's 5xx and 529 results get no failure fields.** `failureOf` maps 429 and 401; an overloaded or failing
+   API ends as `unknown`, not Outside. T3 classes 529 as overloaded. How often it happens is not known; a new failure
+   kind would be a stored-schema change (two releases).
+4. **The Codex and Claude Code fixtures are synthetic** (`tests/fixtures/*/README.md`); only Antigravity's are real
+   outputs. Finding 1 went unseen for that reason. T3 replays recorded provider transcripts with the provider's
+   version in a header (`packages/provider-testing/src/replayTranscript.ts`).
+5. **One lifecycle test depends on the user.** `attempt/tests/lifecycle.test.ts` "a throwing teardown and a cleanup
+   that cannot remove the directory..." makes the directory unremovable with permissions, which root ignores; it fails
+   in a root container and passes as a normal user.
+
+Not taken: a shared WorkerPort conformance suite after T3's `adapterContract.ts` (no drift between `runtime-cli`,
+`runtime-web` and the fakes has been seen), new packages (none has a lifecycle of its own), and the names the source
+map suggests (`submitWork`, `settleAttempt`, `outcome: 'unknown'`): System's `work.submit`, effect state `unknown` and
+`WorkerResult.status` already say these, and renaming them would only add aliases.
+
+### Ranked backlog
+
+| Rank | Change | Reliability | src lines | Effort | Risk | Test first |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Delete the typed branch of `codexFailure`, keep `vendorFailure`, correct `adapters/README.md` | Removes a path that cannot run | about -15 | 1 h | Low: real input unchanged | Characterization test with Codex's own usage-limit and 401 messages (passes before and after) |
+| 2 | Delete `CliAdapter.accountId`; the test imports `readClaudeAccountId` and `readCodexAccountId` from `identity.ts` | None (dead API) | about -4 | 0.5 h | Low | Existing identity tests |
+| 3 | Make the lifecycle test independent of the user (a remover that throws, not permissions) | Container runs agree with CI | 0 | 0.5 h | Low | The test itself, run as root |
+| 4 | Record real failure streams of Claude Code and Codex (quota, signed out) from stored attempt logs, redacted, with the CLI version | Catches the next wire change | 0 (+fixtures) | 2 h, needs the Host | Low | `parse` on each fixture |
+| 5 | Count stored Claude Code failures without fields whose `result` has `api_error_status` of 500 or more; decide on finding 3 only with that number | Measure only | 0 | 1 h, needs the Host | None | - |
+
+Net maintained source: about -19 lines; no new check, no new dependency, under a second added to the unit tests.
+Ranks 1 to 3 are three small pull requests that need nothing but this repository; 4 and 5 need the Host's store.
