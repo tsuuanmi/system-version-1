@@ -4,6 +4,8 @@ status: draft
 reviewed: 2026-12-15
 related: [requirements/purpose, architecture/plugin-composition-principles, architecture/control-plane, ADR-0017, ADR-0025]
 ---
+> **Historical research, superseded for implementation planning (2026-12-15).** The operator chose to keep the working Claude Projects → System MCP workflow and study T3 Code to improve existing System packages. Do not implement the connector, scheduling migration, Orca adapter or deletion sequence proposed below. Current plan: [architecture learning and existing-plugin optimization](../proposals/t3code-integration-implementation-plan.md). M0/M1 findings are recorded separately in RES-0058 / PR #1381.
+
 
 # T3 Code as an optional external execution and UX capability
 
