@@ -260,6 +260,8 @@ test('mcptask-1: a work.submit without the Tasks extension gets the Work record 
 
     const refused = await mcp.request('tasks/get', { taskId: record.id }, false)
     assert.equal(refused.error.code, -32021)
+    // basic/index, error -32021 MissingRequiredClientCapability: `data.requiredCapabilities` lists what is missing (MUST).
+    assert.deepEqual(refused.error.data, { requiredCapabilities: { extensions: { 'io.modelcontextprotocol/tasks': {} } } })
 
     const unknown = await mcp.request('tasks/get', { taskId: 'work:nothing' }, true)
     assert.equal(unknown.error.code, -32602)
@@ -281,6 +283,7 @@ test("mcptask-2: through a real Host, tasks/cancel of a running Work's task canc
 
     const refused = await mcp.request('tasks/cancel', { taskId }, false)
     assert.equal(refused.error.code, -32021)
+    assert.deepEqual(refused.error.data, { requiredCapabilities: { extensions: { 'io.modelcontextprotocol/tasks': {} } } })
 
     const cancelled = await mcp.request('tasks/cancel', { taskId }, true)
     assert.deepEqual(cancelled.result, { resultType: 'complete' }, JSON.stringify(cancelled))
