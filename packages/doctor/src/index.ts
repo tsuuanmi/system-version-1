@@ -30,7 +30,7 @@ const doctorDomain = defineDomain({
  */
 export async function probeStorage(ctx: Pick<Context, 'get'>): Promise<StorageStatus> {
   const hub = ctx.get('storage') as Storage | undefined
-  const domains = ctx.get('storageDomain') as DomainFacility | undefined
+  const domains = ctx.get('storageDomain')
   if (!hub || !domains) return { ok: false, backend: REQUIRED_BACKEND, detail: 'storage services unavailable' }
   try {
     hub.backend.get(REQUIRED_BACKEND)

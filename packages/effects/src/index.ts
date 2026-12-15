@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { Artifacts } from '@system/artifacts/contract'
 import { CLOCKS, REPOSITORY_DEFAULTS, askVerifier, putVerdict, settleVerdict, type Capabilities } from '@system/work/contract'
 import type { EffectIntent, VerificationStore } from '@system/work'
@@ -97,8 +97,8 @@ export function apply(ctx: Context, config: Config): void {
   // ct-4: the merge queue's batch mode (ct-3) was removed; an operator who set it must not have it silently ignored.
   if ('mergeBatchSize' in config)
     throw new Error('the effects option mergeBatchSize was removed (ct-4): the merge queue merges one change at a time; delete it from the profile')
-  const capabilities = ctx.get('capabilities') as Capabilities
-  const credentials = ctx.get('credentials') as CredentialProvider
+  const capabilities = ctx.get('capabilities')!
+  const credentials = ctx.get('credentials')!
   const ref = credentialRef(config.tokenRef)
   const publisher = githubPublisher(
     ctx.get('artifacts') as Artifacts,

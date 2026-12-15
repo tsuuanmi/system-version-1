@@ -275,6 +275,18 @@ test('mcptask-1: a work.submit without the Tasks extension gets the Work record 
   }
 })
 
+test('mcptask-5: a subscriptions/listen naming taskIds from a client that did not offer Tasks gets -32021 with data.requiredCapabilities', async () => {
+  const mcp = rawMcp()
+  try {
+    // tasks.md "Task Status Notifications": a listen with `taskIds` from a client without the extension MUST get -32021.
+    const refused = await mcp.request('subscriptions/listen', { notifications: { taskIds: ['work:x'] } }, false)
+    assert.equal(refused.error?.code, -32021, JSON.stringify(refused))
+    assert.deepEqual(refused.error.data, { requiredCapabilities: { extensions: { [TASKS]: {} } } })
+  } finally {
+    mcp.close()
+  }
+})
+
 test("mcptask-2: through a real Host, tasks/cancel of a running Work's task cancels the Work and acknowledges; for an ended Work it acknowledges and changes nothing; an unknown ID gets -32602", async () => {
   const mcp = rawMcp()
   try {
@@ -516,5 +528,34 @@ test("an artifact.put over one frame through system mcp is an error result with 
     assert.doesNotMatch(text, /not running/)
   } finally {
     await connected.client.close()
+  }
+})
+
+test('mcptask-4: a task resolves after a Host restart and from a new system mcp: the task is the Work, no task ledger is kept', async () => {
+  const first = rawMcp()
+  let taskId: string
+  try {
+    const submitted = await first.request('tools/call', { name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } }, true)
+    assert.equal(submitted.result.resultType, 'task', JSON.stringify(submitted))
+    taskId = submitted.result.taskId as string
+    // Ended before the restart, so its state is fixed (a Work still running is carried on by the Host after a restart, ADR-0007).
+    const cancelled = await first.request('tasks/cancel', { taskId }, true)
+    assert.deepEqual(cancelled.result, { resultType: 'complete' }, JSON.stringify(cancelled))
+    // The Host restarts (its store survives); the same system mcp reconnects on its next call (mcp-1).
+    await cli.start({ env: { SYSTEM_FAKE_FAIL: 'boom', SYSTEM_FAKE_SIGNIN_LOG: join(home, 'signin.log') } })
+    const again = await first.request('tasks/get', { taskId }, true)
+    assert.equal(again.result.taskId, taskId, JSON.stringify(again))
+    assert.equal(again.result.status, 'cancelled', JSON.stringify(again))
+  } finally {
+    first.close()
+  }
+  // A new system mcp (a replaced server, as after `system update`) knows the task only through the Host.
+  const second = rawMcp()
+  try {
+    const known = await second.request('tasks/get', { taskId }, true)
+    assert.equal(known.result.taskId, taskId, JSON.stringify(known))
+    assert.equal(known.result.status, 'cancelled', JSON.stringify(known))
+  } finally {
+    second.close()
   }
 })

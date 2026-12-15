@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import type { AttachmentStore, FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import { defineDomain, domainTable, type DomainFacility } from '@deepseek-ai/dsh-storage-domain'
+import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { Artifacts, type BlobStore, type RecordTable } from './artifacts.ts'
 import { recordSchema } from './envelope.ts'
 import { readStored } from './tolerant.ts'
@@ -50,7 +50,7 @@ export interface Config {}
 export const Config: Schema<Config> = Schema.object({})
 
 export async function apply(ctx: Context, _config: Config): Promise<void> {
-  const domains = ctx.get('storageDomain') as DomainFacility
+  const domains = ctx.get('storageDomain')!
   const domain = await domains.open(artifactsDomain)
   const logger = ctx.logger(name)
   ctx.effect(
@@ -63,5 +63,5 @@ export async function apply(ctx: Context, _config: Config): Promise<void> {
     'system_artifacts domain',
   )
   const records = domain.table('artifacts') as unknown as RecordTable
-  ctx.provide('artifacts', new Artifacts(records, blobStore(ctx.get('attachments') as AttachmentStore)))
+  ctx.provide('artifacts', new Artifacts(records, blobStore(ctx.get('attachments')!)))
 }
