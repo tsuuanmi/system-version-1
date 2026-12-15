@@ -3,7 +3,7 @@ id: RES-0047
 type: research
 status: active
 summary: Study of Javis OS (blogminhquy/javis-os at 50e851a2, 2026-12-10) by ten System Works (nine repository lanes, one web question) - no code is taken; what System can learn is how failures are told to the owner, what a subscription account lock looks like, and a paired record for judging a changed prompt.
-related: [RES-0034, RES-0035, RES-0015, ADR-0013, ADR-0020, ADR-0029]
+related: [RES-0057, RES-0015, ADR-0013, ADR-0020, ADR-0029]
 ---
 
 # What System can learn from Javis OS
@@ -40,7 +40,7 @@ it: all 396 quotes of the nine lanes were confirmed, against seven unconfirmed a
 | The project's own process | `work:92b77201-9fac-5866-8838-c8b7d3d041dc` | claude-code/2 | `sha256:776729826e10` | pass, 34 of 34 |
 | What users report (web) | `work:3a4d1c66-9c3a-53c0-9577-b58a06067300` | web/gemini/3, then web/chatgpt/1 | `sha256:eb075c878a17` | pass, 9 of 9 (thin) |
 
-A citation check confirms a quote, not the claim built on it (RES-0034 V-06). The caller session read
+A citation check confirms a quote, not the claim built on it (RES-0057 V-06). The caller session read
 `server/plan_ban.py` and commit `696c4691` of Javis itself, and System's code behind each row of "Checked against
 System" below, at `dev` `aa10b685`. Nothing in Javis was run. Cost is known for six of the ten Works ($13.02).
 
@@ -91,8 +91,8 @@ defect had lived a median of about 26 days, and 179 of the 183 fixes add or chan
 | A hung Host is restarted | the unit has `Restart=on-failure` and no watchdog; the one recorded hang (PLAN.md, the commit lane held by a check) was fixed at its cause (`lanefx-1`) | no candidate until a second hang |
 | Failures grouped by a masked cause, operator-only causes first | `work report` groups by class (`load`, `change:unit:`); a class says which check failed, not why | candidate |
 | Tokens split into accepted Works, failed attempts and re-runs | `usageTotals` and `costPerVerifiedWork` sum every attempt, failed ones and failed Works included (cost known for all attempts of a Work), and nothing says which part bought nothing | candidate (a measure, no new record) |
-| Structural criteria for a report beside the citation check | none | after the stable release, with RES-0035 |
-| A paired record for a changed prompt or Workflow | counted by hand in PLAN.md (red-first, twice); RES-0035 is a protocol on paper | after the stable release, with RES-0035 |
+| Structural criteria for a report beside the citation check | none | after the stable release, with RES-0057 |
+| A paired record for a changed prompt or Workflow | counted by hand in PLAN.md (red-first, twice); RES-0057 section 6 is a protocol on paper | after the stable release, with RES-0057 |
 | A count of scheduled Passes that did not run | none; the timer does not run a missed Pass | with the Schedule decision of RES-0046 |
 
 ## Candidates

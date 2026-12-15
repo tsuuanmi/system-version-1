@@ -11,7 +11,7 @@ related: [requirements/purpose, architecture/plugin-composition-principles, RES-
 capabilities or a change to accepted ADRs.** The binding current MVP is
 the [Product Charter](purpose.md). Supporting research is
 [RES-0033](../research/RES-0033-intent-to-evidence-graph-vision.md),
-[RES-0031](../research/RES-0031-definition-of-done-evidence-assurance.md)
+[RES-0057](../research/RES-0057-verification-research.md)
 and [RES-0032](../research/RES-0032-intent-artifact-status-ownership-alternatives.md).
 
 > Intent drives the work. Evidence determines completion. Humans govern exceptions.
@@ -190,7 +190,7 @@ contract tests, measured benefit and rollback.
 ## What comes first
 
 This page sets no implementation order. The next step is research, in
-[RES-0035](../research/RES-0035-verification-evaluation-protocol.md)
+[RES-0057](../research/RES-0057-verification-research.md)
 (what a pass proves today, and the first experiment); the later ideas
 are in [RES-0033](../research/RES-0033-intent-to-evidence-graph-vision.md).
 None of it may delay the usage-based [stable release gate](stability.md).

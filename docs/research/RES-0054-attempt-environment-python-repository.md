@@ -4,7 +4,7 @@ type: research
 status: active
 date: 2026-12-12
 summary: Two Works on a Python repository each lost a whole 120-minute Attempt to a dependency install that could not finish; measured cause (an Attempt gets no usable package cache, only pnpm repositories get a prepared workspace) and three options.
-related: [RES-0048, RES-0050]
+related: [RES-0048, RES-0057]
 ---
 
 # Research: an Attempt on a Python repository cannot build its environment (2026-12-12)

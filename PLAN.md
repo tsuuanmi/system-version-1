@@ -13,7 +13,7 @@ use System on real Software Development and Scientific Research tasks and
 fix what they reveal, before new features. The gate a release passes to be
 called a stable release, its frozen scope and its window are in
 [stability.md](docs/requirements/stability.md); the window has not started.
-Ideas from RES-0025 to RES-0035 stay research: none is an open Item, and
+Ideas from RES-0025 to RES-0033 and RES-0057 stay research: none is an open Item, and
 this note authorizes no Work.
 
 - [Product Charter](docs/requirements/purpose.md) (which holds the MVP scope), [accepted ADRs](docs/decisions/README.md)
@@ -112,7 +112,7 @@ code, unused abstractions, duplicated tests, docs that restate others), and the 
 Sonnet code review's Standards axis also checks the code against Charter items 8, 11 and 12.
 A milestone closes only when every failure class that recurred 3 or more times in its range (`system work report --since <milestone start>`, `recurringClasses`) has a root-cause Item or a recorded reason in the milestone's section (rc-1).
 
-Checks per Work (RES-0018, Item chk-reuse-1): before reuse, 2026-11-26 (29 merged Works), median 3.7 min and p90 14.3 min. After: not yet measured; reuse applies only
+Checks per Work (RES-0057 section 3.5, Item chk-reuse-1): before reuse, 2026-11-26 (29 merged Works), median 3.7 min and p90 14.3 min. After: not yet measured; reuse applies only
 where a pass with byte-identical inputs exists (a retry of a reopened step, a Work on a base already checked), so the after figure is taken with
 `system work report` over the Works merged since this Item and recorded here with the Work count, next to the before.
 
