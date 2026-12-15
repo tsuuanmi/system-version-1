@@ -112,8 +112,8 @@ Sandbox (bubblewrap, Linux). The Mac Mini is an M4, Apple silicon (operator, 202
   (line 75 at `59c047c`, `CHROME_LOCK.packages['linux-x64']`) picks the package by the Machine's own `uname -m`
   instead of assuming x64. Whether a profile moves between an x64 and an arm64 Machine (decision 8 of ADR-0040) is
   not known: its cookies use Chrome's fixed Linux key, which suggests so, but nothing tested it.
-- **macOS itself as a Machine:** a new ADR for a macOS Sandbox (Seatbelt) and a macOS Chrome, plus the work. Not
-  recommended while the first path is open.
+- **macOS itself as a Machine:** a new ADR for a macOS Sandbox (Seatbelt) and a macOS Chrome, plus the work.
+  **Chosen by the operator on 2026-12-15**; proposed as [ADR-0047](../decisions/ADR-0047-a-machine-may-be-a-mac.md).
 
 Not measured: the Mac Mini's CPU, memory and whether the operator's load needs it.
 
