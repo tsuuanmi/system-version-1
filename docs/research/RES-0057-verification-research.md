@@ -71,15 +71,15 @@ below asks to weaken or replace one.
 
 | Guarantee | Where | Test that pins it |
 |---|---|---|
-| The criteria are pinned at admission from the Task's base commit; a change that edits `.system/checks.yaml` cannot weaken them | `packages/verifiers/src/checks.ts` (`pinChecks`) | `packages/verifiers/tests/verifiers.test.ts`: "a change that breaks a check fails; a Worker editing checks.yaml cannot weaken the pinned criteria" |
+| The criteria are pinned at admission from the Task's base commit; a change that edits `.system/checks.yaml` cannot weaken them | `packages/verifiers/src/checks.ts` (`pinChecks`) | `packages/verifiers/tests/required-checks.test.ts`: "a change that breaks a check fails; a Worker editing checks.yaml cannot weaken the pinned criteria" |
 | A Verdict about another subject or other criteria, a pass without evidence, or evidence that is not stored, is `error` | `packages/work/src/verification.ts` (`bindVerdict`) | `packages/work/tests/controller.test.ts`: "a verdict about another subject, other criteria, or without stored evidence is an error, never a pass" |
 | A changed subject voids the old Verdict | controller | same file: "retry --step after failed checks reruns the Worker and re-verifies the new subject; the old verdict never counts" |
 | A Verifier whose version changed since admission does not judge: `error` in a Work, `hold` on the merge | `verification.ts` (`askVerifier`) | `packages/work/tests/verification.test.ts`: "a pin mismatch is an error for the controller and a hold for the merge check; the verifier is not asked" |
-| An unknown criteria name refuses admission | `checks.ts`, `citations.ts` | `verifiers.test.ts`: "an unknown criteria name refuses admission, naming the known ones: a typo never means \"every check passes\"" |
-| A check both the change and its base fail is `inconclusive`, after one re-run; a pass after a failed run carries `flaky` | `packages/verifiers/src/check-plan.ts` (`decide`) | `verifiers.test.ts`: "still inconclusive after the re-run is held with all four runs as evidence"; "the re-run is bounded to one" |
-| A run in which no check was selected is `inconclusive`, not a pass | `checks.ts` (`repo-checks-v2`) | `verifiers.test.ts`: "repo-checks-v2: no check ran because every one is limited by paths the change does not touch is inconclusive; v1 still passes; a touched path still runs its check" |
+| An unknown criteria name refuses admission | `checks.ts`, `citations.ts` | `required-checks.test.ts`: "an unknown criteria name refuses admission, naming the known ones: a typo never means \"every check passes\"" |
+| A check both the change and its base fail is `inconclusive`, after one re-run; a pass after a failed run carries `flaky` | `packages/verifiers/src/check-plan.ts` (`decide`) | `required-checks.test.ts`: "still inconclusive after the re-run is held with all four runs as evidence"; "the re-run is bounded to one" |
+| A run in which no check was selected is `inconclusive`, not a pass | `checks.ts` (`repo-checks-v2`) | `required-checks-selection.test.ts`: "repo-checks-v2: no check ran because every one is limited by paths the change does not touch is inconclusive; v1 still passes; a touched path still runs its check" |
 | A check never runs outside the Sandbox | `packages/verifiers/src/confine.ts` | `packages/verifiers/tests/sandbox.test.ts` |
-| Only a clean pass held by a pass Verdict is reused; a failure never is | `packages/verifiers/src/check-reuse.ts` | `verifiers.test.ts`: "a failed verdict is not reused; a pass is, on the release event too" |
+| Only a clean pass held by a pass Verdict is reused; a failure never is | `packages/verifiers/src/check-reuse.ts` | `required-checks-reuse.test.ts`: "a failed verdict is not reused; a pass is, on the release event too" |
 | The merge commit is checked again, a release is checked as a change from the running one, and the installed release runs `afterInstall` | `.system/checks.yaml`, ADR-0014, ADR-0019 | `packages/install/tests/upgrade-rehearsal.test.ts` |
 | A model may block and never accepts; a Model check runs in shadow until its precision is measured | [ADR-0013](../decisions/ADR-0013-models-decide-what-to-try.md) decisions 1 and 4 | a decision, not code: no Model check exists |
 | Both use cases run through one controller and a real Host | Workflows | `packages/testing/smoke/verify.test.ts` |
@@ -142,7 +142,7 @@ Escaped defect is of this kind.
 **V-03 Satisfied rests on tests the implementing Worker names.** *Demonstrated (DEV-P6), by design.*
 `satisfied-tests-v1` runs the setup checks and exactly the named tests on the Task's base
 (`packages/verifiers/src/satisfied-tests.ts`); it reads the Task only for its base. In the probe the Task states two
-obligations and the named test covers one: `pass`. The repository's own checks do not run (`verifiers.test.ts`:
+obligations and the named test covers one: `pass`. The repository's own checks do not run (`satisfied-tests.test.ts`:
 "satisfied-tests-v1: the named tests pass on the base; the repository's own checks (here a failing unit) do not run"),
 and the Item then counts as done (`packages/work/src/status.ts`; `verify.test.ts`: "... ends the Work Satisfied; the
 named tests ran on the base, and `system status` counts the Item done"). Of the 479 succeeded `develop` Works in the
@@ -591,7 +591,7 @@ held on it.** One JSON file per case in [review-evalset](review-evalset/README.m
 sentence naming the defect). The files are the set: content in the repository, from which an Artifact set of the
 operator's Host can be made. A replay on a case's `diff` counts it found when a finding names the answer key's cause at
 the right place; recall is found over cases. A case is added when the MCP tool `defect_add` records an Escaped defect
-whose change is known. **Changed:** `packages/verifiers/tests/verifiers.test.ts` now names
+whose change is known. **Changed:** `packages/verifiers/tests/required-checks-selection.test.ts` now names
 `docs/research/review-evalset/st-1.json` (a test of which checks a changed path selects); no test loads the cases.
 
 | Case | File | Answer key |

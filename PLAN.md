@@ -583,7 +583,7 @@ CT log) are in [PLAN.md at `4f6cb24`](https://github.com/tsuuanmi/System/blob/4f
       *Trigger: the required checks exceed their time budget (Charter 12). Risk: the smoke tests boot the Host through
       `system` and load plugins dynamically, so an import graph misses dependencies.*
 - [ ] A check-run planner inside the required-checks Verifier (`packages/verifiers/src/checks.ts` `verify` holds three
-      strategies in one closure). *Trigger: `verifiers.test.ts` blocks a change, after dp-6 has taken its "flaky" rule.*
+      strategies in one closure). *Trigger: `required-checks.test.ts` blocks a change, after dp-6 has taken its "flaky" rule.*
 - [ ] Adaptive routing only on a measured need, such as quota exhaustion.
 - [ ] A fixed set of reproducible failure scenarios to compare System versions. *Trigger: a change to a retry or
       recovery rule that needs a before/after comparison the Host's records cannot give.*
@@ -592,7 +592,7 @@ CT log) are in [PLAN.md at `4f6cb24`](https://github.com/tsuuanmi/System/blob/4f
 - [ ] Website Worker: a repair turn in the same chat when the model leaves out an output block (about 6%; WW6m, not
       decided); a long-lived Chrome per Account; a second Site; `digest`. *Trigger: measurement asks for it.*
 - [ ] The verifier's timeout and leftover-process handling on Ubuntu 26.04: a timed-out check reports exit 137, and three
-      tests in `packages/verifiers/tests/verifiers.test.ts` fail there. CI is pinned to `ubuntu-24.04` until then.
+      tests in `packages/verifiers/tests/required-checks.test.ts` fail there. CI is pinned to `ubuntu-24.04` until then.
       *Trigger: install-1, or an operator machine on 26.04.*
 - [ ] Jev (TypeSafe AI) or another hosted decision model as a Classifier backend. *Trigger: the economy-model Classifier
       fails cls-2's gate; first confirm its data retention terms and verify the report's citations.*
