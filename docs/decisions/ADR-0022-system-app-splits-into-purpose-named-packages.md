@@ -9,6 +9,13 @@ related: [ADR-0017, ADR-0001, ADR-0015, ADR-0016, ADR-0019, ADR-0020, ADR-0024]
 
 # `@system/app` splits into purpose-named packages
 
+Status: proposed, never accepted; kept as the record of the split. The split was carried out as amended by the
+accepted [ADR-0024](ADR-0024-no-system-app.md), under the names that
+[ADR-0025](ADR-0025-packages-sit-in-layers.md) and its amendments settled: `host-process` is
+[`packages/host`](../../packages/host/README.md) and `mcp-server` is [`packages/mcp`](../../packages/mcp/README.md);
+`workflows`, `bootstrap`, `doctor`, `cli`, `install` and `schedule` exist under those names. The package READMEs are
+the authority for what each holds now.
+
 Extends [ADR-0017](ADR-0017-plugin-boundaries-follow-dsh-seams.md) (two entries per package, no plugin-to-plugin
 import). Amended by [ADR-0024](ADR-0024-no-system-app.md): `@system/app` is deleted; what it kept moves to cli and
 `@system/test`. Proposed 2026-12-01 for Item split-0 (Intent `24f0828cc9a1`). The moves are Items split-1 to

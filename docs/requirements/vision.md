@@ -1,7 +1,7 @@
 ---
 type: requirement
 status: draft
-reviewed: 2026-12-03
+reviewed: 2026-12-15
 related: [requirements/purpose, architecture/plugin-composition-principles, RES-0033, ADR-0002, ADR-0003, ADR-0012, ADR-0017, ADR-0020, ADR-0025]
 ---
 
@@ -111,23 +111,12 @@ over versioned, recorded facts until a separate ownership decision is made.
 ## Everything Is A Plugin: design philosophy
 
 System should be a **composable system of independently testable
-capabilities**, connected through explicit, versioned contracts. Planning,
-routing, execution, verification, evidence assessment, effect handling,
-storage adapters, operator views and integrations are candidate capability
-boundaries. They can have alternate implementations and can be evaluated
-in isolation, then together in end-to-end acceptance tests.
-
-**Plugin means a replaceable capability boundary, not necessarily a new
-package, DSH row, process or microservice.** A pure library, an injected
-service, a registered Worker/Verifier/Effect, or a declarative Workflow
-can meet the principle without introducing more runtime machinery.
-Use [plugin composition principles](../architecture/plugin-composition-principles.md)
-for the packaging, testing and safety rules.
-
-Plugins can be disabled or changed without rewriting the whole system;
-the active composition remains minimal, dependency layers are enforced,
-and Work/Artifact/Verifier/approval authority stays with System.
-A third-party plugin's label does not confer trust or isolation.
+capabilities**: planning, execution, verification, effects and views
+can change or be switched off without rewriting the rest, while Work,
+Artifact, Verifier and approval authority stay with System. A plugin is
+a replaceable capability boundary, not necessarily a new package, DSH
+row or process. The contracts, test levels and review gate are in the
+[plugin composition principles](../architecture/plugin-composition-principles.md).
 
 ## Human oversight at the right granularity
 
@@ -194,3 +183,41 @@ This page sets no implementation order. The next step is research, in
 (what a pass proves today, and the first experiment); the later ideas
 are in [RES-0033](../research/RES-0033-intent-to-evidence-graph-vision.md).
 None of it may delay the usage-based [stable release gate](stability.md).
+
+## Any client, any Machine, any Account (direction, 2026-12-15)
+
+The operator works from whichever device is at hand, through a client
+that speaks MCP to `system mcp` or through the `system` CLI. Four things
+change independently, and none stands for another: the **client** a
+[caller](../../GLOSSARY.md) runs in (it starts and observes Work and holds
+no Work state), the **Machine** a step runs on, the **Account** (and so
+the Provider) whose quota a Worker uses, and the **repository** whose
+Items and checks a Work serves. A Work, its Artifacts and its Verdicts
+outlive a change of any of them: P1 of the Charter, extended from
+Workers to clients and Machines.
+
+**Agnostic** means the record and the acceptance stay the same when one
+of the four changes, not that every Runtime can do the same things. A
+step goes to an Account whose Runtime declares the Abilities and Role it
+needs, an Account's unknown quota stays unknown, and every Account is
+used within its Provider's terms.
+
+**No new user interface.** The caller's client is the interface. System
+adds none, and no client or third-party workspace keeps a second Work
+ledger. What each client supports (MCP Tasks, form elicitation, the
+per-call prompt) is measured in [MCP clients](../operations/mcp-clients.md);
+that a client supports form elicitation does not mean System uses it
+(ADR-0039 is accepted, not built).
+
+**Build the core, reuse the rest.** What System owns, and what it takes
+from DSH/Cordis, Runtimes and outside tools, is in the
+[control plane](../architecture/control-plane.md#core-concepts-and-who-owns-them).
+An outside tool comes in behind those contracts only after a real use
+shows the need.
+
+Today a Host owns every Work it runs ([ADR-0007](../decisions/ADR-0007-one-long-lived-host.md))
+and may run a web Account's browser on another Machine
+([ADR-0040](../decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md)).
+CLI attempts and checks on another Machine, dependencies across
+repositories and Intent-level acceptance are not built, and a caller
+still picks every Item ([ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md)).
