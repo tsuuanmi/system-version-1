@@ -60,6 +60,13 @@ export type AttemptSetupHook = (
   options: { base: { repository: string; commit: string }; signal: AbortSignal; activity: () => void },
 ) => Promise<{ failed: { check: string; reason: string } } | object>
 
+/** The service verifiers provides as `attemptSetup` and runtime-cli reads when an attempt starts (optional: undefined without the verifiers row). */
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    attemptSetup: AttemptSetupHook
+  }
+}
+
 interface AttemptOptions {
   artifacts: Artifacts
   /** The Worker's ref: the producer of the log, and the subject of the missing-output reason. */
