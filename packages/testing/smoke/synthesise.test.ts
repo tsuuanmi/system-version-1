@@ -5,8 +5,9 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { spawn } from 'node:child_process'
 import { after, before, test } from 'node:test'
-import { systemCli } from '../support/cli.ts'
+import { fakeAgent, systemCli } from '../support/cli.ts'
 import { withFakes } from '../support/fakes.ts'
 
 const cli = systemCli('system-synthesise', { SYSTEM_OPERATOR_ID: 'tester' })
@@ -78,4 +79,58 @@ test('i-14: `--workflow synthesise` on a Task whose context holds two reports wi
   )
   const reopened = again.events.findLast((e) => e.type === 'reopened' && e.stepId === 'synthesise')
   assert.ok(reopened?.failure, 'the reopened step carries the failing verdict as `failure`')
+})
+
+test('citepin: through a real Host, a synthesise Work records citations-v7, and a sources file whose only source answers application/pdf ends inconclusive (unreadable), not fail', async () => {
+  const real = systemCli('system-synthesise-pdf')
+  const site = spawn(
+    process.execPath,
+    [
+      '-e',
+      `require('node:http').createServer((q, r) => { r.writeHead(200, { 'content-type': 'application/pdf' }); r.end('%PDF-1.4 System verifies citations exactly') }).listen(0, '127.0.0.1', function () { console.log(this.address().port) })`,
+    ],
+    { stdio: ['ignore', 'pipe', 'inherit'] },
+  )
+  try {
+    const port = await new Promise<string>((r) => site.stdout!.once('data', (d) => r(String(d).trim())))
+    const run = (args: string[], options?: Parameters<typeof real.run>[1]) => real.run(args, options)
+    assert.equal(run(['init']).status, 0)
+    writeFileSync(
+      join(real.home, 'profiles', 'system', 'cordis.patch.yml'),
+      `- id: runtime-cli
+  config:
+    $patch: replace
+    accounts:
+      - ref: claude-code/1
+        runtime: claude-code
+        capabilities: [repo.write, research.synthesis, tier.frontier]
+        command: ${fakeAgent}
+        tokenRef: CLAUDE_CODE_OAUTH_TOKEN
+        models: { standard: sonnet }
+        maxConcurrentAttempts: 2
+- id: verifiers
+  config:
+    citationInternalHosts: [127.0.0.1]
+`,
+    )
+    await real.start()
+    assert.equal(run(['credentials', 'set', 'CLAUDE_CODE_OAUTH_TOKEN'], { input: 'fake\n', terminal: true }).status, 0)
+    await real.start()
+    const made = run(['task', 'new', '--text', `what is a durable work control plane? FAKE:outputs FAKE:cite=http://127.0.0.1:${port}/pdf`])
+    assert.equal(made.status, 0, made.stderr)
+    const ran = run(['work', 'submit', '--workflow', 'synthesise', '--input', made.stdout.trim().split('\n').at(-1)!])
+    const record = JSON.parse(run(['work', 'show', ran.stdout.trim().split('\n')[0]!]).stdout) as {
+      events: { type: string; stepId?: string; verdict?: string; verdictId?: string }[]
+      state: { criteria: Record<string, string> }
+    }
+    const artifact = (id: string) => JSON.parse(run(['artifact', 'show', id]).stdout) as { envelope: { content: Record<string, unknown> } }
+    assert.equal(artifact(record.state.criteria.citations!).envelope.content.name, 'citations-v7')
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'inconclusive', JSON.stringify(record))
+    assert.deepEqual(artifact(verified.verdictId!).envelope.content.failure, { kind: 'check', check: 'citations', cause: 'unreadable' })
+  } finally {
+    site.kill()
+    await real.stop()
+    rmSync(real.home, { recursive: true, force: true })
+  }
 })
