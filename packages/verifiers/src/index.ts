@@ -147,5 +147,4 @@ export function apply(ctx: Context, config: Config): void {
       sandbox,
     }) satisfies AttemptSetupHook,
   )
-  ctx.provide('verifiers', { refs: ['code.required-checks', 'release.install-check', 'research.citation-check', 'plan.items-check'] })
 }

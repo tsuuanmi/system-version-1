@@ -89,7 +89,9 @@ function parse(stdout: string, options?: ParseOptions): Parsed {
     }
     if (event.type === 'turn.failed' || event.type === 'error') {
       failure = event.error?.message ?? event.message ?? event.type
-      failed = codexFailure(event) ?? vendorFailure(failure)
+      // `codex exec --json` gives an error only its `message` (ThreadErrorEvent in codex-rs/exec/src/exec_events.rs); the typed
+      // `codexErrorInfo` is the app-server's, which attempts do not run (RES-0058 finding 1).
+      failed = vendorFailure(failure)
       if (event.type === 'turn.failed') turnFailed = true
     }
     if (event.type === 'item.completed' && event.item?.type === 'agent_message') message = event.item.text ?? message
@@ -114,19 +116,6 @@ function parse(stdout: string, options?: ParseOptions): Parsed {
   const resultPath = options?.ws ? join(options.ws.root, RESULT_FILE) : undefined
   const raw = resultPath ? (existsSync(resultPath) ? readFileSync(resultPath, 'utf8') : undefined) : message || undefined
   return applyFinalResult(base, raw)
-}
-
-/**
- * The typed error of a codex `error` or `turn.failed` event: codex's `codex_error_info` (`usage_limit_exceeded`, `unauthorized`), or an
- * HTTP `status`/`code` the error carries. Undefined when the event is only a message, which `vendorFailure` then reads.
- */
-function codexFailure(event: any): FailureFields | undefined {
-  const info = event.error?.codex_error_info ?? event.codex_error_info
-  const code = typeof info === 'string' ? info : info && typeof info === 'object' ? Object.keys(info)[0] : undefined
-  const status = event.error?.status ?? event.status
-  if (code === 'usage_limit_exceeded' || status === 429) return { kind: 'quota', cause: code ?? 'http-429' }
-  if (code === 'unauthorized' || status === 401) return { kind: 'signed-out', cause: code ?? 'http-401' }
-  return undefined
 }
 
 /** Progress as the stream grows (see Claude Code's): a turn is a `turn.completed`, the last tool the type of the last item completed. */
@@ -207,7 +196,6 @@ export const codex: CliAdapter = {
   parse,
   progress,
   summarize,
-  accountId: readCodexAccountId,
   email: readCodexEmail,
   async register({ account, resolved, command, subprocess, home, quota }) {
     const dir = account.codexHome ?? `codex/${account.ref.split('/')[1] ?? 'default'}`

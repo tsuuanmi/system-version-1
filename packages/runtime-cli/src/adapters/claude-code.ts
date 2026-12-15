@@ -299,7 +299,6 @@ export const claudeCode: CliAdapter = {
   progress,
   summarize,
   rateLimitEvents,
-  accountId: readClaudeAccountId,
   email: readClaudeEmail,
   async register({ account, resolved, command, subprocess, credentials, home, quota, observations, logger }) {
     const ref = credentialRef(account.tokenRef ?? 'CLAUDE_CODE_OAUTH_TOKEN')
