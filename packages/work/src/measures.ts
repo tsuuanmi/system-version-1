@@ -3,6 +3,7 @@
  * never by hand; records are only read. A measure with nothing to divide by, or an input nobody gave, is `unknown`,
  * never zero. Admission decides the range: `since` inclusive, `until` exclusive.
  */
+import { repositoryKey, sameRepository } from './repo-identity.ts'
 import { OPERATOR_CAUSES, type OutsideCause } from './outside.ts'
 import { costCoverage, spendTotals, usageTotals, type CostCoverage, type Spend, type UsageReport } from './usage.ts'
 import type { WorkRecord } from './record.ts'
@@ -178,7 +179,7 @@ export function rangeReport(
     const facts = factsOf(record)
     const { item } = facts
     if (item) {
-      const key = `${item.repository ?? ''}\0${item.id}`
+      const key = `${repositoryKey(item.repository)}\0${item.id}`
       const entry = itemWorks.get(key) ?? { item: item.id, works: [], acts: [], open: false }
       entry.works.push(record.id)
       entry.acts.push(...assistingActs(record))
@@ -192,7 +193,7 @@ export function rangeReport(
       resolution.push(ms(facts.lastEventAt) - ms(facts.admittedAt))
     }
     if (facts.merged) {
-      merged.add(item ? `${item.repository}\0${item.id}` : record.id)
+      merged.add(item ? `${repositoryKey(item.repository)}\0${item.id}` : record.id)
       if (item) mergedItems.add(item.id)
       if (facts.mergeCommit) mergedCommits.push(facts.mergeCommit)
     }

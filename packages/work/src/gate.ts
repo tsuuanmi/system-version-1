@@ -5,6 +5,7 @@
  * table, and words every refusal. Reading is async and happens before the commit lane; deciding is synchronous
  * and runs in the lane, so "busy" cannot race.
  */
+import { repositoryKey, sameRepository } from './repo-identity.ts'
 import { parse as parseYaml } from 'yaml'
 import { CLOCKS } from './clocks.ts'
 import { ItemFinishedError, WorkError } from './errors.ts'
@@ -288,7 +289,7 @@ export class ItemGate {
 
   /** A Work a newer release wrote that names `item` (read leniently from its `admitted` event): the Item is doing, never free. */
   private frozenFor(item: ItemRef): NewerWork | undefined {
-    return this.options.newer?.().find((w) => w.item?.id === item.id && w.item.repository === item.repository)
+    return this.options.newer?.().find((w) => w.item?.id === item.id && sameRepository(w.item.repository, item.repository))
   }
 
   private busy(item: ItemRef): WorkRecord | undefined {
@@ -317,7 +318,7 @@ export class ItemGate {
       return {
         note: itemNote(named, this.options.records(), this.options.commitOf, reading.status, reading.released),
         taken: async () => {
-          if (named.repository) await this.claimed.delete(claimKey(named.repository, named.id))
+          if (named.repository) await this.claimed.delete(this.keyOf(named.repository, named.id))
         },
       }
     }
@@ -332,7 +333,7 @@ export class ItemGate {
     const named = reading.status!.repository
     const finished = this.options.records().find((r) => {
       const facts = factsOf(r)
-      return r.state.status === 'succeeded' && (facts.merged || facts.finishedItem) && facts.item?.id === item && facts.item.repository === named
+      return r.state.status === 'succeeded' && (facts.merged || facts.finishedItem) && facts.item?.id === item && sameRepository(facts.item.repository, named)
     })
     if (finished) throw new ItemFinishedError(item, finished.id)
   }
@@ -354,12 +355,25 @@ export class ItemGate {
   async release(repository: string, item: string, caller: Caller, force = false, who?: string): Promise<Claim> {
     const holder = who ?? caller.operatorId
     this.refuseUnreadable(repository, item)
-    const held = this.claimed.get(claimKey(repository, item))
+    const held = this.claimed.get(this.keyOf(repository, item))
     if (!held) throw new WorkError(`Item ${item} has no Claim to release`)
     if (held.who !== holder && !force)
       throw new WorkError(`Item ${item} is claimed by ${held.who}, not ${holder}; to release it on purpose, give force (--force)`)
-    await this.claimed.delete(claimKey(repository, item))
+    await this.claimed.delete(this.keyOf(repository, item))
     return held
+  }
+
+  /** The key of the Claim on an Item: the stored row of the same repository (itemrepo: any checkout of it), else the key of this path. */
+  private keyOf(repository: string, item: string): string {
+    const rows = [...this.claimed.keys(), ...(this.claimed.unreadableKeys?.() ?? [])]
+    const wanted = claimKey(repository, item)
+    if (rows.includes(wanted)) return wanted
+    return (
+      rows.find((key) => {
+        const at = key.lastIndexOf('\n')
+        return key.slice(at + 1) === item && sameRepository(key.slice(0, at), repository)
+      }) ?? wanted
+    )
   }
 
   /** The claims on Items, by session. */
@@ -373,7 +387,7 @@ export class ItemGate {
 
   /** i-132: a claim row this release cannot read counts as held, with or without force. */
   private refuseUnreadable(repository: string, item: string): void {
-    if (this.claimed.unreadable?.(claimKey(repository, item)))
+    if (this.claimed.unreadable?.(this.keyOf(repository, item)))
       throw new WorkError(`Item ${item} is claimed by a newer release (needs a newer release); its claim is not changed`)
   }
 
@@ -389,11 +403,11 @@ export class ItemGate {
     if (frozen) throw new WorkError(`Item ${item} already has Work ${frozen.id} (needs a newer release); to claim it on purpose, give force (--force)`)
     const busy = this.busy({ id: item, repository })
     if (busy) throw new WorkError(`Item ${item} already has Work ${busy.id} (${busy.state.status}, ${factsOf(busy).account ?? 'no Worker yet'})`)
-    const held = this.claimed.get(claimKey(repository, item))
+    const held = this.claimed.get(this.keyOf(repository, item))
     if (held && held.who !== holder && !force)
       throw new WorkError(`Item ${item} is claimed by ${held.who} since ${held.at}; to take it over on purpose, give force (--force)`)
     const claim: Claim = { repository, item, who: holder, at: new Date().toISOString() }
-    await this.claimed.put(claimKey(repository, item), claim)
+    await this.claimed.put(this.keyOf(repository, item), claim)
     return claim
   }
 }

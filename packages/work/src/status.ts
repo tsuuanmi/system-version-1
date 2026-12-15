@@ -9,6 +9,7 @@ import type { Claim, WorkEvent, WorkRecord } from './record.ts'
 import { isChangeFailure, outsideFailureCount } from './failures.ts'
 import { factsOf, type ItemRef } from './facts.ts'
 import type { NewerWork } from './tolerant.ts'
+import { repositoryKey, sameRepository } from './repo-identity.ts'
 
 export type { BlockedReason, Item, ParsedStatus }
 export { blockedText }
@@ -24,7 +25,7 @@ const isActive = (record: WorkRecord) => record.state.status === 'running' || re
 
 /** The Works for an Item of a repository, oldest admitted first. */
 function worksFor(records: WorkRecord[], item: ItemRef): WorkRecord[] {
-  return oldestFirst(records.filter((r) => factsOf(r).item?.id === item.id && factsOf(r).item?.repository === item.repository))
+  return oldestFirst(records.filter((r) => factsOf(r).item?.id === item.id && sameRepository(factsOf(r).item?.repository, item.repository)))
 }
 
 /** The records, oldest admitted first (a stable sort: equal times keep their order). */
@@ -36,7 +37,7 @@ const oldestFirst = (records: WorkRecord[]): WorkRecord[] =>
 
 /** The Works of every Item of a read, grouped once: `(repository, item)` to its Works, oldest admitted first (what `worksFor` finds by a scan of all records). */
 type WorksIndex = (item: ItemRef) => WorkRecord[]
-const indexKey = (item: ItemRef): string => `${item.repository === undefined ? '' : `r${item.repository}`}\0${item.id}`
+const indexKey = (item: ItemRef): string => `${repositoryKey(item.repository)}\0${item.id}`
 export function worksIndex(records: WorkRecord[]): WorksIndex {
   const by = new Map<string, WorkRecord[]>()
   for (const r of records) {
@@ -271,11 +272,11 @@ export function itemStates(
   context: StatusContext = statusContext(status, records),
 ): ItemState[] {
   const listed = new Set(status.items.map((i) => i.id))
-  const frozenOf = (id: string) => context.newer.filter((w) => w.item?.id === id && w.item.repository === repository)
+  const frozenOf = (id: string) => context.newer.filter((w) => w.item?.id === id && sameRepository(w.item.repository, repository))
   const named = [
-    ...context.newer.flatMap((w) => (w.item && w.item.repository === repository ? [w.item.id] : [])),
-    ...records.flatMap((r) => (factsOf(r).item?.repository === repository && isActive(r) ? [factsOf(r).item!.id] : [])),
-    ...claims.filter((c) => c.repository === repository).map((c) => c.item),
+    ...context.newer.flatMap((w) => (w.item && sameRepository(w.item.repository, repository) ? [w.item.id] : [])),
+    ...records.flatMap((r) => (sameRepository(factsOf(r).item?.repository, repository) && isActive(r) ? [factsOf(r).item!.id] : [])),
+    ...claims.filter((c) => sameRepository(c.repository, repository)).map((c) => c.item),
   ]
   const unlisted = [...new Set([...named, ...(filter.item ? [filter.item] : [])])].filter((id) => !listed.has(id))
   const lines: ItemState[] = []
@@ -288,7 +289,7 @@ export function itemStates(
     // Or a Work for it ended Satisfied: a test showed it already holds at the base (ro-15).
     const satisfied = works.filter((r) => factsOf(r).satisfied)
     const answered = works.filter(finishesWithoutChange)
-    const claim = claims.find((c) => c.item === item.id && c.repository === repository)
+    const claim = claims.find((c) => c.item === item.id && sameRepository(c.repository, repository))
     const frozen = frozenOf(item.id)
     const state = isDone(item, works) ? 'done' : active.length || claim || frozen.length ? 'doing' : 'todo'
     if (filter.state && filter.state !== state) continue

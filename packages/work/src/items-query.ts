@@ -3,6 +3,7 @@
  * The state is the one `status` shows (`projectStatus`); the Works measures are the definitions `work.report` uses (`summary.ts`): ended is a
  * Work that is not running or held, accepted one that ended `succeeded`, the success rate accepted over ended. Nothing is stored.
  */
+import { repositoryKey, sameRepository } from './repo-identity.ts'
 import { factsOf } from './facts.ts'
 import { projectStatus, type ProjectStatusOptions } from './project-status.ts'
 import type { WorkRecord } from './record.ts'
@@ -61,7 +62,7 @@ export async function itemsQuery(repository: string, options: ItemsQueryOptions)
   const byItem = new Map<string, WorkRecord[]>()
   for (const r of options.records) {
     const item = factsOf(r).item
-    if (item?.repository !== status.repository) continue
+    if (!item || !sameRepository(item.repository, status.repository)) continue
     byItem.set(item.id, [...(byItem.get(item.id) ?? []), r])
   }
   const items: QueriedItem[] = []

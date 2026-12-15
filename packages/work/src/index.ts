@@ -3,9 +3,9 @@
  * registry) and `ctx.work` (what the Host core is built over) over the DSH
  * storage domain `system_work`, one key per Work (ADR-0004 decision 9).
  */
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve as resolvePath } from 'node:path'
+import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
@@ -18,6 +18,7 @@ import { putVerdict } from './verification.ts'
 import { CONVERSATION_KIND, conversationSchema } from './conversation.ts'
 import { changedTests } from './changed-tests.ts'
 import { exists, remoteRef } from './refs.ts'
+import { identityOf, sameRepository } from './repo-identity.ts'
 import { git, readAt, resolve } from '@system/git'
 import { ensureOriginBranch, fetchOrigin, freshBranch, milestoneItems, snapshot } from './git.ts'
 import { batchPattern, parseRepositoryConfig } from './repository.ts'
@@ -90,7 +91,7 @@ export { type ResolvedSpec, directTask, parseWorkflow, resolve } from './workflo
 export const name = 'system-work'
 export const inject = ['storageDomain', 'artifacts']
 
-/** The highest `i-<n>` the Host allocated for a repository (ADR-0041), by repository identity (`repositoryIdentity`). */
+/** The highest `i-<n>` the Host allocated for a repository (ADR-0041), by repository identity (`identityOf`, repo-identity.ts). */
 const itemIdsSchema = z.object({ n: z.number().int().nonnegative() }).strict()
 export interface ItemIdsTable {
   get(key: string): { n: number } | undefined
@@ -140,17 +141,6 @@ export function readable(table: {
 }
 
 const AUTO_ID = /^i-([0-9]+)$/
-
-/** The identity a repository's count is kept under, shared by its checkouts: the URL of its remote, else its git common directory. */
-async function repositoryIdentity(top: string, remote: string): Promise<string> {
-  try {
-    const url = (await git(top, ['config', '--get', `remote.${remote}.url`])).trim()
-    if (url) return url
-  } catch {
-    // no such remote: the common directory identifies the repository
-  }
-  return realpathSync(resolvePath(top, (await git(top, ['rev-parse', '--git-common-dir'])).trim()))
-}
 
 /** The row's configuration. */
 export interface Config {
@@ -328,7 +318,7 @@ export class WorkService {
     mode: 'new' | 'update',
   ): Promise<{ path: string; yaml: string; id: string; warnings: string[] }> {
     const status = await readStatus(repository, { fetchAfterMs: 0 })
-    const key = await repositoryIdentity(status.repository, (await repoRef(status.repository)).config.remote)
+    const key = identityOf(status.repository, (await repoRef(status.repository)).config.remote)
     const id = given.id ?? `i-${(await this.highestItemNumber(status, key)) + 1}`
     const file = { ...given, id } as ItemFile
     const path = `.system/items/${id}.yaml`
@@ -414,10 +404,11 @@ export class WorkService {
     for (const workId of this.storage.table.keys()) {
       const named = this.storage.table.get(workId)?.events[0]
       const item = named?.type === 'admitted' ? named.item : undefined
-      if (item && (item.repository === undefined || item.repository === status.repository)) ids.push(item.id)
+      if (item && (item.repository === undefined || sameRepository(item.repository, status.repository))) ids.push(item.id)
     }
     // a Work a newer release wrote still holds its Item's number, so an ID is never reused (i-49)
-    for (const { item } of this.storage.table.newer()) if (item && (item.repository === undefined || item.repository === status.repository)) ids.push(item.id)
+    for (const { item } of this.storage.table.newer())
+      if (item && (item.repository === undefined || sameRepository(item.repository, status.repository))) ids.push(item.id)
     return Math.max(this.storage.itemIds.get(key)?.n ?? 0, ...ids.map((id) => Number(AUTO_ID.exec(id)?.[1] ?? 0)))
   }
 
