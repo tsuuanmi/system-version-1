@@ -111,23 +111,12 @@ over versioned, recorded facts until a separate ownership decision is made.
 ## Everything Is A Plugin: design philosophy
 
 System should be a **composable system of independently testable
-capabilities**, connected through explicit, versioned contracts. Planning,
-routing, execution, verification, evidence assessment, effect handling,
-storage adapters, operator views and integrations are candidate capability
-boundaries. They can have alternate implementations and can be evaluated
-in isolation, then together in end-to-end acceptance tests.
-
-**Plugin means a replaceable capability boundary, not necessarily a new
-package, DSH row, process or microservice.** A pure library, an injected
-service, a registered Worker/Verifier/Effect, or a declarative Workflow
-can meet the principle without introducing more runtime machinery.
-Use [plugin composition principles](../architecture/plugin-composition-principles.md)
-for the packaging, testing and safety rules.
-
-Plugins can be disabled or changed without rewriting the whole system;
-the active composition remains minimal, dependency layers are enforced,
-and Work/Artifact/Verifier/approval authority stays with System.
-A third-party plugin's label does not confer trust or isolation.
+capabilities**: planning, execution, verification, effects and views
+can change or be switched off without rewriting the rest, while Work,
+Artifact, Verifier and approval authority stay with System. A plugin is
+a replaceable capability boundary, not necessarily a new package, DSH
+row or process. The contracts, test levels and review gate are in the
+[plugin composition principles](../architecture/plugin-composition-principles.md).
 
 ## Human oversight at the right granularity
 

@@ -214,13 +214,18 @@ restart protocol in [Host](host.md#start-stop-and-recovery) and upgrading in
 ## Core concepts and who owns them
 
 The terms are defined once in the [GLOSSARY](../../GLOSSARY.md). This is
-how they connect: an **Intent** is carried out by **Items**; an Item gets
+how they usually connect, as an illustration and not a state machine every
+Work goes through: an **Intent** is carried out by **Items**; an Item gets
 **Tasks**; a Task is carried out by **Works**; a Work runs its Workflow's
 steps as **Attempts**, which produce **Artifacts**; a **Verifier** gives a
-**Verdict** on one exact Artifact; an **Effect** applies a result only
-after its Verdicts pass. An Item is done by its Work. Whether an Intent's
-**Outcome** holds is not decided by System: done Items are evidence for
-it, not proof.
+**Verdict** on one exact Artifact; an **Effect**, where the Workflow has
+one, applies a result only after its Verdicts pass. The links are
+one-to-many and some are optional: an Intent is stored before any Work, a
+Task need not come from an Item, a Workflow may have no verify or effect
+step ([ADR-0042](../decisions/ADR-0042-an-item-is-done-by-a-work-that-merges-nothing.md)),
+and a step may run several Attempts. An Item is done by its Work. Whether
+an Intent's **Outcome** holds is not decided by System: done Items are
+evidence for it, not proof.
 
 | Concept | Recorded as | Made by | Built |
 |---|---|---|---|
@@ -241,7 +246,7 @@ it, not proof.
 | DSH/Cordis | hosting, plugin lifecycle, config, injection, the Sandbox | [`cordis.patch.yml`](../../packages/bundle/cordis.patch.yml) | Cordis ([ADR-0001](../decisions/ADR-0001-control-plane-on-dsh.md), [ADR-0017](../decisions/ADR-0017-plugin-boundaries-follow-dsh-seams.md)) |
 | Runtime adapters | one Attempt of an outside agent program, read into Artifacts and usage | `@system/runtime-cli`, `@system/runtime-web` ([ADR-0018](../decisions/ADR-0018-runtimes-plug-into-the-worker-registry.md)) | each Runtime's headless interface |
 | Caller entry points | asking the Host for an operation | the `system` CLI, `system mcp` | MCP ([ADR-0034](../decisions/ADR-0034-mcp-is-the-2026-07-28-era-on-sdk-v2.md), [ADR-0037](../decisions/ADR-0037-a-submitted-work-is-an-mcp-task.md), [ADR-0039](../decisions/ADR-0039-an-approval-through-system-mcp-is-confirmed-by-a-form-elicitation.md)) |
-| Outside tools | workspaces, terminals, other orchestrators | none adopted | |
+| Outside tools | whatever they do outside System | none adopted as a Work authority | |
 
 - An adapter turns what an outside program reports into System's records
   and never decides acceptance: a Runtime's "done" or an MCP task's
@@ -250,8 +255,11 @@ it, not proof.
   caller boundary, and no ACP code exists:
   [RES-0052](../research/RES-0052-protocols-telemetry-and-sandbox.md)
   found it cannot replace the existing Runtime parsers.
-- An outside tool comes in only as a Runtime, a Verifier, an Effect or a
-  client, and keeps no second Work ledger. Its evaluation is research, and
-  the review gate of the [plugin principles](plugin-composition-principles.md#review-gate-for-proposed-implementation) applies.
+- An outside tool or plugin integrates through an existing authorized
+  capability boundary (a Runtime, Verifier, Effect, client, or a DSH/Cordis
+  service such as storage, the Sandbox, credentials, notification or
+  diagnostics, which DSH/Cordis owns). It never holds a competing Work
+  ledger, approval or verification authority. Its evaluation is research,
+  and the review gate of the [plugin principles](plugin-composition-principles.md#review-gate-for-proposed-implementation) applies.
 - [ADR-0025](../decisions/ADR-0025-packages-sit-in-layers.md) (layers) and
   ADR-0017 (seams) still bind.

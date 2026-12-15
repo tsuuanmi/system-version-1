@@ -78,8 +78,9 @@ _Avoid_: persona, agent type
 
 **Authority**:
 Who may call an operation: the Operator (approve, deny, verify again,
-release), at a terminal or through a client that asks the person at every
-call (ADR-0036), a caller session (submit, claim, store an Intent, wait for a sign-in, ask whether a credential is set), or a
+release), at a terminal or through a client that asks the person (ADR-0036,
+ADR-0039), or, while `approval.confirm: false` is set, a caller session the
+Operator has delegated that decision to (ADR-0045); a caller session (submit, claim, store an Intent, wait for a sign-in, ask whether a credential is set), or a
 Worker (no Host operation: it only writes its outputs). Declared once for
 each operation. The Operator may delegate release to a caller session.
 _Avoid_: permission, role (a Role is a Workflow capability), scope
@@ -112,10 +113,12 @@ What the operator wants, settled with a caller session and stored as an Artifact
 _Avoid_: idea, prompt, request
 
 **Outcome**:
-What an Intent wants to be true once its Items are done. System neither
-records nor accepts an Outcome today: a Work's result is accepted by its
-Verdicts and an Item is done by its Work, which is evidence for the
-Outcome, not proof of it ([Vision](docs/requirements/vision.md)).
+The target condition of an Intent: what the operator wants to be true. It
+is not an Artifact, and not the sum of its Works' Verdicts: a Work's result
+is accepted by its Verdicts and an Item is done by its Work, which is
+evidence for the Outcome, not proof of it. System neither records nor
+accepts an Outcome; an Intent-level acceptance record would need its own
+ADR, Authority and evidence criteria ([Vision](docs/requirements/vision.md)).
 _Avoid_: result (a Work's), done (an Item's)
 
 **Item**:
@@ -270,9 +273,12 @@ with no Worker step, as its own Work.
 _Avoid_: salvage, rescue, manual merge
 
 **Approval**:
-A human's yes or no on what a held Work or a release awaits; the only one of
-these that lets a Work go on. It is given at a terminal or through a caller's
-confirmation prompt, and the way it came is recorded.
+The Operator's yes or no on what a held Work or a release awaits; the only one of
+these that lets a Work go on. A person confirms it at a terminal or through a
+client's prompt or form (ADR-0036, ADR-0039); while `approval.confirm: false` is
+set, the calling session gives it under the Operator's delegation (ADR-0045),
+which is not a per-call human confirmation. Its channel is recorded, not
+whether a person was asked.
 _Avoid_: decision, sign-off
 
 **Gate path**:
