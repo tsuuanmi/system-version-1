@@ -258,7 +258,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (domain)
     ctx.effect(
       () => () => {
-        void domain.close()
+        // A failed close (an I/O error while draining) is logged, never left unhandled: that would end the Host.
+        domain.close().catch((error: unknown) => {
+          ctx.logger(name).warn('closing the system_agents domain failed: %s', error instanceof Error ? error.message : String(error))
+        })
       },
       'system_agents domain',
     )
