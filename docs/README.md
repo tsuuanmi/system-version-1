@@ -20,6 +20,7 @@ source and tests are the authority for implementation behavior.
 | How is a Work's history recorded and folded? | [Work record](architecture/work-record.md) | Implemented; events and derived facts |
 | Why was the control-plane/DSH choice made? | [ADR index](decisions/README.md) | Accepted rationale |
 | What external evidence or open tests inform the MVP? | [Research](research/README.md) | Exploratory, non-normative |
+| Which implementation directions are under discussion? | [Proposals](proposals/README.md) | Proposed only; requires an operator decision before implementation |
 | What is finished, and what is open? | [`.system/items/`](../.system/items/), [PLAN.md](../PLAN.md) | `.system/items/`: one file per open Item; PLAN.md: finished milestones, standing decisions, future triggers |
 | What do System's terms mean? | [GLOSSARY.md](../GLOSSARY.md) | The vocabulary |
 | How does Brainstorm reuse Workers? | [Brainstorm architecture](architecture/brainstorm-composition.md) | Implemented; `packages/workflows/brainstorm.yaml` |

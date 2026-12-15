@@ -335,6 +335,7 @@ tests through a real Host. The real-site test is `SYSTEM_REAL_WEB=1 node --test 
 <a id="further-exploration"></a>
 ## Further Exploration
 
+- [Remote Worker execution](../../docs/proposals/PROP-0008-remote-worker-execution.md): the proposal behind [ADR-0040](../../docs/decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md), which puts a web Account's browser on another Machine; not built yet (i-207 to i-209).
 - [ADR-0026](../../docs/decisions/ADR-0026-website-workers-are-a-ui-map-and-a-tab.md): Website Workers are a UI map and a
   tab.
 - [ADR-0018](../../docs/decisions/ADR-0018-runtimes-plug-into-the-worker-registry.md): Runtimes plug into the Worker
