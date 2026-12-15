@@ -17,5 +17,11 @@
     "@system/artifacts": "workspace:*",
     "@system/git": "workspace:*",
     "@system/work": "workspace:*"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.1.0"
   }
 }

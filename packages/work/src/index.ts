@@ -10,7 +10,7 @@ import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import Schema from '@deepseek-ai/schemastery'
-import { defineDomain, domainTable, type DomainFacility } from '@deepseek-ai/dsh-storage-domain'
+import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { isUnreadable, readStored, type Artifacts, type Envelope } from '@system/artifacts/contract'
 import { guardedWorkTable, type GuardedWorkTable, type NewerWork, type RawWorkTable } from './tolerant.ts'
 import { SPEC_KIND, SPEC_SCHEMA_VERSION, resolvedSpecSchema, type SpecStore, type WorkTable } from './controller.ts'
@@ -653,7 +653,7 @@ export function specStore(artifacts: Artifacts, dispose?: (() => void)[]): SpecS
 }
 
 export async function apply(ctx: Context, config: Config): Promise<void> {
-  const domains = ctx.get('storageDomain') as DomainFacility
+  const domains = ctx.get('storageDomain')!
   const domain = await domains.open(workDomain)
   const logger = ctx.logger(name)
   ctx.effect(
