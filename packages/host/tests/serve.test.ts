@@ -107,3 +107,26 @@ test("an upgrade started by a client's hello that rejects is logged as upgrade f
     await serving.stop()
   }
 })
+
+test('a stop whose Host core fails to close never rejects: the failure is logged and the Host exits 1, not 0', { timeout: 120_000 }, async () => {
+  const home = fresh()
+  const real = await fixture().startHost(home)
+  const host = Object.create(real, {
+    close: {
+      value: async () => {
+        throw new Error('close broke')
+      },
+    },
+  })
+  const lines: string[] = []
+  const serving = await serveHost({ host, home, services: {} as Services, log: (line) => lines.push(line), upgradePoll: 3_600_000 })
+  try {
+    // The signal handler and the row's disposer call stop() without awaiting it: it must not reject.
+    await serving.stop()
+    assert.equal(await serving.exited, 1)
+    assert.ok(lines.includes('stop failed: close broke'), lines.join('\n'))
+    assert.equal(lines.includes('stopped'), false, 'a failed stop is not reported as stopped')
+  } finally {
+    await real.close()
+  }
+})

@@ -589,3 +589,14 @@ test('a hello without onUpgrading gives the refusal once retry has passed, and a
   await assert.rejects(connectHello(join(sockets, 'none.sock'), { version: VERSION, caller: human, retry: 200, onUpgrading: () => {} }), NotRunning)
   assert.ok(Date.now() - started < 2000)
 })
+
+test('close() of a served Host never rejects: again after a close (net passes ERR_SERVER_NOT_RUNNING to the callback), and with a client still connected', async () => {
+  const { path, server } = await served(undefined, undefined, 50)
+  const client = raw(path)
+  await new Promise((resolve) => client.socket.once('connect', resolve))
+  // A connection still open is destroyed after the grace; the close resolves.
+  await server.close()
+  await client.closed
+  // A second close: each net server is no longer running and passes an error to its close callback, which close() resolves on.
+  await server.close()
+})
