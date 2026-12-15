@@ -515,3 +515,32 @@ test("an artifact.put over one frame through system mcp is an error result with 
     await connected.client.close()
   }
 })
+
+test('mcptask-4: a task resolves after a Host restart and from a new system mcp: the task is the Work, no task ledger is kept', async () => {
+  const first = rawMcp()
+  let taskId: string
+  try {
+    const submitted = await first.request('tools/call', { name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } }, true)
+    assert.equal(submitted.result.resultType, 'task', JSON.stringify(submitted))
+    taskId = submitted.result.taskId as string
+    // Ended before the restart, so its state is fixed (a Work still running is carried on by the Host after a restart, ADR-0007).
+    const cancelled = await first.request('tasks/cancel', { taskId }, true)
+    assert.deepEqual(cancelled.result, { resultType: 'complete' }, JSON.stringify(cancelled))
+    // The Host restarts (its store survives); the same system mcp reconnects on its next call (mcp-1).
+    await cli.start({ env: { SYSTEM_FAKE_FAIL: 'boom', SYSTEM_FAKE_SIGNIN_LOG: join(home, 'signin.log') } })
+    const again = await first.request('tasks/get', { taskId }, true)
+    assert.equal(again.result.taskId, taskId, JSON.stringify(again))
+    assert.equal(again.result.status, 'cancelled', JSON.stringify(again))
+  } finally {
+    first.close()
+  }
+  // A new system mcp (a replaced server, as after `system update`) knows the task only through the Host.
+  const second = rawMcp()
+  try {
+    const known = await second.request('tasks/get', { taskId }, true)
+    assert.equal(known.result.taskId, taskId, JSON.stringify(known))
+    assert.equal(known.result.status, 'cancelled', JSON.stringify(known))
+  } finally {
+    second.close()
+  }
+})
