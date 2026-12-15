@@ -34,10 +34,11 @@ in the ranked list below is its own pull request, linked to pull request
 1. **DSH/Cordis:** since RES-0021 every plugin row exports `name`, `apply` and a `Config` schema (S1, S2 met but one);
    the layers are enforced by a check (ADR-0025). Left: two services nobody reads, one undeclared cross-package service, stale service rows in the bundle README,
    and 30 `ctx.get(...) as T` casts, most for services whose `Context` typing lives in DSH.
-2. **MCP:** the server is on the newest SDK and the 2026-07-28 era (ADR-0034), with `outputSchema`, annotations,
-   cancellation, the Tasks extension (ADR-0037) and form elicitation for approvals (ADR-0039), each measured per client
-   in [mcp-clients](../operations/mcp-clients.md). No conformance gap found; the hand-written Tasks adapter stays
-   because SDK 2.5.0 still has no Tasks runtime.
+2. **MCP:** no confirmed gap in the **measured** surface, with three exceptions found on a second pass (section 2):
+   `-32021` lacked its required `data` (fixed in #1396), Tasks-adapter requests ignore cancellation, and approvals
+   use the `anthropic/requiresUserInteraction` `_meta` prompt, not form elicitation (ADR-0039 is accepted, its Items
+   not opened). Pinned SDK `@modelcontextprotocol/server` 2.5.0 (the newest on npm on 2026-12-15) has no 2026 Tasks
+   runtime, so the hand-written adapter stays until an equivalence test passes.
 3. **ACP:** RES-0052's verdict holds for Claude Code and Codex (ACP would lose the cache split, cost and the headless
    flags System sets). New since then: Antigravity ships `agy acp` officially. It is the one Runtime where ACP could
    replace English matching (AGENTS.md's sixth regex exception), so it earns a spike on the Host, not an adapter.
@@ -88,23 +89,60 @@ Gaps:
 - **C6. `engines.dsh` on libraries.** `mcp`, `install`, `schedule` and `bootstrap` declare `engines.dsh` but are not
   rows; DSH reads it only to admit a plugin (`dsh-app-boot` `evaluatePluginCompatibility`). Harmless; not worth a PR.
 
+### DSH/Cordis primitives System could reuse (second pass, 2026-12-15)
+
+Each concern classed as **upstream equivalent**, **System domain semantics**, **measured gap upstream** or **dead
+code**, with both sides read. Pinned: DSH 0.2.2-rc.5, Cordis 4.1.0, schemastery 3.19.0, cordis-plugin-timer 1.2.0.
+
+| Concern | System (file:line at `59c047c`) | Upstream | Class | Outcome |
+|---|---|---|---|---|
+| Casts on DSH services | 15 `ctx.get('x') as T` for `subprocess`, `credentials`, `storageDomain`, `attachments`, `capabilities` | Context declarations in dsh-subprocess, dsh-credentials, dsh-storage-domain, dsh-attachment; work `contract.ts:96` | equivalent | removed, #1397 |
+| `attemptSetup` service | provided `verifiers/src/index.ts:141`, read `runtime-cli/src/index.ts:332`, no declaration: `get` fell back to `any` (cordis `reflect.d.ts:16`) | Cordis `Context` augmentation | gap in System | declared in `@system/attempt` (layer 2), #1397 |
+| `DSH_HOME` resolution | `work/src/home.ts:6` took the value as given | dsh-home-paths `resolveDshHome` (expand `~`, absolute, blank unset), used by the launcher | equivalent, **measured divergence** | rule copied with DSH as test oracle (thin client loads no DSH, ADR-0022), #1398 |
+| Locks | `work/src/host-lock.ts`, `schedule/src/lock.ts`: abstract Unix sockets, released by the kernel | dsh-atomic-write `withFileLock`: lock file, PID takeover, 2 s total deadline | domain semantics | keep: a total deadline breaks "no petty failures" |
+| Host socket | `host-protocol/src/index.ts:144-528` | dsh-sdk-protocol `JsonRpcLineTransport` | gap upstream | keep: no frame limit, no `-32700`, no per-socket authority, no stall ping |
+| Process end across a restart | `runtime-cli/src/agent.ts:158-187` (pid file) | dsh-subprocess keeps process identity private | gap upstream | keep |
+| Spawn in the CLI | `runtime-web/src/site-check.ts:374` | dsh-subprocess needs a Host | domain (ADR-0022) | keep |
+| Atomic write | `schedule/src/work-schedule.ts:61-66` (tmp + rename) | dsh-atomic-write `writeFileAtomic` | equivalent | not taken: schedule imports no DSH module and the saving is 5 lines |
+| Timers | `host/src/index.ts:199`, `host/src/serve.ts:139`, `mcp.ts:936` | cordis-plugin-timer (not a bundle row) | equivalent | not taken: a new row to save 3 lines |
+| Doctor row state | `doctor/src/index.ts:78-95` | dsh-host-plugin-inventory `readPluginInventory` | equivalent | not taken: adds peer dependencies for ~15 lines |
+| `checkEnv` re-checked by zod | `verifiers/src/checks.ts:134-139,161-166` | schemastery `dict` + `pattern` | equivalent, with risk | open: strict `dict` drops a bad key instead of refusing it; needs a test first |
+| Stored records with unknown keys | `artifacts/src/tolerant.ts` | dsh-storage-domain has versions, not tolerance | domain (stored records stay readable) | keep |
+| Domain close on unload | `work/src/index.ts:659` `void domain.close()` without `.catch` (`artifacts` catches the same call) | `ctx.effect` | small defect | open item |
+| Credentials, storage, attachments, sandbox, subprocess, bundle patch, logger | delegated already | the DSH seams | reused | none |
+
 ## 2. MCP
 
-Status against the 2026-07-28 specification, SDK 2.5.0 and the measured clients:
+Pinned and tested: `@modelcontextprotocol/server` 2.5.0 (`dist/src-DVkcFPAa.mjs`, "src" below). Normative text read
+from `main` on 2026-12-15, not a tag: core `docs/specification/2026-07-28/` of modelcontextprotocol/modelcontextprotocol,
+and `specification/2026-07-28/tasks.md` of modelcontextprotocol/ext-tasks. Class: **core** (MCP core), **ext** (Tasks
+extension), **anth** (Anthropic `_meta`). Clients: the measured rows of [mcp-clients](../operations/mcp-clients.md)
+(Claude Code 2.1.336-2.1.341, 2026-12-10); not re-measured here. Lines are `mcp.ts` at `59c047c`.
 
-| Concern | System today | Gap |
-|---|---|---|
-| SDK and era | `@modelcontextprotocol/server` 2.5.0, the latest on npm (2026-12-15); 2026 era only (ADR-0034) | none |
-| Capabilities | `tools.listChanged`, `resources`, `extensions['io.modelcontextprotocol/tasks']` (`mcp.ts:475`) | none |
-| Tools | each tool from the Host's operation table: `outputSchema`, `structuredContent`, `title`, annotations (`mcp.ts:48`) | none |
-| Errors | a failed call is a result with `isError`, never a protocol error (`mcp.ts:722`); bad params are `ProtocolError InvalidParams` (`mcp.ts:419`) | `-32021` for "Tasks not offered" (`mcp.ts:779`) not checked against the Tasks extension text here |
-| Cancellation | the request's `AbortSignal` ends a read or a wait; a sent write is never undone or repeated (`mcp.ts:674-718`) | none (matches "authority and effects") |
-| Tasks | own adapter: a task is the Work, its ID the Work ID, nothing kept (`mcp.ts:762`, ADR-0037) | keep until the SDK ships a Tasks runtime; then delete the adapter |
-| Approvals | form elicitation (ADR-0039), `anthropic/requiresUserInteraction` `_meta` (`mcp.ts:277`), policy on the Host per call (RES-0058) | none |
-| Clients | [mcp-clients](../operations/mcp-clients.md): Claude Code terminal, `-p`, desktop bridge, remote-control, measured 2026-12-10 | rows are a week old and Claude Code 2.1.341; re-run the probe after a client upgrade |
-| Remote transport | stdio only; claude.ai Projects and mobile reach it through a Remote Control session on the Host | intended (the operator calls today's access adequate); a remote transport needs auth (RES-0044 G) and an ADR |
+| # | Concern | System (`mcp.ts`), test | Spec / SDK | Verdict | Class |
+|---|---|---|---|---|---|
+| 1 | `-32021` for tasks/* without the extension | :779; smoke `mcp-2026.test.ts:252,276` | core basic/index error table: `-32021` MissingRequiredClientCapability, `data.requiredCapabilities` MUST; tasks.md "Protocol Errors" MUST `-32021` | **gap**: code right, `data` missing. Fixed in #1396 with the SDK's `MissingRequiredClientCapabilityError` | core+ext |
+| 1b | `subscriptions/listen` with `taskIds`, client without Tasks | not handled; SDK `honoredSubset` drops it | tasks.md "Task Status Notifications" MUST `-32021` | gap (minor) | ext |
+| 2a | task ID = Work ID, admitted before returned | :771-776; `mcp-2026.test.ts:209` | tasks.md "Security", "Task Creation" | conforms | ext |
+| 2b | status mapping (`taskOf`) | :865-879; `mcp-2026.test.ts:316` | tasks.md "Task Status"; isError is `completed` | conforms; a `run:false` Work stays `working` | ext |
+| 2c | `tasks/get` | :794-812 | tasks.md "Task Polling" | conforms; nits: `createdAt` differs between create (`now`) and get (first event); the result is the final `work.show` record | ext |
+| 2d | `tasks/cancel` | :783-792; `mcp-2026.test.ts:276` | tasks.md "Task Cancellation" | conforms | ext |
+| 2e | `tasks/update` | falls through to the SDK | tasks.md SHOULD `-32602` for an unknown task | unverified | ext |
+| 2f | restart: no task ledger, resolved from the Host | by design | tasks.md "Task Polling" | conforms by design; **no test across a Host restart** | ext |
+| 3 | cancellation | :674-718, 760; `mcp-2026.test.ts:346,362` | core basic/patterns/cancellation | conforms for SDK-routed calls; **gap**: Tasks-adapter requests ignore cancel | core |
+| 4 | `outputSchema` + `structuredContent`; a cut result is `isError` | :44-49, 741-758; `mcp-output.test.ts:54,97` | core server/tools "Output Schema" | conforms; `structuredContent` on `isError` not specified | core |
+| 4b | unknown tool answered as an `isError` result | :733; `mcp.test.ts:551` | core server/tools "Error Handling" shows a protocol error | deliberate departure (the model sees why) | core |
+| 5 | resources; `resourceSubscriptions` listen refused `-32602` | :475, 814-850, 1001-1004 | core basic/patterns/subscriptions: unsupported types are omitted from the ack | capabilities conform; the refusal departs from the text (ADR-0035 chose it) | core |
+| 6 | approvals | :272-302; `authority.test.ts:74,217,273` | core client/elicitation; ADR-0039 | **not implemented**: the `_meta` prompt and the `approval.clients` list only. The first version of this record said "form elicitation"; that was wrong | anth |
+| 7 | authorization on stdio | :470, 547-560 | core basic/authorization: stdio SHOULD NOT use it, credentials from the environment | conforms; authority on the Host per call | core |
+| 8 | version negotiation | :473-476, 993-999; `mcp-2026.test.ts:57,408,417` | core basic/versioning; missing field MUST `-32602` | conforms; System's override is more correct than SDK `legacy:'reject'` (`-32022`, src:5360) | core |
 
-No MCP change is proposed. The one cleanup to watch is deleting the Tasks adapter when the SDK gains Tasks.
+The Tasks adapter is not deleted when the SDK ships Tasks; it is replaced only after an equivalence test: task ID =
+Work ID, no second ledger, a task resolved across a Host restart and a `system mcp` exec, cancel of a running and an
+ended Work, the errors of rows 1, 1b and 2e, and the `approval.clients` authority unchanged. SDK 2.5.0 already offers
+`server.use` and `setRequestHandler('tasks/get'|'tasks/cancel')` (experimental, src:7239, 4236) to host the adapter in
+the router instead of the transport, which would give it cancellation (row 3); that is a spike, not a deletion.
+`@modelcontextprotocol/ext-tasks` 0.2.3 is a client and validators only: useful as a test oracle, not a runtime.
 
 ## 3. ACP
 
@@ -143,7 +181,7 @@ Runtime behind runtime-cli, chosen per Account in config.
 
 | Package | DSH/Cordis | MCP / protocol | Consistency | Action |
 |---|---|---|---|---|
-| mcp | library, not a row; `engines.dsh` unused (C6) | conformant (section 2) | - | none |
+| mcp | library, not a row; `engines.dsh` unused (C6) | section 2: rows 1 (fixed, #1396), 1b, 2e, 3 | - | #1396 |
 | host-protocol | library | internal JSON-RPC, stays internal | receipts and resend rules tested (RES-0058) | none |
 | work | conformant | - | owns `failure@1`, capabilities | none |
 | artifacts | conformant | - | - | none |
@@ -163,14 +201,23 @@ Each is one pull request into `dev`, test first, linked to #1393. None depends o
 
 | Rank | Change | Source | Needs | Effort | Risk |
 |---|---|---|---|---|---|
-| R1 | Delete the typed branch of `codexFailure`; characterization test with Codex's real usage-limit and 401 messages | RES-0058 rank 1 | repo | 1 h | low |
-| R2 | Delete `CliAdapter.accountId`; tests import the `identity.ts` readers | RES-0058 rank 2 | repo | 0.5 h | low |
-| R3 | Make the lifecycle teardown test independent of the OS user | RES-0058 rank 3 | repo | 0.5 h | low |
-| R5 | Delete the `effects` and `verifiers` services (C1); declare `attemptSetup` in verifiers' contract (C3) | this record | repo, a check of DSH tools | 1 h | low |
+| R1 | Delete the typed branch of `codexFailure`; characterization test with Codex's real usage-limit and refresh-token messages (#1395) | RES-0058 rank 1 | repo | 1 h | low |
+| R2 | Delete `CliAdapter.accountId`; tests import the `identity.ts` readers (#1395) | RES-0058 rank 2 | repo | 0.5 h | low |
+| M1 | `-32021` with `data` via the SDK error; SDK `_meta` key constants (#1396) | section 2 row 1 | repo | 0.5 h | low |
+| T1 | Context declarations instead of 15 casts; `attemptSetup` declared (#1397) | DSH/Cordis second pass | repo | 1 h | none (type-only) |
+| H1 | `DSH_HOME` resolved as the launcher does (#1398) | DSH/Cordis second pass | repo | 0.5 h | low |
+| R3 | Make the lifecycle teardown test independent of the OS user: **not taken**, it needs a production seam for a test | RES-0058 rank 3 | - | - | - |
+| R5 | Delete the `effects` and `verifiers` services (C1, #1395); C3 moved to T1 | this record | repo | 1 h | low |
 | R6 | bundle README: the Service column (runtime-cli and effects provide none) and that disabling `credentials` also stops `runtime-cli` and `effects` (C4) | this record | repo | 0.25 h | low |
 | R4 | Record real Claude Code and Codex failure streams as fixtures; count Claude 5xx without fields | RES-0058 ranks 4-5 | Host store | 3 h | none |
 | A1 | Spike: `agy acp` on one Antigravity Account - `initialize`, `authMethods`, a signed-out and a quota error as JSON-RPC codes, usage | this record | Host, Antigravity Account | 2 h | none (no code kept) |
 | R7 | `fakes`: export a `Config` schema | this record | repo | 0.25 h | low |
+
+A1 records, on the Host with the operator's permission: `initialize` and `authMethods`; a signed-out and a quota
+error (JSON-RPC code or typed field, not text); permission prompts against System's file rules; session IDs and
+their mapping to the Attempt; streaming updates; `session/cancel` and process exit; an interrupted stream (unknown
+outcome); `usage_update`; that the Account's credential stays in its own home. No default switch unless it beats
+`agy` headless on these.
 
 Stop conditions for A1 (from the first version of this record): no typed auth or quota signal, no usage, or a
 protocol change between two probes; then Antigravity stays on `agy` headless and its sentence file.
@@ -186,7 +233,7 @@ and does not run another tool's daemon beside the Host. Each gap of this record,
 | Sign-in found by English text (`vendor-text.ts` `SIGNED_OUT`) | standard | `claude auth status` (JSON `loggedIn`, exit 0/1), `codex login status` (exit 1), Claude's `system/api_retry.error` enum (RES-0052 P1-c) | runtime-cli adapters and `service.ts` | not built; best next Item: it shrinks the vendor-text exception |
 | Codex failures only as text (RES-0058 F1) | library/protocol | Codex app-server (`codexErrorInfo`), already run for quota (`quota/codex.ts:1`) | runtime-cli codex adapter | only if R4 shows Codex text misclassified; F1's dead branch is deleted meanwhile |
 | Antigravity sentences (AGENTS.md exception 6) | standard | ACP through `agy acp` | runtime-cli antigravity adapter | spike A1 first |
-| Tasks runtime missing in the MCP SDK | library | `@modelcontextprotocol/server` when it ships Tasks | mcp | wait; delete `mcp.ts` adapter then |
+| Tasks runtime missing in the MCP SDK | library | `@modelcontextprotocol/server` when it ships Tasks | mcp | wait; replace only after the equivalence test of section 2 |
 | Real provider failure streams for tests (RES-0058 F4) | copied mechanism | T3 Code's recorded transcripts with the provider version in a header (`packages/provider-testing/src/replayTranscript.ts`, MIT) | runtime-cli tests | with R4 |
 | Typed `Context` for DSH services (C5) | library | DSH seam packages' own `declare module` | each plugin entry | only while touching the file |
 | Request receipts, unknown start | copied mechanism (Orca, RES-0015) | none needed: System already holds both (RES-0058 "Already held") | - | closed |
