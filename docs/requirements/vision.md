@@ -1,7 +1,7 @@
 ---
 type: requirement
 status: draft
-reviewed: 2026-12-03
+reviewed: 2026-12-15
 related: [requirements/purpose, architecture/plugin-composition-principles, RES-0033, ADR-0002, ADR-0003, ADR-0012, ADR-0017, ADR-0020, ADR-0025]
 ---
 
@@ -195,14 +195,38 @@ This page sets no implementation order. The next step is research, in
 are in [RES-0033](../research/RES-0033-intent-to-evidence-graph-vision.md).
 None of it may delay the usage-based [stable release gate](stability.md).
 
-## Operator experience: agnostic access and execution (proposed clarification, 2026-12-15)
+## Any client, any Machine, any Account (direction, 2026-12-15)
 
-The intended experience spans **Mac Mini, workstation and server**, with the operator interacting from **phone, laptop or desktop**. These are different concerns: a **client** initiates and observes Work; an **execution machine** hosts processes; a **provider instance/account** supplies authorized AI capacity; a **project** owns context and permissions. No one identifier substitutes for another. An Intent and its evidence must survive changing any of these resources.
+The operator works from whichever device is at hand, through a client
+that speaks MCP to `system mcp` or through the `system` CLI. Four things
+change independently, and none stands for another: the **client** a
+[caller](../../GLOSSARY.md) runs in (it starts and observes Work and holds
+no Work state), the **Machine** a step runs on, the **Account** (and so
+the Provider) whose quota a Worker uses, and the **repository** whose
+Items and checks a Work serves. A Work, its Artifacts and its Verdicts
+outlive a change of any of them: P1 of the Charter, extended from
+Workers to clients and Machines.
 
-**Agnostic** means System preserves durable work identity, policy and evidence across provider and machine changes, not that every provider offers identical capabilities. The Host should route by declared capabilities and known constraints, and expose uncertainty about quota/availability. Provider accounts must comply with service terms; no bypass of provider limits is intended.
+**Agnostic** means the record and the acceptance stay the same when one
+of the four changes, not that every Runtime can do the same things. A
+step goes to an Account whose Runtime declares the Abilities and Role it
+needs, an Account's unknown quota stays unknown, and every Account is
+used within its Provider's terms.
 
-**No new client UI is required for this vision.** Claude Projects/Desktop/Mobile and the existing MCP entry point already serve the operator adequately. Future client applications or third-party agent workspaces are optional replaceable surfaces; none should own a second Work ledger. MCP client feature support (including Tasks and elicitation) varies by client and session: consult [measured MCP clients](../operations/mcp-clients.md).
+**No new user interface.** The caller's client is the interface. System
+adds none, and no client or third-party workspace keeps a second Work
+ledger. What each client supports (MCP Tasks, form elicitation) is
+measured in [MCP clients](../operations/mcp-clients.md).
 
-**Build core; reuse the rest.** The System-owned semantic core remains Intent, Item, Work/Attempt, Artifact, Verification, approvals, effects and recovery. DSH/Cordis supplies the chosen plugin/host foundation, and MCP supplies caller interoperability. External runtimes and workspaces may be temporary adapters after a contract/ROI test, without replacing core semantics. See [plugin principles](../architecture/plugin-composition-principles.md) and the [operator-needs research](../research/2026-12-15-user-needs-plugin-first-system.md) (in draft PR #1391 until merged).
+**Build the core, reuse the rest.** What System owns, and what it takes
+from DSH/Cordis, Runtimes and outside tools, is in the
+[control plane](../architecture/control-plane.md#core-concepts-and-who-owns-them).
+An outside tool comes in behind those contracts only after a real use
+shows the need.
 
-This section is **future direction, not implementation authorization**. The Charter's current scope, ADR-0012 caller authority, the stable-use gate and accepted ADRs still prevail. In particular, caller-led Item selection is current behavior; autonomous cross-project Intent admission is not.
+Today a Host owns every Work it runs ([ADR-0007](../decisions/ADR-0007-one-long-lived-host.md))
+and may run a web Account's browser on another Machine
+([ADR-0040](../decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md)).
+CLI attempts and checks on another Machine, dependencies across
+repositories and Intent-level acceptance are not built, and a caller
+still picks every Item ([ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md)).

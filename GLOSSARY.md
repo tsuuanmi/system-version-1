@@ -111,6 +111,13 @@ _Avoid_: domain as a controller branch, coding and non-coding
 What the operator wants, settled with a caller session and stored as an Artifact before any Item carries it out. It says the outcome and why, and is not itself checkable; the Items made from it name it, so every result can be traced back to what was wanted. A changed Intent is a new Intent.
 _Avoid_: idea, prompt, request
 
+**Outcome**:
+What an Intent wants to be true once its Items are done. System neither
+records nor accepts an Outcome today: a Work's result is accepted by its
+Verdicts and an Item is done by its Work, which is evidence for the
+Outcome, not proof of it ([Vision](docs/requirements/vision.md)).
+_Avoid_: result (a Work's), done (an Item's)
+
 **Item**:
 A planned piece of a project's work, with a stable ID in the project's
 status list (`.system/items/<id>.yaml`). An Item can get several Tasks over time (a request rewritten
@@ -327,6 +334,13 @@ A caller session started on a schedule, with no operator present, that picks
 Ready Items and carries them through Works within fixed limits; it never
 approves or writes Items, and it releases only a commit the Operator approved.
 _Avoid_: night run, night session, bot, autopilot
+
+**Caller**:
+A session or program that asks the Host for operations on the Operator's
+behalf: an interactive session through `system mcp`, the `system` CLI, or
+the Scheduled session. It picks Items and submits Works (ADR-0012); the
+client it runs in (an app) keeps no Work state.
+_Avoid_: client (the app a caller runs in), agent, Worker
 
 **Schedule**:
 What the Operator writes down on one machine for a Scheduled session: when it

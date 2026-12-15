@@ -1,7 +1,7 @@
 ---
 type: architecture
 status: active
-reviewed: 2026-12-12
+reviewed: 2026-12-15
 decided-by: [ADR-0001, ADR-0004]
 covers: [packages/bundle/cordis.patch.yml]
 ---
@@ -58,7 +58,7 @@ separation, additional daemon or independent scheduler.
 
 | Concern | System control plane owns | DSH / execution plugin owns |
 |---|---|---|
-| Work | Task identity and lifecycle, optional pinned Workflow config ID, Artifact-ID handoff and acceptance | run/session-local execution detail |
+| Work | Work identity and lifecycle, its Task, optional pinned Workflow config ID, Artifact-ID handoff and acceptance | run/session-local execution detail |
 | Worker | admitted capabilities, assignment, external identity/attempt | concrete model loop, tools and provider-specific protocol |
 | Artifacts | stable references, version/provenance and input/output contracts | production of bytes/patches/reports through tools |
 | Effects | authorization, idempotency identity, reconciliation/uncertainty | permitted invocation of a concrete external operation |
@@ -211,18 +211,47 @@ restart protocol in [Host](host.md#start-stop-and-recovery) and upgrading in
 [ADR-0001](../decisions/ADR-0001-control-plane-on-dsh.md#evidence-and-follow-up)); the tests are the
 [Charter's](../requirements/purpose.md#success-means).
 
-## Client, execution and protocol boundaries (clarification, 2026-12-15)
+## Core concepts and who owns them
 
-The control plane is **client-agnostic** and **provider-agnostic**, not a replacement for a client UI or agent runtime. The operator currently uses Claude clients through `system mcp`; MCP is the caller-facing interoperability boundary, with Host authorization enforced independently of client presentation. A future UI, ACP client, remote runtime or terminal manager is an adapter, not a new source of truth. [MCP client measurements](../operations/mcp-clients.md) describe feature-specific limitations.
+The terms are defined once in the [GLOSSARY](../../GLOSSARY.md). This is
+how they connect: an **Intent** is carried out by **Items**; an Item gets
+**Tasks**; a Task is carried out by **Works**; a Work runs its Workflow's
+steps as **Attempts**, which produce **Artifacts**; a **Verifier** gives a
+**Verdict** on one exact Artifact; an **Effect** applies a result only
+after its Verdicts pass. An Item is done by its Work. Whether an Intent's
+**Outcome** holds is not decided by System: done Items are evidence for
+it, not proof.
 
-Keep protocol responsibilities separate:
+| Concept | Recorded as | Made by | Built |
+|---|---|---|---|
+| Intent | `intent@1` Artifact | a caller, settled with the Operator | yes |
+| Item | `.system/items/<id>.yaml` in its repository, ID from the Host ([ADR-0041](../decisions/ADR-0041-the-host-allocates-item-ids.md)) | a caller | yes |
+| Task | immutable record; an Item's file is its instructions | a caller | yes |
+| Work | [Work record](work-record.md), pinned Workflow | the Host, on a caller's submit ([ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md)) | yes |
+| Attempt | the Work's history, an Attempt log Artifact | the Host, on one Worker | yes |
+| Verdict | Verdict Artifact bound to subject and criteria | a Verifier in a check step | yes |
+| Effect | intended, then observed, in the Work's history | an effect step | yes |
+| Outcome | nothing | nobody | no: no Intent-level acceptance |
 
-| Boundary | Prefer existing standard/foundation | System-specific responsibility |
-|---|---|---|
-| Caller -> System | MCP tools, resources, Tasks where negotiated; no bespoke caller protocol | Authorization, identity, admission, approvals and durable state |
-| Agent runtime -> agent client (where supported) | ACP; evaluate capability negotiation and session semantics per provider | Adapt observations to Work/Attempt and Artifact contracts; ACP is **not** a replacement for MCP |
-| Plugin composition/lifecycle | DSH/Cordis pinned host, service injection, config and lifecycle | Capability contracts, policies and safe in-flight Work handling |
-| CLI or provider-specific execution | Existing vendor CLI/API or adapter, not a pretend universal session API | Provider-instance identity, eligibility, evidence and safe retry |
-| Remote workspace/terminal | Existing tools (Herdr, Paradev, Paseo, T3 Code, Orca) when fit is proven | One authoritative Work ledger, exact-subject verification and reconciliation |
+### Layers of ownership
 
-Before adding a protocol bridge, record upstream version, supported methods, auth/trust boundary, lifecycle, cancellation, resume, error mapping, conformance tests and a fallback. Do not silently reinterpret ACP session completion as Work acceptance, or MCP task completion as Intent-level verification. The existing [seven-layer package rule](../decisions/ADR-0025-packages-sit-in-layers.md) and [plugin seam rule](../decisions/ADR-0017-plugin-boundaries-follow-dsh-seams.md) remain binding.
+| Layer | Owns | In the tree | Standard reused |
+|---|---|---|---|
+| System core | the concepts above, Authority, Effects, recovery, admission | `@system/work`, `@system/artifacts`, `@system/effects`, `@system/host` | git, JSON Schema |
+| DSH/Cordis | hosting, plugin lifecycle, config, injection, the Sandbox | [`cordis.patch.yml`](../../packages/bundle/cordis.patch.yml) | Cordis ([ADR-0001](../decisions/ADR-0001-control-plane-on-dsh.md), [ADR-0017](../decisions/ADR-0017-plugin-boundaries-follow-dsh-seams.md)) |
+| Runtime adapters | one Attempt of an outside agent program, read into Artifacts and usage | `@system/runtime-cli`, `@system/runtime-web` ([ADR-0018](../decisions/ADR-0018-runtimes-plug-into-the-worker-registry.md)) | each Runtime's headless interface |
+| Caller entry points | asking the Host for an operation | the `system` CLI, `system mcp` | MCP ([ADR-0034](../decisions/ADR-0034-mcp-is-the-2026-07-28-era-on-sdk-v2.md), [ADR-0037](../decisions/ADR-0037-a-submitted-work-is-an-mcp-task.md), [ADR-0039](../decisions/ADR-0039-an-approval-through-system-mcp-is-confirmed-by-a-form-elicitation.md)) |
+| Outside tools | workspaces, terminals, other orchestrators | none adopted | |
+
+- An adapter turns what an outside program reports into System's records
+  and never decides acceptance: a Runtime's "done" or an MCP task's
+  completion is neither a Verdict nor an Outcome.
+- ACP is a candidate standard for the next Runtime adapter, not for the
+  caller boundary, and no ACP code exists:
+  [RES-0052](../research/RES-0052-protocols-telemetry-and-sandbox.md)
+  found it cannot replace the existing Runtime parsers.
+- An outside tool comes in only as a Runtime, a Verifier, an Effect or a
+  client, and keeps no second Work ledger. Its evaluation is research, and
+  the review gate of the [plugin principles](plugin-composition-principles.md#review-gate-for-proposed-implementation) applies.
+- [ADR-0025](../decisions/ADR-0025-packages-sit-in-layers.md) (layers) and
+  ADR-0017 (seams) still bind.
