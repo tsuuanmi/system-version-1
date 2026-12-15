@@ -781,8 +781,8 @@ test('a list whose Host answers within connectRetryMs is complete in the first a
   }
 })
 
-/** A raw `system mcp` over stdio on a Host whose `work.submit` waits for `release()`: the SDK client cannot offer the Tasks extension. */
-async function heldSubmit() {
+/** A raw `system mcp` over stdio on a Host whose `work.submit` (or `gated`) waits for `release()`: the SDK client cannot offer the Tasks extension. */
+async function heldSubmit(gated: 'work.submit' | 'work.show' = 'work.submit') {
   const dir = mkdtempSync('/tmp/sm-held-')
   mkdirSync(join(dir, 'system'))
   mkdirSync(join(dir, 'data'))
@@ -793,8 +793,13 @@ async function heldSubmit() {
   const gate = new Promise<void>((resolve) => {
     release = resolve
   })
-  const submit = methods['work.submit']
-  const held = { ...methods, 'work.submit': { ...submit, handler: async (h: any, p: unknown, c: any) => (await gate, submit.handler(h, p, c)) } }
+  let arrived!: () => void
+  /** Resolves once a call of `gated` has reached the Host and waits at the gate. */
+  const reached = new Promise<void>((resolve) => {
+    arrived = resolve
+  })
+  const submit = methods[gated] as (typeof methods)['work.submit']
+  const held = { ...methods, [gated]: { ...submit, handler: async (h: any, p: unknown, c: any) => (arrived(), await gate, submit.handler(h, p, c)) } }
   const server = await serve(host, { path: join(dir, 'system', 'host.sock'), methods: held as typeof methods })
   const child = spawn(process.execPath, [entry, 'mcp'], { env: { ...process.env, DSH_HOME: dir, SYSTEM_OPERATOR_ID: 'o1' }, stdio: ['pipe', 'pipe', 'ignore'] })
   const replies = new Map<number, (reply: any) => void>()
@@ -817,6 +822,7 @@ async function heldSubmit() {
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: next, method, params: { ...params, _meta: meta } })}\n`)
     return next
   }
+  const cancel = (requestId: number) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId } })}\n`)
   const close = async () => {
     release()
     child.kill()
@@ -824,7 +830,7 @@ async function heldSubmit() {
     await host.close()
     rmSync(dir, { recursive: true, force: true })
   }
-  return { send, answer, release, got, close }
+  return { send, answer, release, reached, cancel, got, close }
 }
 
 test('a Tasks work.submit that the Host holds does not delay the answer to a later tools/list', { timeout: 120_000 }, async () => {
@@ -859,6 +865,53 @@ test('two Tasks requests at once each get their own answer', { timeout: 120_000 
     assert.equal(a.result.resultType, 'task')
     assert.equal(b.result.resultType, 'task')
     assert.notEqual(a.result.taskId, b.result.taskId)
+  } finally {
+    await raw.close()
+  }
+})
+
+test('a cancelled Tasks work.submit still admits its Work (a sent write is not undone) and gets no late answer', { timeout: 120_000 }, async () => {
+  const raw = await heldSubmit()
+  try {
+    const submit = raw.send('tools/call', { name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } }, true)
+    // The write has reached the Host when it is cancelled.
+    await raw.reached
+    raw.cancel(submit)
+    raw.release()
+    let works: { id: string }[] = []
+    for (let i = 0; i < 100 && works.length === 0; i += 1) {
+      const listed = await raw.answer(raw.send('tools/call', { name: 'work.list', arguments: {} }, false))
+      works = JSON.parse(listed.result.content[0].text)
+      if (works.length === 0) await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    assert.equal(works.length, 1, 'the admitted Work stays: cancelling the request neither cancels nor rolls it back')
+    // Core cancellation: the receiver SHOULD NOT answer a cancelled request. One more round trip, then no answer to it.
+    await raw.answer(raw.send('tools/list', {}, false))
+    assert.equal(
+      raw.got.some((r) => r.id === submit),
+      false,
+      JSON.stringify(raw.got.find((r) => r.id === submit)),
+    )
+  } finally {
+    await raw.close()
+  }
+})
+
+test('a cancelled tasks/get stops waiting for the Host and gets no late answer', { timeout: 120_000 }, async () => {
+  const raw = await heldSubmit('work.show')
+  try {
+    const get = raw.send('tasks/get', { taskId: 'no-such-work' }, true)
+    await raw.reached
+    raw.cancel(get)
+    // The read is abandoned at once: a later request is answered while the Host still holds it.
+    await raw.answer(raw.send('tools/list', {}, false))
+    raw.release()
+    await raw.answer(raw.send('tools/list', {}, false))
+    assert.equal(
+      raw.got.some((r) => r.id === get),
+      false,
+      JSON.stringify(raw.got.find((r) => r.id === get)),
+    )
   } finally {
     await raw.close()
   }

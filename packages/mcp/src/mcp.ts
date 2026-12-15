@@ -444,7 +444,7 @@ export interface McpSession {
   /** The connection ended: close the Host connection. */
   close(): Promise<void>
   /** The Tasks adapter (ADR-0037): the answer to a request it serves, or undefined for a request the SDK's server serves. */
-  tasks(message: Request): Promise<Answer | undefined>
+  tasks(message: Request, cancelled?: AbortSignal): Promise<Answer | undefined>
 }
 
 /** A JSON-RPC request as the adapter reads it. */
@@ -771,7 +771,7 @@ export function createMcpServer(
    * `work.submit` offered Tasks and `tasks/*` are answered here, before it. Nothing is kept: a task is the Work, and its ID is the Work ID.
    * Delete this adapter when typescript-sdk issue #2189 ships a server runtime for the extension.
    */
-  const tasks = async (message: Request): Promise<Answer | undefined> => {
+  const tasks = async (message: Request, cancelled?: AbortSignal): Promise<Answer | undefined> => {
     const refuse = (code: number, text: string): Answer => ({ error: { code, message: text } })
     if (message.method === 'tools/call') {
       if (message.params?.name !== 'work.submit' || !offersTasks(message)) return undefined
@@ -797,7 +797,7 @@ export function createMcpServer(
     if (typeof taskId !== 'string' || !taskId) return refuse(-32602, `${message.method}: taskId must be a Work ID`)
     if (message.method === 'tasks/cancel') {
       try {
-        const status = ((await forwarded('work.show', { workId: taskId })) as { state?: { status?: string } }).state?.status
+        const status = ((await forwarded('work.show', { workId: taskId }, cancelled)) as { state?: { status?: string } }).state?.status
         // A Work already ended is left as it is; the next tasks/get reports its real end.
         if (status === 'running' || status === 'held') await forwarded('work.cancel', { workId: taskId, reason: 'cancelled through MCP tasks/cancel' })
       } catch (error) {
@@ -808,7 +808,7 @@ export function createMcpServer(
     }
     let record: unknown
     try {
-      record = await forwarded('work.show', { workId: taskId })
+      record = await forwarded('work.show', { workId: taskId }, cancelled)
     } catch (error) {
       // The Host answered and refused (it knows no such Work): the ID names no task. Anything else is a Host that does not answer.
       if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${(error as Error).message}`)
@@ -930,7 +930,7 @@ export interface Follow {
 function stdioTransport(
   onClosed: () => void,
   follow: Follow | undefined,
-  tasks: (message: Request) => Promise<Answer | undefined>,
+  tasks: (message: Request, cancelled?: AbortSignal) => Promise<Answer | undefined>,
 ): Transport & { announceHanded(): void } {
   const { stdin, stdout } = process
   const wrapper: Transport & { announceHanded(): void } = {
@@ -987,6 +987,8 @@ function stdioTransport(
   /** The requests received and not answered, and the open listens (a listen is a request that stays open). */
   const open = new Set<string>()
   const listens = new Map<string, Listen>(handed.map((listen) => [keyOf(listen.id), listen]))
+  /** The Tasks-adapter requests not yet answered, by id: a `notifications/cancelled` aborts one. */
+  const cancels = new Map<string, AbortController>()
   /** The bytes of a line not yet ended. */
   let partial: Buffer = Buffer.alloc(0)
   /** The lines the entry has not finished with. */
@@ -1018,11 +1020,18 @@ function stdioTransport(
       }
     }
     if (isRequest(message) && (message.method === 'tools/call' || message.method.startsWith('tasks/'))) {
-      const answered = tasks(message)
+      // Core cancellation: a `notifications/cancelled` for it aborts its reads (a write already sent is finished by the Host, never
+      // undone) and it is not answered.
+      const key = keyOf(message.id)
+      const cancel = cancels.get(key) ?? new AbortController()
+      const answered = tasks(message, cancel.signal)
         .catch((error): Answer => ({ error: { code: -32603, message: (error as Error).message } }))
         .then(async (answer) => {
-          if (answer) await wrapper.send({ jsonrpc: '2.0', id: message.id, ...answer } as JSONRPCMessage)
-          else wrapper.onmessage?.(message)
+          cancels.delete(key)
+          // An adapter answer to a cancelled request is not sent; a request the adapter does not answer goes to the SDK as before.
+          if (answer) {
+            if (!cancel.signal.aborted) await wrapper.send({ jsonrpc: '2.0', id: message.id, ...answer } as JSONRPCMessage)
+          } else wrapper.onmessage?.(message)
         })
       // A Tasks request waits for the Host in its own time: only it is taken off the chain, and still counted until its answer is sent.
       if (message.method.startsWith('tasks/') || (message.params?.name === 'work.submit' && offersTasks(message))) return { detached: answered }
@@ -1043,10 +1052,13 @@ function stdioTransport(
     if (isRequest(message)) {
       if (message.method === 'subscriptions/listen') listens.set(keyOf(message.id), { id: message.id, filter: message.params?.notifications ?? {} })
       else open.add(keyOf(message.id))
+      // Made on arrival, so a cancel that comes while the request waits its turn is not lost.
+      if (message.method === 'tools/call' || message.method.startsWith('tasks/')) cancels.set(keyOf(message.id), new AbortController())
     } else if ('method' in message && message.method === 'notifications/cancelled') {
       const id = (message.params as { requestId?: unknown } | undefined)?.requestId
       open.delete(keyOf(id))
       listens.delete(keyOf(id))
+      cancels.get(keyOf(id))?.abort()
     }
     unprocessed++
     // In order, so that the answers keep the order of the requests.
@@ -1153,10 +1165,10 @@ export async function runMcp(
     ended = resolve
   })
   /** The Tasks adapter answers through the newest session (one per connection); with none yet, a session of its own, closed with the others. */
-  const tasks = (message: Request) => {
+  const tasks = (message: Request, cancelled?: AbortSignal) => {
     let session = sessions.at(-1)
     if (!session) sessions.push((session = createMcpServer(home, open, () => transport.announceHanded())))
-    return session.tasks(message)
+    return session.tasks(message, cancelled)
   }
   const transport = stdioTransport(ended, follow, tasks)
   serveStdio(
