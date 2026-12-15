@@ -78,8 +78,8 @@ _Avoid_: persona, agent type
 
 **Authority**:
 Who may call an operation: the Operator (approve, deny, verify again,
-release), at a terminal or through a client that asks the person (ADR-0036,
-ADR-0039), or, while `approval.confirm: false` is set, a caller session the
+release), at a terminal or through a client that asks the person at every call
+(ADR-0036; ADR-0039's form elicitation is accepted, not built), or, while `approval.confirm: false` is set, a caller session the
 Operator has delegated that decision to (ADR-0045); a caller session (submit, claim, store an Intent, wait for a sign-in, ask whether a credential is set), or a
 Worker (no Host operation: it only writes its outputs). Declared once for
 each operation. The Operator may delegate release to a caller session.
@@ -275,7 +275,7 @@ _Avoid_: salvage, rescue, manual merge
 **Approval**:
 The Operator's yes or no on what a held Work or a release awaits; the only one of
 these that lets a Work go on. A person confirms it at a terminal or through a
-client's prompt or form (ADR-0036, ADR-0039); while `approval.confirm: false` is
+client's per-call prompt (ADR-0036; a form, ADR-0039, is accepted, not built); while `approval.confirm: false` is
 set, the calling session gives it under the Operator's delegation (ADR-0045),
 which is not a per-call human confirmation. Its channel is recorded, not
 whether a person was asked.

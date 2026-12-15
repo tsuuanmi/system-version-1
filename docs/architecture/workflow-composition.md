@@ -198,7 +198,8 @@ retried.
 needs approval, or `approval: operator` records the step it awaits.
 `system approve` / `system deny` record a `decided` event and run on or fail
 the Work; they are the Operator's, at a terminal (ADR-0004 decision 3) or through `system mcp`
-(ADR-0036, ADR-0039; delegated to the calling session under ADR-0045).
+at the client's per-call prompt (ADR-0036), or delegated to the calling session under ADR-0045;
+ADR-0039's form elicitation is accepted, not built.
 
 **Terminal states:** every step done and every required verdict `pass` is
 `succeeded`; any `fail` or `error` verdict, a failed step, or a Worker missing

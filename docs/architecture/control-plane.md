@@ -245,7 +245,7 @@ evidence for it, not proof.
 | System core | the concepts above, Authority, Effects, recovery, admission | `@system/work`, `@system/artifacts`, `@system/effects`, `@system/host` | git, JSON Schema |
 | DSH/Cordis | hosting, plugin lifecycle, config, injection, the Sandbox | [`cordis.patch.yml`](../../packages/bundle/cordis.patch.yml) | Cordis ([ADR-0001](../decisions/ADR-0001-control-plane-on-dsh.md), [ADR-0017](../decisions/ADR-0017-plugin-boundaries-follow-dsh-seams.md)) |
 | Runtime adapters | one Attempt of an outside agent program, read into Artifacts and usage | `@system/runtime-cli`, `@system/runtime-web` ([ADR-0018](../decisions/ADR-0018-runtimes-plug-into-the-worker-registry.md)) | each Runtime's headless interface |
-| Caller entry points | asking the Host for an operation | the `system` CLI, `system mcp` | MCP ([ADR-0034](../decisions/ADR-0034-mcp-is-the-2026-07-28-era-on-sdk-v2.md), [ADR-0037](../decisions/ADR-0037-a-submitted-work-is-an-mcp-task.md), [ADR-0039](../decisions/ADR-0039-an-approval-through-system-mcp-is-confirmed-by-a-form-elicitation.md)) |
+| Caller entry points | asking the Host for an operation | the `system` CLI, `system mcp` | MCP ([ADR-0034](../decisions/ADR-0034-mcp-is-the-2026-07-28-era-on-sdk-v2.md), [ADR-0037](../decisions/ADR-0037-a-submitted-work-is-an-mcp-task.md); form elicitation, [ADR-0039](../decisions/ADR-0039-an-approval-through-system-mcp-is-confirmed-by-a-form-elicitation.md), accepted, not built) |
 | Outside tools | whatever they do outside System | none adopted as a Work authority | |
 
 - An adapter turns what an outside program reports into System's records

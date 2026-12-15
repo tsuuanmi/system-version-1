@@ -201,10 +201,12 @@ Each criterion names the test that pins it today (`file`: "test name").
   the effect but before it was recorded: reconcile records it, nothing is
   applied again"; "an outcome reconciliation cannot establish holds the Work
   and applies nothing"; `packages/testing/smoke/publish-crash.test.ts`: all three crash points.
-- **Authority:** an Approval is the Operator's, and a denial fails the Work. The
-  Operator confirms it at a terminal, or through `system mcp` with a person's
-  answer to a form elicitation ([ADR-0039](../decisions/ADR-0039-an-approval-through-system-mcp-is-confirmed-by-a-form-elicitation.md))
-  or the client's per-call prompt ([ADR-0036](../decisions/ADR-0036-an-approval-may-come-through-system-mcp.md)).
+- **Authority:** an Approval is the Operator's, and a denial fails the Work. Built
+  today, a person confirms it at a terminal, or through `system mcp` at the
+  client's per-call prompt (`anthropic/requiresUserInteraction`,
+  [ADR-0036](../decisions/ADR-0036-an-approval-may-come-through-system-mcp.md)).
+  A form elicitation ([ADR-0039](../decisions/ADR-0039-an-approval-through-system-mcp-is-confirmed-by-a-form-elicitation.md))
+  is accepted but not built: `packages/mcp/src` sends none.
   While the profile sets `approval.confirm: false`
   ([ADR-0045](../decisions/ADR-0045-approvals-through-mcp-may-skip-the-prompt.md)),
   the calling session decides under the Operator's standing delegation: that is
