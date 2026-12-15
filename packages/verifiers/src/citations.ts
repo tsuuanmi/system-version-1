@@ -48,14 +48,22 @@
  * confirmed ratio is below `minConfirmedRatio` the verdict is `fail` (cause `below-ratio`, same reason), not
  * `inconclusive`, so the Workflow's retry gives the report back to the Worker. With no source readable it
  * stays `inconclusive` (`unreadable`).
+ *
+ * `citations-v8` (verifier version 11): as v7, except that a source whose response media type is
+ * `application/pdf` has its text extracted by a PDF-to-text tool (`pdfToText`, default `pdftotext` on PATH) run on
+ * the bytes already fetched, and its quote is matched on that text by v7's rule. A missing tool, a non-zero exit or
+ * no text makes the source unreadable with an `error` (`pdf: pdftotext not found`), never a fail. The result records
+ * the extractor and its version (the first line of `<tool> -v`, as printed).
  */
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
+import { basename } from 'node:path'
 import { MIMEType } from 'node:util'
 import { describeIssues, type Artifacts } from '@system/artifacts/contract'
 import type { VerifyResult } from '@system/work'
-import type { VerifierPort } from '@system/work/contract'
+import { CLOCKS, type VerifierPort } from '@system/work/contract'
 import { z } from 'zod'
 
 export const CITATION_CRITERIA_KIND = { kind: 'citation-criteria', schemaVersion: 1 } as const
@@ -126,6 +134,8 @@ export const citationCheckSchema = z
           readable: z.boolean().optional(),
           wordRatio: z.number().optional(),
           passage: z.string().optional(),
+          /** v8: the PDF-to-text tool and its version, the first line of `-v` as it printed it. */
+          extractor: z.string().optional(),
         })
         .strict(),
     ),
@@ -265,7 +275,7 @@ function decodeCommon(text: string): string {
     .replace(/&#39;|&apos;/g, "'")
 }
 
-const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5', 'citations-v6', 'citations-v7']
+const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5', 'citations-v6', 'citations-v7', 'citations-v8']
 const USER_AGENT_V2 = 'System-citation-check/1.0 (+https://github.com/tsuuanmi/System)'
 const MAX_PASSAGE = 300
 
@@ -345,6 +355,48 @@ export interface CitationOptions {
   internalHosts?: string[]
   /** Every address of a host name (default `dns.lookup`, all addresses); tests give one in code. */
   resolve?: (host: string) => Promise<string[]>
+  /** `citations-v8`: the PDF-to-text tool (a name found on PATH, or a path); default `pdftotext`. */
+  pdfToText?: string
+  /** `citations-v8`: milliseconds one run of the tool may take (a backstop read from Config); default `CLOCKS.pdfToTextBackstopMs`. */
+  pdfToTextTimeoutMs?: number
+}
+
+const DEFAULT_PDF_TOOL = 'pdftotext'
+
+type Run = { stdout: string; stderr: string; code: number | null; signal: string | null } | { failed: string }
+
+/** Runs `tool args` with `input` on stdin, no shell; a spawn error is `failed` with its `code` (ENOENT is `not found`). */
+function runTool(tool: string, args: string[], input: Uint8Array | undefined, timeoutMs: number): Promise<Run> {
+  return new Promise((resolve) => {
+    const child = spawn(tool, args, { stdio: ['pipe', 'pipe', 'pipe'], timeout: timeoutMs, killSignal: 'SIGKILL' })
+    const out: Buffer[] = []
+    const err: Buffer[] = []
+    child.stdout.on('data', (c: Buffer) => out.push(c))
+    child.stderr.on('data', (c: Buffer) => err.push(c))
+    // A tool that exits before it reads all of stdin closes the pipe; its exit code says what happened.
+    child.stdin.on('error', () => undefined)
+    child.on('error', (e: NodeJS.ErrnoException) => resolve({ failed: e.code === 'ENOENT' ? 'not found' : (e.code ?? e.message) }))
+    child.on('close', (code, signal) => resolve({ stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), code, signal }))
+    child.stdin.end(input)
+  })
+}
+
+/** The text of a PDF by the tool, run on bytes already fetched; `error` says why not. The extractor is the first line `<tool> -v` printed (stdout, else stderr, as poppler prints it on stderr). */
+async function pdfText(bytes: Uint8Array, options: CitationOptions): Promise<{ text?: string; error?: string; extractor?: string }> {
+  const tool = options.pdfToText ?? DEFAULT_PDF_TOOL
+  const name = basename(tool)
+  const timeoutMs = options.pdfToTextTimeoutMs ?? CLOCKS.pdfToTextBackstopMs
+  const version = await runTool(tool, ['-v'], undefined, timeoutMs)
+  if ('failed' in version) return { error: `pdf: ${name} ${version.failed}` }
+  const first = (version.stdout || version.stderr).split('\n')[0]?.trim()
+  const extractor = first ? first : undefined
+  const run = await runTool(tool, ['-', '-'], bytes, timeoutMs)
+  const found = extractor === undefined ? {} : { extractor }
+  if ('failed' in run) return { ...found, error: `pdf: ${name} ${run.failed}` }
+  if (run.signal !== null) return { ...found, error: `pdf: ${name} ${run.signal === 'SIGKILL' ? `stopped after ${timeoutMs} ms` : `killed by ${run.signal}`}` }
+  if (run.code !== 0) return { ...found, error: `pdf: ${name} exited ${run.code}` }
+  if (run.stdout.trim() === '') return { ...found, error: `pdf: ${name} gave no text` }
+  return { ...found, text: run.stdout }
 }
 
 const resolveAll = async (host: string): Promise<string[]> => (await lookup(host, { all: true })).map((a) => a.address)
@@ -493,7 +545,7 @@ async function fetchText(
   criteria: CitationCriteria,
   options: CitationOptions,
   decodeCharset = false,
-): Promise<{ status: number; text: string; contentHash: string; html: boolean; nonText?: string; noLocation: boolean; truncated: boolean }> {
+): Promise<{ status: number; bytes: Buffer; text: string; contentHash: string; html: boolean; nonText?: string; noLocation: boolean; truncated: boolean }> {
   const signal = AbortSignal.timeout(criteria.fetchTimeoutMs)
   let url = new URL(start)
   let response: Response
@@ -521,6 +573,7 @@ async function fetchText(
   const bytes = Buffer.concat(chunks).subarray(0, criteria.maxBytes)
   return {
     status: response.status,
+    bytes,
     text: decodeCharset ? decodeText(bytes, response.headers.get('content-type'), isHtml(response.headers.get('content-type'))) : bytes.toString('utf8'),
     html: isHtml(response.headers.get('content-type')),
     ...(nonText === undefined ? {} : { nonText }),
@@ -534,7 +587,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
   const producer = { type: 'verifier' as const, ref: 'research.citation-check' }
   return {
     ref: 'research.citation-check',
-    version: '10',
+    version: '11',
     capabilities: ['research.citation-check'],
     accepts: ['file'],
     async criteria({ name }) {
@@ -558,7 +611,8 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
         }
       const problems: string[] = []
       const results: CheckResult[] = []
-      const isV7 = criteria.name === 'citations-v7'
+      const isV8 = criteria.name === 'citations-v8'
+      const isV7 = criteria.name === 'citations-v7' || isV8
       const isV6 = criteria.name === 'citations-v6' || isV7
       const isV5 = criteria.name === 'citations-v5' || isV6
       const isV4 = criteria.name === 'citations-v4' || isV5
@@ -597,10 +651,14 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
           try {
             const page = await fetchText(source.url, criteria, options, isV6)
             // v6: a non-text body or a 3xx without Location is unreadable, not a page with no words.
-            const unreadableV6 = isV6 ? (page.nonText ?? (page.noLocation ? `HTTP ${page.status} without Location` : undefined)) : undefined
+            // v8: a PDF is read as the text its extractor gives.
+            const pdf = isV8 && page.status < 400 && page.nonText === 'application/pdf' ? await pdfText(page.bytes, options) : undefined
+            const unreadableV6 = pdf ? pdf.error : isV6 ? (page.nonText ?? (page.noLocation ? `HTTP ${page.status} without Location` : undefined)) : undefined
             let readable = page.status < 400 && unreadableV6 === undefined
+            const text = pdf?.text ?? page.text
+            const html = pdf ? false : page.html
             let near = readable
-              ? await looseMatch(normalize(page.text, page.html, isV6), isV6 ? normalize(source.quote, false, true) : normalize(source.quote, page.html), loose)
+              ? await looseMatch(normalize(text, html, isV6), isV6 ? normalize(source.quote, false, true) : normalize(source.quote, page.html), loose)
               : { ratio: 0, passage: '' }
             // v6: an unconfirmed quote on a page cut at maxBytes may stand after the cut, so the source is unreadable.
             let cut: string | undefined
@@ -618,6 +676,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
               readable,
               ...(unreadableV6 === undefined && cut === undefined ? {} : { error: unreadableV6 ?? cut }),
               ...(readable ? { wordRatio: near.ratio, passage: near.passage } : {}),
+              ...(pdf?.extractor === undefined ? {} : { extractor: pdf.extractor }),
             })
           } catch (error) {
             results.push({ id: source.id, url: source.url, status: null, found: false, error: `fetch failed: ${fetchFailure(error)}`, readable: false })

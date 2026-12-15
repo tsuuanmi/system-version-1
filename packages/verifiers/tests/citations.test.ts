@@ -1,7 +1,10 @@
 /** The citation check (research.citation-check) against a local HTTP server and the real Artifact store over in-memory tables. */
 import assert from 'node:assert/strict'
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import type { Artifacts } from '@system/artifacts/contract'
 import { CITATION_CRITERIA_KIND, citationCheck, type CitationOptions, citationCriteriaSchema, looseMatch, normalize } from '../src/citations.ts'
@@ -68,6 +71,9 @@ before(async () => {
     } else if (req.url === '/pdf') {
       res.writeHead(200, { 'content-type': 'application/pdf' })
       res.end('%PDF-1.4 Paris is the capital and largest city of France.')
+    } else if (req.url === '/pdf-quote') {
+      res.writeHead(200, { 'content-type': 'application/pdf' })
+      res.end(readFileSync(new URL('./fixtures/quote.pdf', import.meta.url)))
     } else if (req.url?.startsWith('/big-')) {
       // 2 MiB is the default maxBytes of the criteria the verifier pins itself.
       const max = 2 * 1024 * 1024
@@ -313,10 +319,10 @@ test('an unknown criteria version, citations-v1 among them, is refused at admiss
   const artifacts = store()
   const verifier = citationCheck(artifacts, LOCAL)
   const subject = await sources(artifacts, { sources: [{ id: 's1', url: `${base}/article`, quote: 'system verifies citations', claims: ['c'] }] })
-  for (const name of ['citations-v1', 'citations-v8', 'v1']) {
+  for (const name of ['citations-v1', 'citations-v9', 'v1']) {
     await assert.rejects(
       verifier.criteria({ capability: 'research.citation-check', name, operatorId: 't' }),
-      /unknown criteria .* known: citations-v2, citations-v3, citations-v4, citations-v5, citations-v6, citations-v7$/,
+      /unknown criteria .* known: citations-v2, citations-v3, citations-v4, citations-v5, citations-v6, citations-v7, citations-v8$/,
       name,
     )
     // Criteria already pinned under that name (a Work admitted before its removal), with or without the loose-match setting.
@@ -993,4 +999,53 @@ test('a long quote matched against a long page lets a timer tick and gives the s
   clearInterval(timer)
   assert.ok(ticks > 0, 'the event loop ran during the match')
   assert.deepEqual(got, looseMatchBefore(page, quote, 0.8))
+})
+
+/** One PDF source checked under `name` with the given extractor options. */
+async function citePdf(name: string, options: CitationOptions, url = `${base}/pdf-quote`) {
+  const artifacts = store()
+  const verifier = citationCheck(artifacts, { ...LOCAL, ...options })
+  const criteria = await verifier.criteria({ capability: 'research.citation-check', name, operatorId: 't' })
+  const subject = await sources(artifacts, { answered: 'full', sources: [{ id: 's1', url, quote: franceQuote, claims: ['c'] }] })
+  const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'citations', capability: 'research.citation-check', subject, criteria })
+  const evidence = artifacts.get(result.evidence[0]!)
+  const content =
+    evidence.state === 'stored'
+      ? (evidence.envelope.content as { results: { found: boolean; readable?: boolean; error?: string; extractor?: string }[] })
+      : undefined
+  return { result, first: content?.results[0] }
+}
+
+test('citations-v8: a PDF source whose text holds the quote is confirmed; v7 on the same source is unreadable', async () => {
+  const v8 = await citePdf('citations-v8', {})
+  assert.equal(v8.result.verdict, 'pass', v8.result.reason)
+  assert.equal(v8.first?.found, true)
+  assert.match(v8.first?.extractor ?? '', /^pdftotext version /)
+  const v7 = await citePdf('citations-v7', {})
+  assert.equal(v7.result.verdict, 'inconclusive')
+  assert.equal(v7.first?.readable, false)
+  assert.equal(v7.first?.error, 'application/pdf')
+  assert.equal(v7.first?.extractor, undefined)
+})
+
+test('citations-v8: with no PDF tool on PATH, or a tool that exits non-zero, the PDF source is unreadable with the reason, never a fail', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pdftool-'))
+  const failing = join(dir, 'failing-pdf')
+  writeFileSync(failing, '#!/bin/sh\nexit 1\n')
+  chmodSync(failing, 0o755)
+  const empty = join(dir, 'empty-pdf')
+  writeFileSync(empty, '#!/bin/sh\nexit 0\n')
+  chmodSync(empty, 0o755)
+  const cases: [string, RegExp][] = [
+    ['no-such-pdf-tool-anywhere', /^pdf: no-such-pdf-tool-anywhere not found$/],
+    [failing, /^pdf: failing-pdf exited 1$/],
+    [empty, /^pdf: empty-pdf gave no text$/],
+  ]
+  for (const [tool, error] of cases) {
+    const r = await citePdf('citations-v8', { pdfToText: tool })
+    assert.equal(r.result.verdict, 'inconclusive', `${tool}: ${r.result.reason}`)
+    assert.equal(r.first?.readable, false)
+    assert.equal(r.first?.found, false)
+    assert.match(r.first?.error ?? '', error)
+  }
 })
