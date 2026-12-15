@@ -125,13 +125,13 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
 - [research.yaml](research.yaml) — `investigate` (`web.search`, `tier.standard`, one `retry` after
   its own failure and one after a failing `citations`;
   outputs `report`, `sources`) → `citations` (`research.citation-check` on `sources`, with the `report` as an input;
-  criteria `citations-v7`: a below-ratio check is a `fail` that reopens `investigate` once, with the verdict as `failure`) → `accept`. `investigate` needs `web.search`, which a Claude Code Account and a `web` Account have: a Host with neither refuses a `research` Work at admission, naming `web.search`; with `runtime-web` off a Claude Code Account takes it.
+  criteria `citations-v8`: a below-ratio check is a `fail` that reopens `investigate` once, with the verdict as `failure`) → `accept`. `investigate` needs `web.search`, which a Claude Code Account and a `web` Account have: a Host with neither refuses a `research` Work at admission, naming `web.search`; with `runtime-web` off a Claude Code Account takes it.
 - [canary.yaml](canary.yaml) — `research.yaml` (a step `research` that `uses` it, so `research.investigate` and `research.citations`) with its own `accept` that has `inconclusive: fail`: the web canary's Workflow, whose
   inconclusive citation check fails the Work instead of holding it (an accept without the field holds).
 - [research-lanes.yaml](research-lanes.yaml) — research in two lanes (Scientific Research): `lane-a` and `lane-b`
   (`research.lane`, `web.search`, `tier.standard`; each prefers another Provider than the other's; the instructions of
   `investigate`; `retry` once after its own failure and once after its own failing check) each answer the question
-  alone → `citations-a` and `citations-b` (`research.citation-check`, `citations-v7`) → `synthesis`
+  alone → `citations-a` and `citations-b` (`research.citation-check`, `citations-v8`) → `synthesis`
   (`research.synthesis`, `tier.frontier`; no browsing, each source's `url` and `quote` copied, ends with the section
   "Where the lanes differ"; `retry` once) → `citations` on the merged sources → `accept` requiring the three checks.
   `research.yaml` stays the one-lane form.
@@ -153,7 +153,7 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
 - [synthesise.yaml](synthesise.yaml) — `synthesise` (`research.synthesis`, `tier.frontier`, no `web.search`; the instructions of
   [prompts/synthesise.md](prompts/synthesise.md), those of `research-lanes.yaml`'s `synthesis` for any number of reports; `retry` once
   after its own failure and once after its failing check) merges the `report` and `sources` Artifacts of the Task's context into one
-  `report` and its `sources`, then `citations` (`research.citation-check`, criteria `citations-v7`) → `accept`. The last Item of a
+  `report` and its `sources`, then `citations` (`research.citation-check`, criteria `citations-v8`) → `accept`. The last Item of a
   research of many `investigate` Items; a Task with no report in its context is answered `"answered": "none"`, which fails the check.
 - [plan.yaml](plan.yaml) — `propose` (`repo.read`, never `repo.write`, `tier.standard`) reads the Intent in the
   Task's context, `PLAN.md`, and the repository's Items (`.system/items/*.yaml`), and writes the output `items`: a YAML

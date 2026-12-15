@@ -81,7 +81,7 @@ test('i-14: `--workflow synthesise` on a Task whose context holds two reports wi
   assert.ok(reopened?.failure, 'the reopened step carries the failing verdict as `failure`')
 })
 
-test('citepin: through a real Host, a synthesise Work records citations-v7, and a sources file whose only source answers application/pdf ends inconclusive (unreadable), not fail', async () => {
+test('citepin: through a real Host, a synthesise Work records citations-v8, and a sources file whose only source answers application/pdf ends inconclusive (unreadable), not fail', async () => {
   const real = systemCli('system-synthesise-pdf')
   const site = spawn(
     process.execPath,
@@ -124,7 +124,7 @@ test('citepin: through a real Host, a synthesise Work records citations-v7, and 
       state: { criteria: Record<string, string> }
     }
     const artifact = (id: string) => JSON.parse(run(['artifact', 'show', id]).stdout) as { envelope: { content: Record<string, unknown> } }
-    assert.equal(artifact(record.state.criteria.citations!).envelope.content.name, 'citations-v7')
+    assert.equal(artifact(record.state.criteria.citations!).envelope.content.name, 'citations-v8')
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
     assert.equal(verified.verdict, 'inconclusive', JSON.stringify(record))
     assert.deepEqual(artifact(verified.verdictId!).envelope.content.failure, { kind: 'check', check: 'citations', cause: 'unreadable' })

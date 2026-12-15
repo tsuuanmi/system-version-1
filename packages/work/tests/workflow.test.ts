@@ -199,7 +199,7 @@ test('i-14: synthesise.yaml compiles to a Worker step on research.synthesis and 
   assert.deepEqual(check.verify, {
     capability: 'research.citation-check',
     subject: '$steps.synthesise.sources',
-    criteria: 'citations-v7',
+    criteria: 'citations-v8',
     inputs: { report: '$steps.synthesise.report' },
   })
   assert.ok(isAcceptStep(spec.steps[2]!))
@@ -608,7 +608,7 @@ test("i-4: canary.yaml resolves to research.yaml's steps under `research` and an
   const investigate = steps.find((s) => s.id === 'research.investigate')
   assert.deepEqual(investigate?.capabilities, research.find((s) => s.id === 'investigate')?.capabilities)
   assert.deepEqual(investigate?.retry, { onFail: ['research.investigate', 'research.citations'], max: 1 })
-  assert.equal(steps.find((s) => s.id === 'research.citations')?.verify.criteria, 'citations-v7')
+  assert.equal(steps.find((s) => s.id === 'research.citations')?.verify.criteria, 'citations-v8')
   assert.deepEqual(steps.find((s) => s.id === 'accept')?.accept, { requires: ['research.citations'], inconclusive: 'fail' })
 })
 
