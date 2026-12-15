@@ -206,6 +206,63 @@ No row has **[X]** evidence from this research.
 N7's real settings are the Host profile's: reading them is a private step on the Host, and only aggregate counts
 (attempts with and without the Sandbox) belong in this public repository.
 
+## Verified outcomes: reading end-to-end runs against the needs (R6)
+
+The operator's directive R6 (2026-12-15) moves from conformance to validation: does System turn a real request into a
+verified, recoverable deliverable? Thread B runs the end-to-end scenarios (E2E-1, software development in System;
+E2E-2, research in DNA) and Thread A maps Intent to Work. This section is how their findings are read against N1 to
+N10. It holds a method, the measurement sources, and a ledger of deficiencies. **No E2E result is recorded yet**; the
+rows marked *pre-E2E* come from the evidence above and wait for a run to confirm or drop them.
+
+### Method for one deficiency
+
+1. Name the user-facing problem and the need (N1 to N10) it hurts.
+2. Measure its effect on completion, reliability or operator effort, from the run's own records (next table). A metric
+   the run did not record is "not measured", never estimated.
+3. Look for a System capability that already exists and was not used (a config row, a Workflow, a CLI or MCP call).
+4. Look for DSH/Cordis, MCP, ACP, git, `ssh` or an existing package that solves it.
+5. Only then a narrow external capability, through the need gates above.
+6. Compare the cost of reuse with the cost of keeping custom code.
+7. Recommend the smallest change and its rollback.
+
+Priority, as R6 defines it: **P0** correctness or security (wrong authority, lost Work, unsafe replay, unverified
+acceptance, credential isolation failure); **P1** a real workflow blocked despite available resources; **P2**
+repeated friction; **P3** optional. Within a priority, rank by correctness, user value, verified-outcome gain, reuse of
+existing mechanisms, then implementation and maintenance cost. A passing unit test is not an end-to-end outcome.
+
+### Where each metric comes from
+
+| Metric (R6 section 7) | Source in System | Needs it informs |
+|---|---|---|
+| Verified completion, and its criteria | the Work's terminal event and its verdicts, bound to the Artifact and criteria version (`work show`) | N10 |
+| Time from Intent to first admitted Work | the Intent's record (`intent_new`) to the Work's first event `at` | N9 (Thread A) |
+| Time from admitted Work to verified completion | the Work's first and terminal events `at` | N8, N10 |
+| Operator interventions | `system work report`: operator acts, `unassistedRate`, retries, cancels, decisions ([accounts-and-workers.md](../operations/accounts-and-workers.md)) | N1, N2, N9 |
+| Attempts and retries; time waiting for a slot; rate-limited attempts | `system work report`: `waitedForSlotMs`, `rateLimitedAttempts` | N4, N5 |
+| Failed verifications; Outside failures by cause | `system work report` `failures` (`packages/work/src/outside.ts`) | N8, N10 |
+| Recovery and reconciliation events | the Work's events after a Host restart; effect reconcile outcomes (`unknown`, `absent`, `applied`) | N8 |
+| Token, compute or API cost | the attempt's `usage`, `costUsd` where the Runtime reports it (`packages/work/src/record.ts:64-79`); `unknown` otherwise | N4, N5 |
+| Confinement of each attempt | the attempt's `scope.sandbox` (`packages/work/src/record.ts:43`), reported in aggregate | N7 |
+| Held time before the operator's decision | `terminal` event `held` / `hold: approval` to the Approval | N2 |
+| Evidence completeness | Artifacts the deliverable cites, against those the Work recorded | N10 |
+| Manual steps that could be eliminated | Thread A's gap matrix, the steps marked "not necessary for authority" | N9 |
+
+### Deficiency ledger
+
+| ID | Need | User-facing problem | Evidence | Measured effect | Unused System capability | Standard or package | Narrow external candidate | Smallest change and rollback | Priority |
+|---|---|---|---|---|---|---|---|---|---|
+| K1 *pre-E2E* | N7 | An unattended CLI attempt may run unconfined when its Account lacks `sandbox: true` | `packages/runtime-cli/src/index.ts:120` [S] | not measured: share of E2E attempts with `scope.sandbox` unset | `sandbox: true` per Account; `scope.sandbox` per attempt | bubblewrap via DSH (ADR-0023) | none | set `sandbox: true` on the Accounts that run unattended (config; rollback: unset); no code | **P0 if** an E2E attempt ran unattended unconfined, else none |
+| K2 *pre-E2E* | N2 | A held Work waits unseen | `packages/schedule/src/notify.ts:6` [S] | not measured: held→decision time in E2E | the pass notifier's transport | — | none | none until measured; then the existing transport for Work state | P2 candidate |
+| K3 *pre-E2E* | N1 | No form confirmation for an Approval (ADR-0039 accepted, not shipped) | no `elicitInput` in `packages/mcp/src` [S] | not measured: approvals in E2E that needed a terminal | the per-call prompt (ADR-0036) and ADR-0045 delegation | MCP elicitation in the pinned SDK (#1393's audit) | none | none unless E2E shows an approval that could not be given from a phone; then P1 | P3, P1 on evidence |
+| K4 *pre-E2E* | N3 | The Mac Mini runs nothing | ADR-0047 proposed, gates unrun | not measured | Linux Machines (ADR-0040) | `ssh` | none | ADR-0047's gates, after the operator's decision | P3 (preference) |
+| D-01 … | | *(from Thread B's E2E-1 and E2E-2 report)* | | | | | | | |
+
+### Deliverable D (prioritized next steps)
+
+Written when Thread A's gap matrix and Thread B's E2E report exist: the ledger sorted by priority, then by the ranking
+criteria above, each row naming its Item or pull request when one exists. A row without a measured effect stays a
+candidate and does not enter the plan. No roadmap beyond what the runs show.
+
 ## Not verified
 
 - Every external statement beyond each tool's README, docs pages, package manifests and the source paths named in
@@ -213,5 +270,6 @@ N7's real settings are the Host profile's: reading them is a private step on the
 - Whether a Work's own held or failed state notifies anything today beyond the scheduled pass line (a search of
   `packages/` found only `notify.ts`).
 - The N2 measurement: it needs the Host's store.
+- Every E2E metric in "Verified outcomes": none was recorded when this section was written.
 - Use of N3 on a real Machine: the tests above run with stand-ins, not on a second computer.
 - Herdr's way of classifying working, blocked and idle: its concepts page does not say.
