@@ -103,7 +103,7 @@ ADR-0040 it would be a Machine, which today means Linux: `machines.md` needs Xvf
 Sandbox (bubblewrap, Linux). Two paths, neither built:
 
 - a Linux virtual machine on the Mac Mini, added as an ordinary Machine: no new decision on an Intel Mac; on Apple
-  silicon the lock needs a `linux-arm64` Chrome, which Google's `.deb` pool did not offer at the time of the lock;
+  silicon the lock needs a `linux-arm64` Chrome package it does not list today (whether Google ships one was not checked);
 - macOS itself as a Machine: a new ADR for a macOS Sandbox (Seatbelt) and a macOS Chrome, plus the work.
 
 Not measured: the Mac Mini's CPU, memory and whether the operator's load needs it.
