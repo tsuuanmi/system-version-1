@@ -2,144 +2,89 @@
 type: proposal
 status: draft
 reviewed: 2026-12-15
-related: [requirements/purpose, architecture/control-plane, architecture/plugin-composition-principles, ADR-0012, ADR-0017, ADR-0020, ADR-0025]
+related: [requirements/purpose, architecture/control-plane, architecture/plugin-composition-principles, ADR-0012, ADR-0016, ADR-0017, ADR-0020, ADR-0023, ADR-0025]
 ---
 
-# Implementation plan: T3 Code integration, Orca evaluation, and codebase reduction
+# T3 Code architecture learning: improve existing System plugins, no integration
 
-**Status: implementation plan only.** This document authorizes neither deletion nor an architecture change by itself. Read [T3 connector research](../research/t3code-sidecar-plugin-proposal.md) and [T3 vs Orca consolidation](../research/t3code-orca-system-consolidation.md). Follow the accepted ADRs and the current source/tests over this proposal.
+## Operator decision (2026-12-15)
 
-## Operator decisions (2026-12-15)
+System already works well through Claude Projects as an MCP client. There is no current demand for a new UI or execution backend. **Do not build a T3 adapter, wrap T3, replace the System MCP front, add a dashboard, or outsource scheduling.** Study T3 source/tests and apply narrowly scoped improvements to existing System packages, preserving System's Work, Artifact and Verifier contracts.
 
-1. Prefer T3 **threads + Git worktrees** as coding execution units (similar UX motivation to Claude Projects Beta threads; do not assume identical semantics).
-2. Reuse upstream **automation/scheduling**, not a new scheduler. Preserve System's deterministic Item selection and Work admission semantics.
-3. **Retain System Work, Artifact, Verifiers** as the essential product core. Keep minimal authority/Effects/Host mechanics needed to uphold those contracts.
-4. Prefer **T3 first**, Orca as a candidate alternative; do **not** implement both adapters until an evidence-based A/B gate passes.
-5. Goal: **net reduction of maintained System code**, not merely adding another abstraction.
+The earlier M0/M1 report (RES-0058, proposed in PR #1381) found **NO-GO** for the adapter: unsandboxed provider execution versus ADR-0016/0023, missing remote commit/diff evidence, projected net source growth, and scheduling authority conflicting with ADR-0020. M0/M1 was source/test analysis in a cloud container, **not a real provider end-to-end run**. Treat that report as evidence, not as a reason to silently relax accepted ADRs.
 
-## Ownership and invariants
-
-- System: Work/Item identity, immutable Artifact IDs, criteria-bound verification, operator authority, authorized Effects, deterministic replay and unknown-effect reconciliation.
-- T3: coding provider accounts/sessions, thread runtime, worktrees, remote execution/UI, upstream workflow scheduling and approvals within its own trust boundary.
-- Connector: translates a System attempt to an upstream thread, records durable correlation, observes results and captures immutable evidence. Never stores a second canonical Work state or blindly retries unknown launches.
-- Research Worker paths remain usable; T3 is optional/off by default. No implicit cloud account, T3 install or daemon startup.
-- An upstream completed thread or green CI is **not** a System verifier verdict. A T3 approval cannot expand System authority.
-
-## Architecture
+## Architecture: keep today's working path
 
 ```text
-Operator / System CLI / MCP
-            |
-       DSH System Host
-   +--------+---------+
-   | Work / Artifacts |
-   | Verifiers / Auth |
-   | Effects / Replay |
-   +--------+---------+
-            |
-       WorkerPort
-      /           \
- T3 adapter      existing runtimes
- (optional)      (research/fallback)
-      |
- authenticated T3 MCP or host-local CLI
-      |
- T3 host: threads, providers, worktrees,
- remote machines, Git UI, automation
-      |
- structured observations + exact evidence
-      |
- System immutable Artifact -> pinned Verifier
-      |
- authorized System Effect
+Operator -> Claude Projects -> System MCP -> System DSH Host
+                                              |
+                            +-----------------+------------------+
+                            | Work (authority / ledger)          |
+                            | Artifacts (immutable provenance)   |
+                            | Verifiers (criteria-bound verdict) |
+                            +-----------------+------------------+
+                                              |
+                       existing runtime-cli / runtime-web / attempt
+                                              |
+                              existing sandbox / Git / Effects
 
-Automation path:
- T3 schedule/trigger -> narrow System caller/Work admission
-                      -> idempotency + policy -> Work
- Not: T3 schedule -> silently accepted Work or merged PR
+T3 Code source + tests --research patterns--> targeted improvements
+Orca --comparison reference only--> no runtime dependency
+Future UI need --new evidence/decision--> separate proposal, not this PR
 ```
 
-## Milestones, implementation tasks, and gates
+## What to learn and where to apply it
 
-### M0 — Inventory and baseline (no behavior change)
+| Priority | Upstream T3 pattern to inspect | Existing System owner | Candidate improvement (hypothesis; verify before changing) | Explicitly not included |
+| --- | --- | --- | --- | --- |
+| P0 | Provider instance isolation, capability truth, quota and lifecycle contract tests ([providers](https://github.com/pingdotgg/t3code/blob/main/docs/internals/03_providers.md)) | `runtime-cli`, `attempt` | Audit instance-specific credentials, unsupported capability fallbacks, cancellation, quota classification; improve tests or simplify branching | Replacing providers with T3, bypassing DSH sandbox |
+| P0 | Command/event/effect separation, command receipts, durable settlement ([architecture](https://github.com/pingdotgg/t3code/blob/main/docs/internals/01_architecture.md)) | `work`, `host`, `effects` | Audit existing unknown-outcome handling and durable receipt behavior; remove duplicated state derivation **only if** equivalent System semantics proven | New event-sourcing engine or second ledger |
+| P0 | Provider adapter replay fixtures and fault-conformance tests ([providers](https://github.com/pingdotgg/t3code/blob/main/docs/internals/03_providers.md)) | `testing`, `runtime-cli` | Add minimal deterministic regression fixtures for real observed failures; reuse existing test harness | Large new testing framework |
+| P1 | Worktree checkpoint coordination and late turn finalization ([architecture](https://github.com/pingdotgg/t3code/blob/main/docs/internals/01_architecture.md)) | `git`, `attempt`, `verifiers` | Compare exact snapshot/provenance and completion sequencing; fix measured races only | Replacing `@system/git` or T3 thread adoption |
+| P1 | Scoped RPC auth, session identity, permission ceilings ([environment auth](https://github.com/pingdotgg/t3code/blob/main/docs/internals/04_environment-auth.md)) | `mcp`, `host-protocol`, `host` | Audit tool authority and reconnect behavior at existing MCP boundary; add negative tests where missing | Exposing Host socket or adopting T3 OAuth |
+| P1 | Retry ownership, stale cache vs live state, idempotent mutation ([connection runtime](https://github.com/pingdotgg/t3code/blob/main/docs/internals/09_connection-runtime.md)) | `host-protocol`, `cli`, `mcp` | Fix only observed reconnect/status issues in current Claude Projects MCP workflow | Mobile app, websocket client runtime |
+| P2 | Schedules, workflow triggers, delivery deduplication ([workflows](https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md)) | `schedule`, `work` | Audit missed/duplicate triggers and deterministic caller contract; keep ADR-0020, avoid agent selecting Items | Replacing scheduler with T3 or model caller |
+| P2 | Remote identity and cross-machine trust ([remote](https://github.com/pingdotgg/t3code/blob/main/docs/internals/05_remote.md)) | `host`, `runtime-cli` | Research only unless a real multi-machine System defect is reproduced | Building T3 Connect, SSH manager, remote UI |
 
-- Read `AGENTS.md`, Charter, governance, ADRs 0012/0017/0020/0025, `packages/README.md`, relevant implementation and tests. Run `python3 scripts/docs.py trace <doc-or-ID>`.
-- Inspect `runtime-cli`, `attempt`, `git`, `runtime-web`, `schedule`, `work`, `verifiers`, `effects`, bundle and WorkerPort. List **actual** callers and which paths are coding-only versus research/shared.
-- Record baseline production LOC, dependencies, active bundle rows, package tests, check time, and one real coding + one real research Work. Save reproducible commands and observed outcomes.
-- Verify installed T3 version, supported MCP/CLI tools and permissions; do not trust unpinned upstream docs as an API contract.
-- **Exit:** inventory matrix and baseline evidence committed; no deletion decisions without callers and real-use data.
+## Detailed staged plan
 
-### M1 — T3 protocol and failure spike (no production adapter)
+### R0 — Governance and baseline (docs-only)
+- Read `AGENTS.md`, Charter, accepted ADRs and canonical package READMEs; run docs trace for affected docs. Read RES-0058 / PR #1381, note its reported tests and the fact no real T3 provider run occurred.
+- Inventory current implementation and tests per row above; identify real bugs, redundant code and missing negative tests. Establish baseline source LOC, runtime behavior, current Claude Projects MCP smoke, and checks. Do not assume every T3 design is better.
+- Validate docs metadata and navigation: prior PR #1379 documents reportedly fail `docs.py check` (missing ID, invalid status, unlinked from router). Fix using repository governance rather than guessing IDs or manually editing generated indexes.
+- **Gate:** evidence-backed ranked opportunities with exact source references and test gaps; no speculative production change.
 
-- Choose **remote OAuth MCP** when cross-host or **host-local `t3 thread` CLI** when co-located. Document exact structured input/output, version and authentication. Avoid private RPC, database reads and UI scraping.
-- Prove: discover environment/provider, launch with explicit project/worktree, correlate thread/turn, wait/read, observe pending approval, stop, restart/reconnect, and fetch exact result evidence. Test read-only denial.
-- Force lost launch acknowledgement; check whether an existing thread can be found by a durable correlation key **without duplicating launch**. If not, define a hold/reconcile path (never auto retry).
-- Compare T3 and Orca API **on paper**; Orca executable spike only if T3 fails a requirement or Orca promises measurable extra value.
-- **Exit:** machine-readable contract/failure matrix and GO/NO-GO. If no safe reconciliation or evidence capture, stop integration and keep T3 standalone.
+### R1 — Provider reliability first (separate implementation PR if justified)
+- Audit existing `runtime-cli` account/provider instance isolation, quota classification, cancellation and unsupported capabilities.
+- Select **one** reproducible defect or demonstrable simplification. Write failing test first; implement in existing package, preserving headroom selection and DSH sandbox.
+- **Gate:** real Host smoke, affected workflow parity, no new runtime dependency, net complexity/LOC measured.
 
-### M2 — Minimum vertical slice through real System Host
+### R2 — Durable lifecycle and effect safety (separate PR if justified)
+- Compare T3's command/effect separation with System Work and Effects. System already has a durable ledger: do not clone T3 orchestrator.
+- Reproduce one concrete lost-ack/unknown-outcome or settlement issue before modifying. Test no blind retry, no double effect, no stale acceptance.
+- **Gate:** existing Artifact IDs and pinned verification unchanged, deterministic replay maintained.
 
-- Add a failing integration/contract test **before** implementation.
-- Prefer extending an existing WorkerPort adapter seam; introduce a distinct `@system/runtime-t3code` Cordis row **only if** independent lifecycle/trust/config demands it, following DSH plugin skill and ADR-0025 layers. Default disabled.
-- Config: explicit T3 endpoint or local executable, credential reference, environment/project identity, permission ceiling, provider instance selection and feature detection. No hardcoded hosts/paths or secrets in logs.
-- Persist Work ID + attempt ID -> T3 environment/thread/turn and version in System's existing durable observation model; observe upstream status and record exact evidence/provenance.
-- Capture immutable Artifact IDs, invoke configured pinned verifier, and retain System authority for Effects. Preserve research and CLI fallback paths.
-- **Exit:** one real-Host coding Work completes with verified Artifact; wrong/stale result fails; research Work unchanged; all applicable tests pass.
+### R3 — Git/evidence and MCP hardening (separate PRs only for observed issues)
+- Examine exact commit/tree capture, worktree cleanup, stale checkpoint and cross-session evidence; preserve `@system/git` and verifier semantics.
+- Test existing Claude Projects -> System MCP path, tool scopes, reconnect and authorization. Avoid changes to user-facing workflow without evidence.
+- **Gate:** no regression in develop/research, auth negatives pass, real Host smoke passes.
 
-### M3 — Thread/worktree and remote integration
+### R4 — Scheduling review (research first)
+- Contrast T3 schedules with System's deterministic Item carry and ADR-0020. Improve existing `schedule` only for reproducible duplicate/missed-trigger defects.
+- **Gate:** no model-driven Item admission, no T3 dependency, no second scheduler.
 
-- One System attempt maps to a T3 execution thread; do not assume one Work equals one thread. Thread migration/fork/retry must retain Work identity and distinct attempt provenance.
-- Prefer T3-managed worktrees, checkpoints, diff, Git UI, SSH/Tailscale/linked environments and mobile approval. Do not reimplement them inside System.
-- Verify exact Git SHA/tree/diff capture; ensure System Git operations still go through `@system/git`. A T3-managed PR is evidence/reference, not authorization for System merge.
-- Negative cases: wrong environment, same repo cloned on two machines, offline host, expired token, denied approval, provider quota, stop during startup, canceled run, unavailable capability.
-- **Exit:** remote real-Host smoke and no accidental local workspace fallback or duplicate effects.
+### R5 — Evaluate results and stop
+- Report net maintained production LOC, test burden, escaped defects, real-work outcomes and operator effort. If no measurable improvement, conclude **NO CHANGE**.
+- Keep Orca as a reference in the comparison research, not an implementation target.
+- Revisit UI or T3 integration only on a new operator need and separate architecture decision.
 
-### M4 — Scheduling reuse (separate, narrow integration)
+## Implementation rules and acceptance
 
-- First map `@system/schedule` code: separate timer/trigger delivery from Item carry, eligibility and ADR-0020 caller authority.
-- Prefer T3 scheduled task/webhook invoking a **narrow authenticated System entrypoint** that checks policy, validates idempotency and admits eligible Work. Do not expose privileged Host socket or treat webhook delivery as permission to create arbitrary Work.
-- Verify schedule ownership, delivery deduplication, missed trigger behavior, offline hosts, replay, authorization and disable/unload.
-- Only remove System's redundant timer path if a T3 trigger is reliable for the chosen scenario and research/other schedules still work. Keep `@system/schedule`'s Item carry semantics unless a separate accepted ADR changes them.
-- **Exit:** one scheduled coding scenario with no duplicate Work on retried delivery; deterministic Item eligibility unchanged.
-
-### M5 — Net codebase reduction (delete after proving parity)
-
-- For `runtime-cli`: remove T3-replaced coding-provider process/session branches only when no active caller requires them; preserve non-T3 fallback/research.
-- For `attempt`: delete only duplicated provider-specific execution/workspace/question machinery; keep shared attempt lifecycle, policy and evidence.
-- For `git`: remove T3-only worktree orchestration where no longer used; keep exact capture and `@system/git` rule.
-- For `runtime-web`: assess coding browser/remote duplication; retain browser-account/research Worker capabilities unless proven replaceable.
-- For `schedule`: remove redundant trigger infrastructure **only**, not Item authority.
-- Do not remove `work`, `artifacts`, `verifiers`, or required Host/Effect/auth code.
-- **Exit:** before/after per-package production LOC, newly added connector LOC, dependencies, checks, operational cost and rollback steps; **net reduction** demonstrated. If no reduction, keep the feature opt-in and document the result instead of forcing deletion.
-
-### M6 — Orca decision (optional; not parallel implementation by default)
-
-- Use the same WorkerPort contract and test fixtures to assess Orca CLI: start/read/wait/stop, structured identity, permissions, exact evidence, lost-ack reconciliation, remote/headless and upgrade stability.
-- Implement an Orca adapter only if a concrete use case T3 cannot satisfy exists and the measured gain exceeds second-adapter maintenance. Otherwise allow Orca as an independent IDE and document NO-GO.
-- **Exit:** explicit A/B decision with evidence, not a preference-only verdict.
-
-## Test matrix and acceptance criteria
-
-| Category | Required test |
-| --- | --- |
-| Real Host | Work -> T3 thread -> immutable Artifact -> pinned verifier -> authorized Effect |
-| Research parity | Existing research Work runs without T3 installed or enabled |
-| Durable recovery | Restart after launch and during wait; resume same thread, no duplicate |
-| Unknown outcome | Lost acknowledgement causes hold/reconcile, not retry |
-| Evidence | Wrong thread, stale commit, missing diff, changed criteria cannot pass |
-| Auth | Read-only T3 grant denied; System authority cannot be escalated by T3 Full access |
-| Network | Offline, reconnect, token expiry, route mismatch |
-| Provider | Quota, crash, pending question, cancel, missing capability |
-| Scheduling | Duplicate trigger, missed trigger, disabled T3, replay, operator-only admission |
-| Lifecycle | Plugin disable with in-flight work drains/holds safely |
-| Git | No unauthorized push/merge, no duplicate PR, exact SHA provenance |
-| Changeability | Net maintained LOC and dependencies vs baseline; no regressions |
-
-Required repository checks: `python3 scripts/docs.py check`, `python3 scripts/docs.py sync --check`, `python3 scripts/docs.py impact <base-ref>` when applicable, `corepack pnpm format`, `corepack pnpm check` and checks in `.system/checks.yaml`. If unavailable, report explicitly, never claim success.
-
-## Work sequencing and PR hygiene
-
-- **Do not implement everything in this research PR.** Keep #1379 as planning/research; create small follow-up implementation PRs per milestone, test-first, each with rollback instructions.
-- Start M0/M1 locally and report feasibility before editing production code. M2 depends on M1 GO; M4 is independent of M3 after authenticated integration exists; M5 depends on measured parity; M6 is optional.
-- Record each milestone's result in the repo's established Item/PLAN format (observe schema compatibility and governance); no invented parallel tracker.
-- Avoid scope creep: no generic scheduler, plugin manager, remote UI, model loop, T3 fork, Orca adapter or new abstraction unless a measured need passes a gate.
+- Preserve Work, Artifacts, Verifiers, authority, Effects, DSH/Cordis, research/develop workflows and the currently working Claude Projects MCP integration.
+- Prefer modifying existing packages; **no new packages or plugins** unless an accepted ADR and measured lifecycle requirement justify one.
+- No direct imports of T3 source, T3 runtime dependency, fork, wrapper, external credentials or private APIs.
+- Every behavior change needs a failing test first and real Host smoke when applicable. Never claim tests passed unless executed.
+- All System Git calls go through `@system/git`. Follow schema N-1 and two-release public/stored key rules, documentation governance and layers.
+- Required checks: `python3 scripts/docs.py check`, `python3 scripts/docs.py sync --check`, `python3 scripts/docs.py impact <base-ref>` as applicable, `corepack pnpm format`, `corepack pnpm check`, `.system/checks.yaml`.
+- Do not silently merge #1381 or #1379; surface conflicts/duplicate research docs and recommend canonical consolidation.
+- Keep this PR as research/planning. Follow-up changes are small, independent, test-first PRs with rollback and evidence.
