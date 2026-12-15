@@ -93,18 +93,27 @@ levels of reuse, cheapest first:
 | The tool's daemon as a sidecar | T3 Code, Paseo, Herdr | an adapter, contract tests against an unversioned API, every upstream release, a second store to reconcile |
 
 Recommendation: the first two levels, as Items in existing packages after the stable release; the third only for a
-need no package can meet.
+need no package can meet. **Settled by the operator on 2026-12-15:** reuse through standards and libraries and small
+mechanisms copied into existing packages; the implementation belongs to the standardization work of pull request
+#1393, not to this page.
 
 ## The Mac Mini
 
 The operator's Mac Mini runs nothing for System today (operator, 2026-12-15) and they want to use it. Under
 ADR-0040 it would be a Machine, which today means Linux: `machines.md` needs Xvfb, `x11vnc` and `dpkg-deb`, the
 [Chrome lock](../../packages/runtime-web/chrome.lock.json) has only `linux-x64`, and a CLI attempt there needs the
-Sandbox (bubblewrap, Linux). Two paths, neither built:
+Sandbox (bubblewrap, Linux). The Mac Mini is an M4, Apple silicon (operator, 2026-12-15). Two paths, neither built:
 
-- a Linux virtual machine on the Mac Mini, added as an ordinary Machine: no new decision on an Intel Mac; on Apple
-  silicon the lock needs a `linux-arm64` Chrome package it does not list today (whether Google ships one was not checked);
-- macOS itself as a Machine: a new ADR for a macOS Sandbox (Seatbelt) and a macOS Chrome, plus the work.
+- **A Linux virtual machine on the Mac Mini (arm64), added as an ordinary Machine.** Needs no new decision. Google
+  ships Chrome for arm64 Linux as a `.deb` since about Chrome 150 (July 2026,
+  [OMG! Ubuntu](https://omgubuntu.co.uk/2026/07/chrome-arm64-linux-available)); whether the pool holds the lock's
+  version `155.0.8059.39` for arm64 was not checked (this session could not reach `dl.google.com`). The change is in
+  `@system/runtime-web` only: the lock gains a `linux-arm64` package, and `packages/runtime-web/src/machine.ts`
+  (line 75 at `59c047c`, `CHROME_LOCK.packages['linux-x64']`) picks the package by the Machine's own `uname -m`
+  instead of assuming x64. Whether a profile moves between an x64 and an arm64 Machine (decision 8 of ADR-0040) is
+  not known: its cookies use Chrome's fixed Linux key, which suggests so, but nothing tested it.
+- **macOS itself as a Machine:** a new ADR for a macOS Sandbox (Seatbelt) and a macOS Chrome, plus the work. Not
+  recommended while the first path is open.
 
 Not measured: the Mac Mini's CPU, memory and whether the operator's load needs it.
 
