@@ -175,9 +175,9 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
     the rows from the Loader. `host` runs the `hostProcess` service of the `system-host` row (`@system/host`);
     its `credentials.*` operations are served only while the `credentials` row is mounted.
 - **Reads.** `work show` and every other read go through the Host.
-- **Approval.** Approval stays human-only. `system approve` shows the exact
+- **Approval.** An Approval is the Operator's. `system approve` shows the exact
   subject at a terminal, and the Host checks that subject again before it
-  records the decision. An MCP-channel `approval.decide`, `work.verifyAgain`, `release.approve` (ADR-0036), `workers.recheck` or `workers.loginRemote` (ADR-0038) (the first three listed without the client's prompt when the profile's `approval.confirm` is false, ADR-0045) is also a human's, sent on the operator socket by `system mcp`;
+  records the decision. An MCP-channel `approval.decide`, `work.verifyAgain`, `release.approve` (ADR-0036), `workers.recheck` or `workers.loginRemote` (ADR-0038) is sent on the operator socket by `system mcp` and recorded as a human caller with channel `mcp`. With the client's prompt (ADR-0036) a person confirmed it; when the profile's `approval.confirm` is false the first three are listed without the prompt and the calling session decides under the Operator's delegation (ADR-0045), recorded the same way, so the record cannot tell the two apart. ADR-0039's form elicitation is accepted, not built;
   the Host refuses it when the `work` row's `approval` policy has that kind's switch off or does not list the client, whatever `system mcp` listed.
 
 ### Attempts and slots

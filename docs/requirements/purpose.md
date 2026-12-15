@@ -206,7 +206,10 @@ Each criterion names the test that pins it today (`file`: "test name").
   client's per-call prompt (`anthropic/requiresUserInteraction`,
   [ADR-0036](../decisions/ADR-0036-an-approval-may-come-through-system-mcp.md)).
   A form elicitation ([ADR-0039](../decisions/ADR-0039-an-approval-through-system-mcp-is-confirmed-by-a-form-elicitation.md))
-  is accepted but not built: `packages/mcp/src` sends none.
+  is accepted but not built: `packages/mcp/src` sends none. Whether a client
+  shows the prompt is the client's (measured in
+  [MCP clients](../operations/mcp-clients.md)); the Host serves the approval
+  tools only to clients its `approval` policy lists.
   While the profile sets `approval.confirm: false`
   ([ADR-0045](../decisions/ADR-0045-approvals-through-mcp-may-skip-the-prompt.md)),
   the calling session decides under the Operator's standing delegation: that is

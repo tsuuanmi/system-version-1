@@ -135,8 +135,9 @@ the Work. **`system work retry --step <id>`** reruns a Worker step of failed,
 cancelled or held Work and resets every step after it, so a verdict never
 outlives its subject. On a verify step it asks the verifier again on the same
 subject with the same pinned criteria (PROP-0006 "verify again", [retired](../governance/retired.md)), as after a
-check failed for a reason outside the change; only a human asks it, so no
-agent keeps the luckiest of several runs; the earlier verdict stays in
+check failed for a reason outside the change; only the Operator asks it (a
+caller session only under ADR-0045's delegation), so no agent keeps the
+luckiest of several runs on its own; the earlier verdict stays in
 the record and no longer counts.
 The Host asks again by itself, once, for a Work held on an `inconclusive` verdict whose verifier's
 check environment (`VerifierPort.environment`, recorded in the verdict's `environment`) differs from the

@@ -204,8 +204,10 @@ used within its Provider's terms.
 
 **No new user interface.** The caller's client is the interface. System
 adds none, and no client or third-party workspace keeps a second Work
-ledger. What each client supports (MCP Tasks, form elicitation) is
-measured in [MCP clients](../operations/mcp-clients.md).
+ledger. What each client supports (MCP Tasks, form elicitation, the
+per-call prompt) is measured in [MCP clients](../operations/mcp-clients.md);
+that a client supports form elicitation does not mean System uses it
+(ADR-0039 is accepted, not built).
 
 **Build the core, reuse the rest.** What System owns, and what it takes
 from DSH/Cordis, Runtimes and outside tools, is in the
