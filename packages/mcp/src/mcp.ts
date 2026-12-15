@@ -1006,7 +1006,7 @@ function stdioTransport(
   }
 
   /** Delivers a message; resolves once the chain may go on, to the rest of a Tasks request (boxed: an async function would await a bare promise) that is still waiting for the Host. */
-  const deliver = async (message: JSONRPCMessage): Promise<{ detached: Promise<void> } | undefined> => {
+  const deliver = async (message: JSONRPCMessage, cancel = new AbortController()): Promise<{ detached: Promise<void> } | undefined> => {
     if (isRequest(message)) {
       if (message.params?._meta?.[PROTOCOL_VERSION_META_KEY] === undefined) {
         // basic/index `_meta`: a request missing a required field MUST get -32602 (an unsupported version is -32022, served by the SDK).
@@ -1034,11 +1034,11 @@ function stdioTransport(
       // Core cancellation: a `notifications/cancelled` for it aborts its reads (a write already sent is finished by the Host, never
       // undone) and it is not answered.
       const key = keyOf(message.id)
-      const cancel = cancels.get(key) ?? new AbortController()
       const answered = tasks(message, cancel.signal)
         .catch((error): Answer => ({ error: { code: -32603, message: (error as Error).message } }))
         .then(async (answer) => {
-          cancels.delete(key)
+          // Only this request's own entry: a later request that (against JSON-RPC) reuses the id keeps its own.
+          if (cancels.get(key) === cancel) cancels.delete(key)
           // An adapter answer to a cancelled request is not sent; a request the adapter does not answer goes to the SDK as before.
           if (answer) {
             if (!cancel.signal.aborted) await wrapper.send({ jsonrpc: '2.0', id: message.id, ...answer } as JSONRPCMessage)
@@ -1052,6 +1052,7 @@ function stdioTransport(
     wrapper.onmessage?.(message)
   }
   const receive = (line: string) => {
+    let cancel: AbortController | undefined
     let message: JSONRPCMessage
     try {
       message = JSON.parse(line) as JSONRPCMessage
@@ -1063,8 +1064,8 @@ function stdioTransport(
     if (isRequest(message)) {
       if (message.method === 'subscriptions/listen') listens.set(keyOf(message.id), { id: message.id, filter: message.params?.notifications ?? {} })
       else open.add(keyOf(message.id))
-      // Made on arrival, so a cancel that comes while the request waits its turn is not lost.
-      if (message.method === 'tools/call' || message.method.startsWith('tasks/')) cancels.set(keyOf(message.id), new AbortController())
+      // Made on arrival and handed to its delivery, so a cancel that comes while the request waits its turn is not lost.
+      if (message.method === 'tools/call' || message.method.startsWith('tasks/')) cancels.set(keyOf(message.id), (cancel = new AbortController()))
     } else if ('method' in message && message.method === 'notifications/cancelled') {
       const id = (message.params as { requestId?: unknown } | undefined)?.requestId
       open.delete(keyOf(id))
@@ -1078,7 +1079,7 @@ function stdioTransport(
       attempt()
     }
     queue = queue
-      .then(() => deliver(message))
+      .then(() => deliver(message, cancel))
       .then((rest) => {
         if (!rest) return finish()
         void rest.detached.catch((error) => wrapper.onerror?.(error)).finally(finish)

@@ -870,7 +870,7 @@ test('two Tasks requests at once each get their own answer', { timeout: 120_000 
   }
 })
 
-test('a cancelled Tasks work.submit still admits its Work (a sent write is not undone) and gets no late answer', { timeout: 120_000 }, async () => {
+test('a cancelled Tasks work.submit gets no late answer; by design its write, already sent, still admits the Work', { timeout: 120_000 }, async () => {
   const raw = await heldSubmit()
   try {
     const submit = raw.send('tools/call', { name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } }, true)
