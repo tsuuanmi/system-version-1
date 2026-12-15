@@ -35,7 +35,7 @@ in the ranked list below is its own pull request, linked to pull request
    the layers are enforced by a check (ADR-0025). Left: two services nobody reads, one undeclared cross-package service, stale service rows in the bundle README,
    and 30 `ctx.get(...) as T` casts, most for services whose `Context` typing lives in DSH.
 2. **MCP:** no confirmed gap in the **measured** surface, with three exceptions found on a second pass (section 2):
-   `-32021` lacked its required `data` (fixed in #1396), Tasks-adapter requests ignore cancellation, and approvals
+   `-32021` lacked its required `data` (fixed in #1396), Tasks-adapter requests ignore cancellation (ranked below), and approvals
    use the `anthropic/requiresUserInteraction` `_meta` prompt, not form elicitation (ADR-0039 is accepted, its Items
    not opened). Pinned SDK `@modelcontextprotocol/server` 2.5.0 (the newest on npm on 2026-12-15) has no 2026 Tasks
    runtime, so the hand-written adapter stays until an equivalence test passes.
@@ -106,9 +106,9 @@ code**, with both sides read. Pinned: DSH 0.2.2-rc.5, Cordis 4.1.0, schemastery 
 | Atomic write | `schedule/src/work-schedule.ts:61-66` (tmp + rename) | dsh-atomic-write `writeFileAtomic` | equivalent | not taken: schedule imports no DSH module and the saving is 5 lines |
 | Timers | `host/src/index.ts:199`, `host/src/serve.ts:139`, `mcp.ts:936` | cordis-plugin-timer (not a bundle row) | equivalent | not taken: a new row to save 3 lines |
 | Doctor row state | `doctor/src/index.ts:78-95` | dsh-host-plugin-inventory `readPluginInventory` | equivalent | not taken: adds peer dependencies for ~15 lines |
-| `checkEnv` re-checked by zod | `verifiers/src/checks.ts:134-139,161-166` | schemastery `dict` + `pattern` | equivalent, with risk | open: strict `dict` drops a bad key instead of refusing it; needs a test first |
+| `checkEnv` re-checked by zod | `verifiers/src/checks.ts:134-139,161-166` | schemastery `dict` + `pattern` | **domain semantics** (closed) | keep: zod adds what Schemastery's `dict` does not: refusing (not dropping) a bad name, refusing `HOME`/`PATH`/`CI`, and the cross-field rule `checkWritable` ⊆ `checkEnv` names (`checkEnvOf`, :161-168); the only overlap is the string types (2 lines). Checked at use, so a wrong row fails the check that reads it, not the whole verifiers row |
 | Stored records with unknown keys | `artifacts/src/tolerant.ts` | dsh-storage-domain has versions, not tolerance | domain (stored records stay readable) | keep |
-| Domain close on unload | `work/src/index.ts:659` `void domain.close()` without `.catch` (`artifacts` catches the same call) | `ctx.effect` | small defect | open item |
+| Domain close on unload | `work/src/index.ts:660`, `runtime-cli/src/index.ts:261` `void domain.close()` (`artifacts` catches the same call) | `ctx.effect` (synchronous disposer) | **defect**: a rejecting close was an unhandled rejection, which ends the Host | fixed, #1399 (test red first) |
 | Credentials, storage, attachments, sandbox, subprocess, bundle patch, logger | delegated already | the DSH seams | reused | none |
 
 ## 2. MCP
@@ -143,6 +143,26 @@ ended Work, the errors of rows 1, 1b and 2e, and the `approval.clients` authorit
 `server.use` and `setRequestHandler('tasks/get'|'tasks/cancel')` (experimental, src:7239, 4236) to host the adapter in
 the router instead of the transport, which would give it cancellation (row 3); that is a spike, not a deletion.
 `@modelcontextprotocol/ext-tasks` 0.2.3 is a client and validators only: useful as a test oracle, not a runtime.
+
+### Tasks gaps ranked (2026-12-15, third pass)
+
+"Probe" means measured through a real Host and `system mcp` in the cloud container (smoke harness, `rawMcp`), not
+on the operator's Host; "source" means read only. Real client: [mcp-clients](../operations/mcp-clients.md) says only
+the interactive Claude Code sessions offer Tasks (2.1.341); none is measured sending `tasks/update` or a listen
+with `taskIds`.
+
+| Rank | Gap | Spec | SDK 2.5.0 | Client use | Evidence | Test | In place? | Decision |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Task across a Host restart and a new `system mcp` | tasks.md "Task Polling": the receiver resolves an ID it returned | n/a (no ledger) | every long Work | probe: resolves, same ID, same state | **added**, `mcptask-4` (#1400) | yes | done |
+| 2 | Cancellation of Tasks-adapter requests (`tools/call` with Tasks, `tasks/get`, `tasks/cancel`) | core cancellation: SHOULD stop; MAY ignore what cannot be cancelled | `ctx.mcpReq.signal` only for SDK-routed handlers | none measured | source: the adapter answers in `deliver` before the SDK | none | yes, by moving the adapter into the SDK router (spike) | defer: the three calls are short; a sent `work.submit` is a write and is not undone (AGENTS.md) |
+| 3 | `subscriptions/listen` with `taskIds` from a client without Tasks | tasks.md MUST `-32021` | `honoredSubset` drops it silently | none measured | probe: answered by a notification, no error; source for the drop | none | yes (10 lines in `deliver`) | small item; low impact: System sends no task notifications at all |
+| 4 | `tasks/update` | tasks.md: SHOULD `-32602` for an unknown task; only for `input_required` tasks | not handled | none: System never reports `input_required` | probe: `-32601 Method not found` (with Tasks), `-32021` without | none | yes | defer: answered only when input is built (ADR-0039 decision 5) |
+| 5 | Form elicitation for approvals | core client/elicitation (optional capability) | supported by the SDK | Claude Code declares it (measured 2026-12-10) | source: no `elicit` in `packages/mcp/src` | n/a | yes | operator decision: ADR-0039 is accepted, its Items not opened (`ADR-0039…md:91`); not Thread B's to start |
+| 6 | Adapter in the SDK router instead of the transport | n/a | `server.use`, `setRequestHandler('tasks/get'\|'tasks/cancel')`, experimental | n/a | source | equivalence test of section 2 | yes | spike after 2-4; no second Tasks runtime or ledger |
+
+Also found by the probe: a Work admitted with `run: false` is started by a Host restart, as ADR-0012 decision 1
+says ("resumes admitted Works, including those that were only waiting"); the `work.submit` description
+(`host-protocol/src/operations.ts:206`) says only that `work.run` starts it. A description to correct, not a protocol gap.
 
 ## 3. ACP
 
@@ -206,6 +226,8 @@ Each is one pull request into `dev`, test first, linked to #1393. None depends o
 | M1 | `-32021` with `data` via the SDK error; SDK `_meta` key constants (#1396) | section 2 row 1 | repo | 0.5 h | low |
 | T1 | Context declarations instead of 15 casts; `attemptSetup` declared (#1397) | DSH/Cordis second pass | repo | 1 h | none (type-only) |
 | H1 | `DSH_HOME` resolved as the launcher does (#1398) | DSH/Cordis second pass | repo | 0.5 h | low |
+| D1 | A rejecting domain close is logged, not an unhandled rejection (#1399) | DSH/Cordis second pass | repo | 0.5 h | low |
+| K1 | Test: a task across a Host restart and a new `system mcp` (#1400) | Tasks gap 1 | repo | 0.5 h | none |
 | R3 | Make the lifecycle teardown test independent of the OS user: **not taken**, it needs a production seam for a test | RES-0058 rank 3 | - | - | - |
 | R5 | Delete the `effects` and `verifiers` services (C1, #1395); C3 moved to T1 | this record | repo | 1 h | low |
 | R6 | bundle README: the Service column (runtime-cli and effects provide none) and that disabling `credentials` also stops `runtime-cli` and `effects` (C4) | this record | repo | 0.25 h | low |
