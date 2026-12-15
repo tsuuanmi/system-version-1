@@ -32,8 +32,8 @@ in the ranked list below is its own pull request, linked to pull request
 ## Verdict in five lines
 
 1. **DSH/Cordis:** since RES-0021 every plugin row exports `name`, `apply` and a `Config` schema (S1, S2 met but one);
-   the layers are enforced by a check (ADR-0025). Left: two services nobody reads, one `inject` that disagrees with its
-   use, 30 `ctx.get(...) as T` casts, most for services whose `Context` typing lives in DSH.
+   the layers are enforced by a check (ADR-0025). Left: two services nobody reads, one undeclared cross-package service, stale service rows in the bundle README,
+   and 30 `ctx.get(...) as T` casts, most for services whose `Context` typing lives in DSH.
 2. **MCP:** the server is on the newest SDK and the 2026-07-28 era (ADR-0034), with `outputSchema`, annotations,
    cancellation, the Tasks extension (ADR-0037) and form elicitation for approvals (ADR-0039), each measured per client
    in [mcp-clients](../operations/mcp-clients.md). No conformance gap found; the hand-written Tasks adapter stays
@@ -57,7 +57,7 @@ registrations as effects). Rows are those of `packages/bundle/cordis.patch.yml`.
 | work | yes | yes (`index.ts:181`) | matches; `dshHomePath` read lazily (launcher, optional, `home.ts:17`) | `work`, `capabilities` (`contract.ts:96`) | 4 |
 | effects | yes | yes (`index.ts:22`) | matches | **no**: provides `effects` (`index.ts:121`), undeclared and read by nothing | 4 |
 | verifiers | yes | yes (`index.ts:63`) | `sandbox` read lazily on purpose (`index.ts:98`: refused, never unconfined) | **no**: provides `verifiers` (`index.ts:150`, read by nothing) and `attemptSetup` (`index.ts:141`, read by runtime-cli `index.ts:332`) | 6 |
-| runtime-cli | yes | yes (`index.ts:122`) | **disagrees**: `storageDomain` is in `inject` (`index.ts:28`) but used as optional (`index.ts:257`, `?.open`) | provides none | 6 |
+| runtime-cli | yes | yes (`index.ts:122`) | `storageDomain` in `inject` (`index.ts:28`), read with `?.` for tests with a bare context (C2) | provides none | 6 |
 | runtime-web | yes | yes (`index.ts:168`) | matches | provides none | 3 |
 | doctor | yes | yes, empty | no `inject` by design: a diagnostic must answer when a service is missing (`index.ts:103`) | `doctor` | 3 |
 | system-host (host) | yes | yes, empty | `ctx.inject` at run time (`index.ts:73`) | `hostProcess` | 0 |
@@ -74,8 +74,9 @@ Gaps:
   in `src`, `bin`, a test or a check (grep of `'effects'`/`'verifiers'` and `.refs`). AGENTS.md: code nothing reads is
   deleted. Before deleting: confirm no DSH tool (`dsh-tool-cordis` inspection) or doc row relies on them
   (`packages/bundle/README.md` lists services per row).
-- **C2. `inject` says required, code says optional.** runtime-cli lists `storageDomain` in `inject` and then reads it
-  with `?.`. One of the two is wrong; since the row cannot start without it, the `?.` branch is dead.
+- **C2. `inject` says required, code reads it as optional.** runtime-cli lists `storageDomain` in `inject` and reads it
+  with `?.` (`index.ts:257`). Not dead: the unit tests call `apply` with a bare context (`tests/index.test.ts:72`), and
+  the comment says so. No change; noted so the next reader does not "fix" it.
 - **C3. Undeclared service.** `attemptSetup` crosses packages (verifiers provides, runtime-cli reads) with a cast on
   both sides and no `declare module` entry. S4 asks for the declaration in the provider's contract.
 - **C4. `credentials` is a required `inject` of effects and runtime-cli** (`effects/src/index.ts:16`,
@@ -147,7 +148,7 @@ Runtime behind runtime-cli, chosen per Account in config.
 | work | conformant | - | owns `failure@1`, capabilities | none |
 | artifacts | conformant | - | - | none |
 | attempt | library | - | lifecycle test depends on user (F5) | R3 |
-| runtime-cli | C2, casts | ACP: keep CLI for Claude/Codex; Antigravity spike | F1 dead branch, F2 unused method, F3 5xx, F4 fixtures, `vendor` naming | R1, R2, R4, A1 |
+| runtime-cli | casts | ACP: keep CLI for Claude/Codex; Antigravity spike | F1 dead branch, F2 unused method, F3 5xx, F4 fixtures, `vendor` naming | R1, R2, R4, A1 |
 | runtime-web | conformant | - | failure mapping complete | none |
 | verifiers | C1 (`verifiers`), C3 (`attemptSetup`) | - | - | R5 |
 | effects | C1 (`effects`), C4 doc | - | - | R5, R6 |
@@ -166,13 +167,34 @@ Each is one pull request into `dev`, test first, linked to #1393. None depends o
 | R2 | Delete `CliAdapter.accountId`; tests import the `identity.ts` readers | RES-0058 rank 2 | repo | 0.5 h | low |
 | R3 | Make the lifecycle teardown test independent of the OS user | RES-0058 rank 3 | repo | 0.5 h | low |
 | R5 | Delete the `effects` and `verifiers` services (C1); declare `attemptSetup` in verifiers' contract (C3) | this record | repo, a check of DSH tools | 1 h | low |
-| R6 | runtime-cli: drop the `?.` on `storageDomain` (C2); bundle README: disabling `credentials` also stops `effects` (C4) | this record | repo | 0.5 h | low |
+| R6 | bundle README: the Service column (runtime-cli and effects provide none) and that disabling `credentials` also stops `runtime-cli` and `effects` (C4) | this record | repo | 0.25 h | low |
 | R4 | Record real Claude Code and Codex failure streams as fixtures; count Claude 5xx without fields | RES-0058 ranks 4-5 | Host store | 3 h | none |
 | A1 | Spike: `agy acp` on one Antigravity Account - `initialize`, `authMethods`, a signed-out and a quota error as JSON-RPC codes, usage | this record | Host, Antigravity Account | 2 h | none (no code kept) |
 | R7 | `fakes`: export a `Config` schema | this record | repo | 0.25 h | low |
 
 Stop conditions for A1 (from the first version of this record): no typed auth or quota signal, no usage, or a
 protocol change between two probes; then Antigravity stays on `agy` headless and its sentence file.
+
+## Reuse ledger: standard, library or copied mechanism
+
+The operator settled on 2026-12-15 (RES-0059, pull request #1391) that System reuses outside work through
+standards and libraries, or by copying a small mechanism into an existing package with its tests and licence notice,
+and does not run another tool's daemon beside the Host. Each gap of this record, at the cheapest level that closes it:
+
+| Gap | Level | What is reused | Where | Status |
+|---|---|---|---|---|
+| Sign-in found by English text (`vendor-text.ts` `SIGNED_OUT`) | standard | `claude auth status` (JSON `loggedIn`, exit 0/1), `codex login status` (exit 1), Claude's `system/api_retry.error` enum (RES-0052 P1-c) | runtime-cli adapters and `service.ts` | not built; best next Item: it shrinks the vendor-text exception |
+| Codex failures only as text (RES-0058 F1) | library/protocol | Codex app-server (`codexErrorInfo`), already run for quota (`quota/codex.ts:1`) | runtime-cli codex adapter | only if R4 shows Codex text misclassified; F1's dead branch is deleted meanwhile |
+| Antigravity sentences (AGENTS.md exception 6) | standard | ACP through `agy acp` | runtime-cli antigravity adapter | spike A1 first |
+| Tasks runtime missing in the MCP SDK | library | `@modelcontextprotocol/server` when it ships Tasks | mcp | wait; delete `mcp.ts` adapter then |
+| Real provider failure streams for tests (RES-0058 F4) | copied mechanism | T3 Code's recorded transcripts with the provider version in a header (`packages/provider-testing/src/replayTranscript.ts`, MIT) | runtime-cli tests | with R4 |
+| Typed `Context` for DSH services (C5) | library | DSH seam packages' own `declare module` | each plugin entry | only while touching the file |
+| Request receipts, unknown start | copied mechanism (Orca, RES-0015) | none needed: System already holds both (RES-0058 "Already held") | - | closed |
+
+One more gap found while writing R1: Codex's refresh-token message for an account that "logged out or signed in to
+another account" ends "Please sign in again." (`codex-rs/login/src/auth/manager.rs`, main, 2026-12-15) and is not
+matched by `SIGNED_OUT`, which expects "log out and sign in again". The standard-level fix above (`codex login status`)
+removes the need to match it; until then it classes `unknown`.
 
 ## Rule for a future protocol adapter
 
