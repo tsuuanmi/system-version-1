@@ -199,7 +199,7 @@ test('i-14: synthesise.yaml compiles to a Worker step on research.synthesis and 
   assert.deepEqual(check.verify, {
     capability: 'research.citation-check',
     subject: '$steps.synthesise.sources',
-    criteria: 'citations-v5',
+    criteria: 'citations-v7',
     inputs: { report: '$steps.synthesise.report' },
   })
   assert.ok(isAcceptStep(spec.steps[2]!))

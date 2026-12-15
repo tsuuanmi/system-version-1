@@ -71,3 +71,16 @@ test('plan.yaml proposes Item YAML only: Anchors, entry or entryNone, and no STA
   assert.match(text, /YAML stream/)
   assert.doesNotMatch(text, /STATUS\.md|- \[ \]/)
 })
+
+test('citepin: research.yaml, research-lanes.yaml (each citation step) and synthesise.yaml pin one and the same citations criteria', async () => {
+  const { readFileSync } = await import('node:fs')
+  const pins = (file: string) => [...readFileSync(join(bundledWorkflowsDir(), file), 'utf8').matchAll(/criteria: (citations-v\d+)/g)].map((m) => m[1])
+  const research = pins('research.yaml')
+  assert.equal(research.length, 1)
+  assert.deepEqual(pins('research-lanes.yaml'), [research[0], research[0], research[0]])
+  assert.deepEqual(pins('synthesise.yaml'), research)
+  for (const file of ['research-lanes.yaml', 'synthesise.yaml', 'prompts/synthesise.md', 'prompts/investigate.md']) {
+    const named = new Set(readFileSync(join(bundledWorkflowsDir(), file), 'utf8').match(/citations-v\d+/g))
+    assert.deepEqual([...named], [research[0]], `${file} names the criteria it pins`)
+  }
+})

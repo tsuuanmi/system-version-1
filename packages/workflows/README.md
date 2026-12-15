@@ -131,7 +131,7 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
 - [research-lanes.yaml](research-lanes.yaml) — research in two lanes (Scientific Research): `lane-a` and `lane-b`
   (`research.lane`, `web.search`, `tier.standard`; each prefers another Provider than the other's; the instructions of
   `investigate`; `retry` once after its own failure and once after its own failing check) each answer the question
-  alone → `citations-a` and `citations-b` (`research.citation-check`, `citations-v5`) → `synthesis`
+  alone → `citations-a` and `citations-b` (`research.citation-check`, `citations-v7`) → `synthesis`
   (`research.synthesis`, `tier.frontier`; no browsing, each source's `url` and `quote` copied, ends with the section
   "Where the lanes differ"; `retry` once) → `citations` on the merged sources → `accept` requiring the three checks.
   `research.yaml` stays the one-lane form.
@@ -153,7 +153,7 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
 - [synthesise.yaml](synthesise.yaml) — `synthesise` (`research.synthesis`, `tier.frontier`, no `web.search`; the instructions of
   [prompts/synthesise.md](prompts/synthesise.md), those of `research-lanes.yaml`'s `synthesis` for any number of reports; `retry` once
   after its own failure and once after its failing check) merges the `report` and `sources` Artifacts of the Task's context into one
-  `report` and its `sources`, then `citations` (`research.citation-check`, criteria `citations-v5`) → `accept`. The last Item of a
+  `report` and its `sources`, then `citations` (`research.citation-check`, criteria `citations-v7`) → `accept`. The last Item of a
   research of many `investigate` Items; a Task with no report in its context is answered `"answered": "none"`, which fails the check.
 - [plan.yaml](plan.yaml) — `propose` (`repo.read`, never `repo.write`, `tier.standard`) reads the Intent in the
   Task's context, `PLAN.md`, and the repository's Items (`.system/items/*.yaml`), and writes the output `items`: a YAML
