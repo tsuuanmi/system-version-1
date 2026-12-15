@@ -188,8 +188,9 @@ No other package knows the directory of the files; they reach them through `bund
 ### Compatibility policy
 
 Criteria versions and Artifact kinds are not deleted (old records must replay), except `citations-v1`, removed on
-2026-11-16 by the operator, and `classification@1`, removed on 2026-12-01 by the operator with the Classifier (rm-1);
-a Work pinned to either cannot be retried, and `work replay` reads events only. A change across a release boundary is
+2026-11-16 by the operator, `citations-v2` to `citations-v6`, removed on 2026-12-15 by the operator (no Workflow pinned
+them any more, none was found outside the repository), and `classification@1`, removed on 2026-12-01 by the operator
+with the Classifier (rm-1); a Work pinned to any of them cannot be retried, and `work replay` reads events only. A change across a release boundary is
 expand then contract, with a registered removal Item (the Q0 rule above: a new criteria version is pinned only in a
 later release). Nothing else keeps fallbacks or aliases.
 
@@ -231,5 +232,5 @@ Direct consumer: a Worker reads its step's instructions from the pinned Workflow
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- **Removed criteria** — a Work pinned to `citations-v1` or `classification@1` cannot be retried.
+- **Removed criteria** — a Work pinned to `citations-v1` to `citations-v6` or `classification@1` cannot be retried.
 - **New criteria versions wait one release** — see the Q0 rule above.

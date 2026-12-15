@@ -106,7 +106,9 @@ after(() => {
   server.close()
 })
 
-async function sources(artifacts: Artifacts, json: unknown): Promise<string> {
+async function sources(artifacts: Artifacts, raw: unknown): Promise<string> {
+  // citations-v7 needs `answered: "full"`; a test that is not about it leaves it to this default.
+  const json = typeof raw === 'object' && raw !== null && !Array.isArray(raw) && !('answered' in raw) ? { answered: 'full', ...raw } : raw
   return (
     await artifacts.putBytes({
       kind: 'file',
@@ -125,7 +127,7 @@ async function cite(json: unknown, pinned?: Record<string, unknown>) {
   const verifier = citationCheck(artifacts, LOCAL)
   const criteria = pinned
     ? (await artifacts.put({ ...CITATION_CRITERIA_KIND, content: pinned, classification: 'public', producer })).id
-    : await verifier.criteria({ capability: 'research.citation-check', name: 'citations-v2', operatorId: 't' })
+    : await verifier.criteria({ capability: 'research.citation-check', name: 'citations-v7', operatorId: 't' })
   const subject = await sources(artifacts, json)
   const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'citations', capability: 'research.citation-check', subject, criteria })
   const evidence = artifacts.get(result.evidence[0]!)
@@ -162,7 +164,7 @@ async function withListener(run: (hits: string[], port: number) => Promise<void>
 async function citeWith(options: CitationOptions | undefined, url: string) {
   const artifacts = store()
   const verifier = citationCheck(artifacts, options)
-  const criteria = await verifier.criteria({ capability: 'research.citation-check', name: 'citations-v2', operatorId: 't' })
+  const criteria = await verifier.criteria({ capability: 'research.citation-check', name: 'citations-v7', operatorId: 't' })
   const subject = await sources(artifacts, { sources: [{ id: 's1', url, quote: 'system verifies citations', claims: ['c'] }] })
   const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'citations', capability: 'research.citation-check', subject, criteria })
   const evidence = artifacts.get(result.evidence[0]!)
@@ -299,13 +301,10 @@ test('a quote found at its URL passes, ignoring markup, entities, case and white
   assert.match(evidence?.results[0]?.contentHash ?? '', /^sha256:/)
 })
 
-// Why not a pass any more: 0 of 1 confirmed is below the default ratio of 0.5, so a lone unconfirmed source still holds the Work.
-test('a quote not on the page, or only inside a script, is not confirmed: inconclusive when it is the only source', async () => {
-  assert.equal(
-    (await cite({ sources: [{ id: 's1', url: `${base}/article`, quote: 'a sentence the page never says', claims: ['c'] }] })).result.verdict,
-    'inconclusive',
-  )
-  assert.equal((await cite({ sources: [{ id: 's1', url: `${base}/article`, quote: 'secret quote here', claims: ['c'] }] })).result.verdict, 'inconclusive')
+// 0 of 1 confirmed is below the default ratio of 0.5, so a lone unconfirmed source fails the Work.
+test('a quote not on the page, or only inside a script, is not confirmed: fail when it is the only source', async () => {
+  assert.equal((await cite({ sources: [{ id: 's1', url: `${base}/article`, quote: 'a sentence the page never says', claims: ['c'] }] })).result.verdict, 'fail')
+  assert.equal((await cite({ sources: [{ id: 's1', url: `${base}/article`, quote: 'secret quote here', claims: ['c'] }] })).result.verdict, 'fail')
 })
 
 test('an unreachable or missing page is inconclusive', async () => {
@@ -322,7 +321,7 @@ test('an unknown criteria version, citations-v1 among them, is refused at admiss
   for (const name of ['citations-v1', 'citations-v9', 'v1']) {
     await assert.rejects(
       verifier.criteria({ capability: 'research.citation-check', name, operatorId: 't' }),
-      /unknown criteria .* known: citations-v2, citations-v3, citations-v4, citations-v5, citations-v6, citations-v7, citations-v8$/,
+      /unknown criteria .* known: citations-v7, citations-v8$/,
       name,
     )
     // Criteria already pinned under that name (a Work admitted before its removal), with or without the loose-match setting.
@@ -349,6 +348,33 @@ test('an unknown criteria version, citations-v1 among them, is refused at admiss
   }
 })
 
+test('citeretire: a stored criteria Artifact of a retired citations version gives an error verdict, never a pass', async () => {
+  const artifacts = store()
+  const verifier = citationCheck(artifacts, LOCAL)
+  const subject = await sources(artifacts, {
+    answered: 'full',
+    sources: [{ id: 's1', url: `${base}/article`, quote: 'system verifies citations', claims: ['c'] }],
+  })
+  for (const name of ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5', 'citations-v6']) {
+    await assert.rejects(
+      verifier.criteria({ capability: 'research.citation-check', name, operatorId: 't' }),
+      /unknown criteria .* known: citations-v7, citations-v8$/,
+      name,
+    )
+    const criteria = (
+      await artifacts.put({
+        ...CITATION_CRITERIA_KIND,
+        content: { name, minWordMatch: 0.8, minSources: 1, minQuoteChars: 8, fetchTimeoutMs: 20_000, maxBytes: 1 << 20 },
+        classification: 'public',
+        producer,
+      })
+    ).id
+    const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'citations', capability: 'research.citation-check', subject, criteria })
+    assert.equal(result.verdict, 'error', name)
+    assert.match(result.reason, /unknown criteria .* known: citations-v7, citations-v8$/)
+  }
+})
+
 test('a malformed sources file, no sources, or an empty quote fails', async () => {
   assert.equal((await cite({ sources: [] })).result.verdict, 'fail')
   assert.equal((await cite({ sources: [{ id: 's1', url: 'ftp://x/y', quote: 'long enough quote', claims: ['c'] }] })).result.verdict, 'fail')
@@ -357,8 +383,8 @@ test('a malformed sources file, no sources, or an empty quote fails', async () =
   assert.equal((await cite('not an object')).result.verdict, 'fail')
 })
 
-/** Like `cite`, with the `citations-v2` criteria the verifier pins itself, and the report as a second input when given. */
-async function citeV2(json: unknown, report?: string, name = 'citations-v2') {
+/** Like `cite`, with the `citations-v7` criteria the verifier pins itself, and the report as a second input when given. */
+async function citeV2(json: unknown, report?: string, name = 'citations-v7') {
   const artifacts = store()
   const verifier = citationCheck(artifacts, LOCAL)
   const criteria = await verifier.criteria({ capability: 'research.citation-check', name, operatorId: 't' })
@@ -403,7 +429,7 @@ const parisQuote = 'Its capital, largest city and main cultural and economic cen
 
 const franceQuote = 'Paris is the capital and largest city of France.'
 
-test('v2: the shortened and the reworded canary quotes pass', async () => {
+test('v7: the shortened and the reworded canary quotes pass', async () => {
   for (const [path, quote] of [
     ['paris', parisQuote],
     ['france', franceQuote],
@@ -417,23 +443,23 @@ test('v2: the shortened and the reworded canary quotes pass', async () => {
   }
 })
 
-test('v2: a quote of other words is not confirmed; the reason names the source with its ratio', async () => {
+test('v7: a quote of other words is not confirmed; the reason names the source with its ratio', async () => {
   const { result, evidence } = await citeV2({
     sources: [{ id: 's1', url: `${base}/france`, quote: 'Berlin is the largest metropolis on the river Spree', claims: ['c'] }],
   })
-  assert.equal(result.verdict, 'inconclusive')
+  assert.equal(result.verdict, 'fail')
   assert.match(result.reason, /s1 \(HTTP 200, 22% of the quote/)
   assert.equal(evidence?.results[0]?.found, false)
 })
 
-test('v2: the words must come in order', async () => {
+test('v7: the words must come in order', async () => {
   const { evidence } = await citeV2({
     sources: [{ id: 's1', url: `${base}/france`, quote: 'France of city populous most and capital the is Paris', claims: ['c'] }],
   })
   assert.equal(evidence?.results[0]?.found, false)
 })
 
-test('v2: a report citing [s2] with only s1 in sources fails, naming s2', async () => {
+test('v7: a report citing [s2] with only s1 in sources fails, naming s2', async () => {
   const { result } = await citeV2(
     { sources: [{ id: 's1', url: `${base}/france`, quote: franceQuote, claims: ['c'] }] },
     'Paris is the capital [s1]. It is big [s2].',
@@ -443,7 +469,7 @@ test('v2: a report citing [s2] with only s1 in sources fails, naming s2', async 
   assert.doesNotMatch(result.reason, /s1/)
 })
 
-test('v2: a source the report never cites fails, naming it; Markdown links are not citations', async () => {
+test('v7: a source the report never cites fails, naming it; Markdown links are not citations', async () => {
   const two = {
     sources: [
       { id: 's1', url: `${base}/france`, quote: franceQuote, claims: ['c'] },
@@ -456,7 +482,7 @@ test('v2: a source the report never cites fails, naming it; Markdown links are n
   assert.equal((await citeV2(two, 'Paris [s1] [s2], [s1].')).result.verdict, 'pass')
 })
 
-test('v2: a 403 source is unreadable, not wrong: with one confirmed readable source it passes', async () => {
+test('v7: a 403 source is unreadable, not wrong: with one confirmed readable source it passes', async () => {
   const { result, evidence } = await citeV2({
     sources: [
       { id: 's1', url: `${base}/france`, quote: franceQuote, claims: ['c'] },
@@ -469,7 +495,7 @@ test('v2: a 403 source is unreadable, not wrong: with one confirmed readable sou
   assert.match(result.reason, /s2 \(HTTP 403/)
 })
 
-test('v2: when no source is readable the verdict is inconclusive', async () => {
+test('v7: when no source is readable the verdict is inconclusive', async () => {
   const { result, evidence } = await citeV2({
     sources: [
       { id: 's1', url: `${base}/forbidden`, quote: franceQuote, claims: ['c'] },
@@ -622,11 +648,11 @@ const twoOfThree = () => ({
 })
 
 const threeReadable = () => ({
-  sources: [...twoOfThree().sources.slice(0, 2), { id: 's3', url: `${base}/article`, quote: 'a sentence the page never says', claims: ['c'] }],
+  sources: [...twoOfThree().sources.slice(0, 2), { id: 's3', url: `${base}/article`, quote: 'system verifies zebra quartz mango violin', claims: ['c'] }],
 })
 
 const criteriaWith = (extra: Record<string, unknown>) => ({
-  name: 'citations-v2',
+  name: 'citations-v7',
   minWordMatch: 0.8,
   minSources: 1,
   minQuoteChars: 8,
@@ -639,15 +665,15 @@ test('2 of 3 readable confirmed passes at the default 0.5, naming the unconfirme
   const { result, evidence } = await cite(threeReadable())
   assert.equal(result.verdict, 'pass', result.reason)
   assert.match(result.reason, /2 of 3/)
-  assert.match(result.reason, /s3 \(HTTP 200, 0% of the quote's words/)
+  assert.match(result.reason, /s3 \(HTTP 200, 33% of the quote's words/)
   assert.doesNotMatch(result.reason, /s1 |s2 /)
   assert.equal(evidence?.minConfirmedRatio, 0.5)
   assert.equal(evidence?.confirmedRatio, 2 / 3)
 })
 
-test('2 of 3 readable confirmed is inconclusive at 1.0, and the reason still lists the unconfirmed source', async () => {
+test('2 of 3 readable confirmed fails at 1.0, and the reason still lists the unconfirmed source', async () => {
   const { result, evidence } = await cite(threeReadable(), criteriaWith({ minConfirmedRatio: 1 }))
-  assert.equal(result.verdict, 'inconclusive')
+  assert.equal(result.verdict, 'fail')
   assert.match(result.reason, /s3/)
   assert.equal(evidence?.minConfirmedRatio, 1)
 })
@@ -674,14 +700,14 @@ test('the reason names every unconfirmed source with why: quote not found, or un
     {
       sources: [
         { id: 'ok', url: `${base}/article`, quote: 'system verifies citations', claims: ['c'] },
-        { id: 'nf', url: `${base}/article`, quote: 'a sentence the page never says', claims: ['c'] },
+        { id: 'nf', url: `${base}/article`, quote: 'system verifies zebra quartz mango violin', claims: ['c'] },
         { id: 'ff', url: `http://127.0.0.1:${port}/x`, quote: 'system verifies citations', claims: ['c'] },
       ],
     },
     criteriaWith({ minConfirmedRatio: 0.3 }),
   )
   assert.equal(result.verdict, 'pass', result.reason)
-  assert.match(result.reason, /nf \(HTTP 200, 0% of the quote's words/)
+  assert.match(result.reason, /nf \(HTTP 200, 33% of the quote's words/)
   assert.match(result.reason, /unreadable, not counted: ff \(fetch failed: ECONNREFUSED\)/)
 })
 
@@ -694,64 +720,18 @@ const codeReport = 'Paris is the capital [s1]. Optional chaining `a?.[1]` is unr
 
 const oneSource = () => ({ sources: [{ id: 's1', url: `${base}/france`, quote: franceQuote, claims: ['c'] }] })
 
-test('v3: brackets inside inline code and fenced blocks are not source ids; v2 still fails on them', async () => {
-  const v3 = await citeV2(oneSource(), codeReport, 'citations-v3')
-  assert.equal(v3.result.verdict, 'pass', v3.result.reason)
-  const v2 = await citeV2(oneSource(), codeReport)
-  assert.equal(v2.result.verdict, 'fail')
-  assert.match(v2.result.reason, /\[1\], not in sources/)
+test('v7: brackets inside inline code and fenced blocks are not source ids', async () => {
+  const v7 = await citeV2(oneSource(), codeReport)
+  assert.equal(v7.result.verdict, 'pass', v7.result.reason)
 })
 
-test('v3: a prose [s9] not in sources still fails, and a citation only inside code does not count', async () => {
-  const bad = await citeV2(oneSource(), `${codeReport}\nAlso [s9].`, 'citations-v3')
+test('v7: a prose [s9] not in sources still fails, and a citation only inside code does not count', async () => {
+  const bad = await citeV2(oneSource(), `${codeReport}\nAlso [s9].`)
   assert.equal(bad.result.verdict, 'fail')
   assert.match(bad.result.reason, /\[s9\], not in sources/)
-  const hidden = await citeV2(oneSource(), 'See `[s1]` only.', 'citations-v3')
+  const hidden = await citeV2(oneSource(), 'See `[s1]` only.')
   assert.equal(hidden.result.verdict, 'fail')
   assert.match(hidden.result.reason, /sources not cited in the report: s1/)
-})
-
-test('v4: requires answered to be full, keeps v3 code-bracket rule, and leaves v2 and v3 unchanged', async () => {
-  const pass = await citeV2({ answered: 'full', ...oneSource() }, codeReport, 'citations-v4')
-  assert.equal(pass.result.verdict, 'pass', pass.result.reason)
-  const partial = await citeV2({ answered: 'partial', ...oneSource() }, codeReport, 'citations-v4')
-  assert.equal(partial.result.verdict, 'fail')
-  assert.match(partial.result.reason, /"answered" is "partial", not "full"/)
-  const none = await citeV2({ answered: 'none', ...oneSource() }, codeReport, 'citations-v4')
-  assert.equal(none.result.verdict, 'fail')
-  assert.match(none.result.reason, /"answered" is "none", not "full"/)
-  const missing = await citeV2(oneSource(), codeReport, 'citations-v4')
-  assert.equal(missing.result.verdict, 'fail')
-  assert.match(missing.result.reason, /missing "answered"/)
-  const v3StillPasses = await citeV2(oneSource(), codeReport, 'citations-v3')
-  assert.equal(v3StillPasses.result.verdict, 'pass', v3StillPasses.result.reason)
-})
-
-test("citev5-1: citations-v5 fails on a readable source with none of its quote's words, passes as v4 otherwise, and citations-v4 keeps its verdict on the same sources", async () => {
-  const two = (quote2: string, url2 = `${base}/paris`) => ({
-    answered: 'full',
-    sources: [
-      { id: 's1', url: `${base}/france`, quote: franceQuote, claims: ['c'] },
-      { id: 's2', url: url2, quote: quote2, claims: ['c'] },
-    ],
-  })
-  const report = 'A [s1] and B [s2].'
-  const nonsense = 'zebra quartz mango violin'
-  const v5 = await citeV2(two(nonsense), report, 'citations-v5')
-  assert.equal(v5.result.verdict, 'fail')
-  assert.match(v5.result.reason, /s2/)
-  assert.match(v5.result.reason, /0%/)
-  const v4 = await citeV2(two(nonsense), report, 'citations-v4')
-  assert.equal(v4.result.verdict, 'pass', v4.result.reason)
-  // As v4 otherwise: a partial match stays unconfirmed, an unreadable source counts neither way, v4's own rules hold.
-  const partialQuote = 'Paris is the capital of a place with zebra quartz mango violin tuba'
-  const partial = await citeV2(two(partialQuote), report, 'citations-v5')
-  assert.equal(partial.result.verdict, 'pass', partial.result.reason)
-  const unreadable = await citeV2(two(nonsense, `${base}/forbidden`), report, 'citations-v5')
-  assert.equal(unreadable.result.verdict, 'pass', unreadable.result.reason)
-  const partialAnswer = await citeV2({ ...two(franceQuote, `${base}/france`), answered: 'partial' }, report, 'citations-v5')
-  assert.equal(partialAnswer.result.verdict, 'fail')
-  assert.match(partialAnswer.result.reason, /"answered" is "partial"/)
 })
 
 test('i-45: every non-pass citation verdict carries failure kind check, check citations and its cause code; a pass carries none', async () => {
@@ -765,24 +745,24 @@ test('i-45: every non-pass citation verdict carries failure kind check, check ci
       { id: 's2', url: `${base}/paris`, quote: quote2, claims: ['c'] },
     ],
   })
-  const file = await citeV2('not an object', undefined, 'citations-v5')
+  const file = await citeV2('not an object', undefined, 'citations-v7')
   assert.equal(file.result.verdict, 'fail')
   assert.deepEqual(file.result.failure, check('sources-file'))
-  const empty = await citeV2(two('zebra quartz mango violin'), report, 'citations-v5')
+  const empty = await citeV2(two('zebra quartz mango violin'), report, 'citations-v7')
   assert.equal(empty.result.verdict, 'fail')
   assert.deepEqual(empty.result.failure, check('no-quote-words'))
-  const unreadable = await citeV2(one(franceQuote, `${base}/forbidden`), 'A [s1].', 'citations-v5')
+  const unreadable = await citeV2(one(franceQuote, `${base}/forbidden`), 'A [s1].', 'citations-v7')
   assert.equal(unreadable.result.verdict, 'inconclusive')
   assert.deepEqual(unreadable.result.failure, check('unreadable'))
-  const below = await citeV2(one('zebra quartz mango violin'), 'A [s1].', 'citations-v4')
-  assert.equal(below.result.verdict, 'inconclusive')
+  const below = await citeV2(one('Paris is the zebra quartz mango violin'), 'A [s1].', 'citations-v7')
+  assert.equal(below.result.verdict, 'fail')
   assert.deepEqual(below.result.failure, check('below-ratio'))
-  const pass = await citeV2(one(franceQuote), 'A [s1].', 'citations-v5')
+  const pass = await citeV2(one(franceQuote), 'A [s1].', 'citations-v7')
   assert.equal(pass.result.verdict, 'pass', pass.result.reason)
   assert.equal('failure' in pass.result, false)
 })
 
-test("citations-v7 fails below the ratio where v6 is inconclusive, and keeps v6's other verdicts", async () => {
+test('citations-v7 fails below the ratio and keeps its other verdicts', async () => {
   const check = (cause: string) => ({ kind: 'check', check: 'citations', cause })
   const src = (id: string, url: string, quote: string) => ({ id, url, quote, claims: ['c'] })
   const hit = src('s1', `${base}/article`, 'system verifies citations')
@@ -793,10 +773,6 @@ test("citations-v7 fails below the ratio where v6 is inconclusive, and keeps v6'
   const v7 = await citeV2(a, report, 'citations-v7')
   assert.equal(v7.result.verdict, 'fail', v7.result.reason)
   assert.deepEqual(v7.result.failure, check('below-ratio'))
-  const v6 = await citeV2(a, report, 'citations-v6')
-  assert.equal(v6.result.verdict, 'inconclusive')
-  assert.deepEqual(v6.result.failure, check('below-ratio'))
-  assert.equal(v7.result.reason, v6.result.reason)
   // (b) all confirmed: pass.
   const b = await citeV2({ answered: 'full', sources: [hit] }, 'A [s1].', 'citations-v7')
   assert.equal(b.result.verdict, 'pass', b.result.reason)
@@ -814,9 +790,9 @@ test("citations-v7 fails below the ratio where v6 is inconclusive, and keeps v6'
   assert.deepEqual(e.result.failure, check('sources-file'))
 })
 
-test('citations-v6: a PDF body and a 300 without Location are unreadable and not counted, and citations-v5 judges the same pages as before', async () => {
+test('citations-v7: a PDF body and a 300 without Location are unreadable and not counted', async () => {
   const three = (name: string) => ({
-    ...(name === 'citations-v2' ? {} : { answered: 'full' }),
+    answered: 'full',
     sources: [
       { id: 's1', url: `${base}/france`, quote: franceQuote, claims: ['c'] },
       { id: 's2', url: `${base}/pdf`, quote: franceQuote, claims: ['c'] },
@@ -824,7 +800,7 @@ test('citations-v6: a PDF body and a 300 without Location are unreadable and not
     ],
   })
   const report = 'A [s1] B [s2] C [s3].'
-  const v6 = await citeV2(three('citations-v6'), report, 'citations-v6')
+  const v6 = await citeV2(three('citations-v7'), report, 'citations-v7')
   assert.equal(v6.result.verdict, 'pass', v6.result.reason)
   assert.match(v6.result.reason, /unreadable, not counted: s2 \(application\/pdf\), s3 \(HTTP 300 without Location\)/)
   const byId = Object.fromEntries((v6.evidence?.results ?? []).map((r) => [r.id, r]))
@@ -833,15 +809,12 @@ test('citations-v6: a PDF body and a 300 without Location are unreadable and not
   assert.equal(byId.s2?.status, 200)
   assert.equal(byId.s3?.readable, false)
   assert.equal(byId.s3?.status, 300)
-  // The same pages under v5: both are readable with 0 percent of the words, so it fails as before.
-  const v5 = await citeV2(three('citations-v5'), report, 'citations-v5')
-  assert.equal(v5.result.verdict, 'fail')
   // With every source unreadable the verdict is inconclusive.
-  const none = await citeV2({ answered: 'full', sources: three('x').sources.slice(1) }, 'B [s2] C [s3].', 'citations-v6')
+  const none = await citeV2({ answered: 'full', sources: three('x').sources.slice(1) }, 'B [s2] C [s3].', 'citations-v7')
   assert.equal(none.result.verdict, 'inconclusive')
 })
 
-test('citations-v6: a quote not found on a page cut at maxBytes leaves the source unreadable, one found in the part read is confirmed, and v5 keeps its verdict', async () => {
+test('citations-v7: a quote not found on a page cut at maxBytes leaves the source unreadable, one found in the part read is confirmed', async () => {
   const two = (path: string) => ({
     answered: 'full',
     sources: [
@@ -852,33 +825,29 @@ test('citations-v6: a quote not found on a page cut at maxBytes leaves the sourc
   const report = 'A [s1] B [s2].'
   const byId = (r: Awaited<ReturnType<typeof citeV2>>) => Object.fromEntries((r.evidence?.results ?? []).map((x) => [x.id, x]))
   // Late quote on a cut page: unreadable, status kept, not counted, so the good source carries a pass.
-  const late = await citeV2(two('/big-late'), report, 'citations-v6')
+  const late = await citeV2(two('/big-late'), report, 'citations-v7')
   assert.equal(late.result.verdict, 'pass', late.result.reason)
   assert.match(late.result.reason, /unreadable, not counted: s2 \(.*cut.*2097152/)
   assert.equal(byId(late).s2?.readable, false)
   assert.equal(byId(late).s2?.status, 200)
   assert.equal(byId(late).s2?.found, false)
   // With only that source nothing is readable.
-  const only = await citeV2({ answered: 'full', sources: [two('/big-late').sources[1]!] }, 'B [s2].', 'citations-v6')
+  const only = await citeV2({ answered: 'full', sources: [two('/big-late').sources[1]!] }, 'B [s2].', 'citations-v7')
   assert.equal(only.result.verdict, 'inconclusive')
   // Early quote on a cut page is confirmed.
-  const early = await citeV2(two('/big-early'), report, 'citations-v6')
+  const early = await citeV2(two('/big-early'), report, 'citations-v7')
   assert.equal(early.result.verdict, 'pass', early.result.reason)
   assert.equal(byId(early).s2?.readable, true)
   assert.equal(byId(early).s2?.found, true)
   // Exactly maxBytes is not cut (a readable miss); one byte more is.
-  const exact = await citeV2(two('/big-exact'), report, 'citations-v6')
+  const exact = await citeV2(two('/big-exact'), report, 'citations-v7')
   assert.equal(byId(exact).s2?.readable, true)
   assert.equal(byId(exact).s2?.found, false)
-  const plus1 = await citeV2(two('/big-plus1'), report, 'citations-v6')
+  const plus1 = await citeV2(two('/big-plus1'), report, 'citations-v7')
   assert.equal(byId(plus1).s2?.readable, false)
-  // v5 keeps its verdict: the late quote is a readable miss with 0 percent.
-  const v5 = await citeV2(two('/big-late'), report, 'citations-v5')
-  assert.equal(byId(v5).s2?.readable, true)
-  assert.equal(v5.result.verdict, 'fail')
 })
 
-test('citations-v6: a page in iso-8859-1 or windows-1252 or with a meta charset is decoded with it, a bad label falls back to utf-8, and v5 keeps its verdict', async () => {
+test('citations-v7: a page in iso-8859-1 or windows-1252 or with a meta charset is decoded with it, a bad label falls back to utf-8', async () => {
   const one = (path: string, quote: string) => ({ answered: 'full', sources: [{ id: 's1', url: `${base}${path}`, quote, claims: ['c'] }] })
   const found = async (path: string, quote: string, name: string) => {
     const r = await citeV2(one(path, quote), 'A [s1].', name)
@@ -886,24 +855,17 @@ test('citations-v6: a page in iso-8859-1 or windows-1252 or with a meta charset 
   }
   const cafe = 'café sociét quote text here'
   for (const path of ['/cs-latin1', '/cs-meta', '/cs-conflict', '/cs-unknown', '/cs-utf8']) {
-    const v6 = await found(path, cafe, 'citations-v6')
+    const v6 = await found(path, cafe, 'citations-v7')
     assert.equal(v6.verdict, 'pass', path)
     assert.equal(v6.found, true, path)
   }
-  assert.equal((await found('/cs-1252', 'the owner\u2019s society quote text here', 'citations-v6')).verdict, 'pass')
-  // v5 keeps its verdict: the 0xE9 byte is U+FFFD, so the word splits and the quote is not found.
-  const v5 = await found('/cs-latin1', cafe, 'citations-v5')
-  assert.notEqual(v5.verdict, 'pass')
-  assert.equal(v5.found, false)
-  // The header beats a meta that disagrees: read as utf-8 the 0xE9 would not match.
-  assert.equal((await found('/cs-conflict', cafe, 'citations-v5')).found, false)
+  assert.equal((await found('/cs-1252', 'the owner\u2019s society quote text here', 'citations-v7')).verdict, 'pass')
 })
 
-test('citations-v6: numeric and named entities decode once, a quote with < and > keeps its words, and v5 keeps its verdict on the same page', async () => {
+test('citations-v7: numeric and named entities decode once, a quote with < and > keeps its words', async () => {
   const check = async (path: string, quote: string, name: string) => {
     const r = await citeV2(
       {
-        ...(name === 'citations-v5' || name === 'citations-v6' ? { answered: 'full' } : {}),
         sources: [{ id: 's1', url: `${base}${path}`, quote, claims: ['c'] }],
       },
       'A [s1].',
@@ -912,23 +874,22 @@ test('citations-v6: numeric and named entities decode once, a quote with < and >
     return { verdict: r.result.verdict, found: r.evidence?.results[0]?.found, reason: r.result.reason }
   }
   const ent = 'We don\u2019t guess the value \u2014 we measure it.'
-  assert.equal((await check('/ent', ent, 'citations-v6')).found, true)
-  assert.equal((await check('/ent', 'Also \u2018quoted\u2019 caf\u00e9 \u2026 done.', 'citations-v6')).found, true)
-  // v5 keeps its decoding: `&#8217;` stays text, so the word splits.
+  assert.equal((await check('/ent', ent, 'citations-v7')).found, true)
+  assert.equal((await check('/ent', 'Also \u2018quoted\u2019 caf\u00e9 \u2026 done.', 'citations-v7')).found, true)
+  // normalize's default decoding keeps `&#8217;` as text.
   assert.equal(normalize('don&#8217;t &mdash; x'), 'don&#8217;t &mdash; x')
   assert.equal(normalize('don&#8217;t &mdash; x', true, true), "don't - x")
   const lt = 'the check is x < y and z > w in general'
-  const v6lt = await check('/lt', lt, 'citations-v6')
+  const v6lt = await check('/lt', lt, 'citations-v7')
   assert.equal(v6lt.verdict, 'pass', v6lt.reason)
   assert.equal(v6lt.found, true)
   assert.equal(normalize(lt), 'the check is x w in general')
   assert.equal(normalize(lt, false, true), lt)
-  // A quote that is a tag counts its characters for the minimum under v6 only.
-  const tag = await check('/lt', '<div class="x">', 'citations-v6')
+  // A quote that is a tag counts its characters for the minimum.
+  const tag = await check('/lt', '<div class="x">', 'citations-v7')
   assert.doesNotMatch(tag.reason, /shorter than/)
-  assert.match((await check('/lt', '<div class="x">', 'citations-v5')).reason, /shorter than/)
   // One pass: &amp;lt; is the text &lt;, not <.
-  assert.equal((await check('/amp-lt', 'write &lt; for a less-than sign in html', 'citations-v6')).found, true)
+  assert.equal((await check('/amp-lt', 'write &lt; for a less-than sign in html', 'citations-v7')).found, true)
   assert.equal(normalize('write &amp;lt; x', false, true), 'write &lt; x')
   assert.equal(normalize('write &amp;lt; x', false), 'write < x')
   // An invalid reference stays as written; v2 to v5 normalize is unchanged.
@@ -939,10 +900,9 @@ test('citations-v6: numeric and named entities decode once, a quote with < and >
 
 test('citetext-1: a quote that stands between a < and a later > is found on a text/plain page and on a page with no Content-Type it is matched as before; the same bytes as text/html lose their tags as before', async () => {
   const one = (path: string, name: string) => ({
-    ...(name === 'citations-v5' ? { answered: 'full' } : {}),
     sources: [{ id: 's1', url: `${base}${path}`, quote: franceQuote, claims: ['c'] }],
   })
-  for (const name of ['citations-v2', 'citations-v5']) {
+  for (const name of ['citations-v7']) {
     const plain = await citeV2(one('/code-plain', name), 'A [s1].', name)
     assert.equal(plain.result.verdict, 'pass', `${name}: ${plain.result.reason}`)
     // As HTML, or with no Content-Type, the tags are removed as before and the quote is not found.
