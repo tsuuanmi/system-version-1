@@ -26,6 +26,10 @@ structured `findings` output (option B of the thread of 2026-12-14).
 
 States: `item <id>`, `rejected`, `stale`, `duplicate <row>`, `open` (not yet judged).
 
+## Decision of 2026-12-15
+
+From 2026-12-14 19:00 to 2026-12-15 07:30 (UTC+7) the 14 reports of the static questions ("judge how production-ready these files are") gave one Finding that became an Item (i-214) in about 37; the rest were wrong, by design, covered or not measured. The operator (2026-12-15) replaced the 24 code questions of the Schedule with questions that give the Worker the failures System recorded (`recurringClasses` of `system work report`, failed canary Works, with Work ids) and ask for their root cause; the 6 questions on similar projects stay, and the Schedule fires every 3 hours instead of every hour. A web Worker cannot read the Host, so the evidence is written into each question, and a caller session rewrites the questions when it changes. The Schedule file is machine state, not a repository file.
+
 ## Ledger
 
 | Date | Work | Finding (file: excerpt) | Lanes | Checked | State |

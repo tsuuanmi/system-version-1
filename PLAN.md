@@ -192,6 +192,7 @@ CT log) are in [PLAN.md at `4f6cb24`](https://github.com/tsuuanmi/System/blob/4f
 
 ### RB and later decisions
 
+- i-213 (operator, 2026-12-15): removed, not reproduced and did not recur. A web Account's second tab ended the open stage only by its backstop on 2026-12-14 (work:0ba39a01, work:1efe91b0, work:cc296818; the canary's work:987d5fde). Two Works could not reproduce it on a fake Site and changed nothing (work:58ad2a34, work:b0409d9c), and the canary passed on every web Account at each of its 8 runs after it. A recurrence opens a new Item with the trace of the run.
 - i-127 (operator, 2026-12-13): commands that wait on a Work exit 130 on Ctrl-C (was 0) and 69 when the Host does not answer (was 6; 1 for no unit or no answer). Exit 6 is gone. Scripts must change 6 to 69 and 0-after-interrupt to 130; the Work's own codes 0, 1, 3, 4, 5 are unchanged.
 - revertstore-2 (2026-12-10): the refused-revert rehearsal (`--add-record-key`, added by revertstore-1) was removed: it took 261 s of the `upgrade` check (test file 122 s before, 421 s after); the read-back after the revert stays.
 - RB: the unattended-scale spike (isolation in section 0) comes after the Items still open in `.system/items/`. The
