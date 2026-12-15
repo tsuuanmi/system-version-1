@@ -78,6 +78,8 @@ export async function serveHost(options: ServeHostOptions): Promise<ServingHost>
   })
   // Called without awaiting by the signal handler and the row's disposer, so it never rejects: a failure is logged and the exit
   // status is 1, never reported as stopped. Nothing is retried; the lock, if the core did not release it, goes with the process.
+  // Only the core's close can reject: `served.close()` (host-protocol `serve`) resolves on every server's close callback, whatever
+  // its error, after `allSettled` of the calls in flight, so the core close after it is always attempted.
   const stop = () =>
     (stopping ??= (async () => {
       try {
