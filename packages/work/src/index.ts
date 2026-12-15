@@ -655,9 +655,13 @@ export function specStore(artifacts: Artifacts, dispose?: (() => void)[]): SpecS
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const domains = ctx.get('storageDomain')!
   const domain = await domains.open(workDomain)
+  const logger = ctx.logger(name)
   ctx.effect(
     () => () => {
-      void domain.close()
+      // A failed close (an I/O error while draining) is logged, never left unhandled: that would end the Host.
+      domain.close().catch((error: unknown) => {
+        logger.warn('closing the system_work domain failed: %s', error instanceof Error ? error.message : String(error))
+      })
     },
     'system_work domain',
   )
