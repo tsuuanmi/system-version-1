@@ -1,0 +1,217 @@
+---
+id: RES-0059
+type: research
+status: active
+date: 2026-12-15
+summary: The operator's needs (control from any device, several machines, Accounts, providers and projects, parallel work, recovery, Intent to verified outcome) matched to what System does today with source anchors, and Orca, T3 Code, Paradev, Paseo and Herdr re-read at their 2026-12-15 heads - every need is met, decided or out of the frozen scope, so no integration is proposed; reuse paths that need no System code and the triggers that reopen each tool are listed.
+related: [ADR-0005, ADR-0007, ADR-0012, ADR-0016, ADR-0020, ADR-0023, ADR-0036, ADR-0040, ADR-0043, ADR-0045, RES-0015, RES-0017, RES-0025, RES-0053, RES-0057]
+---
+
+# Operator needs and external tools: what to reuse, integrate or build (2026-12-15)
+
+**Research as of 2026-12-15; evidence for a decision, not the decision.** It replaces the unnumbered draft first
+pushed to pull request #1391 (`docs/research/2026-12-15-user-needs-plugin-first-system.md`, in that branch's
+history), which named the same five tools without the records System already has on them. Nothing here authorizes an
+Item, a package, an ADR change or a release-scope change; it is the evaluation that pull request #1391 asks for.
+
+What it builds on, not restated here: Orca in [RES-0015](RES-0015-orca-study.md) (four rounds), Paseo and Paradev in
+[RES-0017](RES-0017-paseo-paradev-study.md), the landscape in [RES-0025](RES-0025-agent-orchestration-landscape-20261203.md),
+parallel-agent mechanisms in [RES-0053](RES-0053-parallel-coding-agent-mechanisms.md), verification in
+[RES-0057](RES-0057-verification-research.md), and T3 Code in RES-0058 (pull request #1381, not yet merged: no adapter;
+four blockers). Herdr had no record before this page.
+
+## Method and limits
+
+- System claims are read from source at `dev` `59c047c`; each row names its anchor. Nothing was run on a Host.
+- External tools: README and docs pages read on 2026-12-15 by WebFetch, licences read from each repository's `LICENSE`
+  at the head below, and (round 2) package manifests and named source files from a shallow clone. **None was run.**
+  Statements about their internals beyond what was read are "not stated".
+- Use before expansion: [stability.md](../requirements/stability.md#frozen-scope) puts "a new plugin" and "a new UI"
+  outside the stable-release scope, and stability mode says an integration is not a prerequisite because research
+  discussed it. That alone defers every integration below; the rows say whether one would be worth it afterwards.
+
+| Tool | Head read 2026-12-15 | Licence | What it is, in System's terms |
+|---|---|---|---|
+| [Orca](https://github.com/stablyai/orca) | `6983f84f` | MIT | desktop app + phone pairing; agents in worktrees; coordinator/worker; `orcad` server on SSH hosts |
+| [T3 Code](https://github.com/pingdotgg/t3code) | `14c5c15a` | MIT | agent control plane with threads and worktrees (RES-0058) |
+| [Paradev](https://github.com/ParadevAI/Paradev) | `215f2208` | MIT (Superset Inc.) | desktop IDE, one worktree per task, CLI, MCP server, cloud workspaces (mobile in a paid tier) |
+| [Paseo](https://github.com/getpaseo/paseo) | `e6a4df64` | Apache-2.0, third-party parts under their own | daemon + desktop/mobile/web clients, E2E relay, MCP server, daemon plugins |
+| [Herdr](https://github.com/herdrdev/herdr) | `fc0f99a5` | Apache-2.0 | Rust terminal multiplexer for agents: background server keeps panes, working/blocked/idle per pane, socket API, SSH machines |
+
+### Whole-product adoption versus a narrow adapter
+
+Two different questions, answered separately (review of 2026-12-15 on pull request #1391, finding 1):
+
+- **Adopting a whole product** (its daemon, store, UI and agent lifecycle as part of System) is not justified today.
+  Each of the five ships its own long-lived server and UI, runs agents as the user with no sandbox (Paradev: worktrees
+  "don't sandbox processes"; Herdr's docs describe no isolation), settles completion on the agent's or user's word
+  rather than a verdict on an exact Artifact ([RES-0017](RES-0017-paseo-paradev-study.md#across-the-four-projects)),
+  and lets something other than the operator approve (RES-0015, RES-0017 "Not to take"). Taken whole, those parts
+  would sit beside the Host's ledger, Approval and Verifier.
+- **A narrow adapter** to one capability of one tool is not ruled out by the above. Having a UI or a daemon does not
+  by itself compete with the Host's authority. A proposal for one must show, at its own seam: which state stays only
+  in the Host's store; that nothing of the tool approves, verifies or settles a Work; how the tool's processes are
+  confined (the Sandbox, or the dedicated user of ADR-0040 decision 3); what happens on an unknown end; and a
+  measured need from the table below that the adapter meets and an existing package cannot. None is proposed, because
+  no row below has such a need recorded.
+
+## Needs matrix
+
+Two columns, not one (finding 2). **Built**: *implemented* (code on `dev` with a test that exercises it; use is
+claimed only where a record shows it), *partial*, or *missing*. **Scope**: *in scope* (work on it is open now),
+*deferred* (wanted, waits for the stable release or a measurement) or *rejected* (by an accepted decision). An
+accepted ADR that is not built is *missing* or *partial*, never solved.
+
+| # | Need and outcome | Built | Evidence on `dev` `59c047c` | Scope | Recommendation |
+|---|---|---|---|---|---|
+| N1 | Start, inspect and approve the same Work from phone, laptop or desktop | implemented for the prompt path; form elicitation missing | Three things, kept apart (round-2 finding 1). (a) **Built approval paths:** a Work as an MCP Task ([ADR-0037](../decisions/ADR-0037-a-submitted-work-is-an-mcp-task.md)); an Approval at the terminal (`system approve`); and the approval tools behind the client's per-call `anthropic/requiresUserInteraction` prompt ([ADR-0036](../decisions/ADR-0036-an-approval-may-come-through-system-mcp.md); test `packages/mcp/tests/mcp.test.ts:402`). The profile switch of [ADR-0045](../decisions/ADR-0045-approvals-through-mcp-may-skip-the-prompt.md) is the operator's standing delegation to the calling session, not a person's confirmation of each call (wording aligned with pull request #1392). (b) **Accepted, not shipped:** the server-side form elicitation of [ADR-0039](../decisions/ADR-0039-an-approval-through-system-mcp-is-confirmed-by-a-form-elicitation.md) is accepted but `packages/mcp/src` sends no elicitation request (a search for `elicitInput` and `elicitation/create` finds none; pull request #1393, RES-0060 row 6). (c) **Client capability:** [mcp-clients.md](../operations/mcp-clients.md) measures what each client declares and shows, with `scripts/mcp-client-probe.mjs`, not with System's server; the Allow answered from the phone app (2026-12-10) is the prompt path (a) | prompt path: in scope; form elicitation: accepted, not scheduled here (#1393 owns the audit) | Keep Claude clients and `system mcp`; no other UI |
+| N2 | Be told when a Work needs the operator | partial | Only a scheduled pass notifies (`packages/schedule/src/notify.ts:6`, test `packages/cli/tests/items.test.ts:632`); a Work turning `held` notifies nothing found | deferred until measured | Measure first (below); then try the existing notifier's transport; build nothing before |
+| N3 | Run work on the workstation, server or Mac Mini | partial | Web Account's browser on a Linux Machine built (`packages/runtime-web/src/machine.ts`, tests `packages/runtime-web/tests/machine.unit.test.ts:48`, `session.unit.test.ts:844`); checks and CLI attempts on a Machine missing; macOS missing (`machine.ts:75` takes `linux-x64`) | web: in scope (ADR-0040 decision 10); checks and CLI: deferred; macOS: proposed ([ADR-0047](../decisions/ADR-0047-a-machine-may-be-a-mac.md)) | Build per ADR-0040; the Mac only through ADR-0047's gates |
+| N4 | Use several Accounts by quota | implemented | `packages/work/src/headroom.ts`, tests `packages/work/tests/headroom.test.ts:28`, `quota-routing.test.ts`; use: PLAN.md milestone RO (ro-7, routing with no preferred Account) | in scope | Keep |
+| N5 | Use Claude Code, Codex, Antigravity, web models and API workers | implemented for CLI and web; API missing | `packages/runtime-cli/src/adapters/` (claude-code, codex, antigravity), `packages/runtime-web` (ChatGPT, Gemini). API workers are a **policy** gap, not a technical one (round-2 finding 4): [ADR-0005](../decisions/ADR-0005-subscription-tokens-for-workers.md) decides Workers authenticate with subscription tokens because the operator holds no API key; the quota reader already names the API-key case (`packages/runtime-cli/README.md:191`, "no plan limits: API key"); whether an existing CLI adapter runs unchanged on a key was not tested | CLI, web: in scope; API: rejected by ADR-0005's scope; reconsidered when the operator holds a key and a task needs it, by a new ADR | ACP is #1393's; no API adapter proposed |
+| N6 | Work across System, DNA and personal projects | implemented | `.system/repository.yaml` per repository (`packages/work/src/repository.ts`, test `packages/work/tests/repository.test.ts`); any git host ([ADR-0043](../decisions/ADR-0043-publishing-needs-no-forge.md)); use: PLAN.md milestone DF names DNA the second repository | in scope; a graph across repositories deferred (frozen scope) | Keep |
+| N7 | Many agents in parallel without collisions, and confined | worktree isolation: implemented; confinement: implemented, **opt-in per Account** | Two different things (round-2 finding 2). **Collision isolation:** a worktree per Attempt for every Runtime (`packages/attempt/tests/dependencies.test.ts:65`). **Security confinement:** only for a CLI Account with `sandbox: true` (`packages/runtime-cli/src/index.ts:120`: "When true, confines the CLI process ... instead of running unconfined"); each attempt records it in `scope.sandbox` (`packages/work/src/record.ts:43`); the negative test (`packages/runtime-cli/tests/sandbox.test.ts:171`: no store, no socket, no `~/.ssh`) covers that layer, which keeps the network; a web Account's Chrome runs outside the Sandbox (ADR-0040 decision 3). Whether the operator's Accounts set `sandbox: true` is in the Host's profile, not the repository, and was not read | in scope ([ADR-0016](../decisions/ADR-0016-the-gate-is-enforced-by-reachability.md), [ADR-0023](../decisions/ADR-0023-the-sandbox-is-dshs-sandbox-local-with-a-local-patch.md)) | Keep; report per attempt from `scope.sandbox` which ran confined; [RES-0053](RES-0053-parallel-coding-agent-mechanisms.md) ranks what is missing |
+| N8 | Work survives a disconnect, crash or update, within known bounds | implemented, with bounded limits | Proven cases: one long-lived Host ([ADR-0007](../decisions/ADR-0007-one-long-lived-host.md)); a held Work approved while the Host drained runs on the next Host (`packages/work/tests/host.test.ts:365`); a lost attempt whose live process is its own is ended and dispatched again (`:574`); MCP reconnects after a Host restart (`packages/mcp/tests/mcp.test.ts:560`); an effect whose remote is unreachable reconciles as **unknown** and is not applied again (`packages/effects/tests/github.test.ts:262`), a lost publish reconciles before it is retried (`:183`). Bounds (round-2 finding 3): an unknown outcome stays unknown until reconciled, it is not taken as a safe failure; on another Machine an `ssh` end without the remote exit code is unknown until the probe of [ADR-0040](../decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md) decision 7 shows the processes gone; the Host's computer stays the single point of failure (ADR-0040, Consequences); a step re-runs from Artifacts, never resumes a session ([ADR-0020](../decisions/ADR-0020-the-scheduled-session-is-a-deterministic-caller.md)) | in scope | Keep; Herdr's persistent terminal serves a person's terminal, which headless Workers do not have |
+| N9 | Give a vague idea and get scoped, accepted work | partial | `plan` Workflow proposes Item YAML (`packages/workflows/tests/workflows.test.ts:66`); the caller picks and submits ([ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md)) | a planner that admits Work and a structured Intent: deferred (frozen scope) | Keep |
+| N10 | Trust the outcome, not "agent done" | implemented, with disclosed limits | Verdicts bound to an Artifact ID and criteria version (`packages/work/tests/verification.test.ts:69`); limits V-01 to V-06 in [stability.md](../requirements/stability.md#known-limits-disclosed-not-fixed), evidence in [RES-0057](RES-0057-verification-research.md) | in scope | System's own; nothing to reuse |
+
+### N2: what to measure before building
+
+Finding 5. A Work's record already holds what is needed: a `terminal` event with outcome `held` and `hold: approval`,
+each event with its `at` (`packages/work/src/record.ts:335-351`), and the later Approval. Measure over the stability
+window, per held Work: the time from that event to the operator's decision, and the count of held Works with no
+decision after 24 hours. This thread could not read the Host's store (it has no Host), so **no measurement is
+recorded yet**. Reopen N2 only if the median exceeds one hour or a hold is missed; then try the scheduled pass's
+transport (`SYSTEM_SCHEDULE_NOTIFY_URL`) for Work state before anything new.
+
+Anchor links to ADRs use their file names at `59c047c`; `python3 scripts/docs.py check` verifies they resolve.
+
+## Build-versus-reuse decisions
+
+1. **No whole-product adoption, and no adapter proposed now** (finding 6): no new UI, scheduler, second Work ledger or
+   sidecar. Where a need above is *partial* or *missing*, its gap is either deferred by the frozen scope or waits for a
+   measurement, and no row records a need that one of the five meets and an existing package cannot.
+2. **Zero-code reuse paths**, for the operator to try only if a need shows up in use:
+   - a push service behind the existing `SYSTEM_SCHEDULE_NOTIFY_URL` (N2);
+   - `system mcp` as an MCP server inside another client (T3 Code, Paseo or Paradev agents speak MCP), if the
+     operator ever prefers that client to Claude's: System's authority stays on the Host's socket (RES-0058).
+3. **Build** (already decided): checks and CLI attempts on another Machine under ADR-0040, after the stable release.
+4. **Candidate plugin specifications: none justified.** A specification would need a need from use that N1-N10 do
+   not cover; none was recorded.
+
+## Using part of a tool "as a package"
+
+The operator asked (2026-12-15) whether to use only part of a tool, as System uses only part of MCP, or to extend
+System's own packages at a maintenance cost. MCP is a specification with an SDK library: System imports the library
+and the specification pins the behaviour. A source-level look at their package manifests (round-2
+research finding; next section) found most of their packages private, the published client SDKs bound to their own
+daemon, and two pieces that need no daemon: Paseo's `@getpaseo/workflows` and Orca's `@orca/process-host` (private,
+copy only). So "part of the tool" usually means running the daemon beside the Host, with its store, its unsandboxed
+agents and its release pace, and writing an adapter to it (estimated at 700 to 1,100 lines for T3 Code in RES-0058);
+where it does not, the piece is a library or a mechanism to copy, judged as such. Three
+levels of reuse, cheapest first:
+
+| Level | Example | Cost System carries |
+|---|---|---|
+| A standard or a library | MCP SDK, git, `ssh`, bubblewrap, Patchright | version pins; the standard holds behaviour still |
+| A mechanism copied into an existing package, licence notice kept | Orca's request receipts and `start_unknown` states (RES-0015) | a few dozen lines with their tests, owned |
+| The tool's daemon as a sidecar | T3 Code, Paseo, Herdr | an adapter, contract tests against an unversioned API, every upstream release, a second store to reconcile |
+
+Recommendation: the first two levels, as Items in existing packages after the stable release; the third only for a
+need no package can meet. **Settled by the operator on 2026-12-15:** reuse through standards and libraries and small
+mechanisms copied into existing packages; the implementation belongs to the standardization work of pull request
+#1393, not to this page.
+
+## Smallest reusable capability per tool (source audit)
+
+Round-2 research finding: the claim that the five ship no reusable library rested on READMEs. This section rests on
+their package manifests (`package.json`, `Cargo.toml`: `name`, `private`, `publish`, `dependencies`, `exports`) and the
+named source files, read from a shallow clone at the revision given (2026-12-15, about 10:10 UTC; later than the heads
+in the table above). Nothing was installed, built or run. "Private" means `"private": true` or `publish = false`: not
+published from that repository, so usable only by copying under its licence.
+
+| Tool @ revision | Smallest candidate (path) | Published? | Daemon required? | System's equivalent | Mechanism | Authority and security | Cost and rollback | Trigger |
+|---|---|---|---|---|---|---|---|---|
+| Orca @ `32043b7486` | `src/packages/process-host`: spawn, bounded output, cancellation, process-tree termination; its README says it has "no runtime npm dependencies" | no (private) | no | `packages/attempt/src/process.ts`, `spawner.ts`, `lifecycle.ts` | copied mechanism (MIT) | none of its own; a process utility under System's Sandbox | the functions copied with their tests; revert the commit | an Escaped defect or flaky test in ending or cancelling an attempt's process that it covers |
+| T3 Code @ `6ba4bfbe17` | `packages/effect-codex-app-server`: typed client of `codex app-server`, with `./replay` | no (private); built on Effect | no T3 daemon; Codex's own `app-server` process, which System already starts for quota | `packages/runtime-cli/src/quota/codex.ts` | copied idea (replay of recorded provider transcripts, a RES-0058 lesson), not code: Effect is not a System dependency | none | a recorded-transcript test in `@system/runtime-cli`; revert | the Codex adapter moving from `codex exec --json` to `app-server`, or a quota parse defect |
+| Paradev @ `67c5f1fb0a` | `packages/sdk` ("TypeScript SDK for the Paradev API", `@superset/sdk`); the README's npm name `@superset_sh/sdk` is not in this repository's manifests | no (private here) | yes: a client of Paradev's API | none needed | none | — | — | none recorded |
+| Paseo @ `21b2705f93` | `packages/workflows` (`@getpaseo/workflows` 0.1.0): "durable, subject-keyed workflow state machine, IR, DSL, and YAML compiler"; dependencies `ajv`, `js-yaml`, `zod` | yes | **no** | System's Workflow files and controller (`packages/workflows`, `packages/work/src/controller.ts`) | library, but rejected: it would be a second workflow state beside the Work record | a second source of step state; replay would depend on its engine | — | none: System's controller is the one ledger |
+| Paseo @ `21b2705f93` | `packages/client` (`@getpaseo/client`): exports `./internal/daemon-client-websocket-transport`; dependencies `ws`, `@getpaseo/relay`; and `packages/protocol` (`@getpaseo/protocol`, wire schemas) | yes | **yes** (verified: the client is a WebSocket client of the daemon) | `system mcp` | sidecar only | the daemon approves agent permissions (RES-0017) | the daemon's release pace | a client other than Claude's is wanted, and then only as an MCP client of `system mcp` |
+| Herdr @ `fc0f99a5c5` | the `herdr` binary crate 0.9.5; workspace member `crates/ghostty-vt` has `publish = false`; socket API schema `docs/next/api/herdr-api.schema.json` | binary only | yes: the socket API is the server's | none needed (headless Workers) | sidecar only | runs agents unconfined in its panes | the server on every Machine | the operator needs a live Worker terminal from another machine |
+
+Result: two pieces need no daemon. `@getpaseo/workflows` is a published library but duplicates the Work ledger, so it
+is not a candidate. `@orca/process-host` is a mechanism to copy if an attempt-process defect is recorded. No other
+candidate meets a measured gap; nothing here is proposed for integration.
+
+## The Mac Mini
+
+The operator's Mac Mini runs nothing for System today (operator, 2026-12-15) and they want to use it. Under
+ADR-0040 it would be a Machine, which today means Linux: `machines.md` needs Xvfb, `x11vnc` and `dpkg-deb`, the
+[Chrome lock](../../packages/runtime-web/chrome.lock.json) has only `linux-x64`, and a CLI attempt there needs the
+Sandbox (bubblewrap, Linux). The Mac Mini is an M4, Apple silicon (operator, 2026-12-15). Two paths, neither built:
+
+- **A Linux virtual machine on the Mac Mini (arm64), added as an ordinary Machine.** Needs no new decision. Google
+  ships Chrome for arm64 Linux as a `.deb` since about Chrome 150 (July 2026,
+  [OMG! Ubuntu](https://omgubuntu.co.uk/2026/07/chrome-arm64-linux-available)); whether the pool holds the lock's
+  version `155.0.8059.39` for arm64 was not checked (this session could not reach `dl.google.com`). The change is in
+  `@system/runtime-web` only: the lock gains a `linux-arm64` package, and `packages/runtime-web/src/machine.ts`
+  (line 75 at `59c047c`, `CHROME_LOCK.packages['linux-x64']`) picks the package by the Machine's own `uname -m`
+  instead of assuming x64. Whether a profile moves between an x64 and an arm64 Machine (decision 8 of ADR-0040) is
+  not known: its cookies use Chrome's fixed Linux key, which suggests so, but nothing tested it.
+- **macOS itself as a Machine:** a new ADR for a macOS Sandbox (Seatbelt) and a macOS Chrome, plus the work.
+  **Chosen by the operator on 2026-12-15**; proposed as [ADR-0047](../decisions/ADR-0047-a-machine-may-be-a-mac.md).
+
+Not measured: the Mac Mini's CPU, memory and whether the operator's load needs it.
+
+## What would reopen a tool
+
+| Tool | Reopen when |
+|---|---|
+| Herdr | the operator needs to watch or type into a live Worker terminal from another machine (not recorded so far) |
+| Orca | its request receipts or worker states change in a way RES-0015 has not read (next round's check) |
+| Paseo / Paradev | a client other than Claude's is wanted (then only as an MCP client of `system mcp`, never a second ledger) |
+| T3 Code | RES-0058's blockers (no sandbox, no commit evidence from another machine) are lifted upstream |
+| any | an Escaped defect or an operator hour in [stability.md](../requirements/stability.md) traces to a missing capability one of them has |
+
+## Need gates: what is missing, what could fill it, and how a change would be judged
+
+Round-3 review (2026-12-15): keep a decision procedure, not a blanket ban. A need reopens an integration only in this
+order, and each step is recorded on a pull request before the next:
+
+1. **Measure the pain** on the Host: how often, how long, what it cost, or an Escaped defect.
+2. **Check System, DSH, MCP, git and `ssh` first**: an existing package, config or standard that meets it ends here.
+3. **Inspect the narrowest upstream piece** at a pinned revision: its package export, its real transport (daemon or
+   not) and its licence. Copying private code keeps its licence notice (all five are MIT or Apache-2.0).
+4. **Prototype a disposable adapter** only with the operator's permission, and only if it adds no second Work state,
+   Approval or verdict.
+5. **Measure the result** as verified outcomes per operator act, and the cost of rolling it back.
+
+Evidence labels used below: **[R]** read in a README or docs page; **[S]** verified in source or a package manifest
+at a pinned revision; **[T]** covered by a System test on `dev` (read, not run here); **[X]** executed and observed.
+No row has **[X]** evidence from this research.
+
+| Need | Current System capability | Missing behaviour | Existing upstream solution | Integration boundary | Maintenance cost | Authority and security risk | Reopen trigger | Measurable acceptance test |
+|---|---|---|---|---|---|---|---|---|
+| N1 remote control | Terminal and per-call client prompt approvals, Work as MCP Task [T] | ADR-0039 form elicitation (accepted, not shipped) | Phone apps of Orca, Paseo, T3 [R] | none: Claude clients stay the UI | none added | a second approval channel if one were added | a recorded case where the prompt path cannot approve from the phone | share of Approvals per week decided without a terminal, from Work records |
+| N2 held-Work notice | Scheduled pass notifier [T] | notice when a Work turns `held` | Orca push, Herdr "blocked" state [R] | the existing notifier URL (no new scheduler) | one transport setting | a notice leaking Work text to a third-party push service | median held→decision above one hour, or a missed hold (proposed threshold, not measured) | that median and the missed-hold count, from `terminal`/Approval events |
+| N3 more machines | Web Account's browser on a Linux Machine [T] | checks and CLI attempts on a Machine; macOS | Orca `orcad`, Herdr server, Paseo daemon [R], all daemons | ADR-0040: one batch `ssh`, no remote daemon | per ADR-0040 Items | unknown ends; credentials on the Machine; ADR-0047 gates G1-G7 unrun | the stable release (checks, CLI); the operator's acceptance of ADR-0047 (Mac) | a `develop` step whose checks run on a Machine ends with the Host's verdict |
+| N4 Accounts by quota | Headroom routing [T] | none recorded | Orca switch-on-limit [R] | none | none | none | Outside failures rise when an Account hits its limit | Outside failures per 10 Items from `work report` |
+| N5 API workers | CLI and web Runtimes [T] | API keys (policy, ADR-0005) | provider APIs; T3 `effect-codex-app-server` (private) [S] | a new ADR, then the existing adapters | an adapter's keys and usage | a key held by the Host | the operator holds a key and a task needs it | the task's Work verified on an API Account |
+| N7 confinement | Worktree per attempt [T]; Sandbox when `sandbox: true` [T] | knowing which attempts ran unconfined | Paradev/Orca/T3 worktrees, no confinement [R] | none | none | Accounts without `sandbox: true` run unconfined | any unattended attempt with `scope.sandbox` unset | share of attempts per week with the Sandbox on, from `scope.sandbox`; reported in aggregate only |
+| N8 recovery | Host restart, attempt loss, MCP reconnect, unknown-effect reconcile [T] | the Host's computer as single point of failure | Herdr persistent terminals [R] (another problem) | none | none | blind retry of an unknown effect (forbidden) | an Escaped defect from a lost or duplicated effect | effects reconciled vs applied twice, from Work records |
+| N9 Intent to Items | `plan` Workflow, caller submits [T] | a structured Intent and a planner that admits Work (frozen scope) | Orca coordinator (retired upstream) [R]; Paseo `@getpaseo/workflows` [S] (rejected: second workflow state) | none | none | a model in the caller's role (ADR-0012, ADR-0020) | the stable release, then a recorded Intent lost between Items | operator acts per accepted Item |
+| N10 trusted outcome | Verdicts bound to Artifact and criteria [T] | V-01 to V-06 disclosed limits | none verifies the exact commit (RES-0017) [R] | none | none | — | an Escaped defect traced to a V-limit | Escaped defects per merged Item (RES-0057) |
+| N6 projects | Many repositories on one Host [T] | a graph across repositories (frozen scope) | — | none | none | — | the stable release | — |
+
+N7's real settings are the Host profile's: reading them is a private step on the Host, and only aggregate counts
+(attempts with and without the Sandbox) belong in this public repository.
+
+## Not verified
+
+- Every external statement beyond each tool's README, docs pages, package manifests and the source paths named in
+  "Smallest reusable capability per tool"; no tool was installed, built or run.
+- Whether a Work's own held or failed state notifies anything today beyond the scheduled pass line (a search of
+  `packages/` found only `notify.ts`).
+- The N2 measurement: it needs the Host's store.
+- Use of N3 on a real Machine: the tests above run with stand-ins, not on a second computer.
+- Herdr's way of classifying working, blocked and idle: its concepts page does not say.
