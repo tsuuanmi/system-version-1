@@ -4,7 +4,7 @@ type: research
 status: active
 date: 2026-12-14
 summary: The triage ledger of the scheduled research Schedule (system-research, ADR-0046) - one row per Finding a report proposes, with its Anchor, how it was checked and what became of it (Item, rejected, duplicate).
-related: [RES-0048, RES-0050]
+related: [RES-0048, RES-0057]
 ---
 
 # Research: findings of the scheduled research, triaged (from 2026-12-14)

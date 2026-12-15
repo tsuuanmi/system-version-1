@@ -1,9 +1,9 @@
 # Verification probes
 
 Seven fixtures run through the real Verifiers, for
-[RES-0034](../RES-0034-verification-production-readiness-audit.md) section 3.
+[RES-0057](../RES-0057-verification.md) section 3.
 Each test asserts a `pass` that the fixture's stated requirement does not
-deserve, so a test that fails means the behaviour changed and RES-0034 is
+deserve, so a test that fails means the behaviour changed and RES-0057 is
 out of date. Nothing gates on them and no check runs them.
 
 Run from the repository root, after `corepack pnpm install` and

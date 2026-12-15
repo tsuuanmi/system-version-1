@@ -3,7 +3,7 @@ id: RES-0015
 type: research
 status: active
 summary: What System can port or learn from Orca (stablyai/orca, MIT) in four rounds - round 1 (2026-11-26, commit 196cf89, nine Research Works and five subagent studies), round 2 (2026-11-26, the day's own failures, six Works and seven studies), round 3 (2026-12-07, nothing to port) and round 4 (2026-12-10, commit b3008630, fourteen Works and an upgrade plan) - with the Items the operator settled from them and what was not taken.
-related: [ADR-0003, ADR-0011, ADR-0015, RES-0022, RES-0034, RES-0035, RES-0047, ADR-0012, ADR-0013, ADR-0020, ADR-0028, ADR-0029, ADR-0039]
+related: [ADR-0003, ADR-0011, ADR-0015, RES-0022, RES-0057, RES-0047, ADR-0012, ADR-0013, ADR-0020, ADR-0028, ADR-0029, ADR-0039]
 ---
 
 # What System can take from Orca

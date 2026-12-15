@@ -4,7 +4,7 @@ type: research
 status: active
 date: 2026-12-12
 summary: Review of every System package on 2026-12-12 (six code reviews, five web studies, twenty prototypes on local branches) - the findings that matter, what each prototype showed, the order proposed for Items, and the decisions only the operator can make.
-related: [RES-0021, RES-0034, RES-0035, RES-0049, RES-0050, RES-0051, RES-0052, RES-0053, ADR-0002, ADR-0025, ADR-0042]
+related: [RES-0021, RES-0057, RES-0049, RES-0052, RES-0053, ADR-0002, ADR-0025, ADR-0042]
 ---
 
 # Overnight review of the System packages, 2026-12-12

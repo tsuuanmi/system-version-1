@@ -4,7 +4,7 @@ type: research
 status: active
 date: 2026-12-03
 summary: Structured Intent, Item, Work and Artifact views beyond PLAN.md and STATUS.md.
-related: [RES-0028, RES-0030, RES-0031, ADR-0003, ADR-0012, ADR-0020, ADR-0025]
+related: [RES-0028, RES-0030, RES-0057, ADR-0003, ADR-0012, ADR-0020, ADR-0025]
 ---
 
 # Intent, Artifacts and Status: should System still manage Items in Markdown?
@@ -274,7 +274,7 @@ board, schema or new long-term storage requirement.
    exposed without introducing a duplicate store?
 
 **Recommendation:** prioritize the DoD/evidence investigation from
-[RES-0031](RES-0031-definition-of-done-evidence-assurance.md), while
+[RES-0057](RES-0057-verification.md), while
 prototyping only **read-only derived views** for Intent/Item/Work/Artifact.
 Keep both Work and Artifact storage intact. Do not replace PLAN/STATUS
 before comparative observations demonstrate a significant improvement.

@@ -4,7 +4,7 @@ type: research
 status: active
 date: 2026-12-03
 summary: Explore an Intent-led, graph-coordinated, evidence-gated System across projects, with milestone-level human oversight.
-related: [RES-0025, RES-0028, RES-0029, RES-0030, RES-0031, RES-0032, ADR-0002, ADR-0003, ADR-0012, ADR-0020, ADR-0025]
+related: [RES-0025, RES-0028, RES-0029, RES-0030, RES-0057, RES-0032, ADR-0002, ADR-0003, ADR-0012, ADR-0020, ADR-0025]
 ---
 
 # Intent to evidence: the long-term System product vision
@@ -301,7 +301,7 @@ If an outcome genuinely cannot be proven automatically (human usability,
 subjective research utility, financial/regulatory sign-off), make it a
 named milestone requiring the appropriate human decision. The goal is
 *minimal necessary* operator attention, not an unsafe zero-human rule.
-See [RES-0031](RES-0031-definition-of-done-evidence-assurance.md).
+See [RES-0057](RES-0057-verification.md).
 
 ## 7. Explainable progress: no opaque codebase or status theater
 

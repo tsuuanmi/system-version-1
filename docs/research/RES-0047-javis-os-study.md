@@ -3,7 +3,7 @@ id: RES-0047
 type: research
 status: active
 summary: Study of Javis OS (blogminhquy/javis-os at 50e851a2, 2026-12-10) by ten System Works (nine repository lanes, one web question) - no code is taken; what System can learn is how failures are told to the owner, what a subscription account lock looks like, and a paired record for judging a changed prompt.
-related: [RES-0034, RES-0035, RES-0015, ADR-0013, ADR-0020, ADR-0029]
+related: [RES-0057, RES-0015, ADR-0013, ADR-0020, ADR-0029]
 ---
 
 # What System can learn from Javis OS

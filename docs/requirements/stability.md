@@ -2,7 +2,7 @@
 type: requirement
 status: active
 reviewed: 2026-12-03
-related: [requirements/purpose, requirements/vision, ADR-0002, ADR-0003, ADR-0012, ADR-0013, ADR-0019, ADR-0020, ADR-0025, RES-0031, RES-0033, RES-0034, RES-0035]
+related: [requirements/purpose, requirements/vision, ADR-0002, ADR-0003, ADR-0012, ADR-0013, ADR-0019, ADR-0020, ADR-0025, RES-0057, RES-0033]
 ---
 
 # Stable release: definition, scope and usage gate
@@ -173,7 +173,7 @@ Once the window has started:
 
 Each is by design, none has caused a recorded Escaped defect of its kind
 unless said, and each is looked at again on the first one
-([RES-0034](../research/RES-0034-verification-production-readiness-audit.md),
+([RES-0057](../research/RES-0057-verification.md),
 section 3):
 
 - A pinned check runs scripts the change may rewrite (V-01).
@@ -202,8 +202,7 @@ Not "every planned Item is checked", but:
 - [Release runbook](../operations/releases.md) and
   [ADR-0019](../decisions/ADR-0019-a-release-is-cut-at-a-commit.md): the
   release mechanism.
-- [RES-0034](../research/RES-0034-verification-production-readiness-audit.md)
-  and [RES-0035](../research/RES-0035-verification-evaluation-protocol.md):
+- [RES-0057](../research/RES-0057-verification.md):
   what a pass proves today, the observed baseline, and the experiments
   that run inside the window.
 

@@ -138,8 +138,8 @@ verdicts, missing evidence and wrong subject. Thus:
    Keep effect reconciliation and approved merge boundaries unchanged.
 
 Use existing
-[model review replay](RES-0019-model-review-replay.md) and
-[review evaluation set](RES-0020-review-eval-set.md). Report escaped-defect
+[model review replay](RES-0057-verification.md) and
+[review evaluation set](RES-0057-verification.md). Report escaped-defect
 recall, false positive alarms, cost per verified Work, review latency, and
 whether the reviewer changes acceptance of the wrong commit. No change is
 authorized by positive feedback alone.
