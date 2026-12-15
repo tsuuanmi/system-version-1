@@ -165,6 +165,27 @@ Also found by the probe: a Work admitted with `run: false` is started by a Host 
 says ("resumes admitted Works, including those that were only waiting"); the `work.submit` description
 (`host-protocol/src/operations.ts:206`) says only that `work.run` starts it. A description to correct, not a protocol gap.
 
+### Round-4 gap ledger (2026-12-15)
+
+One row per open Tasks or DSH/Cordis gap; it replaces "pending" notes in PR descriptions. "Probe" = through a real
+Host and `system mcp` in the cloud container; "source" = read only. This is not a claim of full conformance.
+
+| ID | Spec obligation | Shipped behaviour | Code / test evidence | User impact | Owner | Stop condition |
+|---|---|---|---|---|---|---|
+| B2.1 | Tasks, Task Status Notifications: a listen with `taskIds` from a client without Tasks MUST get `-32021` with `data.requiredCapabilities` | fixed: refused with the SDK's `MissingRequiredClientCapabilityError`, shared with `tasks/*` | `mcp.ts` `tasksNotOffered`; smoke `mcptask-5` red first | none measured (no client sends `taskIds`) | #1402 (stacked on #1396) | merged |
+| B2.2a | core cancellation: the receiver SHOULD stop and SHOULD NOT answer; MAY ignore what cannot be cancelled | SDK-routed reads get `ctx.mcpReq.signal` and abort (`forwarded`, a write is never aborted); the Tasks adapter (`tasks/get`, `tasks/cancel`, `work.submit` with Tasks) takes no signal and still answers | source `mcp.ts` `forwarded` (row.read only), `deliver` | none measured: the three calls are short | proposed: per-request `AbortController` in the adapter, reads only, no answer after cancel (about 15 lines, smoke red first) | operator picks it, or a client is measured cancelling them |
+| B2.2b | long-poll: a cancelled `subscriptions/listen` ends | met: `notifications/cancelled` removes the listen (`receive`), the SDK closes it; across an exec the open listens are handed over | `mcp.ts` `receive`, `LISTENS_ENV`; smoke `mcpexec-1` | none | none | n/a |
+| B2.2c | `tasks/cancel` ends the task; the cancelled state shows on the next `tasks/get` | met: `tasks/cancel` is `work.cancel` with the Host's receipt; idempotent on an ended Work | smoke `mcptask-2`, `mcptask-4` | none | none | n/a |
+| B2.2d | (System) attempt termination | the Host ends an attempt's process and dispatches again only once `settle()` confirms it gone | host.md "A Worker attempt cut short"; work tests | none | none | n/a |
+| B2.2e | (System, AGENTS.md) an Effect with an unknown outcome is never retried blindly | an `intended`/`unknown` effect holds the Work for a human; a cancel never undoes a sent write | host.md recovery paragraph; `forwarded` comment | none | none | n/a |
+| B2.3 | Tasks: `tasks/update` answers only `input_required` tasks; SHOULD `-32602` for an unknown task | `-32601` with Tasks, `-32021` without; System never reports `input_required` | probe; conformance 0.2.0-alpha.12 tests `tasks/update` only with an `input_required` fixture and the `-32021` gate (met) | none: no client sends it, no task asks for input | documented here; a `-32602` answer is optional (5 lines) | ADR-0039 input is built (its decision 5) |
+| B2.4 | (coverage) a task resolves after a restart | cancelled Work: `mcptask-4` (#1400). Held Work maps to `working` + `statusMessage "held, awaiting ..."` and stays held across a restart (work tests), but the MCP mapping of `held` has **no test** | `mcp.ts` `taskOf`; `work/tests/{host,slots,upgrade}.test.ts` | low | proposed: one unit test of `taskOf` for `held`; a running-Work restart smoke is not worth its cost (same stateless read path as `mcptask-4`) | added, or declined by the operator |
+| B3-1 | Cordis disposal: a disposer's rejection must not escape | `void domain.close()` fixed (#1399, logged with the error message only; the domain holds no credentials). Same pattern left: `host/src/index.ts:139,188` `void serving.stop()` (a rejecting `served.close()`/`host.close()` would skip the exit status) and `runtime-web/src/index.ts:254` `void remote.cancel()` | source | none measured | candidate Item, red-first test each | a rejection is reproduced, or the operator declines |
+| B3-2 | Cordis `inject` / optional services | required services are in `inject`; optional ones (`sandbox`, `attemptSetup`) are read when used, not injected, so their row may come and go; `runtime-cli` reads `storageDomain` with `?.` although it injects it | `runtime-cli/src/index.ts:28,257,331-332` | none | note only: the `?.` is dead but harmless | n/a |
+| B3-3 | config validation | Schemastery `Config` on every row; zod re-check of `checkEnv` kept (domain semantics, above) | primitives table above | none | none | n/a |
+| B3-4 | unload with in-flight Work (AGENTS.md: drain/hold/reconcile) | plugin unload disposes registrations; an upgrade stop lets running attempts finish and holds the rest; after any other stop, interrupted Works are recovered at the next start | `host/src/serve.ts:88-113`; host.md recovery | none measured | none | a plugin is unloaded at runtime (today only whole-Host stop) |
+| B4 | ACP (optional) | not used; Antigravity `agy acp` spike A1 | section 3 | n/a | A1, only with the operator's authorization and credentials | authorized |
+
 ## 3. ACP
 
 Upstream now (2026-12-15): the registry lists 39 agents, among them `claude-acp` (Anthropic Agent SDK adapter),
