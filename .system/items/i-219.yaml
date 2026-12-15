@@ -1,0 +1,60 @@
+title: "citepdf-pin: the research Workflows pin citations-v8 (the release after
+  citepdf)"
+goal: citepdf (i-218) added citations-v8, which reads the text of a PDF source;
+  by the Q0 rule it is pinned only in the release after the one that carried it.
+  Pin citations-v8 in research.yaml, research-lanes.yaml (its three citation
+  steps) and synthesise.yaml, raise each Workflow's version, and make the Worker
+  instructions (prompts/investigate.md, prompts/synthesise.md,
+  research-lanes.yaml's lane and synthesis text) say that a quote may come from
+  a PDF the check reads as text, and that a scanned PDF with no text layer is
+  unreadable. citepin (i-217) pins citations-v7 in research-lanes and synthesise
+  first. RES-0057 R-11.
+anchors:
+  - path: packages/workflows/research.yaml
+    excerpt: "      criteria: citations-v7"
+  - path: packages/workflows/prompts/investigate.md
+    excerpt: (citations-v7) reads every bracket outside code as a source id.
+files:
+  - path: packages/workflows/research.yaml
+    why: pin citations-v8; version 13
+  - path: packages/workflows/research-lanes.yaml
+    why: pin citations-v8 in each citation step; version up
+  - path: packages/workflows/synthesise.yaml
+    why: pin citations-v8; version up
+  - path: packages/workflows/prompts/investigate.md
+    why: the PDF rule
+  - path: packages/workflows/prompts/synthesise.md
+    why: the PDF rule
+  - path: packages/workflows/README.md
+    why: the Workflow rows name their criteria
+  - path: packages/testing/smoke/verify.test.ts
+    why: tests that assert the bundled research Workflow records citations-v7 now
+      expect citations-v8 (search for 'citations-v7')
+  - path: packages/testing/smoke/web-worker-off.test.ts
+    why: asserts the recorded criteria name
+  - path: packages/testing/smoke/real-agents.test.ts
+    why: names the criteria in a test title
+tests:
+  - path: packages/testing/smoke/verify.test.ts
+    name: "citepdf-pin: through a real Host, the bundled research Workflow records
+      citations-v8 and confirms a quote from a PDF source"
+    redFirst: true
+entry: packages/testing/smoke/verify.test.ts
+doneWhen:
+  - text: The bundled research Workflows record citations-v8 through a real Host
+    test:
+      path: packages/testing/smoke/verify.test.ts
+      name: "citepdf-pin: through a real Host, the bundled research Workflow records
+        citations-v8 and confirms a quote from a PDF source"
+after:
+  - i-218
+  - i-217
+released:
+  - i-218
+tier: standard
+invariants:
+  - the citation verifier's code does not change
+  - a Work admitted before the release keeps its pinned criteria
+outOfScope:
+  - retiring v7
+id: i-219
