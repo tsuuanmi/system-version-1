@@ -173,13 +173,38 @@ Not measured: the Mac Mini's CPU, memory and whether the operator's load needs i
 | T3 Code | RES-0058's blockers (no sandbox, no commit evidence from another machine) are lifted upstream |
 | any | an Escaped defect or an operator hour in [stability.md](../requirements/stability.md) traces to a missing capability one of them has |
 
-## Acceptance tests (measurable, from use, not from this page)
+## Need gates: what is missing, what could fill it, and how a change would be judged
 
-- N1: an Approval given from the phone app reaches the Work's record (`work show`) with no terminal touched; count per week.
-- N2: as in "N2: what to measure before building" above.
-- N3: after the stable release, one `develop` step whose checks run on a Machine ends with the same verdict as on the Host.
-- N4/N5: Outside failures per 10 Items from `work report` do not rise when an Account hits its limit.
-- N7/N10: Escaped defects per merged Item, as recorded under RES-0057.
+Round-3 review (2026-12-15): keep a decision procedure, not a blanket ban. A need reopens an integration only in this
+order, and each step is recorded on a pull request before the next:
+
+1. **Measure the pain** on the Host: how often, how long, what it cost, or an Escaped defect.
+2. **Check System, DSH, MCP, git and `ssh` first**: an existing package, config or standard that meets it ends here.
+3. **Inspect the narrowest upstream piece** at a pinned revision: its package export, its real transport (daemon or
+   not) and its licence. Copying private code keeps its licence notice (all five are MIT or Apache-2.0).
+4. **Prototype a disposable adapter** only with the operator's permission, and only if it adds no second Work state,
+   Approval or verdict.
+5. **Measure the result** as verified outcomes per operator act, and the cost of rolling it back.
+
+Evidence labels used below: **[R]** read in a README or docs page; **[S]** verified in source or a package manifest
+at a pinned revision; **[T]** covered by a System test on `dev` (read, not run here); **[X]** executed and observed.
+No row has **[X]** evidence from this research.
+
+| Need | Current System capability | Missing behaviour | Existing upstream solution | Integration boundary | Maintenance cost | Authority and security risk | Reopen trigger | Measurable acceptance test |
+|---|---|---|---|---|---|---|---|---|
+| N1 remote control | Terminal and per-call client prompt approvals, Work as MCP Task [T] | ADR-0039 form elicitation (accepted, not shipped) | Phone apps of Orca, Paseo, T3 [R] | none: Claude clients stay the UI | none added | a second approval channel if one were added | a recorded case where the prompt path cannot approve from the phone | share of Approvals per week decided without a terminal, from Work records |
+| N2 held-Work notice | Scheduled pass notifier [T] | notice when a Work turns `held` | Orca push, Herdr "blocked" state [R] | the existing notifier URL (no new scheduler) | one transport setting | a notice leaking Work text to a third-party push service | median held→decision above one hour, or a missed hold (proposed threshold, not measured) | that median and the missed-hold count, from `terminal`/Approval events |
+| N3 more machines | Web Account's browser on a Linux Machine [T] | checks and CLI attempts on a Machine; macOS | Orca `orcad`, Herdr server, Paseo daemon [R], all daemons | ADR-0040: one batch `ssh`, no remote daemon | per ADR-0040 Items | unknown ends; credentials on the Machine; ADR-0047 gates G1-G7 unrun | the stable release (checks, CLI); the operator's acceptance of ADR-0047 (Mac) | a `develop` step whose checks run on a Machine ends with the Host's verdict |
+| N4 Accounts by quota | Headroom routing [T] | none recorded | Orca switch-on-limit [R] | none | none | none | Outside failures rise when an Account hits its limit | Outside failures per 10 Items from `work report` |
+| N5 API workers | CLI and web Runtimes [T] | API keys (policy, ADR-0005) | provider APIs; T3 `effect-codex-app-server` (private) [S] | a new ADR, then the existing adapters | an adapter's keys and usage | a key held by the Host | the operator holds a key and a task needs it | the task's Work verified on an API Account |
+| N7 confinement | Worktree per attempt [T]; Sandbox when `sandbox: true` [T] | knowing which attempts ran unconfined | Paradev/Orca/T3 worktrees, no confinement [R] | none | none | Accounts without `sandbox: true` run unconfined | any unattended attempt with `scope.sandbox` unset | share of attempts per week with the Sandbox on, from `scope.sandbox`; reported in aggregate only |
+| N8 recovery | Host restart, attempt loss, MCP reconnect, unknown-effect reconcile [T] | the Host's computer as single point of failure | Herdr persistent terminals [R] (another problem) | none | none | blind retry of an unknown effect (forbidden) | an Escaped defect from a lost or duplicated effect | effects reconciled vs applied twice, from Work records |
+| N9 Intent to Items | `plan` Workflow, caller submits [T] | a structured Intent and a planner that admits Work (frozen scope) | Orca coordinator (retired upstream) [R]; Paseo `@getpaseo/workflows` [S] (rejected: second workflow state) | none | none | a model in the caller's role (ADR-0012, ADR-0020) | the stable release, then a recorded Intent lost between Items | operator acts per accepted Item |
+| N10 trusted outcome | Verdicts bound to Artifact and criteria [T] | V-01 to V-06 disclosed limits | none verifies the exact commit (RES-0017) [R] | none | none | — | an Escaped defect traced to a V-limit | Escaped defects per merged Item (RES-0057) |
+| N6 projects | Many repositories on one Host [T] | a graph across repositories (frozen scope) | — | none | none | — | the stable release | — |
+
+N7's real settings are the Host profile's: reading them is a private step on the Host, and only aggregate counts
+(attempts with and without the Sandbox) belong in this public repository.
 
 ## Not verified
 
