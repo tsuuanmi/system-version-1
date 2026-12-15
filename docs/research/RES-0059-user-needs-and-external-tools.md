@@ -76,6 +76,38 @@ Anchor links to ADRs use their file names at `59c047c`; `python3 scripts/docs.py
 4. **Candidate plugin specifications: none justified.** A specification would need a need from use that N1-N10 do
    not cover; none was recorded.
 
+## Using part of a tool "as a package"
+
+The operator asked (2026-12-15) whether to use only part of a tool, as System uses only part of MCP, or to extend
+System's own packages at a maintenance cost. MCP is a specification with an SDK library: System imports the library
+and the specification pins the behaviour. The five tools are applications: none publishes a library of its parts.
+Their SDKs (`@getpaseo/client`, Paradev's `@superset_sh/sdk`) and sockets (Herdr) are clients of their own running
+daemon, so "part of the tool" means running the whole daemon beside the Host, with its store, its unsandboxed agents
+and its release pace, and writing an adapter to it (estimated at 700 to 1,100 lines for T3 Code in RES-0058). Three
+levels of reuse, cheapest first:
+
+| Level | Example | Cost System carries |
+|---|---|---|
+| A standard or a library | MCP SDK, git, `ssh`, bubblewrap, Patchright | version pins; the standard holds behaviour still |
+| A mechanism copied into an existing package, licence notice kept | Orca's request receipts and `start_unknown` states (RES-0015) | a few dozen lines with their tests, owned |
+| The tool's daemon as a sidecar | T3 Code, Paseo, Herdr | an adapter, contract tests against an unversioned API, every upstream release, a second store to reconcile |
+
+Recommendation: the first two levels, as Items in existing packages after the stable release; the third only for a
+need no package can meet.
+
+## The Mac Mini
+
+The operator's Mac Mini runs nothing for System today (operator, 2026-12-15) and they want to use it. Under
+ADR-0040 it would be a Machine, which today means Linux: `machines.md` needs Xvfb, `x11vnc` and `dpkg-deb`, the
+[Chrome lock](../../packages/runtime-web/chrome.lock.json) has only `linux-x64`, and a CLI attempt there needs the
+Sandbox (bubblewrap, Linux). Two paths, neither built:
+
+- a Linux virtual machine on the Mac Mini, added as an ordinary Machine: no new decision on an Intel Mac; on Apple
+  silicon the lock needs a `linux-arm64` Chrome, which Google's `.deb` pool did not offer at the time of the lock;
+- macOS itself as a Machine: a new ADR for a macOS Sandbox (Seatbelt) and a macOS Chrome, plus the work.
+
+Not measured: the Mac Mini's CPU, memory and whether the operator's load needs it.
+
 ## What would reopen a tool
 
 | Tool | Reopen when |
