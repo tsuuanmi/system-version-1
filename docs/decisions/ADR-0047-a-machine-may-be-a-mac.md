@@ -58,6 +58,10 @@ ADR would accept the policy and the gates, not the mechanics.
 
 ### Spike gates (each a test on the Mac Mini, recorded with its output before any Item is written for it)
 
+What a gate records in this public repository is its command, exit status and structured result. No cookie, key,
+token, host name, address or account name of the operator's goes into a commit, a pull request or an Artifact
+that is published.
+
 - **G1 Display.** As the Machine's own user, over `ssh`, with nobody logged in at the console, the locked Chrome
   starts headed, reaches WindowServer, is driven over the CDP pipe and takes a screenshot. If it needs that user to be
   logged in at the console (automatic login), the gate records it and the operator decides before G2.
@@ -93,7 +97,8 @@ ADR would accept the policy and the gates, not the mechanics.
 ## Considered
 
 - **A Linux virtual machine on the Mac** (RES-0059): no new decision and the Linux code as it is, plus a
-  `linux-arm64` Chrome. The operator chose macOS itself (2026-12-15).
+  `linux-arm64` Chrome. The operator chose macOS itself (2026-12-15); that is a preference, not evidence that macOS
+  works: the gates are the evidence, and none has run.
 - **A second Host on the Mac:** two stores, against [ADR-0007](ADR-0007-one-long-lived-host.md).
 - **No Sandbox on the Mac for CLI attempts:** against ADR-0040 decision 3.
 - **Headless Chrome on the Mac to avoid the display question:** the web Runtime runs a headed Chrome on purpose; a
