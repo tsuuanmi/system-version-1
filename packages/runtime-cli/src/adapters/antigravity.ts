@@ -226,7 +226,6 @@ export const antigravity: CliAdapter = {
   progress,
   summarize,
   // System never reads the token: `agy` does, from the Account's home. It reads this one field of the token file for display, the `id_token_email`.
-  accountId: () => undefined,
   email: readAntigravityEmail,
   // No quota reader: System runs `agy` for an attempt only (agyusage-1). The Account's reading is "no quota reader"; a limit or a sign-out is found by an attempt.
   // `quotaGroup` is still accepted (profiles of the previous release name it) and nothing reads it.
