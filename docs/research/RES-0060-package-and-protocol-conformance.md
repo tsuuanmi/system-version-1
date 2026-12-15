@@ -4,7 +4,7 @@ type: research
 status: active
 date: 2026-12-15
 summary: The packages measured again against the DSH/Cordis plugin standard (RES-0021 S1-S5), the MCP server against SDK 2.5.0 and the measured clients, and the agent CLIs against the Agent Client Protocol registry of 2026; a package-by-package gap matrix with source anchors and a ranked list of small changes. Most of the standard is met; the gaps are small, and ACP is justified for one spike only (Antigravity's `agy acp`).
-related: [RES-0021, RES-0044, RES-0045, RES-0048, RES-0052, ADR-0017, ADR-0025, ADR-0034, ADR-0037, ADR-0039]
+related: [RES-0021, RES-0044, RES-0045, RES-0048, RES-0052, ADR-0017, ADR-0025, ADR-0034, ADR-0036, ADR-0037, ADR-0039, ADR-0045]
 ---
 
 # Packages and protocols against their standards: DSH/Cordis, MCP, ACP (2026-12-15)
@@ -36,8 +36,9 @@ in the ranked list below is its own pull request, linked to pull request
    and 30 `ctx.get(...) as T` casts, most for services whose `Context` typing lives in DSH.
 2. **MCP:** no confirmed gap in the **measured** surface, with three exceptions found on a second pass (section 2):
    `-32021` lacked its required `data` (fixed in #1396), Tasks-adapter requests ignore cancellation (ranked below), and approvals
-   use the `anthropic/requiresUserInteraction` `_meta` prompt, not form elicitation (ADR-0039 is accepted, its Items
-   not opened). Pinned SDK `@modelcontextprotocol/server` 2.5.0 (the newest on npm on 2026-12-15) has no 2026 Tasks
+   run in the terminal or at the client's per-call prompt (`anthropic/requiresUserInteraction` `_meta`, ADR-0036); with
+   `approval.confirm: false` the calling session decides under the Operator's delegation (ADR-0045), which is not a
+   person's per-call confirmation. Form elicitation (ADR-0039) is accepted, not built. Pinned SDK `@modelcontextprotocol/server` 2.5.0 (the newest on npm on 2026-12-15) has no 2026 Tasks
    runtime, so the hand-written adapter stays until an equivalence test passes.
 3. **ACP:** RES-0052's verdict holds for Claude Code and Codex (ACP would lose the cache split, cost and the headless
    flags System sets). New since then: Antigravity ships `agy acp` officially. It is the one Runtime where ACP could
@@ -133,7 +134,7 @@ extension), **anth** (Anthropic `_meta`). Clients: the measured rows of [mcp-cli
 | 4 | `outputSchema` + `structuredContent`; a cut result is `isError` | :44-49, 741-758; `mcp-output.test.ts:54,97` | core server/tools "Output Schema" | conforms; `structuredContent` on `isError` not specified | core |
 | 4b | unknown tool answered as an `isError` result | :733; `mcp.test.ts:551` | core server/tools "Error Handling" shows a protocol error | deliberate departure (the model sees why) | core |
 | 5 | resources; `resourceSubscriptions` listen refused `-32602` | :475, 814-850, 1001-1004 | core basic/patterns/subscriptions: unsupported types are omitted from the ack | capabilities conform; the refusal departs from the text (ADR-0035 chose it) | core |
-| 6 | approvals | :272-302; `authority.test.ts:74,217,273` | core client/elicitation; ADR-0039 | **not implemented**: the `_meta` prompt and the `approval.clients` list only. The first version of this record said "form elicitation"; that was wrong | anth |
+| 6 | approvals | :272-302; `authority.test.ts:74,217,273` | core client/elicitation; ADR-0039 | **not implemented** (ADR-0039 accepted, not built). Shipped paths: the terminal and the client's per-call `_meta` prompt (ADR-0036); under `approval.confirm: false` the calling session decides by delegation (ADR-0045), not a person per call. The first version of this record said "form elicitation"; that was wrong | anth |
 | 7 | authorization on stdio | :470, 547-560 | core basic/authorization: stdio SHOULD NOT use it, credentials from the environment | conforms; authority on the Host per call | core |
 | 8 | version negotiation | :473-476, 993-999; `mcp-2026.test.ts:57,408,417` | core basic/versioning; missing field MUST `-32602` | conforms; System's override is more correct than SDK `legacy:'reject'` (`-32022`, src:5360) | core |
 
@@ -157,7 +158,7 @@ with `taskIds`.
 | 2 | Cancellation of Tasks-adapter requests (`tools/call` with Tasks, `tasks/get`, `tasks/cancel`) | core cancellation: SHOULD stop; MAY ignore what cannot be cancelled | `ctx.mcpReq.signal` only for SDK-routed handlers | none measured | source: the adapter answers in `deliver` before the SDK | none | yes, by moving the adapter into the SDK router (spike) | defer: the three calls are short; a sent `work.submit` is a write and is not undone (AGENTS.md) |
 | 3 | `subscriptions/listen` with `taskIds` from a client without Tasks | tasks.md MUST `-32021` | `honoredSubset` drops it silently | none measured | probe: answered by a notification, no error; source for the drop | none | yes (10 lines in `deliver`) | small item; low impact: System sends no task notifications at all |
 | 4 | `tasks/update` | tasks.md: SHOULD `-32602` for an unknown task; only for `input_required` tasks | not handled | none: System never reports `input_required` | probe: `-32601 Method not found` (with Tasks), `-32021` without | none | yes | defer: answered only when input is built (ADR-0039 decision 5) |
-| 5 | Form elicitation for approvals | core client/elicitation (optional capability) | supported by the SDK | Claude Code declares it (measured 2026-12-10) | source: no `elicit` in `packages/mcp/src` | n/a | yes | operator decision: ADR-0039 is accepted, its Items not opened (`ADR-0039…md:91`); not Thread B's to start |
+| 5 | Form elicitation for approvals | core client/elicitation (optional capability) | supported by the SDK | Claude Code declares it (measured 2026-12-10) | source: no `elicit` in `packages/mcp/src` | n/a | yes | operator decision: ADR-0039 is accepted, not built; its Items not opened (`ADR-0039…md:91`); not Thread B's to start |
 | 6 | Adapter in the SDK router instead of the transport | n/a | `server.use`, `setRequestHandler('tasks/get'\|'tasks/cancel')`, experimental | n/a | source | equivalence test of section 2 | yes | spike after 2-4; no second Tasks runtime or ledger |
 
 Also found by the probe: a Work admitted with `run: false` is started by a Host restart, as ADR-0012 decision 1
