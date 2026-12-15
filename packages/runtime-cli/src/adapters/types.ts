@@ -78,8 +78,6 @@ export interface CliAdapter {
   summarize(output: string): AttemptSummary
   /** The quota windows a stream reported, for the Runtimes that report them. */
   rateLimitEvents?(stdout: string): QuotaEvent[]
-  /** The provider's account ID from the files in `dir`, or undefined. */
-  accountId(dir: string): string | undefined
   /** The email the Account's home is signed in with, read from its files for display only; undefined when absent. */
   email(dir: string): string | undefined
   /** Check the credential, set the Account's fields and build its quota reader (none for an Account System cannot read, which routing ranks as unreadable); throws why the account cannot register. */

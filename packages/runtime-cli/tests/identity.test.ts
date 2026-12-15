@@ -4,9 +4,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fakeClaudeHome, fakeCodexHome, tempDir } from '../../testing/support/accounts.ts'
 import { adapterFor } from '../src/adapters/index.ts'
-
-const readClaudeAccountId = (dir: string) => adapterFor('claude-code')!.accountId(dir)
-const readCodexAccountId = (dir: string) => adapterFor('codex')!.accountId(dir)
+import { readClaudeAccountId, readCodexAccountId } from '../src/identity.ts'
 
 test('Claude: accountUuid wins over emailAddress; the email alone is used without a uuid', () => {
   assert.equal(readClaudeAccountId(fakeClaudeHome(undefined, { accountUuid: 'u', emailAddress: 'e@x' })), 'u')
