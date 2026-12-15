@@ -599,6 +599,50 @@ whose change is known. **Changed:** `packages/verifiers/tests/required-checks-se
 | st-1 | [st-1.json](review-evalset/st-1.json) | the room line that broke the `workers` check |
 | ag-2 | [ag-2.json](review-evalset/ag-2.json) | the missing inputs `--add-dir` |
 | finish-1 | [finish-1.json](review-evalset/finish-1.json) | the structured final result read from a field the real `agy` fills with prose |
+| weblock-1 | [weblock-1.json](review-evalset/weblock-1.json) | the profile lock held only for a listed Chrome name on this host, deleted otherwise (fails open) |
+| webdrift-1 | [webdrift-1.json](review-evalset/webdrift-1.json) | the drift streak not reset by a failure `classify` gives no state |
+| webpid-1 | [webpid-1.json](review-evalset/webpid-1.json) | the start time read at cleanup, compared with itself; the pid alone when it cannot be read |
+| updwait-1 | [updwait-1.json](review-evalset/updwait-1.json) | any numeric refusal read as a Host of another release, so the update wait starts again |
+| webdead-2 | [webdead-2.json](review-evalset/webdead-2.json) | the UI map key `unverified` dropped from a strict schema an operator may still use |
+| webchrome-1 | [webchrome-1.json](review-evalset/webchrome-1.json) | the managed Chrome place removed after a check that is not one step with the removal |
+| webchrome-2 | [webchrome-2.json](review-evalset/webchrome-2.json) | the move-aside install still races with another process |
+| sbxenv-3 | [sbxenv-3.json](review-evalset/sbxenv-3.json) | an absolute checkEnv value that never existed refuses every check |
+| sbxenv-4 | [sbxenv-4.json](review-evalset/sbxenv-4.json) | a checkEnv value created after the pre-flight refuses every later check |
+| webfence-4 | [webfence-4.json](review-evalset/webfence-4.json) | a short block code removed from inside a real second fenced claim |
+
+The ten cases from weblock-1 on were added on 2026-12-15 for the shadow review below. Their answer keys were written from
+the Host's `escaped-defect@1` records named in each file. Every one of the ten was found by a Critique before a release
+carried it, so they are cases a reader of the diff could catch, not a sample of all Escaped defects.
+
+**The shadow review of 2026-12-15 (measurement; operator approved 2026-12-15).** Twenty `review` Works, each with one
+frontier Worker (claude-code/1, /3 or /4, Opus). Ten were run on changes with a recorded Escaped defect (the ten cases
+above) and ten on merged changes with none recorded: retryheld-1 `061cdef9`, retryfail-1 `a937f560`, rsrcdel-1
+`8ba37193`, signout-1 `142c12fc`, anchorfix-2 `3861d3b5`, sbxgit-1 `6462a83a`, sbxtest-1 `43952907`, att-1
+`d6ca3394`, specprefer-1 `b4943fcd` and canaryhold-1 `538f092d`. Each Task named the Item's line at the base, the
+diff range and the checkout at the head, and told the Worker to change no file. Scoring followed the replay's rules above:
+*found* means a finding names the real cause at the right place. A different agent scored the summaries against the
+records; no reviewer scored its own.
+
+| Group | Cases | Found | False alarms | Real, not in the key |
+| --- | --- | --- | --- | --- |
+| Recorded defect | 10 | 10 | 1 (sbxenv-3: "no Item tracks the release that writes `checkWritable`"; the code comment names it) | 9 |
+| None recorded | 10 | n/a | 0 | 15 |
+
+- *Fact.* The cause was in the summary in all ten cases, usually as its first finding: webchrome-2 had it second.
+  Works: weblock-1 `work:3a7be1d5`, webdrift-1 `work:f4021759`, webpid-1 `work:51b5c076`, updwait-1 `work:3f3cd718`,
+  webdead-2 `work:77fb816e`, webchrome-1 `work:63e1b34f`, webchrome-2 `work:978e5851`, sbxenv-3 `work:2d575a04`,
+  sbxenv-4 `work:0b3730a6` and webfence-4 `work:c3943f36`.
+- *Fact.* The `review` summary gives no severity and no overall verdict. A false alarm was therefore counted on every
+  finding that claims a behaviour, safety or Item defect; remarks on style, docs and naming were left out.
+- *Fact, partly checked.* The scorer read the head code for att-1, retryfail-1, retryheld-1 and part of signout-1 and found
+  those findings real. Examples: retryfail-1's smoke test never shows the failure input its Item's Done-when names, and a
+  second retry after a Worker failure loses it (the verdict is deleted on reopen in `record.ts`). signout-1's `quota()`
+  never sets `signedOut`, so routing still picks the Account. The other findings counted as real rest on the reviewer's
+  own evidence and were not run.
+- *Reading (Hypothesis).* This is the opposite of 2026-11-26, when the replay found 0 of 2. These ten defects had their
+  cause in the diff (classes D and G of 2.2), where st-1 and ag-2 had theirs in an install check and a real tool. Three
+  things keep it from being a recall rate: the cases were chosen from Critique finds, the Item line was given to the
+  reviewer, and a change with no recorded defect is not known to be clean (15 findings on those ten look real).
 
 ## 4. Research verification
 
@@ -1522,9 +1566,86 @@ work as designed; the 27 Works held for an inconclusive code check mostly ended 
 re-verification, so `inconclusive` costs operator attention (and the `load` class is the question Gas City's "could not judge" exit answers, 7.2);
 and 43 of 1614 Works having an inconclusive verdict says the hold is rare.
 
+**What each check reads that its `paths` do not select (R-02; measured 2026-12-15, operator approved 2026-12-15).**
+Each check of `.system/checks.yaml` at dev `97812135` was run once under `strace -f` in a clone, outside the Sandbox.
+The list for each check is the repository files it opened that its `paths` do not select. Selection is by
+`matchesGlob`, where `!` excludes and the last matching glob decides. The reuse key hashes the selected files plus
+every `package.json`, `pnpm-lock.yaml` and `pnpm-workspace.yaml`. `reads:` names only `base` and `release`, never
+files. The method and the full lists are kept outside the repository by the caller (`b6-check-paths.md`).
+
+| Check | Files read, not selected | What they are |
+| --- | --- | --- |
+| unit | 159 (54 not Markdown) | its own script `scripts/unit-affected.ts`, `scripts/affected.ts`, `scripts/test-sets.ts` and `.json`, 15 `scripts/tests/*.test.ts`, 24 skill templates; 105 Markdown files that `!**/*.md` removes, among them the Workflow prompts `packages/workflows/prompts/*.md` |
+| smoke-full | 31 | the Workflow prompts, `scripts/test-sets.ts` and `.json`, `scripts/*.ts` helpers, `scripts/tests`, `docs/governance/*.md`, `scripts/docs.py`, `scripts/hooks/pre-push` |
+| upgrade | 27 (the whole tree through git) | the 14 `packages/workflows/*.yaml`, `packages/runtime-web/ui/*`, `packages/testing/support/{cli,fakes}.ts`, `packages/bundle/cordis.patch.yml`; narrow `paths` chosen on purpose in Item speed-3 |
+| lint | 24 | `scripts/lint-affected.ts`, `affected.ts`, `unit-affected.ts`, `test-sets.ts`, `node-bin.ts`, 15 `scripts/tests` |
+| install-guide | 24 (the whole tree through git) | as `upgrade`, without the bundle patch |
+| web | 13 (partial run) | `packages/testing/support/*` other than `headed.ts`, `scripts/test-sets.ts` and `.json` |
+| smoke | 8 | the three Workflow prompts, `scripts/test-sets.ts` and `.json` |
+| items | 3 | `packages/git/src/index.ts`, two `package.json` |
+| layers, clocks, references | 1 each | their own `scripts/tests/*.test.ts`, which `tools` runs |
+| format | few | `.gitignore` files and skill-template `package.json` |
+| typecheck, build, install, docs, secrets, tools | 0 | (the last three have no `paths`) |
+
+- *Fact.* An edit to a check's own script (`scripts/unit-affected.ts`, `scripts/lint-affected.ts`), to
+  `scripts/test-sets.ts` or `.json` (which decide which test files run), or to a Workflow prompt selects neither
+  `unit` nor `smoke`. A reused pass of those checks is then not invalidated. `tsconfig*`, `biome.json` and
+  `.gitignore` are in no check's selection and not in the reuse key unless a check lists them.
+- *Fact.* These are lower bounds. The machine's load was 150 to 220. `unit` (5 failures), `smoke`, `smoke-full` (run
+  with `--test-concurrency=8`, not its own command), `upgrade` (stopped where `system update` ran the checks) and `web`
+  (with `strace --seccomp-bpf`) did not finish clean. Reads of a temporary copy of the repository appear only as git's
+  bulk read. The `afterInstall` checks were not run.
+- *Reading (Hypothesis).* The gaps that matter are the checks' own scripts, the test-set files and the Workflow prompts.
+  Class B of 2.2 names `unit-affected`, `smoke-full` and `upgrade` among the checks that did not see a change. Adding
+  those few paths, not the 105 Markdown files, is the cheap step R-02 proposes.
+
+**Red-first and removed assertions on merged changes (R-04 and R-12; measured 2026-12-15, operator approved 2026-12-15).**
+The population is the 427 commits on dev since 2026-12-01 that change a test file (7 of them have the generic subject
+"system: implement output change" and no Item). The red-first sample is 60 commits drawn with `random.Random(20261215)`,
+20 from each ISO week. Weeks 49, 50 and 51 hold 38, 346 and 43 commits. For each sampled commit, the parent was built,
+the commit's test files and the support files they import were copied onto it, and each file was run with node:test. The
+commit itself was run as the control. The method, scripts and per-commit results are kept outside the repository by the
+caller (`b7-red-first.md`); they are not an Artifact.
+
+| Measure | Value |
+| --- | --- |
+| Test cases attributed (changed lines inside a named `test(`) | 164 in 125 files (112 modified, 13 added) |
+| Cases that pass on the commit (measurable) | 159 |
+| Fail on the parent (red-first) | 112 (70.4%); 101 on an assertion, 11 on another error such as a missing function |
+| Already pass on the parent | 33 (20.8%) |
+| Cannot run on the parent | 14 (8.8%) |
+| Weighted by commits per week | red-first 61.3%, already passing 33.5%, cannot run 5.2% |
+| Commits with at least one red-first test | 50 of 60 (83%); 4 had only tests already passing on the parent |
+| Commits with fewer assertions in their modified test files (all 427) | 18 (4.2%); largest `e1d8037b` (i-30, -54), `74ebb15a` (i-29, -23), `2da30262` (mcpexec-2, -17) |
+| Commits that removed more test blocks than they added in a file | 15 (39 blocks) |
+| Commits that deleted whole test files | 3 (9 files) |
+
+- *Fact.* In the sample, about one changed test in five already passed before the change. Week 50 holds 81% of the
+  commits and has the lowest red-first share. "Red-first" here means the test fails on the parent, not that it fails
+  for the reason predicted.
+- *Fact.* Assertions were counted by a regex, not a syntax tree, so an assertion moved into a helper counts as removed.
+  A count is not a verdict. The web set, real-agent tests and the upgrade rehearsal were not run, and nothing was rerun
+  to look for flakes.
+- *Reading (Hypothesis).* The rule "a test that failed first" is followed in most changes but not checked. The 20%
+  already passing is the share a red-first check (R-04) would turn into a finding; how many of those were justified
+  (a test that pins existing behaviour) was not judged.
+
 ## 9. One ranked list of proposals
 
-**Proposals only: none is decided, none is an Item.** Merged and de-duplicated from RES-0031 (V1-V5), RES-0034
+**Status on 2026-12-15.** These are proposals except where this paragraph says otherwise. The operator approved the
+following on 2026-12-15:
+- **R-11, operator approved 2026-12-15.** Items i-217 (citepin: research-lanes and synthesise pin `citations-v7`) and
+  i-218 (citepdf: `citations-v8` reads a PDF's text with a PDF tool) are merged. i-219 (the research Workflows pin
+  `citations-v8`) waits for the release that carries i-218, by the Q0 rule.
+- **R-12, operator approved 2026-12-15, in part.** The Worker's explicit abort outcome is i-215: implement.md tells the
+  Worker to end `blocked` rather than weaken a test. It is merged. The weakening findings were measured, not built (8).
+- **R-02, R-04 and R-03, operator approved 2026-12-15 as measurements.** What each check reads against its `paths` (R-02),
+  red-first on merged changes (R-04) and a diff review on recorded defects (R-03) were measured. The results are in 8 and
+  3.6. Nothing was built for them.
+- **Also approved, not in the list below.** Retiring `citations-v2`..`v6` as v1 was (i-220). It waits for the release
+  that carries i-217. The citation tests now live in their own file (i-216).
+
+The rest of this section is unchanged: none of the rest is decided, and none is an Item. Merged and de-duplicated from RES-0031 (V1-V5), RES-0034
 (section 5 ranking), RES-0035 (E2-E4), RES-0050 (P1-P12), RES-0051 (items 1-11), Q1, Q2 and Q3; the source in brackets. Rank
 puts first what the records of section 2 and 8 show escaping, then deterministic and cheap, then new capabilities that need
 calibration, then what waits for a consumer. Each stays optional and inside an existing package unless said; none changes a
@@ -1534,17 +1655,17 @@ two releases, AGENTS.md). The first failing test is named where a source named o
 | # | Proposal | Layer | Evidence for it | Sources |
 |---|---|---|---|---|
 | R-01 | **A pass reports what it covered.** `work trace` verdict entries gain `evidence` (criteria, `ran`, `skipped`, `reused`, `flaky`, `satisfiedTests`, `changedTests`, `obligations: 'not mapped'`) from stored records only, after E1 decides it is needed; "not run" is stated apart from "passed" | Interpretation | B is 11 of 51 and 5 of 25; DEV-05, DEV-06, DEV-08; both Q1 lanes record "checks not run" | RES-0035 E2, RES-0031 V1, RES-0034 V-04/V-05, Q1-s4, 2.2 |
-| R-02 | **Each check declares which changes it must see;** compare once what each check of `.system/checks.yaml` reads with its `paths` | Selection | Class B mostly `smoke-full`, `upgrade`, `tools`, `statusmd`, `unit-affected` | RES-0035 E4, RES-0034 V-04, 2.2 |
-| R-03 | **Question the criteria.** A shadow Model check that receives the Item line as the object to criticise and reports missing or contradictory requirements (fail or inconclusive only); also a structured acceptance guide for the caller; judged on the 15 class G cases and the class D records first | Specification | G is 15 of 51 and 11 of the 15 Critique-found; a diff review plausibly catches 9 of 15 | RES-0031 V2/V3, RES-0035 E3, ADR-0013, 2.2, 5.7 |
-| R-04 | **Red-first check** (`red-first-v1`) in the `develop` Workflow: new or changed tests copied onto the base must fail there; a load error is `inconclusive`; skip `maintain`; a hook where `entryTests` is read. First failing test: a change adding a test that passes on the base gives `fail` naming it | Interpretation | "A test that failed first" is enforced only as "a test file changed"; both Q1 lanes | RES-0051 #4, Q1-s4, Q1-s29, 7.8 |
+| R-02 | **Each check declares which changes it must see;** *(operator approved 2026-12-15; see the status above)* compare once what each check of `.system/checks.yaml` reads with its `paths` | Selection | Class B mostly `smoke-full`, `upgrade`, `tools`, `statusmd`, `unit-affected` | RES-0035 E4, RES-0034 V-04, 2.2 |
+| R-03 | **Question the criteria.** *(operator approved 2026-12-15; see the status above)* A shadow Model check that receives the Item line as the object to criticise and reports missing or contradictory requirements (fail or inconclusive only); also a structured acceptance guide for the caller; judged on the 15 class G cases and the class D records first | Specification | G is 15 of 51 and 11 of the 15 Critique-found; a diff review plausibly catches 9 of 15 | RES-0031 V2/V3, RES-0035 E3, ADR-0013, 2.2, 5.7 |
+| R-04 | **Red-first check** *(operator approved 2026-12-15; see the status above)* (`red-first-v1`) in the `develop` Workflow: new or changed tests copied onto the base must fail there; a load error is `inconclusive`; skip `maintain`; a hook where `entryTests` is read. First failing test: a change adding a test that passes on the base gives `fail` naming it | Interpretation | "A test that failed first" is enforced only as "a test file changed"; both Q1 lanes | RES-0051 #4, Q1-s4, Q1-s29, 7.8 |
 | R-05 | **Evidence bound to the real tool, Host or Sandbox.** Label each new Escaped defect by class (including G); if A stays the largest, propose about what the checks run against; report what a test ran against (DEV-09) | Selection | A is 10 of 25, 5 of 51; F is 9 of 51 | RES-0035 E4, RES-0034 section 4, 2.2 |
 | R-06 | **Keep what was read.** A `source-capture@1` Artifact per source (text extract under `maxBytes`, requested and final URL, status, content type, fetch time, sha256, extractor version; format named `text-extract@1`), via `citations-v8` and a verifier version bump; the Q2 record adds the locator, access scope and a separation of source, passages seen and passage cited. First failing tests: after `verify`, the Artifact's text equals the page and its hash equals `contentHash`; the same quote verified again against the capture passes while the live fetch now answers 404. Needs the storage class (a public page is `classification: 'public'`) | Interpretation | "hash kept, text not"; Q2 finds no product that keeps the read passage | RES-0050 P1, Q2 sections 5 and 7, RES-0035 table |
 | R-07 | **Verify against the capture** in `synthesise` (a `captureId` per source, live fetch only when absent), and an advisory `citations` step in `investigate`; the same URL is now fetched 20+ times per research, and `inconclusive` appears for reasons unrelated to the Work. Depends on R-06 | Execution | AGENTS.md "no petty failures"; section 8: 13 unreadable, 98 unconfirmed | RES-0050 P2, P9 |
 | R-08 | **Report beside the Verdict** the counts of sources total, readable, confirmed, unconfirmed and unreadable (SCI-03, SCI-04); list uncited sentences (evidence first, then `maxUncitedShare`; headings and "Where the reports differ" exempt); `synthesise` writes "flow counts" and a deterministic check that the numbers equal the counts of the context. First failing test: a flow section saying "kept 12" with 11 sources fails naming both numbers | Interpretation | SCI-05, SCI-P1; 98 and 13 in section 8 | RES-0050 P5, P6, P7, RES-0035 SCI-03/04/05 |
 | R-09 | **Claim-to-evidence entailment checker in shadow** (`research.claim-support`): split into propositions, link to the captured passage, classify entailed / contradicted / insufficient / unavailable; never a pass on judge output alone; scored on a human-labelled adversarial set (the Q2 cases) with precision, recall, false-pass rate, abstention and cost by source type; after R-06; a cheap-tier call per source (20-60 per synthesise). First failing test: quote "The drug reduced mortality by 5%" with claim "The drug cured the disease" is flagged when a stub judge says unsupported | Interpretation | SCI-02, SCI-P1; no published checker has transferable precision and recall | RES-0050 P4, Q2 section 7, 5.7 |
 | R-10 | **DOI existence, title match and retraction check** (`research.reference-check`, a separate opt-in verifier; `fail` on 404 DOI or retraction, `inconclusive` when Crossref is unreachable, never a pass; the `mailto` from config). First failing tests: a fixture with `updated-by: [{type:"retraction"}]` fails naming the DOI; a 404 fails; a timeout is `inconclusive` | Interpretation | OpenScholar's 78-90% hallucinated citations (upstream) | RES-0050 P3, 7.9 |
-| R-11 | **PDF and paywall policy:** locator, parser version and extraction mode recorded; abstract-only allows abstract claims; metadata only allows bibliographic claims; inaccessible is `unavailable`, never a pass; never bypass a paywall; keep restricted text out of shared reports | Interpretation | The Q3 Work failed on a PDF; PDFs are unreadable since `citations-v6` | Q2 section 6, 4.5 |
-| R-12 | **Tamper and weakening findings:** report deleted tests, weakened assertions, skipped checks, and a changed file that a pinned check executes (V-01, DEV-07); an explicit abort or escalate outcome for the Worker; mutation testing on the lines a change touched, on a sample of merged changes, to learn whether weak tests are common | Selection | EvilGenie, ImpossibleBench, the abort option's effect; no recorded defect of the V-01 or V-02 kind | Q1 section 1.4, RES-0035 E4, RES-0034 V-01/V-02, 3.3 |
+| R-11 | **PDF and paywall policy:** *(operator approved 2026-12-15; see the status above)* locator, parser version and extraction mode recorded; abstract-only allows abstract claims; metadata only allows bibliographic claims; inaccessible is `unavailable`, never a pass; never bypass a paywall; keep restricted text out of shared reports | Interpretation | The Q3 Work failed on a PDF; PDFs are unreadable since `citations-v6` | Q2 section 6, 4.5 |
+| R-12 | **Tamper and weakening findings:** *(operator approved 2026-12-15; see the status above)* report deleted tests, weakened assertions, skipped checks, and a changed file that a pinned check executes (V-01, DEV-07); an explicit abort or escalate outcome for the Worker; mutation testing on the lines a change touched, on a sample of merged changes, to learn whether weak tests are common | Selection | EvilGenie, ImpossibleBench, the abort option's effect; no recorded defect of the V-01 or V-02 kind | Q1 section 1.4, RES-0035 E4, RES-0034 V-01/V-02, 3.3 |
 | R-13 | **A validation record before any Model check gates:** the capability is model + prompt + rubric + criterion + artifact type + protocol + calibration version; confusion matrix, chance-corrected agreement, intervals, self-versus-other false acceptance, three denominators and run validity; shadow, then advisory, then limited gating, re-entering shadow on any change; insufficient evidence is an abstention; two models agreeing is not a gate | Interpretation | 5.2-5.7 | Q3A, Q3B (unverified where marked), ADR-0013, RES-0035 section 6, RES-0034 (Inspect, Harbor) |
 | R-14 | **A consumed-evidence check:** the verifier or judge is shown to have read the bytes that were hashed (the Artifact ID is already the content hash), so a matching hash is never mistaken for evidence that was consumed | Execution | Q3A-s14: 53 of 60 steps blank despite matching hashes | Q3A priority 0, Q3B priority 0 |
 | R-15 | **A per-test flake ledger** from the JUnit test names (`flaky: { checks, tests }`), ranking tests, with an owner; no retry beyond the existing one re-run. First failing test: a report fixture with two verdicts naming one flaky test lists it with a count | Execution | 9 flaky verdicts, unit 7; 38 `change:unit` failures | RES-0051 #3 |
