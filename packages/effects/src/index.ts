@@ -118,5 +118,4 @@ export function apply(ctx: Context, config: Config): void {
   )
   const dispose = capabilities.registerEffect(publisher)
   ctx.effect(() => dispose, 'effect registrations')
-  ctx.provide('effects', { refs: [publisher.ref] })
 }
