@@ -1,5 +1,5 @@
 /**
- * Gate paths (Item gate-1, RES-0018): a change touching one is held for the Operator's Approval of that commit after
+ * Gate paths (Item gate-1, RES-0057 section 3.5): a change touching one is held for the Operator's Approval of that commit after
  * its checks pass. The list is configuration: the `gates:` list of `.system/checks.yaml`, read from the base commit
  * (like the checks), so a list the Work itself changes does not apply to it.
  */

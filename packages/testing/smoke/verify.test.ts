@@ -33,6 +33,10 @@ const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/pdf' })
     return res.end('%PDF-1.4 System verifies citations exactly')
   }
+  if (req.url === '/pdf-quote') {
+    res.writeHead(200, { 'content-type': 'application/pdf' })
+    return res.end(require('node:fs').readFileSync(process.env.PDF_FIXTURE))
+  }
   if (req.url === '/big') {
     res.writeHead(200, { 'content-type': 'text/html' })
     return res.end('<script>'.concat('var a = 1;\\n'.repeat(300000), '</script><p>System verifies citations exactly.</p>'))
@@ -118,7 +122,10 @@ function gitRepo(checks?: string, files: Record<string, string> = {}): string {
 }
 
 before(async () => {
-  server = spawn(process.execPath, ['-e', SITE], { stdio: ['ignore', 'pipe', 'inherit'] })
+  server = spawn(process.execPath, ['-e', SITE], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    env: { ...process.env, PDF_FIXTURE: join(repo, 'packages', 'verifiers', 'tests', 'fixtures', 'quote.pdf') },
+  })
   const port = await new Promise<string>((r) => server.stdout!.once('data', (d) => r(String(d).trim())))
   site = `http://127.0.0.1:${port}`
   assert.equal((await system(['init'])).status, 0)
@@ -714,13 +721,38 @@ describe('verify', { concurrency: true }, () => {
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
     assert.equal(verified.verdict, 'pass', JSON.stringify(record))
     const verdict = await artifact(verified.verdictId!)
-    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '10')
+    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '11')
     assert.match(String(verdict.envelope.content.reason), /unreadable, not counted: s2 .*s3 /)
     const evidence = await artifact(verified.evidence![0]!)
     assert.deepEqual(
       (evidence.envelope.content.results as { readable: boolean }[]).map((r) => r.readable),
       [true, false, false],
     )
+  })
+
+  test('citepdf: through a real Host, a research step pinned to citations-v8 confirms a quote that is in a PDF source served as application/pdf, and records the extractor', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      researchPinned('citations-v8'),
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/pdf-quote FAKE:quote=Paris_is_the_capital_and_largest_city_of_France.`),
+    ])
+    assert.equal(ran.status, 0, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v8')
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'pass', JSON.stringify(record))
+    const verdict = await artifact(verified.verdictId!)
+    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '11')
+    const evidence = await artifact(verified.evidence![0]!)
+    const results = evidence.envelope.content.results as { found: boolean; extractor?: string }[]
+    assert.deepEqual(
+      results.map((r) => r.found),
+      [true],
+    )
+    assert.match(results[0]!.extractor ?? '', /^pdftotext version /)
   })
 
   test('cite6-2: through a real Host, a research citation step pinned to citations-v6 passes one good source beside a 3 MB page whose quote is after the cut, listed as unreadable', async () => {
@@ -797,7 +829,7 @@ describe('verify', { concurrency: true }, () => {
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
     assert.equal(verified.verdict, 'pass', JSON.stringify(record))
     const verdict = await artifact(verified.verdictId!)
-    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '10')
+    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '11')
   })
 
   test('citestall-1: through a real Host, a citation whose page is a megabyte of unclosed tags reaches its verdict and the Host keeps answering', async () => {

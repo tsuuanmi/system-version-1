@@ -1,0 +1,91 @@
+title: git.publish sends the GitHub token only to a remote whose host is exactly
+  github.com
+goal: "Found by the scheduled research of 2026-12-14 (work:84503bb5, triaged in
+  docs/research/RES-0056-scheduled-research-findings.md) and re-read on
+  origin/dev. When `repository` is not configured, git.publish takes GitHub as
+  the forge from the remote URL with a pattern that is not anchored to the host:
+  `packages/effects/src/github.ts`: \"const github = config.repository ??
+  /github\\.com[:/]([^/]+\\/[^/]+?)(?:\\.git)?$/.exec(url)?.[1]\", so a remote
+  such as `https://notgithub.com/a/b` or `https://example.org/github.com/a/b` is
+  treated as GitHub. Then the token is put on every git network call as
+  `http.extraHeader` for any https remote (`token &&
+  url.startsWith('https://')`), although the code states `// The token is
+  GitHub's: it never goes to another host.`; the same holds when `repository` is
+  set and the remote is on another host. Wanted behaviour: (1) without
+  `repository`, the forge is GitHub only when the remote's hostname is exactly
+  `github.com` (case-insensitive): an https/ssh URL parsed with the WHATWG URL
+  parser (`new URL`), the scp-like form `[user@]host:owner/name[.git]` handled
+  separately as git documents it (git-clone URLS section); the `owner/name` slug
+  is taken from the path, `.git` removed. Any other host, a lookalike host, or a
+  URL that does not parse gives forge `none`, as ADR-0043 says for a remote off
+  GitHub. (2) The `Authorization` header is added only when the remote is https
+  and its hostname is exactly `github.com`, whatever `repository` says; any
+  other remote gets no token in its environment. `repository` set keeps GitHub
+  as the forge for the API calls (ADR-0043), unchanged. No new config key."
+anchors:
+  - path: packages/effects/src/github.ts
+    excerpt: const github = config.repository ??
+      /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/.exec(url)?.[1]
+  - path: packages/effects/src/github.ts
+    excerpt: "// The token is GitHub's: it never goes to another host."
+  - path: packages/effects/src/github.ts
+    excerpt: token && url.startsWith('https://')
+  - path: packages/effects/tests/github.test.ts
+    excerpt: test('the token reaches git only through its environment, never its
+      arguments', async () => {
+  - path: packages/effects/tests/github.test.ts
+    excerpt: "return args[0] === 'remote' ?
+      'https://github.com/tester/scratch.git\\n' : ''"
+files:
+  - path: packages/effects/src/github.ts
+    why: decide the forge and the token header from the remote's exact hostname
+  - path: packages/effects/tests/github.test.ts
+    why: "new tests: lookalike hosts get no forge and no header; github.com https,
+      ssh and scp-like forms still get the forge"
+tests:
+  - path: packages/effects/tests/github.test.ts
+    name: a remote whose host only looks like github.com has no forge and gets no
+      token header
+    redFirst: true
+  - path: packages/effects/tests/github.test.ts
+    name: with repository set, a remote off github.com gets no token header
+    redFirst: true
+  - path: packages/effects/tests/github.test.ts
+    name: github.com remotes in https, ssh and scp-like form are GitHub with their
+      owner/name
+entryNone: the forge decision reads `git remote get-url` inside the publisher; a
+  run through a real Host would push over the network to a non-GitHub https
+  host, so the test drives githubPublisher with a recording git as the existing
+  token test does
+doneWhen:
+  - text: With no `repository`, apply against the remote
+      `https://notgithub.com/a/b.git` (and
+      `https://example.org/github.com/a/b.git`) reports forge none, calls no
+      GitHub API and passes no http.extraHeader in any git call's environment
+    test:
+      path: packages/effects/tests/github.test.ts
+      name: a remote whose host only looks like github.com has no forge and gets no
+        token header
+  - text: With `repository` set and the remote `https://git.example.org/a/b.git`, no
+      git call's environment holds the token
+    test:
+      path: packages/effects/tests/github.test.ts
+      name: with repository set, a remote off github.com gets no token header
+  - text: "`https://github.com/o/n.git`, `ssh://git@github.com/o/n.git` and
+      `git@github.com:o/n.git` give forge github with slug o/n; the existing
+      token test still passes"
+    test:
+      path: packages/effects/tests/github.test.ts
+      name: github.com remotes in https, ssh and scp-like form are GitHub with their
+        owner/name
+tier: standard
+invariants:
+  - The token never appears in a git argument
+  - No new config key; `repository` keeps GitHub as the forge for the API
+  - No regex over English text; the URL is parsed, not matched as text
+  - Every git call goes through @system/git
+outOfScope:
+  - GitHub Enterprise or any other forge host
+  - Pagination of the pull request list
+  - The merge queue, push reconciliation and gate reads of github.ts
+id: i-214

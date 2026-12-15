@@ -1,0 +1,61 @@
+title: "vtestsplit: verifiers.test.ts is split by verifier; no test is renamed
+  or changed"
+goal: "packages/verifiers/tests/verifiers.test.ts holds 128 tests in about 2900
+  lines for several verifiers (the required checks, the citation check,
+  Satisfied, reuse, the Sandbox setup), while the package already keeps one file
+  per subject beside it (check-plan.test.ts, check-reuse.test.ts,
+  plan-items.test.ts and others). Split it by verifier into files of the same
+  directory, for example citations.test.ts (every citation-check test),
+  satisfied-tests.test.ts and required-checks.test.ts, with the shared fixtures
+  in a helper module under packages/verifiers/tests/ (not a test file). A
+  behaviour-keeping restructure: every test keeps its exact name and body, the
+  set of test names before and after is the same, and the unit test set still
+  runs them all (scripts/test-sets.ts takes every
+  packages/<package>/tests/*.test.ts). Done first so that the citation Items
+  after it add their tests to the citation file."
+anchors:
+  - path: packages/verifiers/tests/verifiers.test.ts
+    excerpt: " * Both verifiers against a real git repository, a local HTTP server
+      and the"
+  - path: scripts/test-sets.ts
+    excerpt: every packages/<package>/tests/*.test.ts except those of the `web` set
+  - path: packages/verifiers/tests/verifiers.test.ts
+    excerpt: test('an unknown criteria version, citations-v1 among them, is refused
+      at admission and gives an error verdict, never a pass', async () => {
+files:
+  - path: packages/verifiers/tests/verifiers.test.ts
+    why: split; what stays is the tests that are about more than one verifier, or
+      the file is removed
+  - path: packages/verifiers/tests/citations.test.ts
+    why: the citation-check tests
+    new: true
+  - path: packages/verifiers/tests/satisfied-tests.test.ts
+    why: the Satisfied tests
+    new: true
+  - path: packages/verifiers/tests/required-checks.test.ts
+    why: the required-checks tests
+    new: true
+  - path: packages/verifiers/tests/support.ts
+    why: the shared fixtures (repositories, HTTP server, store) the split files
+      import
+    new: true
+  - path: packages/verifiers/tests/README.md
+    why: lists the test files
+tests: []
+entryNone: a restructure of unit tests; no behaviour changes and no entry is touched
+doneWhen:
+  - text: The names of the tests of packages/verifiers/tests are exactly the same
+      set before and after (compare the TAP output of node --test before and
+      after, in the result), every one passes, and no file under tests/ is over
+      1200 lines
+tier: standard
+workflow: maintain
+invariants:
+  - no test name, assertion or fixture value changes
+  - no source file under packages/verifiers/src changes
+  - tests elsewhere that name packages/verifiers/tests/verifiers.test.ts by path
+    keep working or are updated in the same change
+outOfScope:
+  - pruning or rewriting tests
+  - the other test files of the package
+id: i-216

@@ -3,7 +3,7 @@ id: RES-0015
 type: research
 status: active
 summary: What System can port or learn from Orca (stablyai/orca, MIT) in four rounds - round 1 (2026-11-26, commit 196cf89, nine Research Works and five subagent studies), round 2 (2026-11-26, the day's own failures, six Works and seven studies), round 3 (2026-12-07, nothing to port) and round 4 (2026-12-10, commit b3008630, fourteen Works and an upgrade plan) - with the Items the operator settled from them and what was not taken.
-related: [ADR-0003, ADR-0011, ADR-0015, RES-0022, RES-0034, RES-0035, RES-0047, ADR-0012, ADR-0013, ADR-0020, ADR-0028, ADR-0029, ADR-0039]
+related: [ADR-0003, ADR-0011, ADR-0015, RES-0022, RES-0057, RES-0047, ADR-0012, ADR-0013, ADR-0020, ADR-0028, ADR-0029, ADR-0039]
 ---
 
 # What System can take from Orca
@@ -33,7 +33,7 @@ Accounts qualify; verifier `research.citation-check`, `citations-v3`) on a Task 
 ran a Workflow file kept outside the repository (`orca-source`, spec `sha256:2091c006fd2f`: one `investigate` step
 with `repo.read` and `tier.frontier` on a clone at the commit, then `research.citation-check` version 7 with
 `citations-v5` on pinned `raw.githubusercontent.com` URLs), and two web questions. A citation check confirms that a
-quote stands at its URL, not that the claim built on it is true (RES-0034 V-06). The study's questions to a Work in
+quote stands at its URL, not that the claim built on it is true (RES-0057 V-06). The study's questions to a Work in
 rounds 1 and 2 are listed in the next section. Nothing in Orca was run in any round and no candidate was built or
 tested; sizes are estimates. In round 1 the briefs described lim-1 and mcp-1 as open, from STATUS.md's checkboxes;
 `system status` reads them as done, so every round-1 recommendation was checked against System's code at `b0162e4`

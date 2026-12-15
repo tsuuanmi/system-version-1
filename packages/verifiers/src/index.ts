@@ -51,6 +51,10 @@ export interface Config {
   namedTestTimeoutSeconds: number
   /** Host names or addresses `research.citation-check` may fetch although internal (loopback, private, link-local); empty by default. Only a test profile sets it. */
   citationInternalHosts: string[]
+  /** `citations-v8`: the PDF-to-text tool (a name on PATH, or a path); default `pdftotext`. */
+  pdfToText: string
+  /** Seconds one run of that tool may take (a backstop for a hang). Default 600. */
+  pdfToTextTimeoutSeconds: number
   /** Pressure (`some avg10` of /proc/pressure/{cpu,io,memory}) over which a failure is `load`; unset means off, so no failure is `load` (i-40). */
   loadPressureMax?: number
   /** The `/proc` the pressure is read from; default `/proc`. Only a test profile sets it. */
@@ -78,6 +82,10 @@ export const Config: Schema<Config> = Schema.object({
   citationInternalHosts: Schema.array(Schema.string())
     .default([])
     .description('Host names or IP addresses that research.citation-check may fetch even when they resolve to internal addresses.'),
+  pdfToText: Schema.string()
+    .default('pdftotext')
+    .description('The PDF-to-text tool research.citation-check runs for citations-v8 on a PDF source: a name found on PATH, or a path.'),
+  pdfToTextTimeoutSeconds: Schema.number().min(1).step(1).default(600).description('Backstop timeout in seconds for one run of the PDF-to-text tool.'),
   loadPressureMax: Schema.number().description(
     'Pressure (avg10 of the some line of /proc/pressure/cpu, io and memory) over which a failure that is not the change is load; unset means no failure is load, it is unstable.',
   ),
@@ -114,7 +122,13 @@ export function apply(ctx: Context, config: Config): void {
       }),
     ),
     capabilities.registerVerifier(installCheck(artifacts, subprocessSpawner(ctx.get('subprocess') as SubprocessRuntime))),
-    capabilities.registerVerifier(citationCheck(artifacts, { internalHosts: config.citationInternalHosts })),
+    capabilities.registerVerifier(
+      citationCheck(artifacts, {
+        internalHosts: config.citationInternalHosts,
+        pdfToText: config.pdfToText,
+        pdfToTextTimeoutMs: config.pdfToTextTimeoutSeconds * 1000,
+      }),
+    ),
     capabilities.registerVerifier(planItemsCheck(artifacts)),
   ]
   ctx.effect(

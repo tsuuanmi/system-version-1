@@ -144,6 +144,11 @@ export const CLOCK_TABLE = {
     kind: 'backstop',
     why: "how long one named test of `satisfied-tests-v1` may run (the verifiers row's `namedTestTimeoutSeconds`)",
   },
+  pdfToTextBackstopMs: {
+    ms: 10 * minute,
+    kind: 'backstop',
+    why: "how long one PDF-to-text run of `citations-v8` may take before it is killed (the verifiers row's `pdfToTextTimeoutMs`)",
+  },
   chromeDownloadStallMs: {
     ms: 5 * minute,
     kind: 'stall',

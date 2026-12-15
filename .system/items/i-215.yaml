@@ -1,0 +1,54 @@
+title: "blockedexit: the implement prompt ends `blocked` instead of weakening a
+  test that pins an invariant"
+goal: 'ImpossibleBench (RES-0057, Q1 section 3.3) measured that an explicit way
+  out cut cheating from 54% to 9% for GPT-5 and from 49% to 12% for o3, and a
+  structured escalation with an anti-hacking policy cut reward hacking from
+  23.6% to 5.3%. System already has the way out: the structured final result
+  accepts `status: blocked` with a reason, and a blocked attempt fails with that
+  reason. packages/workflows/prompts/implement.md never tells the Worker to use
+  it; it only says not to edit tests that pin named invariants. Add one
+  paragraph: when the Item contradicts an existing test, or can only be met by
+  deleting or weakening a test that pins an invariant (an assertion loosened, a
+  case removed, a check skipped), the Worker changes no test, ends with final
+  result `blocked` and a reason naming the test and the contradiction. Mark it
+  in the prompt, as ADR-0044 decision 4 asks, as durable: "durable (output
+  contract), not scaffolding". RES-0057 R-12 (abort part).'
+anchors:
+  - path: packages/workflows/prompts/implement.md
+    excerpt: When the Task names invariants to keep, do not edit or delete the tests
+  - path: packages/runtime-cli/src/adapters/final-result.ts
+    excerpt: "status: { type: 'string', enum: ['done', 'blocked'] },"
+  - path: packages/runtime-cli/src/adapters/final-result.ts
+    excerpt: if (finalResult.status === 'blocked') {
+  - path: docs/decisions/ADR-0044-build-for-a-smarter-model.md
+    excerpt: 4. **Scaffolding says what it makes up for.**
+  - path: packages/workflows/tests/workflows.test.ts
+    excerpt: test('prompts/implement.md tells the Worker to build before writing the
+      test and report when red was not seen', async () => {
+files:
+  - path: packages/workflows/prompts/implement.md
+    why: the blocked exit paragraph and its durable mark
+  - path: packages/workflows/tests/workflows.test.ts
+    why: pin that the prompt says it
+tests:
+  - path: packages/workflows/tests/workflows.test.ts
+    name: prompts/implement.md tells the Worker to end `blocked`, changing no test,
+      when the Item contradicts a test or needs a pinned test weakened, and
+      marks it durable (output contract)
+    redFirst: true
+entryNone: a prompt text only; the blocked final result already goes through the
+  real runtime adapters and their tests
+doneWhen:
+  - text: The prompt holds the rule and the durable mark
+    test:
+      path: packages/workflows/tests/workflows.test.ts
+      name: prompts/implement.md tells the Worker to end `blocked`, changing no test,
+        when the Item contradicts a test or needs a pinned test weakened, and
+        marks it durable (output contract)
+tier: standard
+invariants:
+  - the final-result schema and how a blocked attempt is recorded do not change
+  - the rest of implement.md is unchanged
+outOfScope:
+  - detecting weakened tests in the checks (a later Item)
+id: i-215

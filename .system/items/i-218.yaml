@@ -1,0 +1,104 @@
+title: "citepdf: citations-v8 reads a PDF source's text with a PDF tool; no tool
+  means unreadable"
+goal: "citations-v6 and v7 count a source whose media type is not text-like (a
+  PDF) as unreadable, so a claim quoted from a paper's PDF is never confirmed:
+  in the research of 2026-12-15 the numbers quoted from three PDFs were never
+  checked (RES-0057 section 4.5). Add criteria citations-v8 (verifier version
+  11, as each criteria version raised it): as v7, except that a source whose
+  response media type is application/pdf has its text extracted by a PDF-to-text
+  tool and its quote is matched on that text by v7's rule. The tool is found on
+  PATH (pdftotext from poppler-utils is on the operator's machine), or named in
+  the verifiers row's Config (a new key, e.g. `pdfToText`, default the name
+  looked up on PATH). The tool runs on the bytes already fetched (bounded by the
+  existing maxBytes), with no network and its own deadline read from Config (a
+  wide backstop, no constant). When the tool is absent, exits non-zero, or gives
+  no text, the source is unreadable with an error naming why (\"pdf: pdftotext
+  not found\", \"pdf: pdftotext exited 1\") and never fails the check for that.
+  The citation-check evidence of a PDF source records the extractor and its
+  version (the first line of `pdftotext -v`, which the tool prints itself).
+  v2..v7 keep exactly their behaviour. citations-v8 is pinned by no Workflow in
+  this Item: by the Q0 rule (packages/workflows/README.md, Compatibility policy)
+  a new criteria version is pinned only in a later release (citepdf-pin). The
+  citation tests live in packages/verifiers/tests/citations.test.ts, which
+  vtestsplit (i-216) creates when it splits verifiers.test.ts (marked new here
+  only because it does not exist yet at the time of writing). RES-0057 R-11."
+anchors:
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3',
+      'citations-v4', 'citations-v5', 'citations-v6', 'citations-v7']"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "    version: '10',"
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "            // v6: a non-text body or a 3xx without Location is
+      unreadable, not a page with no words."
+  - path: packages/verifiers/src/citations.ts
+    excerpt: "function nonTextMediaType(contentType: string | null): string |
+      undefined {"
+  - path: packages/verifiers/src/index.ts
+    excerpt: "  citationInternalHosts: string[]"
+  - path: packages/workflows/README.md
+    excerpt: "expand then contract, with a registered removal Item (the Q0 rule
+      above: a new criteria version is pinned only in a"
+  - path: packages/testing/smoke/verify.test.ts
+    excerpt: "function researchPinned(criteria: string): string {"
+files:
+  - path: packages/verifiers/src/citations.ts
+    why: citations-v8, the PDF extraction, the unreadable reasons, the evidence
+      field; version 11
+  - path: packages/verifiers/src/index.ts
+    why: the Config key for the tool and its deadline
+  - path: packages/verifiers/tests/citations.test.ts
+    why: v8 tests with a small PDF fixture; the unknown-criteria test no longer uses
+      citations-v8 (use citations-v9); vtestsplit creates the file
+    new: true
+  - path: packages/verifiers/tests/fixtures/quote.pdf
+    why: a one-page PDF holding a known sentence, a few KB
+    new: true
+  - path: packages/testing/smoke/verify.test.ts
+    why: the entry test through a real Host with researchPinned('citations-v8')
+  - path: packages/verifiers/README.md
+    why: the criteria table and the PDF rule
+tests:
+  - path: packages/testing/smoke/verify.test.ts
+    name: "citepdf: through a real Host, a research step pinned to citations-v8
+      confirms a quote that is in a PDF source served as application/pdf, and
+      records the extractor"
+    redFirst: true
+  - path: packages/verifiers/tests/citations.test.ts
+    name: "citations-v8: a PDF source whose text holds the quote is confirmed; v7 on
+      the same source is unreadable"
+    redFirst: true
+  - path: packages/verifiers/tests/citations.test.ts
+    name: "citations-v8: with no PDF tool on PATH, or a tool that exits non-zero,
+      the PDF source is unreadable with the reason, never a fail"
+    redFirst: true
+entry: packages/testing/smoke/verify.test.ts
+doneWhen:
+  - text: Through a real Host, a v8 research step confirms a quote taken from a PDF
+      and records the extractor and version
+    test:
+      path: packages/testing/smoke/verify.test.ts
+      name: "citepdf: through a real Host, a research step pinned to citations-v8
+        confirms a quote that is in a PDF source served as application/pdf, and
+        records the extractor"
+  - text: A missing or failing tool is unreadable, never fail
+    test:
+      path: packages/verifiers/tests/citations.test.ts
+      name: "citations-v8: with no PDF tool on PATH, or a tool that exits non-zero,
+        the PDF source is unreadable with the reason, never a fail"
+  - text: No bundled Workflow pins citations-v8
+after:
+  - i-216
+tier: frontier
+invariants:
+  - citations-v2..v7 give the same verdict on the same input as before
+  - "no regex over the tool's English output: the result is its exit code and
+    its stdout text; the version line is recorded as printed"
+  - the tool runs inside the bounds the fetch already has (maxBytes); no network
+    for the tool
+  - a source is never fetched twice
+outOfScope:
+  - pinning v8 in any Workflow (citepdf-pin)
+  - OCR of scanned PDFs
+  - paywalled sources
+id: i-218

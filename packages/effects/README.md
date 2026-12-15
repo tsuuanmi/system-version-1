@@ -107,7 +107,7 @@ that holds the base's tip goes in as it is. Any other is merged with the tip by 
   `detail.verdicts`. A verdict other than `pass` or `inconclusive` is `failed`.
 - **Held for an Approval:** an `inconclusive` verdict, or a verifier version that changed since admission, holds the
   Work (`held`: the merge commit, no push) for an Approval of that commit. So does a change touching a **gate path** (Item
-  gate-1, RES-0018): the `gates:` globs of `.system/checks.yaml` at the base tip (never the change's own edit of the
+  gate-1, RES-0057 section 3.5): the `gates:` globs of `.system/checks.yaml` at the base tip (never the change's own edit of the
   list; `!` excludes) select the files the change touches, and after its checks pass the Work is held, the reason naming
   the paths and that `system approve <work>` approves that commit (a change that already holds the tip is held too,
   without a check). When the tip's `.system/checks.yaml` is there but cannot be read for its gates (the format's parser

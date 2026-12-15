@@ -4,7 +4,7 @@ type: research
 status: active
 date: 2026-12-03
 summary: Reproducible adoption gates, fault cases, evidence metrics and rollback for candidate agent orchestrators.
-related: [RES-0025, RES-0026, RES-0019, RES-0020, ADR-0003, ADR-0016, ADR-0017, ADR-0023, ADR-0025]
+related: [RES-0025, RES-0026, RES-0057, ADR-0003, ADR-0016, ADR-0017, ADR-0023, ADR-0025]
 ---
 
 # Learn before adopting: orchestration evaluation experiments

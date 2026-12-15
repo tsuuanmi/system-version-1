@@ -43,6 +43,8 @@ jobs:
         run: |
           command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install pdftotext (citations-v8 reads PDF sources with it; packages/verifiers/README.md)
+        run: command -v pdftotext >/dev/null || { sudo apt-get update -q && sudo apt-get install -y poppler-utils; }
       - name: Build
         run: pnpm build
       - name: Run pnpm test
@@ -89,6 +91,8 @@ jobs:
         run: |
           command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install pdftotext (citations-v8 reads PDF sources with it; packages/verifiers/README.md)
+        run: command -v pdftotext >/dev/null || { sudo apt-get update -q && sudo apt-get install -y poppler-utils; }
       - name: Build
         run: pnpm build
       - name: Run pnpm smoke

@@ -293,6 +293,54 @@ test('the token reaches git only through its environment, never its arguments', 
   assert.ok(network.every((s) => s.env.GIT_CONFIG_VALUE_0 === header && s.env.GIT_CONFIG_KEY_0 === 'http.extraHeader'))
 })
 
+async function recordedApply(url: string, extra: Partial<PublishConfig>) {
+  fresh()
+  const artifacts = store()
+  const { work } = setup()
+  const seen: { args: string[]; env: Record<string, string> }[] = []
+  const recordingGit = async (_dir: string, args: string[], env: Record<string, string> = {}) => {
+    seen.push({ args, env })
+    return args[0] === 'remote' ? `${url}\n` : ''
+  }
+  const publisher = githubPublisher(artifacts, { token: async () => 'ghs_secret', git: recordingGit }, config(extra))
+  const result = await publisher.apply(intent(await subjectOf(artifacts, work)))
+  return { result, seen }
+}
+const holdsToken = (seen: { env: Record<string, string> }[]) => seen.some((s) => Object.values(s.env).some((v) => v.includes('Authorization')))
+
+test('a remote whose host only looks like github.com has no forge and gets no token header', async () => {
+  for (const url of ['https://notgithub.com/a/b.git', 'https://example.org/github.com/a/b.git', 'https://github.com.evil.org/a/b.git', 'not a url']) {
+    const { result, seen } = await recordedApply(url, { repository: undefined })
+    assert.equal((result.detail as { forge?: string }).forge, 'none', url)
+    assert.ok(!holdsToken(seen), url)
+    assert.equal(calls.length, 0, url)
+  }
+})
+
+test('with repository set, a remote off github.com gets no token header', async () => {
+  const { seen } = await recordedApply('https://git.example.org/a/b.git', {})
+  assert.ok(seen.some((s) => s.args[0] === 'push'))
+  assert.ok(!holdsToken(seen))
+})
+
+test('github.com remotes in https, ssh and scp-like form are GitHub with their owner/name', async () => {
+  for (const url of [
+    'https://github.com/tester/scratch.git',
+    'ssh://git@github.com/tester/scratch.git',
+    'git@github.com:tester/scratch.git',
+    'https://GitHub.com/tester/scratch',
+  ]) {
+    const { result, seen } = await recordedApply(url, { repository: undefined })
+    const detail = result.detail as { forge?: string }
+    assert.notEqual(detail.forge, 'none', url)
+    assert.equal(holdsToken(seen), url.startsWith('https://'), url)
+    assert.ok(
+      calls.some((c) => c.includes('/repos/tester/scratch/')),
+      url,
+    )
+  }
+})
+
 test('without merge: true, apply never calls the merge endpoint', async () => {
   fresh()
   const artifacts = store()

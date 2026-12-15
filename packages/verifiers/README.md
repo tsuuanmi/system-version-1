@@ -317,13 +317,13 @@ A named path, a credential included, is readable by every check, and checks have
 approved, and they read the install's `current` link and ask the Host on its socket, which the Sandbox hides. Its `HOME`
 is its scratch directory.
 
-### `research.citation-check` (version 10)
+### `research.citation-check` (version 11)
 
 - **Accepts:** `file` (the Worker's `sources` output).
 - **Criteria:** `citation-criteria@1`: at least 1 source, quotes of at least 8 characters, 20 s fetch timeout, 2 MiB per
-  page, and `minConfirmedRatio` (0 to 1, default 0.5), plus `minWordMatch` (0.8) for `citations-v2` to `citations-v7`.
+  page, and `minConfirmedRatio` (0 to 1, default 0.5), plus `minWordMatch` (0.8) for `citations-v2` to `citations-v8`.
   **`citations-v1` (exact match) was removed on 2026-11-16:** asking for it refuses the Work at admission, naming the
-  known criteria; criteria already pinned to it (or to any name but v2 to v7, or without `minWordMatch`) give an
+  known criteria; criteria already pinned to it (or to any name but v2 to v8, or without `minWordMatch`) give an
   `error` verdict, never a pass, so a Work pinned to v1 cannot be retried. `work replay` reads events only and keeps
   working.
 - **Format:** `{"answered": "full"|"partial"|"none", "sources": [{"id", "url", "quote", "claims": [..]}]}` (`answered`
@@ -380,6 +380,7 @@ is its scratch directory.
   `application/json`, `application/xml`, any `+xml` or `+json`; a PDF is not read), or when its status is 300 to 399
   and it has no `Location`. A missing or unparseable Content-Type stays readable. A body longer than `maxBytes` is cut there, and a source whose quote is not confirmed in the part read is unreadable (`error`: `page cut at <maxBytes> bytes`); a quote confirmed in the part read stays confirmed. The page text is decoded with the charset the response names (a byte order mark, else the `charset` of Content-Type, else for HTML a `<meta>` charset in the first 1024 bytes, else UTF-8; an unknown label reads as UTF-8), and `contentHash` stays the hash of the raw bytes. Entities decode in one pass (numeric ones and the common named ones), and a quote is normalised as text, never as markup: its `<...>` is kept, for the minimum length and for matching.
 - **`citations-v7`** (verifier version 10; v2 to v6 are unchanged; `research.yaml` and so `canary.yaml` pin it): v6, except that with at least one readable source and a confirmed ratio below `minConfirmedRatio` the verdict is `fail` (cause `below-ratio`, same reason) instead of `inconclusive`, so the Workflow's retry reopens the Worker. With no readable source it stays `inconclusive` (`unreadable`).
+- **`citations-v8`** (verifier version 11; v2 to v7 are unchanged; no bundled Workflow pins it yet, by the Q0 rule: citepdf-pin): v7, except that a source whose response media type is `application/pdf` has its text extracted by a PDF-to-text tool and its quote matched on that text by v7's rule. The tool is the verifiers Config `pdfToText` (default `pdftotext`, found on PATH; poppler-utils) run with no shell on the bytes already fetched (so within `maxBytes`), under the Config backstop `pdfToTextTimeoutSeconds` (default 600). A missing tool, a non-zero exit, a timeout or no text makes the source unreadable with an `error` (`pdf: pdftotext not found`, `pdf: pdftotext exited 1`), never a fail. The result's `extractor` records the first line `<tool> -v` printed.
   - HTTP 4xx/5xx or a fetch error makes a source unreadable: neither confirmed nor wrong. The ratio is over the readable
     sources; with none readable the verdict is `inconclusive`.
   - **Verdicts:** `fail` for a malformed file or an incomplete report; `pass` when the confirmed ratio of the readable

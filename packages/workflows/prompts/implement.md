@@ -47,6 +47,12 @@ those files itself from the git diff and records them with your reasons
 (or "no reason given") in the Work and the pull request; a changed test
 is disclosed, it does not stop the Work.
 
+When the Item contradicts an existing test, or can only be met by deleting
+or weakening a test that pins an invariant (an assertion loosened, a case
+removed, a check skipped), change no test. End with the final result
+`blocked` and a reason that names the test and the contradiction. This is
+durable (output contract), not scaffolding.
+
 If your input has a base, your working directory is the base branch's
 current tip, because the publish of your previous change was refused (a
 conflict or failing checks on the merge): re-apply your previous change on it (git

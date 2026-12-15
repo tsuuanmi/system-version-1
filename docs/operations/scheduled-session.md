@@ -68,7 +68,7 @@ Schedule) is a file `~/.system/schedules/<name>.yaml` (under `SYSTEM_INSTALL` wh
 | `at` | One or more systemd calendar expressions (a string or a list); each is checked with `systemd-analyze calendar` when that is on the `PATH`. |
 | `workflow` | `kind: work` only, required: the name of the Workflow. |
 | `repository` | `kind: work` only, optional: an absolute path (or `~/...`). |
-| `questions` | `kind: work` only, required: a non-empty list of non-empty strings. |
+| `questions` | `kind: work` only, required: a non-empty list of non-empty strings; `{base}` needs `repository`. |
 | `maxParallel` | Optional: the most Works the pass runs at once. |
 | `checkAt` | Optional: one calendar expression, the time of the check before a pass (below). |
 
@@ -103,7 +103,10 @@ Enable a timer with `systemctl --user enable --now system-schedule-<name>.timer`
 ### kind: work
 
 `system items carry --schedule <file>` on a work Schedule fires once: it takes `questions[next % length]`, stores a Task whose
-instructions are that question as written (with `repository` when the Schedule names one), submits one Work of the bundled
+instructions are that question as written (with `repository` when the Schedule names one; every `{base}` in a question is
+replaced by the full SHA of the Task's base, the fetched tip of the repository's integration branch, so a report's quotes name
+a commit; a Schedule that uses `{base}` without `repository` is refused when the file is parsed; the firing asks `task.new`
+once for the base, then stores the Task with that commit as `ref`, so the base and the text hold the same commit), submits one Work of the bundled
 `workflow` on it and runs it, then prints `{ schedule, question, work }` and exits 0. It does not wait for the Work, claims no
 Item and merges nothing; read the report with `system work show <id>`.
 

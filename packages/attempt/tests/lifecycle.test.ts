@@ -449,12 +449,13 @@ test('setup runs after prepare and before the turn, is skipped for a linked work
   assert.deepEqual(stopped.order, ['setup'])
 })
 
-test('a setup longer than the stall limit that keeps reporting output is not a stall, a silent one is', async () => {
+test('a setup longer than the stall limit that keeps reporting output is not a stall, a silent one is', async (t) => {
   const attempt = await setupAttempt()
-  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  // The stall clock runs on mocked timers, ticked by the setup: a loaded machine cannot stretch a gap between two reports past the limit.
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const printing = await attempt(
     async (_dir, o) => {
-      for (let i = 0; i < 12; i++) o.activity?.(), await wait(20)
+      for (let i = 0; i < 12; i++) o.activity?.(), t.mock.timers.tick(20)
       return { ran: ['install'] }
     },
     { stallMs: 100 },
@@ -464,9 +465,10 @@ test('a setup longer than the stall limit that keeps reporting output is not a s
 
   const silent = await attempt(
     (_dir, o) =>
-      new Promise((resolve) =>
-        o.signal?.addEventListener('abort', () => resolve({ failed: { check: 'install', reason: 'install (stopped)' } }), { once: true }),
-      ),
+      new Promise((resolve) => {
+        o.signal?.addEventListener('abort', () => resolve({ failed: { check: 'install', reason: 'install (stopped)' } }), { once: true })
+        t.mock.timers.tick(100)
+      }),
     { stallMs: 100 },
   )
   assert.deepEqual(silent.order, ['setup'])

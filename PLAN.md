@@ -13,7 +13,7 @@ use System on real Software Development and Scientific Research tasks and
 fix what they reveal, before new features. The gate a release passes to be
 called a stable release, its frozen scope and its window are in
 [stability.md](docs/requirements/stability.md); the window has not started.
-Ideas from RES-0025 to RES-0035 stay research: none is an open Item, and
+Ideas from RES-0025 to RES-0033 and RES-0057 stay research: none is an open Item, and
 this note authorizes no Work.
 
 - [Product Charter](docs/requirements/purpose.md) (which holds the MVP scope), [accepted ADRs](docs/decisions/README.md)
@@ -112,7 +112,7 @@ code, unused abstractions, duplicated tests, docs that restate others), and the 
 Sonnet code review's Standards axis also checks the code against Charter items 8, 11 and 12.
 A milestone closes only when every failure class that recurred 3 or more times in its range (`system work report --since <milestone start>`, `recurringClasses`) has a root-cause Item or a recorded reason in the milestone's section (rc-1).
 
-Checks per Work (RES-0018, Item chk-reuse-1): before reuse, 2026-11-26 (29 merged Works), median 3.7 min and p90 14.3 min. After: not yet measured; reuse applies only
+Checks per Work (RES-0057 section 3.5, Item chk-reuse-1): before reuse, 2026-11-26 (29 merged Works), median 3.7 min and p90 14.3 min. After: not yet measured; reuse applies only
 where a pass with byte-identical inputs exists (a retry of a reopened step, a Work on a base already checked), so the after figure is taken with
 `system work report` over the Works merged since this Item and recorded here with the Work count, next to the before.
 
@@ -192,6 +192,7 @@ CT log) are in [PLAN.md at `4f6cb24`](https://github.com/tsuuanmi/System/blob/4f
 
 ### RB and later decisions
 
+- i-213 (operator, 2026-12-15): removed, not reproduced and did not recur. A web Account's second tab ended the open stage only by its backstop on 2026-12-14 (work:0ba39a01, work:1efe91b0, work:cc296818; the canary's work:987d5fde). Two Works could not reproduce it on a fake Site and changed nothing (work:58ad2a34, work:b0409d9c), and the canary passed on every web Account at each of its 8 runs after it. A recurrence opens a new Item with the trace of the run.
 - i-127 (operator, 2026-12-13): commands that wait on a Work exit 130 on Ctrl-C (was 0) and 69 when the Host does not answer (was 6; 1 for no unit or no answer). Exit 6 is gone. Scripts must change 6 to 69 and 0-after-interrupt to 130; the Work's own codes 0, 1, 3, 4, 5 are unchanged.
 - revertstore-2 (2026-12-10): the refused-revert rehearsal (`--add-record-key`, added by revertstore-1) was removed: it took 261 s of the `upgrade` check (test file 122 s before, 421 s after); the read-back after the revert stays.
 - RB: the unattended-scale spike (isolation in section 0) comes after the Items still open in `.system/items/`. The
@@ -582,7 +583,7 @@ CT log) are in [PLAN.md at `4f6cb24`](https://github.com/tsuuanmi/System/blob/4f
       *Trigger: the required checks exceed their time budget (Charter 12). Risk: the smoke tests boot the Host through
       `system` and load plugins dynamically, so an import graph misses dependencies.*
 - [ ] A check-run planner inside the required-checks Verifier (`packages/verifiers/src/checks.ts` `verify` holds three
-      strategies in one closure). *Trigger: `verifiers.test.ts` blocks a change, after dp-6 has taken its "flaky" rule.*
+      strategies in one closure). *Trigger: `required-checks.test.ts` blocks a change, after dp-6 has taken its "flaky" rule.*
 - [ ] Adaptive routing only on a measured need, such as quota exhaustion.
 - [ ] A fixed set of reproducible failure scenarios to compare System versions. *Trigger: a change to a retry or
       recovery rule that needs a before/after comparison the Host's records cannot give.*
@@ -591,7 +592,7 @@ CT log) are in [PLAN.md at `4f6cb24`](https://github.com/tsuuanmi/System/blob/4f
 - [ ] Website Worker: a repair turn in the same chat when the model leaves out an output block (about 6%; WW6m, not
       decided); a long-lived Chrome per Account; a second Site; `digest`. *Trigger: measurement asks for it.*
 - [ ] The verifier's timeout and leftover-process handling on Ubuntu 26.04: a timed-out check reports exit 137, and three
-      tests in `packages/verifiers/tests/verifiers.test.ts` fail there. CI is pinned to `ubuntu-24.04` until then.
+      tests in `packages/verifiers/tests/required-checks.test.ts` fail there. CI is pinned to `ubuntu-24.04` until then.
       *Trigger: install-1, or an operator machine on 26.04.*
 - [ ] Jev (TypeSafe AI) or another hosted decision model as a Classifier backend. *Trigger: the economy-model Classifier
       fails cls-2's gate; first confirm its data retention terms and verify the report's citations.*

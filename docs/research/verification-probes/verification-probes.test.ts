@@ -1,7 +1,7 @@
 /**
- * Verification probes of RES-0034: each test builds one small fixture and asserts the verdict the real verifiers give it at this
+ * Verification probes of RES-0057: each test builds one small fixture and asserts the verdict the real verifiers give it at this
  * commit. Every asserted verdict is a `pass` the fixture's stated requirement does not deserve, so a test that fails here means the
- * behaviour changed and RES-0034 must be re-read. Nothing gates on this file: no check runs it (it is outside `scripts/test-sets.ts`).
+ * behaviour changed and RES-0057 must be re-read. Nothing gates on this file: no check runs it (it is outside `scripts/test-sets.ts`).
  * Run from the repository root, after `corepack pnpm install` and `corepack pnpm build`:
  *   node --import ./packages/testing/support/clean-git-env.mjs --test docs/research/verification-probes/verification-probes.test.ts
  */
