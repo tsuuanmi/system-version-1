@@ -109,7 +109,7 @@ install -D gitleaks ~/.local/bin/gitleaks
 ## Stop, restart, status
 
 ```
-systemctl --user stop system       # SIGTERM: the Host stops and exits 0
+systemctl --user stop system       # SIGTERM: the Host stops and exits 0 (1, with `stop failed: ...` logged, if closing failed)
 systemctl --user restart system
 systemctl --user status system
 ```
