@@ -53,6 +53,16 @@ test('prompts/implement.md tells the Worker to build before writing the test and
   assert.match(text, /build before\s+writing the test[\s\S]*a failure to load or to compile is not\s+that reason[\s\S]*when the red was not seen/)
 })
 
+test('prompts/implement.md tells the Worker to end `blocked`, changing no test, when the Item contradicts a test or needs a pinned test weakened, and marks it durable (output contract)', async () => {
+  const { readFileSync } = await import('node:fs')
+  const text = readFileSync(join(bundledWorkflowsDir(), 'prompts/implement.md'), 'utf8').replace(/\s+/g, ' ')
+  assert.match(
+    text,
+    /contradicts an existing test[\s\S]*weakening a test that pins an invariant[\s\S]*change no test[\s\S]*final result `blocked`[\s\S]*names the test and the contradiction/,
+  )
+  assert.match(text, /durable \(output contract\), not scaffolding/)
+})
+
 test('plan.yaml proposes Item YAML only: Anchors, entry or entryNone, and no STATUS.md line grammar (i-28)', async () => {
   const { readFileSync } = await import('node:fs')
   const text = readFileSync(join(bundledWorkflowsDir(), 'plan.yaml'), 'utf8').replace(/\s+/g, ' ')
