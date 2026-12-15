@@ -39,9 +39,9 @@ interface ServeHostOptions {
 }
 
 export interface ServingHost {
-  /** The exit status once the Host has stopped: `UPGRADE_EXIT` after an upgrade, 0 after `stop`. */
+  /** The exit status once the Host has stopped: `UPGRADE_EXIT` after an upgrade, 0 after `stop`, 1 after a `stop` that failed. */
   exited: Promise<number>
-  /** Stop: close the server (so no operation arrives), then the Host core, which refuses what is left and releases the lock. */
+  /** Stop: close the server (so no operation arrives), then the Host core, which refuses what is left and releases the lock. Never rejects: a failure is logged and `exited` is 1. */
   stop(): Promise<void>
 }
 
@@ -76,10 +76,18 @@ export async function serveHost(options: ServeHostOptions): Promise<ServingHost>
   const exited = new Promise<number>((resolve) => {
     finish = resolve
   })
+  // Called without awaiting by the signal handler and the row's disposer, so it never rejects: a failure is logged and the exit
+  // status is 1, never reported as stopped. Nothing is retried; the lock, if the core did not release it, goes with the process.
   const stop = () =>
     (stopping ??= (async () => {
-      await served.close()
-      await options.host.close()
+      try {
+        await served.close()
+        await options.host.close()
+      } catch (error) {
+        options.log(`stop failed: ${error instanceof Error ? error.message : String(error)}`)
+        finish(1)
+        return
+      }
       options.log('stopped')
       finish(0)
     })())
