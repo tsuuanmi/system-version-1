@@ -176,6 +176,28 @@ from the defect records; it has not grown since, though 51 current records have 
 | Rule-guided Codex review, required custom findings | 98% against 58.3% without rules (no precision given) | [OpenAI](https://developers.openai.com/blog/custom-code-review-rules-for-codex) |
 | Specification-to-oracle gap audit | 89.2% precision, 92.9% recall; 25 of 98 milestones depend on a name or path the specification does not state | [arXiv 2610.30635](https://arxiv.org/abs/2610.30635) |
 
+**Model verifiers in general** (2026-12-15, Work `2c067b32`; it failed its citation check on lane B, whose quotes came
+from a PDF, so only lane A's figures are kept, and those from PDFs are unconfirmed and marked so):
+
+- Raw agreement overstated Cohen's kappa by 33 to 41 points on MT-Bench across 21 judges; a judge's rank moved up to
+  14 places between benchmarks; test-retest above 0.95 coexisted with position bias
+  ([Reliability without Validity](https://arxiv.org/abs/2606.19544)).
+- A rubric judge marked a failed criterion satisfied up to 50% more often on its own output
+  ([self-preference](https://arxiv.org/abs/2604.06996)); judges agreed with each other (about 0.35) more than with
+  people (0.27 to 0.32), so model consensus is not confirmation
+  ([Microsoft Research](https://www.microsoft.com/en-us/research/publication/the-geometry-of-llm-as-judge-why-inter-llm-consensus-is-not-human-alignment/)).
+- Stronger generators leave errors that are harder to detect
+  ([ICLR 2026](https://proceedings.iclr.cc/paper_files/paper/2026/hash/ea21628f0fc0de542373be4c88343478-Abstract-Conference.html));
+  verifiers accept correct solutions far more reliably than they reject wrong ones (unconfirmed, PDF).
+- Reliability-weighted ensembles beat unweighted votes ([Weaver](https://hazyresearch.stanford.edu/blog/2025-06-18-weaver));
+  selective evaluation with abstention reached over 80% human agreement at about 80% coverage (Trust or Escalate,
+  ICLR 2025; unconfirmed, PDF).
+- Verifier's Law ([Jason Wei](https://www.jasonwei.net/blog/asymmetry-of-verification-and-verifiers-law)) is a
+  hypothesis about training on checkable tasks, not a law that a model judges its own work well; it names fact-checking
+  a long essay as a task where checking is as hard as writing.
+- What keeps value as models improve, per both lanes: executable checks (property tests, proof checkers, runtime
+  assertions) and evidence bound to the exact Artifact; what loses it: one prompt judge as the only gate.
+
 What it says for System (Hypothesis): a critic is a partial detector whose quality is specific to its cases, so it is
 scored on System's own Escaped defects for false acceptance as well as false alarms; a review finds what is in what it
 reads, and the G class is in the Item line, not the diff.
@@ -309,6 +331,13 @@ State as read from `dev` at `2c4e0fe1` on 2026-12-15. "Trigger" quotes PLAN sect
 | Model review step in a separate optional Workflow | Specification | RES-0018, RES-0019 | PLAN trigger: an Escaped defect a review of the diff would have caught (section 4: 9 such) |
 | Property-based and formal verification | Specification | RES-0018 | waits for an Escaped defect of its kind |
 | Grow the review eval set with each Escaped defect | all | RES-0020 | open (3 cases) |
+| Pin `citations-v7` in `research-lanes` and `synthesise`; a `citations-v8` that reads the text of a PDF | Interpretation | 2026-12-15 (section 5) | open; graded "do" on 2026-12-15 |
+| Two lanes of `research-lanes` on two Providers (a second Account with `research.lane`) | Interpretation | ADR-0044 decision 4 | the operator's profile; open |
+| `implement.md` names the `blocked` final result for a requirement that conflicts with the tests | Specification | ImpossibleBench (section 7) | open; graded "do" |
+| Measure once: red-first and removed assertions over merged `develop` commits | Specification | RES-0051 P4, V-02 | open; graded "measure before building" |
+| Retire `citations-v2` to `v4` and `v6` as `v1` was; split `verifiers.test.ts` | - | AGENTS.md, Charter 11 | open, after the pin moves |
+| New verdict values (`tampered`, `abstain`, `oracle_conflict`) | - | 2026-12-15 research | rejected: `inconclusive`, `error`, `stale` and `failure` carry them; a `verdict@1` change costs two releases |
+| A rubric judge that may accept | - | 2026-12-15 research | rejected: ADR-0013 decision 1, ADR-0044 decision 3 |
 
 ## 12. Not established
 
