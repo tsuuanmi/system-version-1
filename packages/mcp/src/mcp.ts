@@ -469,6 +469,15 @@ const offersTasks = (message: Request): boolean => {
   return !!capabilities?.extensions && typeof capabilities.extensions === 'object' && TASKS in capabilities.extensions
 }
 
+/** -32021 MissingRequiredClientCapability (basic/index) for a request that needs Tasks, with the `data.requiredCapabilities` it MUST carry, built by the SDK. */
+const tasksNotOffered = (method: string): { code: number; message: string; data?: unknown } => {
+  const missing = new MissingRequiredClientCapabilityError(
+    { requiredCapabilities: { extensions: { [TASKS]: {} } } },
+    `${method}: the client did not offer the ${TASKS} extension on this request`,
+  )
+  return { code: missing.code, message: missing.message, data: missing.data }
+}
+
 /** The MCP server of one connection: a client of the Host opened on its first call (`open`, as `home`'s caller). */
 export function createMcpServer(
   home: string,
@@ -784,14 +793,7 @@ export function createMcpServer(
       return { result: { resultType: 'task', ...taskOf(id, record, now, now) } }
     }
     if (!message.method.startsWith('tasks/')) return undefined
-    if (!offersTasks(message)) {
-      // -32021 MissingRequiredClientCapability (basic/index) with the `data.requiredCapabilities` it MUST carry, built by the SDK.
-      const missing = new MissingRequiredClientCapabilityError(
-        { requiredCapabilities: { extensions: { [TASKS]: {} } } },
-        `${message.method}: the client did not offer the ${TASKS} extension on this request`,
-      )
-      return { error: { code: missing.code, message: missing.message, data: missing.data } }
-    }
+    if (!offersTasks(message)) return { error: tasksNotOffered(message.method) }
     if (message.method !== 'tasks/get' && message.method !== 'tasks/cancel') return undefined
     const taskId = message.params?.taskId
     if (typeof taskId !== 'string' || !taskId) return refuse(-32602, `${message.method}: taskId must be a Work ID`)
@@ -1016,6 +1018,15 @@ function stdioTransport(
       }
       if (message.method === 'subscriptions/listen' && (message.params?.notifications as SubscriptionFilter | undefined)?.resourceSubscriptions !== undefined) {
         await wrapper.send({ jsonrpc: '2.0', id: message.id, error: { code: -32602, message: NO_RESOURCE_SUBSCRIPTIONS } })
+        return undefined
+      }
+      // Tasks "Task Status Notifications": a listen naming `taskIds` from a client that did not offer Tasks MUST get -32021 (the SDK drops the key).
+      if (
+        message.method === 'subscriptions/listen' &&
+        (message.params?.notifications as { taskIds?: unknown } | undefined)?.taskIds !== undefined &&
+        !offersTasks(message)
+      ) {
+        await wrapper.send({ jsonrpc: '2.0', id: message.id, error: tasksNotOffered(message.method) })
         return undefined
       }
     }
