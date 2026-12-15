@@ -49,6 +49,7 @@ doneWhen:
       after, in the result), every one passes, and no file under tests/ is over
       1200 lines
 tier: standard
+workflow: maintain
 invariants:
   - no test name, assertion or fixture value changes
   - no source file under packages/verifiers/src changes
