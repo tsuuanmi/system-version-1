@@ -812,15 +812,16 @@ async function heldSubmit(gated: 'work.submit' | 'work.show' = 'work.submit') {
   const answer = (id: number) =>
     new Promise<any>((resolve) => (got.find((r) => r.id === id) ? resolve(got.find((r) => r.id === id)) : replies.set(id, resolve)))
   let next = 0
-  const send = (method: string, params: Record<string, unknown>, tasks: boolean): number => {
+  /** Sends a request; `id` reuses one already sent (a client breaking JSON-RPC), else the next. */
+  const send = (method: string, params: Record<string, unknown>, tasks: boolean, id?: number): number => {
     const meta = {
       'io.modelcontextprotocol/protocolVersion': '2026-07-28',
       'io.modelcontextprotocol/clientInfo': { name: 'raw', version: '0' },
       'io.modelcontextprotocol/clientCapabilities': tasks ? { extensions: { 'io.modelcontextprotocol/tasks': {} } } : {},
     }
-    next += 1
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: next, method, params: { ...params, _meta: meta } })}\n`)
-    return next
+    if (id === undefined) id = next += 1
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params: { ...params, _meta: meta } })}\n`)
+    return id
   }
   const cancel = (requestId: number) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId } })}\n`)
   const close = async () => {
@@ -912,6 +913,44 @@ test('a cancelled tasks/get stops waiting for the Host and gets no late answer',
       false,
       JSON.stringify(raw.got.find((r) => r.id === get)),
     )
+  } finally {
+    await raw.close()
+  }
+})
+
+test('two requests that reuse one id each keep their own cancel: a cancel ends only the newer, and the earlier is answered once', {
+  timeout: 120_000,
+}, async () => {
+  const raw = await heldSubmit('work.show')
+  try {
+    const id = raw.send('tasks/get', { taskId: 'no-such-work' }, true)
+    raw.send('tasks/get', { taskId: 'no-such-work' }, true, id)
+    await raw.reached
+    // The id names the newest request; the earlier one is not touched.
+    raw.cancel(id)
+    raw.release()
+    await raw.answer(raw.send('tools/list', {}, false))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await raw.answer(raw.send('tools/list', {}, false))
+    const answers = raw.got.filter((r) => r.id === id)
+    assert.equal(answers.length, 1, JSON.stringify(answers))
+    assert.equal(answers[0].error?.code, -32602)
+  } finally {
+    await raw.close()
+  }
+})
+
+test('cancelled and answered Tasks requests leave no pending entry: after many, a later request is still answered at once', { timeout: 120_000 }, async () => {
+  const raw = await heldSubmit('work.show')
+  try {
+    const ids = Array.from({ length: 20 }, () => raw.send('tasks/get', { taskId: 'no-such-work' }, true))
+    await raw.reached
+    for (const id of ids.slice(0, 10)) raw.cancel(id)
+    raw.release()
+    await raw.answer(raw.send('tools/list', {}, false))
+    for (const id of ids.slice(10)) assert.equal((await raw.answer(id)).error?.code, -32602)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.equal(raw.got.filter((r) => ids.slice(0, 10).includes(r.id)).length, 0)
   } finally {
     await raw.close()
   }
