@@ -375,12 +375,15 @@ describe('verify', { concurrency: true }, () => {
 
   test("a hung check's output tails are check-output blobs named by its check-run@2, and work trace shows them", async () => {
     // A wrapper runs `node --test` with spawnSync over a hung first file and much later output: the interrupt kills the wrapper at once.
+    // On the base (no NOTE.md) the wrapper passes at once: the 12,000 tests took about 7 s on one CPU, so under the smoke's parallel
+    // load the base's two runs also passed the 8 s timeout and the Work was held as inconclusive (exit 3), not failed.
     const files: Record<string, string> = {
       'wrap.mjs':
-        "import { spawnSync } from 'node:child_process'\nimport { readdirSync } from 'node:fs'\n" +
+        "import { spawnSync } from 'node:child_process'\nimport { existsSync, readdirSync } from 'node:fs'\n" +
+        "if (!existsSync('NOTE.md')) process.exit(0)\n" +
         "const files = readdirSync('t').sort().map((f) => `t/${f}`)\n" +
         "process.exit(spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit' }).status ?? 1)\n",
-      // Only the change (it adds NOTE.md) hangs: the base passes, so the timeout is the change's.
+      // Only the change (it adds NOTE.md) hangs, so the timeout is the change's.
       't/a-hang.test.mjs':
         "import { test } from 'node:test'\nimport { existsSync } from 'node:fs'\n" +
         "test('hangs', () => existsSync('NOTE.md') ? new Promise(() => setInterval(() => {}, 1000)) : undefined)\n",
