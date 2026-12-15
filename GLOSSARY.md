@@ -78,8 +78,9 @@ _Avoid_: persona, agent type
 
 **Authority**:
 Who may call an operation: the Operator (approve, deny, verify again,
-release), at a terminal or through a client that asks the person at every
-call (ADR-0036), a caller session (submit, claim, store an Intent, wait for a sign-in, ask whether a credential is set), or a
+release), at a terminal or through a client that asks the person at every call
+(ADR-0036; ADR-0039's form elicitation is accepted, not built), or, while `approval.confirm: false` is set, a caller session the
+Operator has delegated that decision to (ADR-0045); a caller session (submit, claim, store an Intent, wait for a sign-in, ask whether a credential is set), or a
 Worker (no Host operation: it only writes its outputs). Declared once for
 each operation. The Operator may delegate release to a caller session.
 _Avoid_: permission, role (a Role is a Workflow capability), scope
@@ -110,6 +111,15 @@ _Avoid_: domain as a controller branch, coding and non-coding
 **Intent**:
 What the operator wants, settled with a caller session and stored as an Artifact before any Item carries it out. It says the outcome and why, and is not itself checkable; the Items made from it name it, so every result can be traced back to what was wanted. A changed Intent is a new Intent.
 _Avoid_: idea, prompt, request
+
+**Outcome**:
+The target condition of an Intent: what the operator wants to be true. It
+is not an Artifact, and not the sum of its Works' Verdicts: a Work's result
+is accepted by its Verdicts and an Item is done by its Work, which is
+evidence for the Outcome, not proof of it. System neither records nor
+accepts an Outcome; an Intent-level acceptance record would need its own
+ADR, Authority and evidence criteria ([Vision](docs/requirements/vision.md)).
+_Avoid_: result (a Work's), done (an Item's)
 
 **Item**:
 A planned piece of a project's work, with a stable ID in the project's
@@ -263,9 +273,12 @@ with no Worker step, as its own Work.
 _Avoid_: salvage, rescue, manual merge
 
 **Approval**:
-A human's yes or no on what a held Work or a release awaits; the only one of
-these that lets a Work go on. It is given at a terminal or through a caller's
-confirmation prompt, and the way it came is recorded.
+The Operator's yes or no on what a held Work or a release awaits; the only one of
+these that lets a Work go on. A person confirms it at a terminal or through a
+client's per-call prompt (ADR-0036; a form, ADR-0039, is accepted, not built); while `approval.confirm: false` is
+set, the calling session gives it under the Operator's delegation (ADR-0045),
+which is not a per-call human confirmation. Its channel is recorded, not
+whether a person was asked.
 _Avoid_: decision, sign-off
 
 **Gate path**:
@@ -327,6 +340,13 @@ A caller session started on a schedule, with no operator present, that picks
 Ready Items and carries them through Works within fixed limits; it never
 approves or writes Items, and it releases only a commit the Operator approved.
 _Avoid_: night run, night session, bot, autopilot
+
+**Caller**:
+A session or program that asks the Host for operations on the Operator's
+behalf: an interactive session through `system mcp`, the `system` CLI, or
+the Scheduled session. It picks Items and submits Works (ADR-0012); the
+client it runs in (an app) keeps no Work state.
+_Avoid_: client (the app a caller runs in), agent, Worker
 
 **Schedule**:
 What the Operator writes down on one machine for a Scheduled session: when it
