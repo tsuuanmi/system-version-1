@@ -946,6 +946,9 @@ test('cancelled and answered Tasks requests leave no pending entry: after many, 
     const ids = Array.from({ length: 20 }, () => raw.send('tasks/get', { taskId: 'no-such-work' }, true))
     await raw.reached
     for (const id of ids.slice(0, 10)) raw.cancel(id)
+    // The Host runs in this process: released before the server has read the cancels, it may answer first, and a cancel that comes
+    // after the answer is (rightly) too late. An answered tools/list, sent after the cancels on the same stream, shows they were read.
+    await raw.answer(raw.send('tools/list', {}, false))
     raw.release()
     await raw.answer(raw.send('tools/list', {}, false))
     for (const id of ids.slice(10)) assert.equal((await raw.answer(id)).error?.code, -32602)
