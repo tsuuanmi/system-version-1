@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { Artifacts } from '@system/artifacts/contract'
+import { ITEM_KIND, itemSchema } from '@system/work/contract'
 import { memoryArtifacts, memoryWorkTable } from '../../testing/support/memory.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git, gitRaw, makeRepo } from '../../testing/support/repo.ts'
@@ -52,7 +53,7 @@ after(() => rmSync(root, { recursive: true, force: true }))
 const CITATION_CHECK_KIND = { kind: 'citation-check', schemaVersion: 1 } as const
 const citationCheckSchema = { safeParse: (data: unknown) => ({ success: true, data }) } as never
 
-const memory = () => memoryArtifacts({ ...TASK_KIND, content: taskSchema }, { ...GIT_TREE_KIND, content: gitTreeSchema })
+const memory = () => memoryArtifacts({ ...TASK_KIND, content: taskSchema }, { ...GIT_TREE_KIND, content: gitTreeSchema }, { ...ITEM_KIND, content: itemSchema })
 function repo(): string {
   return makeRepo({ tmp: root, files: { 'README.md': 'base\n' } }).dir
 }
@@ -69,17 +70,18 @@ function account(runtime: 'claude-code' | 'codex', extra: Partial<Account> = {})
   }
 }
 
-async function task(artifacts: Artifacts, instructions: string, repository?: string, item?: string): Promise<string> {
+async function task(artifacts: Artifacts, instructions: string, repository?: string, item?: string, itemFile?: Record<string, unknown>): Promise<string> {
   const producer = { type: 'operator' as const, ref: 'tester' }
   let base: string | undefined
   if (repository) {
     const tree = await snapshot(repository)
     base = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
   }
+  const context = itemFile ? [(await artifacts.put({ ...ITEM_KIND, content: itemFile, classification: 'local-private', producer })).id] : []
   return (
     await artifacts.put({
       ...TASK_KIND,
-      content: { instructions, ...(base ? { base } : {}), ...(item ? { item } : {}) },
+      content: { instructions, ...(base ? { base } : {}), ...(item ? { item } : {}), ...(context.length ? { context } : {}) },
       inputs: base ? [base] : [],
       classification: 'local-private',
       producer,
@@ -1506,11 +1508,11 @@ test('the attempt carries the summary System computed from the whole output', as
   assert.equal(result.summary?.runtime, 'claude-code')
 })
 
-async function messageOf(instructions: string, item?: string): Promise<{ message: string; attempt: string }> {
+async function messageOf(instructions: string, item?: string, itemFile?: Record<string, unknown>): Promise<{ message: string; attempt: string }> {
   const { artifacts } = memory()
   const repository = repo()
   const worker = agentWorker(account('claude-code'), artifacts, processSpawner, join(root, `attempts-msg-${Math.random().toString(16).slice(2)}`))
-  const req = request({ task: await task(artifacts, instructions, repository, item) }, ['change'])
+  const req = request({ task: await task(artifacts, instructions, repository, item, itemFile) }, ['change'])
   const result = await worker.run(req)
   assert.equal(result.status, 'succeeded', result.reason)
   const message = gitRaw(repository, 'log', '-1', '--format=%B', treeOf(artifacts, result.outputs.change!).commit)
@@ -1523,6 +1525,18 @@ test('a commit for a Task that names an Item says which Item: subject and Item t
   assert.equal(subject, 'web-5: Show the Item in the commit')
   const trailers = execFileSync('git', ['interpret-trailers', '--parse'], { input: message, encoding: 'utf8' })
   assert.equal(trailers, `Item: web-5\nWork: work:test\nAttempt: ${attempt}\n`)
+})
+
+test("ADR-0050: an Item's commit subject is its title from the Task's item@1, not the instructions' first line", async () => {
+  const instructions = 'FAKE:edit Carry out Item web-5 (.system/items/web-5.yaml):\n\nid: web-5\n'
+  const item = (id: string, title: string) => ({ id, title, goal: 'g', anchors: [], files: [], tests: [], doneWhen: [], entryNone: 'n' })
+  const { message, attempt } = await messageOf(instructions, 'web-5', item('web-5', 'Show the title in the commit.'))
+  assert.equal(message.split('\n')[0], 'web-5: Show the title in the commit')
+  assert.ok(!message.includes('.system/items/'), message)
+  const trailers = execFileSync('git', ['interpret-trailers', '--parse'], { input: message, encoding: 'utf8' })
+  assert.equal(trailers, `Item: web-5\nWork: work:test\nAttempt: ${attempt}\n`)
+  const other = await messageOf('FAKE:edit\n## Goal\nThe goal line.', 'web-5', item('web-6', 'Another Item'))
+  assert.equal(other.message.split('\n')[0], 'web-5: The goal line', "another Item's title is not taken")
 })
 
 test('a commit for a Task that names no Item keeps the old message', async () => {

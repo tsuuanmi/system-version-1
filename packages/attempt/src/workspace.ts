@@ -24,7 +24,7 @@ import { readSafe, type RefusalCause } from './safe-read.ts'
 import { isIntegrated, linkDependencies, type Dependencies } from './dependencies.ts'
 import { addWorktree, captureTree, git, removeWorktree } from '@system/git'
 import type { Conversation, GitTreeContent, Task, WorkerRequest } from '@system/work'
-import { CONVERSATION_KIND, GIT_TREE_KIND, TASK_KIND, writesRepository, pin } from '@system/work/contract'
+import { CONVERSATION_KIND, GIT_TREE_KIND, ITEM_KIND, TASK_KIND, writesRepository, pin } from '@system/work/contract'
 
 export interface Workspace {
   root: string
@@ -40,6 +40,8 @@ export interface Workspace {
   instructions?: string
   /** The Item the Task names, if any. */
   item?: string
+  /** That Item's title, from the `item@1` Artifact of the Task's context (ADR-0050 decision 1). */
+  itemTitle?: string
   /** Name -> where the agent finds it, for the prompt. */
   listed: { name: string; where: string }[]
   /** The Task's context files, listed under their own notice. */
@@ -126,7 +128,14 @@ export async function prepare(
         ws.item = task.item
         if (task.base && !ws.base) ws.base = artifacts.requireContent<GitTreeContent>(task.base, GIT_TREE_KIND.kind)
         ws.listed.push({ name, where: 'the instructions above' })
-        for (const [i, id] of (task.context ?? []).entries()) await writeContext(artifacts, ws, `context-${i + 1}`, envelopeOf(artifacts, id))
+        for (const [i, id] of (task.context ?? []).entries()) {
+          const context = envelopeOf(artifacts, id)
+          if (task.item && context.kind === ITEM_KIND.kind && context.schemaVersion === ITEM_KIND.schemaVersion) {
+            const item = (context.content as { id?: unknown; title?: unknown } | undefined) ?? {}
+            if (item.id === task.item && typeof item.title === 'string') ws.itemTitle = item.title
+          }
+          await writeContext(artifacts, ws, `context-${i + 1}`, context)
+        }
       } else if (envelope.blob) {
         checkSize(`input ${name}`, envelope.blob.bytes)
         const path = join(ws.inputs, name)
@@ -205,12 +214,15 @@ function goalLine(instructions: string): string {
   return from.find((l) => l !== '' && !(heading >= 0 && l.startsWith('#'))) ?? ''
 }
 
-/** The commit message: for a Task that names an Item, `<item>: <goal line>` and an `Item:` trailer before `Work:` and `Attempt:`. */
+/**
+ * The commit message: for a Task that names an Item, `<item>: <title>` (ADR-0050 decision 1; the goal line when the Task's
+ * context holds no `item@1` of that Item) and an `Item:` trailer before `Work:` and `Attempt:`.
+ */
 function commitMessage(ws: Workspace, request: WorkerRequest, slot: string): string {
   const trailers = `Work: ${request.workId}\nAttempt: ${request.attemptId}`
   if (!ws.item) return `system: ${request.stepId} output ${slot}\n\n${trailers}`
   const prefix = `${ws.item}: `
-  let text = goalLine(ws.instructions ?? '').replace(/\s+/g, ' ')
+  let text = (ws.itemTitle ?? goalLine(ws.instructions ?? '')).replace(/\s+/g, ' ').trim()
   if (prefix.length + text.length > SUBJECT_MAX) {
     const room = text.slice(0, SUBJECT_MAX - prefix.length + 1)
     const space = room.lastIndexOf(' ')
