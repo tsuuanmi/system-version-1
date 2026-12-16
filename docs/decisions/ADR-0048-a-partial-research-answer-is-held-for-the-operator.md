@@ -4,12 +4,13 @@ type: decision
 status: accepted
 date: 2026-12-16
 summary: "A new criteria version citations-v9 checks the quotes of a research answer that declares itself partial and, when they hold, gives an inconclusive Verdict (cause partial-answer) that holds the Work for the operator's approve or deny, never a pass; v7 and v8 keep failing a partial answer, and a Work keeps the criteria it was pinned with."
-related: [ADR-0003, ADR-0004, ADR-0013, ADR-0028, RES-0057, RES-0059]
+related: [ADR-0003, ADR-0004, ADR-0013, ADR-0028, ADR-0036, ADR-0045, RES-0057, RES-0059]
 ---
 
 # A partial research answer is held for the operator
 
-**Accepted by the operator 2026-12-16; not implemented yet** (Items i-225, then i-226). It answers D-01 of
+**Accepted by the operator 2026-12-16; point 3 amended the same day.** `citations-v9` is on `dev` (i-225, pull
+request #1420), and so is its pin in `research.yaml` (i-226, pull request #1421). Neither is released yet. It answers D-01 of
 [RES-0059](../research/RES-0059-user-needs-and-external-tools.md#verified-outcomes-reading-end-to-end-runs-against-the-needs-r6):
 no Verdict changes until i-225 ships.
 
@@ -35,6 +36,37 @@ no Verdict changes until i-225 ships.
 - An `inconclusive` Verdict already means "held for the operator": an accept step holds the Work on it
   (`next-move.ts:239-262`), only a human approves it (ADR-0004 decision 11; `system approve`, a terminal and one typed
   confirmation, `packages/cli/src/cli.ts:308-312`), and a model may give it but never accept (ADR-0013).
+- **"Only a human approves" names a caller type, not a confirmation of each decision** (clarified 2026-12-16 at the
+  operator's request; nothing below is changed by it). The same hold can also be decided by the `approval.decide` tool of
+  `system mcp` (ADR-0036). The Host refuses an agent caller on an operation of the Operator's Authority
+  (`packages/host-protocol/src/index.ts:464`) and records the decision as `caller.type: human` with
+  `channel: mcp` and the client's name and version (`packages/work/src/record.ts:17-23`, the `decided` event at
+  `:324-330`). Under ADR-0045, a profile with `approval.confirm: false` lists `approval.decide` without
+  `anthropic/requiresUserInteraction` (`packages/mcp/src/mcp.ts:292-293`, `:595`). The calling session then decides
+  with no per-call prompt, and the stored event does not say whether a prompt was shown. So a decision recorded as a
+  human's is made by a caller the Host accepts as human; with `approval.confirm: false`, no person need have confirmed that
+  particular decision.
+- **Decided by the operator on 2026-12-16** (a decision card, option "the session may approve"): with
+  `approval.confirm: false`, a session's `approval.decide` over `system mcp` (a human caller, channel `mcp`) is a valid
+  approval or denial of a Work held on `partial-answer`, as of any other held Work. Nothing else changes: no code, no
+  added check on the Host, no new key in a stored record. The operator turned down two other options:
+  - refusing an approval over MCP for such a hold while `approval.confirm` is `false`;
+  - recording whether the client showed a prompt.
+
+  Turning the per-call prompt back on is ADR-0045 decision 4.
+- **This is an exception to ADR-0013 decision 1, and it is stated here as one.** ADR-0013 says that a model "never
+  accepts". With `approval.confirm: false`, the session that approves the hold is a model acting as a caller. It runs under
+  the operator's standing delegation (ADR-0045), with no per-call human action. So the operator's choice above is an
+  **operator-authorized caller delegation exception**:
+  - It covers the approval of a held Work by a caller session over `system mcp`. ADR-0045 already allows that for every
+    held Work, so this record does not widen it.
+  - It is not a proof that a person confirmed the particular decision.
+  - It does not let a model *verifier* return `pass`. `citations-v9` never passes a partial answer, and ADR-0013 still
+    holds for every verifier and check.
+  - It keeps every existing limit: the Operator socket, the `approval.clients` allowlist, and the other `approval`
+    switches. The Host still refuses an agent caller.
+  - It ends with ADR-0045's switch: with `approval.confirm` back to `true`, each such approval again has a per-call
+    prompt.
 
 ## Decision
 
@@ -48,11 +80,17 @@ no Verdict changes until i-225 ships.
      report answers part of the question and how many quotes were confirmed. It is never `pass`.
    - `"none"`, a missing `"answered"` and any other problem stay `fail`, cause `sources-file`, as in v8.
 2. **Nothing is accepted without the operator.** `research.yaml` has no `inconclusive: fail`, so the Work is held
-   ("inconclusive verification needs an operator decision") and the operator approves or denies it with the existing
-   `system approve` or deny. There is no new verdict value, no new approval channel, no new record kind and no change
+   ("inconclusive verification needs an operator decision") and it is approved or denied through the existing paths
+   (`system approve` or deny at a terminal, or `approval.decide`, with the limitation in Context). There is no new verdict value, no new approval channel, no new record kind and no change
    to the Work ledger. A retry does not follow `inconclusive`, so the repeated attempt of E2E-2 is not paid.
-3. **Pins move by the Q0 rule.** The release that carries v9 adds it to `KNOWN_CRITERIA`; the next release pins it,
-   first in `research.yaml` only, with a new Workflow version and `prompts/investigate.md` saying that a partial answer
+3. **v9 and its pin ship in one release** (amended by the operator on 2026-12-16 on a decision card, option "keep
+   the pin, amend ADR-0048"; the first text put the pin in the release after). This follows the precedent of
+   `citations-v4` and `citations-v5`. The Q0 test allows it through one N-1 line
+   (`packages/verifiers/tests/criteria-pins.test.ts:103-105`), and that line is removed once the release that adds v9
+   is the last release. Why it is taken as safe: the Q0 rule exists because `system update` checks a release with the
+   running Host's verifiers (`packages/workflows/README.md`, the Q0 rule). That check uses the code checks of
+   `verify.yaml`, not `research.citation-check`. On the previous release, a `research` Work uses that release's own
+   bundled `research.yaml` (v7 or v8). This is an inference from the README and the tests; it was not run. v9 is pinned in `research.yaml` only, with a new Workflow version and `prompts/investigate.md` saying that a partial answer
    whose quotes hold is held for the operator. `research-lanes.yaml` and `synthesise.yaml` keep v8 until a held partial
    answer has been seen on the Host.
 4. **History is unchanged.** v7 and v8 keep their rule; a stored Verdict and a Work pinned to them read as before. v9 is

@@ -4,7 +4,7 @@ type: research
 status: active
 date: 2026-12-15
 summary: The operator's needs (control from any device, several machines, Accounts, providers and projects, parallel work, recovery, Intent to verified outcome) matched to what System does today with source anchors, and Orca, T3 Code, Paradev, Paseo and Herdr re-read at their 2026-12-15 heads - every need is met, decided or out of the frozen scope, so no integration is proposed; reuse paths that need no System code and the triggers that reopen each tool are listed.
-related: [ADR-0005, ADR-0007, ADR-0012, ADR-0016, ADR-0020, ADR-0023, ADR-0036, ADR-0040, ADR-0043, ADR-0045, RES-0015, RES-0017, RES-0025, RES-0053, RES-0057]
+related: [ADR-0005, ADR-0007, ADR-0012, ADR-0016, ADR-0020, ADR-0023, ADR-0036, ADR-0040, ADR-0043, ADR-0045, ADR-0048, ADR-0049, RES-0015, RES-0017, RES-0025, RES-0053, RES-0057]
 ---
 
 # Operator needs and external tools: what to reuse, integrate or build (2026-12-15)
@@ -206,6 +206,174 @@ No row has **[X]** evidence from this research.
 N7's real settings are the Host profile's: reading them is a private step on the Host, and only aggregate counts
 (attempts with and without the Sandbox) belong in this public repository.
 
+## Verified outcomes: reading end-to-end runs against the needs (R6)
+
+The operator's directive R6 (2026-12-15) moves from conformance to validation: does System turn a real request into a
+verified, recoverable deliverable? Thread B runs the end-to-end scenarios (E2E-1, software development in System;
+E2E-2, research in DNA) and Thread A maps Intent to Work. This section is how their findings are read against N1 to
+N10. It holds a method, the measurement sources, and a ledger of deficiencies. Both runs ended on 2026-12-15 (below); rows
+marked *pre-E2E* came from the evidence above before the runs.
+
+### Method for one deficiency
+
+1. Name the user-facing problem and the need (N1 to N10) it hurts.
+2. Measure its effect on completion, reliability or operator effort, from the run's own records (next table). A metric
+   the run did not record is "not measured", never estimated.
+3. Look for a System capability that already exists and was not used (a config row, a Workflow, a CLI or MCP call).
+4. Look for DSH/Cordis, MCP, ACP, git, `ssh` or an existing package that solves it.
+5. Only then a narrow external capability, through the need gates above.
+6. Compare the cost of reuse with the cost of keeping custom code.
+7. Recommend the smallest change and its rollback.
+
+Priority, as R6 defines it: **P0** correctness or security (wrong authority, lost Work, unsafe replay, unverified
+acceptance, credential isolation failure); **P1** a real workflow blocked despite available resources; **P2**
+repeated friction; **P3** optional. Within a priority, rank by correctness, user value, verified-outcome gain, reuse of
+existing mechanisms, then implementation and maintenance cost. A passing unit test is not an end-to-end outcome.
+
+### Where each metric comes from
+
+| Metric (R6 section 7) | Source in System | Needs it informs |
+|---|---|---|
+| Verified completion, and its criteria | the Work's terminal event and its verdicts, bound to the Artifact and criteria version (`work show`) | N10 |
+| Time from Intent to first admitted Work | the Intent's record (`intent_new`) to the Work's first event `at` | N9 (Thread A) |
+| Time from admitted Work to verified completion | the Work's first and terminal events `at` | N8, N10 |
+| Operator interventions | `system work report`: operator acts, `unassistedRate`, retries, cancels, decisions ([accounts-and-workers.md](../operations/accounts-and-workers.md)) | N1, N2, N9 |
+| Attempts and retries; time waiting for a slot; rate-limited attempts | `system work report`: `waitedForSlotMs`, `rateLimitedAttempts` | N4, N5 |
+| Failed verifications; Outside failures by cause | `system work report` `failures` (`packages/work/src/outside.ts`) | N8, N10 |
+| Recovery and reconciliation events | the Work's events after a Host restart; effect reconcile outcomes (`unknown`, `absent`, `applied`) | N8 |
+| Token, compute or API cost | the attempt's `usage`, `costUsd` where the Runtime reports it (`packages/work/src/record.ts:64-79`); `unknown` otherwise | N4, N5 |
+| Confinement of each attempt | the attempt's `scope.sandbox` (`packages/work/src/record.ts:43`), reported in aggregate | N7 |
+| Held time before the operator's decision | `terminal` event `held` / `hold: approval` to the Approval | N2 |
+| Evidence completeness | Artifacts the deliverable cites, against those the Work recorded | N10 |
+| Manual steps that could be eliminated | Thread A's gap matrix, the steps marked "not necessary for authority" | N9 |
+
+### Deficiency ledger
+
+| ID | Need | User-facing problem | Evidence | Measured effect | Unused System capability | Standard or package | Narrow external candidate | Smallest change and rollback | Priority |
+|---|---|---|---|---|---|---|---|---|---|
+| K1 *pre-E2E* | N7 | An unattended CLI attempt may run unconfined when its Account lacks `sandbox: true` | `packages/runtime-cli/src/index.ts:120` [S] | not measured: share of E2E attempts with `scope.sandbox` unset | `sandbox: true` per Account; `scope.sandbox` per attempt | bubblewrap via DSH (ADR-0023) | none | set `sandbox: true` on the Accounts that run unattended (config; rollback: unset); no code | **P0 only if** the operator's policy requires the Sandbox for unattended attempts and one ran without it; the Sandbox is opt-in (ADR-0016, ADR-0023), so a missing flag alone is not a violation. In E2E every reported attempt ran in `bwrap` |
+| K2 *pre-E2E* | N2 | A held Work waits unseen | `packages/schedule/src/notify.ts:6` [S] | not measured: held→decision time in E2E | the pass notifier's transport | — | none | none until measured; then the existing transport for Work state | P2 candidate |
+| K3 *pre-E2E* | N1 | No form confirmation for an Approval (ADR-0039 accepted, not shipped) | no `elicitInput` in `packages/mcp/src` [S] | not measured: approvals in E2E that needed a terminal | the per-call prompt (ADR-0036) and ADR-0045 delegation | MCP elicitation in the pinned SDK (#1393's audit) | none | none unless E2E shows an approval that could not be given from a phone; then P1 | P3, P1 on evidence |
+| K4 *pre-E2E* | N3 | The Mac Mini runs nothing | ADR-0047 proposed, gates unrun | not measured | Linux Machines (ADR-0040) | `ssh` | none | ADR-0047's gates, after the operator's decision | P3 (preference) |
+| A1 *pre-E2E* | N9 | Nobody records whether an Intent's outcome was reached; the operator judges by reading | RES-0061 (pull request #1407), gap matrix "Intent outcome" [S] | not measured | `items.query --intent` lists an Intent's Items and Works | — | none | an Intent-level acceptance record needs its own ADR (architecture gap); nothing before the operator decides | P2 candidate; needs an ADR |
+| A2 *pre-E2E* | N9 | No time from Intent to first admitted Work, or to its last Item done | RES-0061 "Measure the journey" [S] | the gap is the measurement itself | `items.query` already holds `intent` and `admittedAt` | — | none | two durations in an existing report, no new record; rollback: revert | P2; prerequisite for measuring N9 in E2E |
+| A3 *pre-E2E* | N9 | A failed Work on a stale Anchor needs the caller to rewrite the Item by hand | RES-0061 "After a failed Work" [S] | not measured: rewrites per agreed Item | the `stale` Anchor result | — | none | propose the Anchor fix; the rewrite stays the caller's | P2 candidate |
+| B0 *pre-E2E, confirmed as D-05* | N8, N10 | The Item chosen for E2E-1 (i-10) failed twice before (2026-12-11, `work:b4b6f400`, `work:f7df474c`): `unit` and `smoke` reached their 1800 s backstop and `docs` asked for a waiver | reported by the standards thread from the Host; not re-read here | two Works without a verified result | the backstop is config (`.system/checks.yaml:98,129`), not a constant | — | none | wait for E2E-1 (`work:188fe19c`): if it repeats, the cause decides (load, a hung test, or a too-narrow backstop) | P1 if E2E-1 repeats it |
+| D-01 E2E-2 | N10 | An honest partial research answer gets no citation evidence at all: `citations-v7` fails on `"answered": "partial"` before it reads any source, and the one automatic retry repeats the same partial answer | `work:b4a164e4` FAILED; citations verdict `sha256:c9583fa4…`; rule at `packages/verifiers/src/citations.ts:626-627` [S]; retry `packages/workflows/research.yaml:12` [S] | no verified deliverable; the retry cost about 0.42 USD of 0.75 USD for the same result | the partial report and its 9 sources are stored as Artifacts | — | none | a new criteria version that checks the quotes of a partial answer and records the verdict as partial (never "full"), or no retry when the Worker declares partial; `research.yaml` already pins `citations-v8` on `dev`, and v8 keeps the same "full" rule (`packages/verifiers/src/citations.ts:626-627`), so that pin does not solve it; the partial verdict stays visibly distinct from "full", the quotes are checked, and nothing unverified is published; rollback: the new criteria version stays beside v8, and a Work already pinned keeps the criteria it was pinned with ; E2E-2 pinned v7 because the Host runs the release of `main`, whose `research.yaml` (version 12) pins v7, while `dev` (version 13, i-219) pins v8; no unit test covers `"partial"` or `"none"`, only the smoke test `packages/testing/smoke/verify.test.ts:895-913` [T]. Decided: [ADR-0048](../decisions/ADR-0048-a-partial-research-answer-is-held-for-the-operator.md) (accepted 2026-12-16; i-225 and i-226 are on `dev`, neither released; see Deliverable D, P1 item 3) | **P1**: `research` is a qualified Workflow in the frozen scope |
+| D-02 E2E-2 | N10 | Paywalled sources cannot be read by the Worker | `work:b4a164e4` report lists 9 uncertain points, mostly a paywalled full text | the answer stays partial | the report's uncertainty list | — | none | none: recording the uncertainty is the correct behaviour | none (working as intended) |
+| D-03 E2E-2 | N1 | A permission the operator grants in the Claude Code client is not seen by System | `system work report`: `operatorTouches 0` with one client-side grant | operator effort under-counted by one per such grant | — | — | none | none in code: [accounts-and-workers.md](../operations/accounts-and-workers.md) already says conversation with a caller session is not counted; state it next to any E2E metric | P3 (documented limit) |
+| D-04 E2E-2 | N9 | The research ran as a Task with no Item, because no research Item was open and the brief forbade new ones | Thread B's report | no Item or Intent ties the result to the operator's goal | `item.new`, `intent.new` | — | none | none: an authority choice of the brief, not a defect; RES-0061's journey applies | none |
+| D-05 E2E-1 | N9, N10 | An under-scoped Item leaves tests that fail at once: the confirmed cause of the fast failures in E2E-1, **not** of its `unit` timeout (D-06) | `work:188fe19c` FAILED; i-10 lists 4 files, 15 use the bundled `checks.yaml`; deleting it fails 11 tests in `packages/work/tests/{host,slots,effects,upgrade,workflow}` and `packages/host/tests/workflow-file` (#1410 comment 7755621878); leftovers `packages/work/tests/effects.test.ts:487-490`, `packages/host/tests/workflow-file.test.ts:23-24` still name `checks.yaml` [S] and fail in milliseconds without it (reproduced by the standards thread on the Host, not here); i-10's `files` at `.system/items/i-10.yaml:19-28` [S] | 3 failed Works on i-10 (2 on 2026-12-11, E2E-1); E2E-1 alone 2 h 21 min | the operator's Item rewrite; A3's stale-Anchor proposal | — | none | rewrite i-10 (operator); a scope proposal that classifies each reference is on pull request #1407 (comment 7755645378), waiting for the operator; new risk it names: a Workflow file on the operator's Host with `uses: checks.yaml` breaks too; rollback: the Item file's history | **P1**, resolved: the revised scope (#1413) plus one automatic reopen gave a verified Work in E2E-1 run again |
+| D-06 E2E-1 | N8, N10 | The `unit` check ran into its 1800 s backstop (exit 124) although the tests it should have failed on fail in milliseconds. **Cause diagnosed** by the standards thread on pull request #1410 (comment 7755621878): tests in `packages/work/tests/slots.test.ts:350-353` and `host.test.ts` start a Host and throw before closing it, so their file process lives on and `node --test` waits for it until the backstop | Verdict `sha256:a63f4d82…`: only `unit` failed, exit 124; reproduced in a cloud container, not on the Host: dev with `checks.yaml` deleted hangs to its backstop before the fix and ends in 27 s after, with the same 11 failing tests both times; the 33 "interrupted" files match the Host's check output | about 60 min per round, two rounds; the Verdict said only "timed out" while 11 real failures were in the output, and the Host kept the last 16 KiB, which shows 1 of them | the check's stored output | `node --test --test-force-exit` | none | #1410: `--test-force-exit` for the `unit` check and the `test` script (every test still runs); red-first `scripts/tests/unit-affected.test.ts`; rollback: revert. Not fixed there: the base run of `unit` prints `no package`, so its "base passes" is empty; tests that do not close a Host in `finally` | **P1**, fixed on `dev` (#1410, `21715ae0`); confirmed in use by E2E-1 run again (`unit` 82-99 s) |
+| D-07 E2E-1 | N10 | The attempt's worktree path is not in the Work record | Thread B's report | none on the result | the change Artifact is the evidence (ADR-0003) | — | none | none: by design | P3 |
+| D-08 E2E-1 | — | `system work report` has no `--json` flag although its output is JSON | Thread B's report | one failed call | — | — | none | say it in the command's help | P3 |
+
+### What the two runs measured
+
+**Source: the operator's Host, as reported by the standards thread on pull request #1406 (comment 7744595850), copied
+from `system work show`, `trace` and `report`. Not independently reproduced:** the raw Work, Attempt and Artifact
+records stay on the Host because they hold local paths, so the IDs below are an audit trail a reader can ask the Host
+for, not content checked here.
+
+| Metric | E2E-1 (System, i-10, `develop`) | E2E-2 (DNA, research, no Item) |
+|---|---|---|
+| Verified completion | **no**: `integrate.checks` failed twice; last Verdict `sha256:a63f4d82…` bound to change `sha256:48ff5275…` | **no**: citations Verdict `sha256:c9583fa4…`, `answered: partial` |
+| Intent to first admitted Work | not measured (A2: no report gives it) | not applicable (no Intent recorded) |
+| Admitted to terminal | 2 h 21 min (dispatch after 6 s) | 8.3 min |
+| Operator interventions | 0 in System; held 0 | 0 in System (`operatorTouches`); 1 permission grant in the client, which System does not count (D-03) |
+| Attempts and retries | 4 attempts, 1 automatic reopen | 3 attempts, 1 automatic reopen |
+| Failed verifications | 2 | 1 (the second attempt ended blocked) |
+| Recovery or reconciliation events | none; `integrate.publish` did not run after the fail, no branch pushed | none |
+| Cost | about 0.56 USD of model use (two implement attempts) plus about 127 min of checks | about 0.75 USD |
+| Confinement (`scope.sandbox`) | `bwrap` on every attempt reported | `bwrap` on every attempt reported |
+| Evidence completeness | Verdict subject is the exact last change; the attempt's worktree path is not recorded (D-07) | partial report and 9 sources **stored**; **none checked**: the verifier stops at `answered: partial` before reading any source (`packages/verifiers/src/citations.ts:625-646`) |
+
+The two target runs as first reported: **0 of 2 verified** (E2E-1 run again is recorded separately below). A separate cohort, every Work on the Host from 15:30Z to 18:00Z (other
+sessions' Works included), had 8 Works and 6 verified, with `change:citations: sources-file` recurring twice; it is
+not a measure of the two scenarios.
+
+### E2E-1 run again (R7)
+
+**Source: the operator's Host, as reported by the standards thread on pull request #1406 (comment 7758057283). Not
+independently reproduced.** i-10 with its revised scope (pull request #1413, approved by the operator) ran as
+`work:7c09b149` on `develop`, from `dev` at `a4e3ddc`, on a Host carrying #1410.
+
+| Metric | E2E-1 run again |
+|---|---|
+| Verified completion | **yes**: `integrate.checks` passed 16/16; Verdict `sha256:2147f98a…` bound to change `sha256:340a119a…` (commit `839120ce`), the commit published to `dev` through pull request #1415 |
+| Admitted to terminal | 35 min (dispatch after 6 s) |
+| Operator interventions | 0 in System (held 0); 1 permission grant in the client, not counted (D-03) |
+| Attempts and retries | 4 attempts, 1 automatic reopen: the first check failed on 2 smoke files the revised scope still missed, and the reopen fixed them in 11 min |
+| `unit` check | 82 s and 99 s, all tests passed, against three earlier runs stopped at 1800 s (D-06 fixed in use) |
+| Cost | about 0.51 USD |
+| Confinement | `bwrap` on each implement attempt reported |
+
+So the two target runs stand at **1 of 2 verified**: E2E-1 now is. E2E-2 has no rerun on the operator's Host. The
+`partialhold` smoke test of pull request #1420 ran on a test Host, so it is not a real-Host result. E2E-2 waits for a
+release that carries `citations-v9` and its pin. Still open from
+this run, each P2: the base run of `unit` checks no package; the Host keeps only the last 16 KiB of check output, so the
+change run's package list was lost; `operatorTouches` does not count client permission grants (D-03); a stale comment
+naming `checks.yaml` at `packages/workflows/develop.yaml:2`.
+
+### Deliverable D (prioritized next steps)
+
+**P0: none observed in these two traces.** That is a narrow observation, not a proof that no correctness or security
+defect exists: in the two reported runs nothing unverified was published, `integrate.publish` did not run after a
+failed verdict, every reported attempt ran in `bwrap`, and no replay was seen.
+
+**P1, three items that run in parallel, not a sequence** (ordered by correctness, user value, verified-outcome gain,
+reuse, cost):
+
+1. **End the `unit` check when its tests end (D-06). Done.** Root cause reproduced (cloud container), fix verified in use by E2E-1 run again. Diagnosed: a test that throws before
+   closing its Host keeps its file process alive. Fixed on `dev` by pull request #1410 (`--test-force-exit`, merged at `21715ae0`). Acceptance:
+   its red-first test, in which a leaking failing test ends the run failed and named, well before the backstop.
+   Rollback: revert. Follow-ups, not in #1410: the base run of `unit` checks no package, and tests should close a Host
+   in `finally` (both P2, open).
+2. **Rescope Item i-10 (D-05). Done** for i-10: the operator approved the revised scope (#1413) and E2E-1 run again was
+   verified. Scope discovery that misses real users stays a P2 family (A3). The operator's act was: `.system/items/i-10.yaml:19-28` names 4 files, and at
+   least two tests outside them still use `checks.yaml`. Acceptance: an operator-reviewed revision of i-10 whose
+   `files` cover every user that `git grep` finds. This removes the fast failures; on its own it does **not** make
+   E2E-1 verified; the Host also needs a release that carries #1410. Rollback: the Item file's history.
+3. **What a partial research answer earns (D-01): decided; `citations-v9` and its pin on `dev`, not released.** i-225 was
+   merged at `282a354f` (pull request #1420, `work:da6a1566`; Host report). **Release compatibility, decided:** i-226 was also merged into
+   `dev`, at `efdfdefd` (pull request #1421), so `research.yaml:22` pins `citations-v9` in the release that adds it,
+   while `main` still pins v7 and does not know v9. The first text of ADR-0048 point 3 put the pin one release later.
+   On 2026-12-16 the operator chose to keep the pin and amend point 3, following the v4/v5 precedent. The Q0 test
+   allows it through `packages/verifiers/tests/criteria-pins.test.ts:103-105`, an N-1 line removed after that release.
+   Green CI is not proof that the previous release accepts the pin. The reason it is safe is an inference, not a run,
+   and the N-1 case (a Host on the release before reading this release) is still to be rehearsed before the release.
+   The operator accepted
+   [ADR-0048](../decisions/ADR-0048-a-partial-research-answer-is-held-for-the-operator.md) on 2026-12-16, and amended
+   its point 3 the same day so that i-225 and i-226 ship in one release: `citations-v9` checks the quotes of a partial answer and, where v8 would pass, gives `inconclusive`
+   (cause `partial-answer`), which holds the Work for `system approve` or deny (or `approval.decide`; see the ADR's
+   clarification on what a recorded human decision proves); never `pass`, no new
+   verdict value, no retry. Expected gain: the evidence E2E-2 lost and its repeated attempt. Acceptance: the failing-first
+   unit and smoke tests the ADR lists. Rollback: pin v8 again; a Work keeps the criteria it was pinned with.
+
+**P2** (repeated friction or missing measurement):
+
+4. Two durations in an existing report, from `items.query`'s `intent` and `admittedAt` (A2): the Intent-to-Work
+   metric R6 asks for cannot be measured without it.
+5. Propose the fix of a stale Anchor after a failed Work (A3); D-05 is the same family (an Item whose `files` miss
+   real users).
+6. N2 stays unmeasured: neither run held a Work (K2).
+
+**P3** (documented limits or optional): D-03 client-side grants not counted; D-07 worktree path not recorded (by
+design the change Artifact, not a mutable path, is the evidence, ADR-0003); D-08 `system work report` has no `--json`
+flag because its output is already JSON (say so in its help); K3 ADR-0039 form; K4 Mac (ADR-0047 gates); N5 API.
+
+**Not proposed:** an Intent-level acceptance record (A1) waits for the operator's decision on its own ADR. None of
+D-01 to D-08 is met by Orca, T3 Code, Paradev, Paseo or Herdr; no external integration follows from these runs.
+
+**Next validation:** E2E-1 was run again and verified (section above). Once a release on the Host carries i-225 and i-226, run E2E-2 again and
+report the same table.
+
+**Item storage.** [ADR-0049](../decisions/ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md) (accepted, pull
+request #1416) moves Items into the Host store. Its Host-side store (i-223, pull request #1424) and its consumers with
+gate G1 (i-224, pull request #1426) are on `dev`. They are **not released**, and no repository on the operator's Host is
+migrated. Every Item named here (i-10, i-225, i-226) was written as a file in `.system/items/`, which stays until the
+migration stage ADR-0049 sets.
+
 ## Not verified
 
 - Every external statement beyond each tool's README, docs pages, package manifests and the source paths named in
@@ -213,5 +381,6 @@ N7's real settings are the Host profile's: reading them is a private step on the
 - Whether a Work's own held or failed state notifies anything today beyond the scheduled pass line (a search of
   `packages/` found only `notify.ts`).
 - The N2 measurement: it needs the Host's store.
+- The E2E metrics in "Verified outcomes" are Thread B's, from the Host; not re-run here. D-06's cause was reproduced in a cloud container (#1410), not on the Host.
 - Use of N3 on a real Machine: the tests above run with stand-ins, not on a second computer.
 - Herdr's way of classifying working, blocked and idle: its concepts page does not say.
