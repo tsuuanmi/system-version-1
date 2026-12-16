@@ -15,6 +15,7 @@ and 2 (the Host never picks, picking is a caller's act) are unchanged.
 | Decision | Replaced or amended by |
 |---|---|
 | 3. Items stay in STATUS.md | where Items live: [ADR-0033](ADR-0033-items-are-schema-files.md), one `.system/items/<id>.yaml` per Item; Items are still written by reviewed changes and their state is still derived |
+| 3. Items written by reviewed changes in each repository | replaced by [ADR-0049](ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md): Items are `item@1` Artifacts in the Host's store, written by `item.new` and `item.update`; their state is still derived |
 
 ## Context
 
