@@ -44,9 +44,15 @@ no Verdict changes until i-225 ships.
   `anthropic/requiresUserInteraction` (`packages/mcp/src/mcp.ts:292-293`, `:595`). The calling session then decides
   with no per-call prompt, and the stored event does not say whether a prompt was shown. So a decision recorded as a
   human's is made by a caller the Host accepts as human; with `approval.confirm: false`, no person need have confirmed that
-  particular decision. Whether a `partial-answer` hold must require such a confirmation even when `approval.confirm` is
-  `false` is **not decided here**. It is an open operator decision. Until it is made, this ADR claims no more than the
-  existing approval rules give.
+  particular decision.
+- **Decided by the operator on 2026-12-16** (a decision card, option "the session may approve"): with
+  `approval.confirm: false`, a session's `approval.decide` over `system mcp` (a human caller, channel `mcp`) is a valid
+  approval or denial of a Work held on `partial-answer`, as of any other held Work. Nothing else changes: no code, no
+  added check on the Host, no new key in a stored record. The operator turned down two other options:
+  - refusing an approval over MCP for such a hold while `approval.confirm` is `false`;
+  - recording whether the client showed a prompt.
+
+  Turning the per-call prompt back on is ADR-0045 decision 4.
 
 ## Decision
 
