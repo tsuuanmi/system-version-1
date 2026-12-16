@@ -3,7 +3,7 @@ id: ADR-0051
 type: decision
 status: accepted
 date: 2026-12-16
-summary: "A website Account may send a turn as the web app's own request, from the page its Chrome already has open, instead of typing into the composer and reading the rendered answer; built inside `@system/runtime-web` behind `ask`, described in the Site's map, beside the UI turn and never replacing it; Gemini first, a paired trial on a test account before any real Work; porting gemini-app2api's app protocol and running it as a daemon are rejected."
+summary: "A website Account's answer may be read from the answer stream its own page already receives, passively, instead of from the rendered page; the prompt is still typed and sent through the UI; built inside `@system/runtime-web` behind `ask`, described in the Site's map, run first beside the page read on the same attempts; Gemini first. Amended the day it was accepted: a request of System's own (the first decision) would need the page to mint anti-abuse tokens, which the brief forbids. Porting gemini-app2api's app protocol and running it as a daemon are rejected."
 related: [ADR-0005, ADR-0026, ADR-0031, ADR-0044, RES-0060, RES-0064, RES-0065]
 ---
 
@@ -12,7 +12,9 @@ related: [ADR-0005, ADR-0026, ADR-0031, ADR-0044, RES-0060, RES-0064, RES-0065]
 **Accepted 2026-12-16 by the operator; not implemented.** The operator asked on 2026-12-16 to call Gemini "like an API"
 the way gemini-app2api does, alongside the browser and not instead of it, built by System itself (in
 `@system/runtime-web` or a package of its own) rather than by running gemini-app2api. Nothing of it was installed or
-run. On 2026-12-16 the operator chose P1 below over P2 and P0 alone, then accepted this record the same day.
+run. On 2026-12-16 the operator chose P1 below over P2 and P0 alone and accepted this record; the same day a passive
+capture showed P1 needs page-made anti-abuse tokens, and the operator chose the amended decision below (a passive read
+of the answer stream).
 
 ## Context
 
@@ -54,7 +56,7 @@ expands authority), and adds a second credential store against decision 2. A pac
 too: the Account, its session, slots, health, evidence and failure mapping are `runtime-web`'s, and a second package
 would hold a second copy of them (RES-0064 verdict: no new package).
 
-## Decision
+## Decision as first accepted (superseded the same day by the amended decision)
 
 1. **Inside `ask`, beside the UI turn.** A Site's map may describe a request path in a new optional section (its
    endpoint, request template and the positions it reads the answer, sources and model from). No Site is named in code.
@@ -78,7 +80,7 @@ would hold a second copy of them (RES-0064 verdict: no new package).
 
 ## Consequences
 
-- A quick Gemini attempt could drop from about 30 s to about 18-20 s: the stages the request replaces (`mode`,
+- (First decision, superseded.) A quick Gemini attempt could drop from about 30 s to about 18-20 s: the stages the request replaces (`mode`,
   `observe`, `model`, `insert`, `send`, `read`) take about 11.8 s at p50, while `launch`, `open` and `auth` (about
   3.8 s) still run (read-only analysis on the Host, 2026-12-16). Reading the answer as text also
   removes the page's fence rendering, the cause of most past "no output block" failures.
@@ -103,8 +105,34 @@ cookie or token was copied. Only shapes were kept, all values redacted.
 - So decision 1 cannot be carried out as written. A request of System's own would need the page's code to mint an
   anti-abuse token for it, which is the provider-restriction bypass the brief forbids. Reading the stream the page
   already receives needs no request and keeps the rule of `network.ts:2-4`.
-- The operator is asked to choose: amend decisions 1-3 to a passive read of the answer stream (the prompt still sent
-  through the UI), stop the request path, or keep the record unchanged.
+- The operator chose (2026-12-16) to amend the decision to a passive read of the answer stream, the prompt still sent
+  through the UI, over stopping the path or keeping the record.
+
+## Decision as amended (2026-12-16)
+
+1. **The answer may come from the page's own stream.** A Site's map may describe, in a new optional section, the
+   response of the page that carries the answer (a URL pattern, like the map's `network` patterns), its framing and
+   decoding, and where the answer's Markdown, the conversation id, the served model and its sources sit. No Site is
+   named in code. An Account opts in; without it nothing changes.
+2. **Passive only.** The engine listens to responses the page receives; it sends no request of its own, makes or reads
+   no token, and copies no cookie. The rule of `network.ts:2-4` stands. The prompt is composed and sent through the UI
+   as today, so the compose lock, `send_unknown` and every rule about a send are unchanged.
+3. **The page read stays.** When the stream is not seen, does not decode by the map, or ends without a whole answer,
+   the attempt reads the page as today: it is the same turn, so nothing is sent again.
+4. **Shadow first.** Until the operator switches an Account over, the stream is decoded beside the page read on the
+   same attempts and both are recorded with whether they match; the page read stays the answer. This needs no extra
+   prompt. The operator switches an Account once the match rate meets a threshold they set.
+5. **A stream that stops decoding is `ui_drift`** when the page read fails too (ADR-0031 decision 3); when only the
+   stream fails, the attempt goes on from the page and the evidence records the drift.
+6. **The record says where the answer came from.** A new key in `web-evidence@1` and the new map section each take
+   two releases: one that reads them, then one that writes them (AGENTS.md).
+7. **Gemini first.** ChatGPT's stream is not looked at yet.
+
+What it gives, measured on one capture and Study 0: the answer is taken when the stream ends (about 8 s before the
+UI `read` stage ended in the capture), the `read` stage (1.9 s at p50) goes, the answer's fences arrive as the model
+wrote them (the class behind 19 of the 28 past "no output block" failures cannot occur), and the served model may be
+read rather than inferred. `mode`, `observe`, `model`, `insert` and `send` still run, so a quick Gemini attempt does
+not halve: the gain per attempt is a few seconds, to be measured in shadow mode.
 
 ## Not verified
 
