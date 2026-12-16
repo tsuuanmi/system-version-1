@@ -251,7 +251,7 @@ existing mechanisms, then implementation and maintenance cost. A passing unit te
 
 | ID | Need | User-facing problem | Evidence | Measured effect | Unused System capability | Standard or package | Narrow external candidate | Smallest change and rollback | Priority |
 |---|---|---|---|---|---|---|---|---|---|
-| K1 *pre-E2E* | N7 | An unattended CLI attempt may run unconfined when its Account lacks `sandbox: true` | `packages/runtime-cli/src/index.ts:120` [S] | not measured: share of E2E attempts with `scope.sandbox` unset | `sandbox: true` per Account; `scope.sandbox` per attempt | bubblewrap via DSH (ADR-0023) | none | set `sandbox: true` on the Accounts that run unattended (config; rollback: unset); no code | **P0 if** an E2E attempt ran unattended unconfined, else none |
+| K1 *pre-E2E* | N7 | An unattended CLI attempt may run unconfined when its Account lacks `sandbox: true` | `packages/runtime-cli/src/index.ts:120` [S] | not measured: share of E2E attempts with `scope.sandbox` unset | `sandbox: true` per Account; `scope.sandbox` per attempt | bubblewrap via DSH (ADR-0023) | none | set `sandbox: true` on the Accounts that run unattended (config; rollback: unset); no code | **P0 only if** the operator's policy requires the Sandbox for unattended attempts and one ran without it; the Sandbox is opt-in (ADR-0016, ADR-0023), so a missing flag alone is not a violation. In E2E every reported attempt ran in `bwrap` |
 | K2 *pre-E2E* | N2 | A held Work waits unseen | `packages/schedule/src/notify.ts:6` [S] | not measured: held→decision time in E2E | the pass notifier's transport | — | none | none until measured; then the existing transport for Work state | P2 candidate |
 | K3 *pre-E2E* | N1 | No form confirmation for an Approval (ADR-0039 accepted, not shipped) | no `elicitInput` in `packages/mcp/src` [S] | not measured: approvals in E2E that needed a terminal | the per-call prompt (ADR-0036) and ADR-0045 delegation | MCP elicitation in the pinned SDK (#1393's audit) | none | none unless E2E shows an approval that could not be given from a phone; then P1 | P3, P1 on evidence |
 | K4 *pre-E2E* | N3 | The Mac Mini runs nothing | ADR-0047 proposed, gates unrun | not measured | Linux Machines (ADR-0040) | `ssh` | none | ADR-0047's gates, after the operator's decision | P3 (preference) |
@@ -259,57 +259,63 @@ existing mechanisms, then implementation and maintenance cost. A passing unit te
 | A2 *pre-E2E* | N9 | No time from Intent to first admitted Work, or to its last Item done | RES-0061 "Measure the journey" [S] | the gap is the measurement itself | `items.query` already holds `intent` and `admittedAt` | — | none | two durations in an existing report, no new record; rollback: revert | P2; prerequisite for measuring N9 in E2E |
 | A3 *pre-E2E* | N9 | A failed Work on a stale Anchor needs the caller to rewrite the Item by hand | RES-0061 "After a failed Work" [S] | not measured: rewrites per agreed Item | the `stale` Anchor result | — | none | propose the Anchor fix; the rewrite stays the caller's | P2 candidate |
 | B0 *pre-E2E, confirmed as D-05* | N8, N10 | The Item chosen for E2E-1 (i-10) failed twice before (2026-12-11, `work:b4b6f400`, `work:f7df474c`): `unit` and `smoke` reached their 1800 s backstop and `docs` asked for a waiver | reported by the standards thread from the Host; not re-read here | two Works without a verified result | the backstop is config (`.system/checks.yaml:98,129`), not a constant | — | none | wait for E2E-1 (`work:188fe19c`): if it repeats, the cause decides (load, a hung test, or a too-narrow backstop) | P1 if E2E-1 repeats it |
-| D-01 E2E-2 | N10 | An honest partial research answer gets no citation evidence at all: `citations-v7` fails on `"answered": "partial"` before it reads any source, and the one automatic retry repeats the same partial answer | `work:b4a164e4` FAILED; citations verdict `sha256:c9583fa4…`; rule at `packages/verifiers/src/citations.ts:626-627` [S]; retry `packages/workflows/research.yaml:12` [S] | no verified deliverable; the retry cost about 0.42 USD of 0.75 USD for the same result | the partial report and its 9 sources are stored as Artifacts | — | none | a new criteria version that checks the quotes of a partial answer and records the verdict as partial (never "full"), or no retry when the Worker declares partial; coordinate with the open `citations-v8` Item (PDF text); rollback: pin `citations-v7` again | **P1**: `research` is a qualified Workflow in the frozen scope |
+| D-01 E2E-2 | N10 | An honest partial research answer gets no citation evidence at all: `citations-v7` fails on `"answered": "partial"` before it reads any source, and the one automatic retry repeats the same partial answer | `work:b4a164e4` FAILED; citations verdict `sha256:c9583fa4…`; rule at `packages/verifiers/src/citations.ts:626-627` [S]; retry `packages/workflows/research.yaml:12` [S] | no verified deliverable; the retry cost about 0.42 USD of 0.75 USD for the same result | the partial report and its 9 sources are stored as Artifacts | — | none | a new criteria version that checks the quotes of a partial answer and records the verdict as partial (never "full"), or no retry when the Worker declares partial; `research.yaml` already pins `citations-v8` on `dev`, and v8 keeps the same "full" rule (`packages/verifiers/src/citations.ts:626-627`), so that pin does not solve it; the partial verdict stays visibly distinct from "full", the quotes are checked, and nothing unverified is published; rollback: the new criteria version stays beside v8, and a Work already pinned keeps the criteria it was pinned with | **P1**: `research` is a qualified Workflow in the frozen scope |
 | D-02 E2E-2 | N10 | Paywalled sources cannot be read by the Worker | `work:b4a164e4` report lists 9 uncertain points, mostly a paywalled full text | the answer stays partial | the report's uncertainty list | — | none | none: recording the uncertainty is the correct behaviour | none (working as intended) |
 | D-03 E2E-2 | N1 | A permission the operator grants in the Claude Code client is not seen by System | `system work report`: `operatorTouches 0` with one client-side grant | operator effort under-counted by one per such grant | — | — | none | none in code: [accounts-and-workers.md](../operations/accounts-and-workers.md) already says conversation with a caller session is not counted; state it next to any E2E metric | P3 (documented limit) |
 | D-04 E2E-2 | N9 | The research ran as a Task with no Item, because no research Item was open and the brief forbade new ones | Thread B's report | no Item or Intent ties the result to the operator's goal | `item.new`, `intent.new` | — | none | none: an authority choice of the brief, not a defect; RES-0061's journey applies | none |
-| D-05 E2E-1 | N9, N10 | A Work on an under-scoped Item cannot pass however many attempts it gets | `work:188fe19c` FAILED; i-10 lists 4 files, 15 use the bundled `checks.yaml`; leftovers `packages/work/tests/effects.test.ts:488`, `packages/host/tests/workflow-file.test.ts:23-24` fail in ms (reproduced by the standards thread) | 3 failed Works on i-10 (2 on 2026-12-11, E2E-1); E2E-1 alone 2 h 21 min | the operator's Item rewrite; A3's stale-Anchor proposal | — | none | rewrite i-10 (operator); rollback: the Item file's history | **P1** |
-| D-06 E2E-1 | N8, N10 | A unit test that fails in milliseconds is reported as a 1800 s timeout | Verdict `sha256:a63f4d82…`: only `unit` failed, exit 124 | about 60 min per round, two rounds | the check's stored output (cause being traced) | — | none | end the `unit` check on the failing test in `scripts/unit-affected.ts` or its end detection; rollback: revert | **P1** |
+| D-05 E2E-1 | N9, N10 | An under-scoped Item leaves tests that fail at once: the confirmed cause of the fast failures in E2E-1, **not** of its `unit` timeout (D-06) | `work:188fe19c` FAILED; i-10 lists 4 files, 15 use the bundled `checks.yaml`; leftovers `packages/work/tests/effects.test.ts:487-490`, `packages/host/tests/workflow-file.test.ts:23-24` still name `checks.yaml` [S] and fail in milliseconds without it (reproduced by the standards thread on the Host, not here); i-10's `files` at `.system/items/i-10.yaml:19-28` [S] | 3 failed Works on i-10 (2 on 2026-12-11, E2E-1); E2E-1 alone 2 h 21 min | the operator's Item rewrite; A3's stale-Anchor proposal | — | none | rewrite i-10 (operator); rollback: the Item file's history | **P1** |
+| D-06 E2E-1 | N8, N10 | The `unit` check ran into its 1800 s backstop (exit 124) although the tests it should have failed on fail in milliseconds; **cause not diagnosed** | Verdict `sha256:a63f4d82…`: only `unit` failed, exit 124; `scripts/unit-affected.ts:27-31` runs one `node --test` child synchronously [S], so something in that child did not end | about 60 min per round, two rounds | the check's stored output | — | none | first reproduce and diagnose what did not end; then the smallest fix where the cause is; rollback: revert | **P1** |
 | D-07 E2E-1 | N10 | The attempt's worktree path is not in the Work record | Thread B's report | none on the result | the change Artifact is the evidence (ADR-0003) | — | none | none: by design | P3 |
 | D-08 E2E-1 | — | `system work report` has no `--json` flag although its output is JSON | Thread B's report | one failed call | — | — | none | say it in the command's help | P3 |
 
 ### What the two runs measured
 
-From Thread B's report on pull request #1406 (comment 7744595850), copied from `system work show`, `trace` and `report`
-on the operator's Host. Not re-run here.
+**Source: the operator's Host, as reported by the standards thread on pull request #1406 (comment 7744595850), copied
+from `system work show`, `trace` and `report`. Not independently reproduced:** the raw Work, Attempt and Artifact
+records stay on the Host because they hold local paths, so the IDs below are an audit trail a reader can ask the Host
+for, not content checked here.
 
 | Metric | E2E-1 (System, i-10, `develop`) | E2E-2 (DNA, research, no Item) |
 |---|---|---|
 | Verified completion | **no**: `integrate.checks` failed twice; last Verdict `sha256:a63f4d82…` bound to change `sha256:48ff5275…` | **no**: citations Verdict `sha256:c9583fa4…`, `answered: partial` |
 | Intent to first admitted Work | not measured (A2: no report gives it) | not applicable (no Intent recorded) |
 | Admitted to terminal | 2 h 21 min (dispatch after 6 s) | 8.3 min |
-| Operator interventions | 0 in System; held 0 | 0 in System; 1 permission grant in the client (D-03) |
+| Operator interventions | 0 in System; held 0 | 0 in System (`operatorTouches`); 1 permission grant in the client, which System does not count (D-03) |
 | Attempts and retries | 4 attempts, 1 automatic reopen | 3 attempts, 1 automatic reopen |
 | Failed verifications | 2 | 1 (the second attempt ended blocked) |
 | Recovery or reconciliation events | none; `integrate.publish` did not run after the fail, no branch pushed | none |
 | Cost | about 0.56 USD of model use (two implement attempts) plus about 127 min of checks | about 0.75 USD |
 | Confinement (`scope.sandbox`) | `bwrap` on every attempt reported | `bwrap` on every attempt reported |
-| Evidence completeness | Verdict subject is the exact last change; the attempt's worktree path is not recorded (D-07) | partial report and 9 sources stored; no citation evidence (D-01) |
+| Evidence completeness | Verdict subject is the exact last change; the attempt's worktree path is not recorded (D-07) | partial report and 9 sources **stored**; **none checked**: the verifier stops at `answered: partial` before reading any source (`packages/verifiers/src/citations.ts:625-646`) |
 
-Window 15:30Z to 18:00Z, all Works on the Host: 8 Works, 6 verified, recurring failure class `change:citations:
-sources-file` twice.
+The two target runs: **0 of 2 verified**. A separate cohort, every Work on the Host from 15:30Z to 18:00Z (other
+sessions' Works included), had 8 Works and 6 verified, with `change:citations: sources-file` recurring twice; it is
+not a measure of the two scenarios.
 
 ### Deliverable D (prioritized next steps)
 
-**P0: none observed.** In both runs System merged and published nothing unverified, `integrate.publish` did not run
-after a failed verdict, every reported attempt ran in the Sandbox (so K1 did not occur in these runs), and no Work was
-lost or replayed. This is the evidence of two runs, not a proof.
+**P0: none observed in these two traces.** That is a narrow observation, not a proof that no correctness or security
+defect exists: in the two reported runs nothing unverified was published, `integrate.publish` did not run after a
+failed verdict, every reported attempt ran in `bwrap`, and no replay was seen.
 
-**P1, in order** (correctness of the result first, then user value and verified-outcome gain, then reuse and cost):
+**P1, three items that run in parallel, not a sequence** (ordered by correctness, user value, verified-outcome gain,
+reuse, cost):
 
-1. **Rescope Item i-10 (D-05).** The operator's own act, no code: the Item names 4 files where 15 use the bundled
-   `checks.yaml`; three Works (two on 2026-12-11, E2E-1) failed on it. Acceptance: E2E-1 run again on the rewritten
-   Item ends verified. Rollback: the Item file's history. The operator already holds "rewrite or delete i-10".
-2. **Make a failing unit test end the `unit` check instead of a 1800 s timeout (D-06).** Two tests that fail in
-   milliseconds produced "timed out after 1800 s", about 60 minutes per round, in two rounds. Cause being traced by
-   the standards thread from the stored check output; the fix belongs in `scripts/unit-affected.ts` or the check's
-   own end detection, not a new mechanism. Acceptance: a smoke test where one affected test fails ends the check
-   failed, with the test named, well before the backstop. Rollback: revert.
-3. **Decide what a partial research answer earns (D-01).** `research` is a qualified Workflow, and today an honest
-   partial answer has no citation evidence and its retry repeats it. Needs the operator's decision, then an ADR:
-   check the quotes and record a partial verdict (never "full"), or end without a retry when the Worker declares
-   partial. Coordinate with the open `citations-v8` Item. Acceptance: E2E-2 run again gives a verdict on its quotes.
-   Rollback: pin `citations-v7`.
+1. **Diagnose the `unit` timeout (D-06) before running i-10 again.** What did not end in the `node --test` child
+   (`scripts/unit-affected.ts:27-31`) is unknown. Acceptance: a deterministic test in which one affected test fails and
+   the `unit` check ends failed, naming it, well before the 1800 s backstop; and the cause of E2E-1's hang named from
+   its stored check output. Rollback: revert. Re-running E2E-1 (about two hours) waits for this.
+2. **Rescope Item i-10 (D-05), in parallel.** The operator's act: `.system/items/i-10.yaml:19-28` names 4 files, and at
+   least two tests outside them still use `checks.yaml`. Acceptance: an operator-reviewed revision of i-10 whose
+   `files` cover every user that `git grep` finds. This removes the fast failures; on its own it does **not** make
+   E2E-1 verified while D-06 is open. Rollback: the Item file's history.
+3. **Decide what a partial research answer earns (D-01), in parallel.** A product and criteria decision, then an ADR,
+   not a "partial pass": `research.yaml` pins `citations-v8`, which keeps the "full" rule, so a new criteria version
+   would check the quotes of a partial answer, record a verdict that stays visibly "partial" and never "full", and
+   publish nothing unverified; or the Workflow ends without a retry when the Worker declares partial. Acceptance: a
+   verifier test on a partial `sources` file whose quotes are checked and whose verdict says partial. Rollback: the new
+   version is added beside v8; Works already pinned keep their criteria, so nothing stored is re-verified under new
+   rules.
 
 **P2** (repeated friction or missing measurement):
 
@@ -326,7 +332,8 @@ flag because its output is already JSON (say so in its help); K3 ADR-0039 form; 
 **Not proposed:** an Intent-level acceptance record (A1) waits for the operator's decision on its own ADR. None of
 D-01 to D-08 is met by Orca, T3 Code, Paradev, Paseo or Herdr; no external integration follows from these runs.
 
-**Next validation:** after items 1 to 3, run E2E-1 and E2E-2 again with the same scenarios and report the same table.
+**Next validation:** once D-06 is diagnosed and i-10 rescoped, run E2E-1 again; once D-01 is decided, run E2E-2 again;
+report the same table.
 
 ## Not verified
 
