@@ -89,6 +89,23 @@ would hold a second copy of them (RES-0064 verdict: no new package).
   channel) applies, to both paths of that Account.
 - Not decided here: whether ChatGPT gets a request path (Study 0 shows a larger overhead there), and the thresholds.
 
+## Finding after acceptance (2026-12-16)
+
+One harmless prompt was sent once on an idle Gemini Account, in a temporary chat, through the existing UI procedures.
+The page's own traffic was observed passively, with the operator's written consent. Nothing else was sent, and no
+cookie or token was copied. Only shapes were kept, all values redacted.
+
+- The prompt does not go to the web app's own page origin. The page opens a WebChannel session to a separate Google
+  API host and sends base64 protobuf over it. The answer comes back on a long-poll stream as length-framed chunks.
+  The whole Markdown answer, fences intact, sat in one chunk about 8 s before the UI `read` stage ended.
+- Each session carries an `Authorization` value, a server token (about 1.3 KB) and an anti-abuse token (about 1.8 KB),
+  none of which appears in an earlier response. The page's JavaScript makes them.
+- So decision 1 cannot be carried out as written. A request of System's own would need the page's code to mint an
+  anti-abuse token for it, which is the provider-restriction bypass the brief forbids. Reading the stream the page
+  already receives needs no request and keeps the rule of `network.ts:2-4`.
+- The operator is asked to choose: amend decisions 1-3 to a passive read of the answer stream (the prompt still sent
+  through the UI), stop the request path, or keep the record unchanged.
+
 ## Not verified
 
 - That the Gemini web app's request can be made from its own page and streamed back in the form described above.
