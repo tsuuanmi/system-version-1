@@ -135,7 +135,11 @@ export function unlinkUrls(content: string): string {
 /** How many characters of the page's rendered text, whitespace ignored, are not the label or the code of `blocks` (the generic turn's WW5c). */
 export function unblocked(rendered: string, blocks: ReadonlyArray<{ label: string; code: string }>): number {
   let text = rendered
-  for (const { label, code } of blocks) {
+  for (const block of blocks) {
+    const { label } = block
+    // The page's text drops whitespace at a block's edges (its last block's trailing space, 2026-12-15): the code is then found trimmed.
+    const trimmed = block.code.trim()
+    const code = text.includes(block.code) || !trimmed ? block.code : trimmed
     const at = text.indexOf(code)
     if (at < 0) continue
     const named = label ? text.lastIndexOf(label, at) : -1

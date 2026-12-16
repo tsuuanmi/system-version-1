@@ -89,6 +89,16 @@ test('unblocked counts the page text outside the label and the code of the block
   assert.equal(unblocked('x y', [{ label: 'a', code: 'nope' }]), 2)
 })
 
+test('unblocked takes out a last block whose code ends in whitespace the page text trimmed', () => {
+  // Live 2026-12-15: the answer's last block, sources, had a trailing space in its code; the rendered text ended without it.
+  const text = 'report\nthe report\nsources\n{"sources":[]}'
+  const blocks = [
+    { label: 'report', code: 'the report\n' },
+    { label: 'sources', code: '{"sources":[]} ' },
+  ]
+  assert.equal(unblocked(text, blocks), 0)
+})
+
 test('webPrompt asks for each output in a four-tilde fence and nothing after the last', () => {
   const dir = join(root, 'prompt-fmt')
   mkdirSync(dir, { recursive: true })

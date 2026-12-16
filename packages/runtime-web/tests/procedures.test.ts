@@ -328,6 +328,8 @@ test("the shipped Gemini map reads Gemini's own error sentence in place of an an
     "I'm having a hard time fulfilling your request. Can I help you with something else instead?",
     'I encountered an error doing what you asked. Could you try again?',
     'Sorry, something went wrong. Please try your request again.',
+    // Live 2026-12-10: a whole answer of a research lane.
+    "Normally I can help with things like this, but I don't seem to have access to that content. You can try again or ask me for something else.",
   ]) {
     const failed = await read(sentence)
     assert.deepEqual([failed.status, failed.evidence.kind, failed.evidence.retryable], ['failed', 'site-error', true], sentence)

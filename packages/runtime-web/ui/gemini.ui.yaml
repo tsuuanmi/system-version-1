@@ -8,7 +8,7 @@
 # When the Site changes, edit this file, not code: .agents/skills/site-map/SKILL.md.
 schema: ui-map@1.14
 provider: gemini-web
-uiRevision: '2026-12-06'
+uiRevision: '2026-12-16'
 locales: [en]
 
 # Every clock is generous: a wait that sees progress is not cut while it continues.
@@ -169,12 +169,14 @@ elements:
   answer.error:
     description: >-
       The Site's own error in place of an answer, looked for inside the newest answer only. Live 2026-12-06: seven
-      answers in a row on one Account were a finished turn that held one of these three sentences and nothing else.
+      answers in a row on one Account were a finished turn that held one of the first three sentences and nothing else;
+      the fourth was a whole answer of a research lane on 2026-12-10.
     cardinality: many
     candidates:
       - { text: { en: '^I.m having a hard time fulfilling your request' } }
       - { text: { en: '^I encountered an error doing what you asked' } }
       - { text: { en: '^Sorry, something went wrong\. Please try your request again' } }
+      - { text: { en: '^Normally I can help with things like this, but I don.t seem to have access to that content' } }
       - { css: '[role="alert"]' }
   answer.code:
     cardinality: many
