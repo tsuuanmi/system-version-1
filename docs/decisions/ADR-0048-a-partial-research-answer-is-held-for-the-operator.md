@@ -9,7 +9,9 @@ related: [ADR-0003, ADR-0004, ADR-0013, ADR-0028, RES-0057, RES-0059]
 
 # A partial research answer is held for the operator
 
-**Accepted by the operator 2026-12-16.** `citations-v9` is on `dev` (i-225, pull request #1420); no Workflow pins it until i-226, in the release after. It answers D-01 of
+**Accepted by the operator 2026-12-16.** `citations-v9` is on `dev` (i-225, pull request #1420), and so is its pin in
+`research.yaml` (i-226, pull request #1421), which point 3 puts in the release after. Neither is released. RES-0059
+(Deliverable D, P1 item 3) records the conflict, and the operator decides it. It answers D-01 of
 [RES-0059](../research/RES-0059-user-needs-and-external-tools.md#verified-outcomes-reading-end-to-end-runs-against-the-needs-r6):
 no Verdict changes until i-225 ships.
 
