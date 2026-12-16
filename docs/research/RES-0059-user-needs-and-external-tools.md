@@ -334,17 +334,17 @@ reuse, cost):
    least two tests outside them still use `checks.yaml`. Acceptance: an operator-reviewed revision of i-10 whose
    `files` cover every user that `git grep` finds. This removes the fast failures; on its own it does **not** make
    E2E-1 verified; the Host also needs a release that carries #1410. Rollback: the Item file's history.
-3. **What a partial research answer earns (D-01): decided; `citations-v9` on `dev`, not released.** i-225 was
+3. **What a partial research answer earns (D-01): decided; `citations-v9` and its pin on `dev`, not released.** i-225 was
    merged at `282a354f` (pull request #1420, `work:da6a1566`; Host report). **Release compatibility, decided:** i-226 was also merged into
    `dev`, at `efdfdefd` (pull request #1421), so `research.yaml:22` pins `citations-v9` in the release that adds it,
    while `main` still pins v7 and does not know v9. The first text of ADR-0048 point 3 put the pin one release later.
    On 2026-12-16 the operator chose to keep the pin and amend point 3, following the v4/v5 precedent. The Q0 test
    allows it through `packages/verifiers/tests/criteria-pins.test.ts:103-105`, an N-1 line removed after that release.
-   Green CI is not proof that the previous release accepts the pin; the reason it is safe is an inference, not a run.
-   The operator
-   accepted
-   [ADR-0048](../decisions/ADR-0048-a-partial-research-answer-is-held-for-the-operator.md) on 2026-12-16 (Items i-225,
-   then i-226 in the next release): `citations-v9` checks the quotes of a partial answer and, where v8 would pass, gives `inconclusive`
+   Green CI is not proof that the previous release accepts the pin. The reason it is safe is an inference, not a run,
+   and the N-1 case (a Host on the release before reading this release) is still to be rehearsed before the release.
+   The operator accepted
+   [ADR-0048](../decisions/ADR-0048-a-partial-research-answer-is-held-for-the-operator.md) on 2026-12-16, and amended
+   its point 3 the same day so that i-225 and i-226 ship in one release: `citations-v9` checks the quotes of a partial answer and, where v8 would pass, gives `inconclusive`
    (cause `partial-answer`), which holds the Work for `system approve` or deny (or `approval.decide`; see the ADR's
    clarification on what a recorded human decision proves); never `pass`, no new
    verdict value, no retry. Expected gain: the evidence E2E-2 lost and its repeated attempt. Acceptance: the failing-first
@@ -368,9 +368,11 @@ D-01 to D-08 is met by Orca, T3 Code, Paradev, Paseo or Herdr; no external integ
 **Next validation:** E2E-1 was run again and verified (section above). Once a release on the Host carries i-225 and i-226, run E2E-2 again and
 report the same table.
 
-**Item storage.** [ADR-0049](../decisions/ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md) (accepted, pull request #1416) moves
-Items into the Host store, and it is **not implemented**. Every Item named here (i-10, i-225, i-226) is a file in
-`.system/items/` on `dev`, and a reviewed push of that file is still how it reaches the Host.
+**Item storage.** [ADR-0049](../decisions/ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md) (accepted, pull
+request #1416) moves Items into the Host store. Its Host-side store (i-223, pull request #1424) and its consumers with
+gate G1 (i-224, pull request #1426) are on `dev`. They are **not released**, and no repository on the operator's Host is
+migrated. Every Item named here (i-10, i-225, i-226) was written as a file in `.system/items/`, which stays until the
+migration stage ADR-0049 sets.
 
 ## Not verified
 
