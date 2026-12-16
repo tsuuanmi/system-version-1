@@ -4,7 +4,7 @@ type: research
 status: active
 date: 2026-12-15
 summary: The operator's needs (control from any device, several machines, Accounts, providers and projects, parallel work, recovery, Intent to verified outcome) matched to what System does today with source anchors, and Orca, T3 Code, Paradev, Paseo and Herdr re-read at their 2026-12-15 heads - every need is met, decided or out of the frozen scope, so no integration is proposed; reuse paths that need no System code and the triggers that reopen each tool are listed.
-related: [ADR-0005, ADR-0007, ADR-0012, ADR-0016, ADR-0020, ADR-0023, ADR-0036, ADR-0040, ADR-0043, ADR-0045, RES-0015, RES-0017, RES-0025, RES-0053, RES-0057]
+related: [ADR-0005, ADR-0007, ADR-0012, ADR-0016, ADR-0020, ADR-0023, ADR-0036, ADR-0040, ADR-0043, ADR-0045, ADR-0048, ADR-0049, RES-0015, RES-0017, RES-0025, RES-0053, RES-0057]
 ---
 
 # Operator needs and external tools: what to reuse, integrate or build (2026-12-15)
@@ -259,7 +259,7 @@ existing mechanisms, then implementation and maintenance cost. A passing unit te
 | A2 *pre-E2E* | N9 | No time from Intent to first admitted Work, or to its last Item done | RES-0061 "Measure the journey" [S] | the gap is the measurement itself | `items.query` already holds `intent` and `admittedAt` | — | none | two durations in an existing report, no new record; rollback: revert | P2; prerequisite for measuring N9 in E2E |
 | A3 *pre-E2E* | N9 | A failed Work on a stale Anchor needs the caller to rewrite the Item by hand | RES-0061 "After a failed Work" [S] | not measured: rewrites per agreed Item | the `stale` Anchor result | — | none | propose the Anchor fix; the rewrite stays the caller's | P2 candidate |
 | B0 *pre-E2E, confirmed as D-05* | N8, N10 | The Item chosen for E2E-1 (i-10) failed twice before (2026-12-11, `work:b4b6f400`, `work:f7df474c`): `unit` and `smoke` reached their 1800 s backstop and `docs` asked for a waiver | reported by the standards thread from the Host; not re-read here | two Works without a verified result | the backstop is config (`.system/checks.yaml:98,129`), not a constant | — | none | wait for E2E-1 (`work:188fe19c`): if it repeats, the cause decides (load, a hung test, or a too-narrow backstop) | P1 if E2E-1 repeats it |
-| D-01 E2E-2 | N10 | An honest partial research answer gets no citation evidence at all: `citations-v7` fails on `"answered": "partial"` before it reads any source, and the one automatic retry repeats the same partial answer | `work:b4a164e4` FAILED; citations verdict `sha256:c9583fa4…`; rule at `packages/verifiers/src/citations.ts:626-627` [S]; retry `packages/workflows/research.yaml:12` [S] | no verified deliverable; the retry cost about 0.42 USD of 0.75 USD for the same result | the partial report and its 9 sources are stored as Artifacts | — | none | a new criteria version that checks the quotes of a partial answer and records the verdict as partial (never "full"), or no retry when the Worker declares partial; `research.yaml` already pins `citations-v8` on `dev`, and v8 keeps the same "full" rule (`packages/verifiers/src/citations.ts:626-627`), so that pin does not solve it; the partial verdict stays visibly distinct from "full", the quotes are checked, and nothing unverified is published; rollback: the new criteria version stays beside v8, and a Work already pinned keeps the criteria it was pinned with ; E2E-2 pinned v7 because the Host runs the release of `main`, whose `research.yaml` (version 12) pins v7, while `dev` (version 13, i-219) pins v8; no unit test covers `"partial"` or `"none"`, only the smoke test `packages/testing/smoke/verify.test.ts:895-913` [T]. Decided: [ADR-0048](../decisions/ADR-0048-a-partial-research-answer-is-held-for-the-operator.md) (accepted 2026-12-16; Items i-225, i-226) | **P1**: `research` is a qualified Workflow in the frozen scope |
+| D-01 E2E-2 | N10 | An honest partial research answer gets no citation evidence at all: `citations-v7` fails on `"answered": "partial"` before it reads any source, and the one automatic retry repeats the same partial answer | `work:b4a164e4` FAILED; citations verdict `sha256:c9583fa4…`; rule at `packages/verifiers/src/citations.ts:626-627` [S]; retry `packages/workflows/research.yaml:12` [S] | no verified deliverable; the retry cost about 0.42 USD of 0.75 USD for the same result | the partial report and its 9 sources are stored as Artifacts | — | none | a new criteria version that checks the quotes of a partial answer and records the verdict as partial (never "full"), or no retry when the Worker declares partial; `research.yaml` already pins `citations-v8` on `dev`, and v8 keeps the same "full" rule (`packages/verifiers/src/citations.ts:626-627`), so that pin does not solve it; the partial verdict stays visibly distinct from "full", the quotes are checked, and nothing unverified is published; rollback: the new criteria version stays beside v8, and a Work already pinned keeps the criteria it was pinned with ; E2E-2 pinned v7 because the Host runs the release of `main`, whose `research.yaml` (version 12) pins v7, while `dev` (version 13, i-219) pins v8; no unit test covers `"partial"` or `"none"`, only the smoke test `packages/testing/smoke/verify.test.ts:895-913` [T]. Decided: [ADR-0048](../decisions/ADR-0048-a-partial-research-answer-is-held-for-the-operator.md) (accepted 2026-12-16, not implemented; Items i-225, i-226) | **P1**: `research` is a qualified Workflow in the frozen scope |
 | D-02 E2E-2 | N10 | Paywalled sources cannot be read by the Worker | `work:b4a164e4` report lists 9 uncertain points, mostly a paywalled full text | the answer stays partial | the report's uncertainty list | — | none | none: recording the uncertainty is the correct behaviour | none (working as intended) |
 | D-03 E2E-2 | N1 | A permission the operator grants in the Claude Code client is not seen by System | `system work report`: `operatorTouches 0` with one client-side grant | operator effort under-counted by one per such grant | — | — | none | none in code: [accounts-and-workers.md](../operations/accounts-and-workers.md) already says conversation with a caller session is not counted; state it next to any E2E metric | P3 (documented limit) |
 | D-04 E2E-2 | N9 | The research ran as a Task with no Item, because no research Item was open and the brief forbade new ones | Thread B's report | no Item or Intent ties the result to the operator's goal | `item.new`, `intent.new` | — | none | none: an authority choice of the brief, not a defect; RES-0061's journey applies | none |
@@ -288,7 +288,7 @@ for, not content checked here.
 | Confinement (`scope.sandbox`) | `bwrap` on every attempt reported | `bwrap` on every attempt reported |
 | Evidence completeness | Verdict subject is the exact last change; the attempt's worktree path is not recorded (D-07) | partial report and 9 sources **stored**; **none checked**: the verifier stops at `answered: partial` before reading any source (`packages/verifiers/src/citations.ts:625-646`) |
 
-The two target runs: **0 of 2 verified**. A separate cohort, every Work on the Host from 15:30Z to 18:00Z (other
+The two target runs as first reported: **0 of 2 verified** (E2E-1 run again is recorded separately below). A separate cohort, every Work on the Host from 15:30Z to 18:00Z (other
 sessions' Works included), had 8 Works and 6 verified, with `change:citations: sources-file` recurring twice; it is
 not a measure of the two scenarios.
 
@@ -322,19 +322,21 @@ failed verdict, every reported attempt ran in `bwrap`, and no replay was seen.
 **P1, three items that run in parallel, not a sequence** (ordered by correctness, user value, verified-outcome gain,
 reuse, cost):
 
-1. **End the `unit` check when its tests end (D-06) before running i-10 again.** Diagnosed: a test that throws before
+1. **End the `unit` check when its tests end (D-06). Done.** Root cause reproduced (cloud container), fix verified in use by E2E-1 run again. Diagnosed: a test that throws before
    closing its Host keeps its file process alive. Fixed on `dev` by pull request #1410 (`--test-force-exit`, merged at `21715ae0`). Acceptance:
    its red-first test, in which a leaking failing test ends the run failed and named, well before the backstop.
    Rollback: revert. Follow-ups, not in #1410: the base run of `unit` checks no package, and tests should close a Host
-   in `finally`. Re-running E2E-1 (about two hours) needs a Host release that carries #1410.
-2. **Rescope Item i-10 (D-05), in parallel.** The operator's act: `.system/items/i-10.yaml:19-28` names 4 files, and at
+   in `finally` (both P2, open).
+2. **Rescope Item i-10 (D-05). Done** for i-10: the operator approved the revised scope (#1413) and E2E-1 run again was
+   verified. Scope discovery that misses real users stays a P2 family (A3). The operator's act was: `.system/items/i-10.yaml:19-28` names 4 files, and at
    least two tests outside them still use `checks.yaml`. Acceptance: an operator-reviewed revision of i-10 whose
    `files` cover every user that `git grep` finds. This removes the fast failures; on its own it does **not** make
    E2E-1 verified; the Host also needs a release that carries #1410. Rollback: the Item file's history.
-3. **What a partial research answer earns (D-01): decided.** The operator accepted
+3. **What a partial research answer earns (D-01): decided, not implemented.** `citations-v9` does not exist on `dev` yet. The operator accepted
    [ADR-0048](../decisions/ADR-0048-a-partial-research-answer-is-held-for-the-operator.md) on 2026-12-16 (Items i-225,
    then i-226 in the next release): `citations-v9` checks the quotes of a partial answer and, where v8 would pass, gives `inconclusive`
-   (cause `partial-answer`), which holds the Work for the operator's `system approve` or deny; never `pass`, no new
+   (cause `partial-answer`), which holds the Work for `system approve` or deny (or `approval.decide`; see the ADR's
+   clarification on what a recorded human decision proves); never `pass`, no new
    verdict value, no retry. Expected gain: the evidence E2E-2 lost and its repeated attempt. Acceptance: the failing-first
    unit and smoke tests the ADR lists. Rollback: pin v8 again; a Work keeps the criteria it was pinned with.
 
@@ -355,6 +357,10 @@ D-01 to D-08 is met by Orca, T3 Code, Paradev, Paseo or Herdr; no external integ
 
 **Next validation:** E2E-1 was run again and verified (section above). Once i-225 and i-226 ship, run E2E-2 again and
 report the same table.
+
+**Item storage.** [ADR-0049](../decisions/ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md) (accepted, pull request #1416) moves
+Items into the Host store, and it is **not implemented**. Every Item named here (i-10, i-225, i-226) is a file in
+`.system/items/` on `dev`, and a reviewed push of that file is still how it reaches the Host.
 
 ## Not verified
 

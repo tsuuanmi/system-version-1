@@ -35,6 +35,18 @@ no Verdict changes until i-225 ships.
 - An `inconclusive` Verdict already means "held for the operator": an accept step holds the Work on it
   (`next-move.ts:239-262`), only a human approves it (ADR-0004 decision 11; `system approve`, a terminal and one typed
   confirmation, `packages/cli/src/cli.ts:308-312`), and a model may give it but never accept (ADR-0013).
+- **"Only a human approves" names a caller type, not a confirmation of each decision** (clarified 2026-12-16 at the
+  operator's request; nothing below is changed by it). The same hold can also be decided by the `approval.decide` tool of
+  `system mcp` (ADR-0036). The Host refuses an agent caller on an operation of the Operator's Authority
+  (`packages/host-protocol/src/index.ts:464`) and records the decision as `caller.type: human` with
+  `channel: mcp` and the client's name and version (`packages/work/src/record.ts:17-23`, the `decided` event at
+  `:324-330`). Under ADR-0045, a profile with `approval.confirm: false` lists `approval.decide` without
+  `anthropic/requiresUserInteraction` (`packages/mcp/src/mcp.ts:292-293`, `:595`). The calling session then decides
+  with no per-call prompt, and the stored event does not say whether a prompt was shown. So a decision recorded as a
+  human's is made by a caller the Host accepts as human; with `approval.confirm: false`, no person need have confirmed that
+  particular decision. Whether a `partial-answer` hold must require such a confirmation even when `approval.confirm` is
+  `false` is **not decided here**. It is an open operator decision. Until it is made, this ADR claims no more than the
+  existing approval rules give.
 
 ## Decision
 
@@ -48,8 +60,8 @@ no Verdict changes until i-225 ships.
      report answers part of the question and how many quotes were confirmed. It is never `pass`.
    - `"none"`, a missing `"answered"` and any other problem stay `fail`, cause `sources-file`, as in v8.
 2. **Nothing is accepted without the operator.** `research.yaml` has no `inconclusive: fail`, so the Work is held
-   ("inconclusive verification needs an operator decision") and the operator approves or denies it with the existing
-   `system approve` or deny. There is no new verdict value, no new approval channel, no new record kind and no change
+   ("inconclusive verification needs an operator decision") and it is approved or denied through the existing paths
+   (`system approve` or deny at a terminal, or `approval.decide`, with the limitation in Context). There is no new verdict value, no new approval channel, no new record kind and no change
    to the Work ledger. A retry does not follow `inconclusive`, so the repeated attempt of E2E-2 is not paid.
 3. **Pins move by the Q0 rule.** The release that carries v9 adds it to `KNOWN_CRITERIA`; the next release pins it,
    first in `research.yaml` only, with a new Workflow version and `prompts/investigate.md` saying that a partial answer
