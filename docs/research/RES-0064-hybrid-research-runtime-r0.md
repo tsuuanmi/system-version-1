@@ -3,16 +3,17 @@ id: RES-0064
 type: research
 status: active
 date: 2026-12-16
-summary: "Gate R0 of the Hybrid Research Runtime proposal, reconciled with an independent review: research routing is transport-agnostic by declared capability but behaviour is not proven equivalent; option D (existing web Sites plus Claude Code search, no code) is the baseline and matches the operator's decision; option B only on measured conditions; a profile can grant an ability its Runtime lacks; provider and model identity mapped to existing records; a pre-registered paired benchmark with independent factual grading; gemini-app2api excluded."
-related: [ADR-0004, ADR-0005, ADR-0012, ADR-0013, ADR-0018, ADR-0025, ADR-0026, ADR-0031, ADR-0040, ADR-0044, ADR-0048, RES-0057, RES-0059]
+summary: "Gate R0 of the Hybrid Research Runtime proposal, reconciled with two independent reviews: research routing is transport-agnostic by declared capability but behaviour is not proven equivalent; option D (web Sites as authorized, Claude Code CLI still eligible) is the no-code baseline; option B only on measured conditions; a profile could grant an ability its Runtime lacks (fixed in #1431); canonical Provider vs Site name and model identities mapped to existing records with stated limits; gemini-app2api excluded; benchmark protocol in RES-0065."
+related: [ADR-0004, ADR-0005, ADR-0012, ADR-0013, ADR-0018, ADR-0025, ADR-0026, ADR-0031, ADR-0040, ADR-0044, ADR-0048, RES-0057, RES-0059, RES-0065]
 ---
 
 # Hybrid Research Runtime, gate R0: architecture audit
 
 **Research as of 2026-12-16, `origin/dev` at `16f5e108`; evidence for a decision, not the decision.** Nothing here
 changes behaviour. It replaces the first draft of this proposal (commit `3524e057`) and was reconciled with the
-independent review of head `a2a6f21b`
-([comment 7766694406](https://github.com/tsuuanmi/System/pull/1429#issuecomment-7766694406)). Line references are
+independent reviews of heads `a2a6f21b` and `bca32ea0`
+([7766694406](https://github.com/tsuuanmi/System/pull/1429#issuecomment-7766694406),
+[7770920358](https://github.com/tsuuanmi/System/pull/1429#issuecomment-7770920358)). Line references are
 to `16f5e108`.
 
 Every claim carries one of four levels, never a higher one than its evidence:
@@ -27,16 +28,22 @@ repository asserts it), **Verified on a real Host** (a recorded Work on the oper
    Gemini UI maps (`packages/runtime-web/ui/chatgpt.ui.yaml:39`, `gemini.ui.yaml:38`). That makes them *eligible*
    for the same step. It does not show that they search, ground, cite or do Deep Research alike; the live Claude Code
    search smoke is still outstanding (`PLAN.md:139`).
-2. **Option D is the baseline and needs no code:** the existing web Sites plus Claude Code search. It matches the
-   operator's decision 1 (research only on the existing website Accounts). Option B (a `runtime-cli` adapter) is
-   only the lowest-cost *incremental* candidate, and only under the measured conditions of section 8.
+2. **Option D is the baseline and needs no code.** Two paths are eligible for `research` today, and they must not be
+   confused: **W**, the web Sites (ChatGPT, Gemini), which operator decision 1 names as the research path but which
+   are `disabled: true` in the bundle (`packages/bundle/cordis.patch.yml:101-104`) until a profile enables them; and
+   **C**, Claude Code search, a headless CLI Account that is enabled and eligible by capability
+   (`cordis.patch.yml:80-87`, `runtimes.ts:16`) and is neither a browser nor an API transport. Whether decision 1
+   also means C should stop taking research steps is open (Still open). Option B (a `runtime-cli` adapter) is only the
+   lowest-cost *incremental* candidate, under the measured conditions of section 8.
 3. **No new package, gateway, ledger or Artifact kind is justified today.** Provider and model identity, citations
    and partial answers map onto existing records (section 4), with named losses. The real gaps are one missing
    validation (F3), unfilled existing model fields (F5) and the absence of an independent factual check (F10).
 4. **gemini-app2api stays excluded** from this work; its technical and security findings stand on their own, and the
    policy reading is the operator's (section 6).
-5. **E2E-2 has not run again.** `citations-v9` and its pin are on `dev`, not released (release pull request #1430 is
-   open; `main` is at `b1bb50f2`). R1 and R2 wait for it.
+5. **R1 is implemented in a separate pull request, R2 waits.** R1 (#1431: ability validation and web model recording)
+   is Implemented and Tested, not Verified on a real Host, and does not need E2E-2. E2E-2 has not run again:
+   `citations-v9` and its pin are on `dev`, not released (release pull request #1430 is open; `main` is at
+   `b1bb50f2`). R2 waits for it. Whether an API-backed Worker could do better, and how to measure it, is RES-0065.
 
 ## 1. Verified architecture
 
@@ -66,9 +73,9 @@ not run.
 | F1 | Research is transport-neutral | eligibility is not equivalent behaviour | **Qualified** | `research.yaml:10`, `runtimes.ts:16`, `adapters/claude-code.ts:22`, `workflow.ts:331-333`; live Claude Code smoke outstanding (`PLAN.md:139`) | Verdict 1 reworded; conformance tests in section 3 | tests; a real-Host run |
 | F2 | ADR-0044 d9 is stale | historical context, not a normative defect | **Confirmed as historical** | ADR-0044 d9 says "today only [web]" (dated 2026-12-12); `PLAN.md:139` and `packages/runtime-cli/README.md` ("`web.search` on Claude Code") record Item i-57 | The sentence is kept; a dated note is added beside it, following the ADR-0048 amendment precedent (`6a66e2e8`). The decision is unchanged | operator decision 3 (given) |
 | F3 | A profile can grant an ability its Runtime lacks | credible; find the validation boundary | **Confirmed in code, not yet by a test** | the union at `packages/runtime-cli/src/index.ts:282` (and `:235`) adds profile `capabilities` without a filter; `runtimes.ts:12-13` says abilities are not granted in the profile; codex runs with no search flag (`adapters/codex.ts:27-45`) | Failing test and validation point in section 3 | implementation (R1) |
-| F4 | Provider identity is not recorded | prefer an existing immutable Artifact | **Qualified, narrower than stated** | web: `conversation@1` stores `provider` (`packages/runtime-web/src/worker.ts:225`, schema `packages/work/src/conversation.ts:7`); CLI: provider is a constant of the adapter (`adapters/codex.ts:176`, `antigravity.ts:200`, `claude-code.ts:289`), recoverable from the Runtime in `executor.ref` and the System version | No stored key. The residual loss is only a code change of an adapter's constant, which is versioned | none now |
-| F5 | Served model only from Claude Code, never compared | five identities; missing is not a downgrade | **Confirmed parser by parser, reframed** | only `adapters/claude-code.ts:141` fills `servedModels` (tested `packages/runtime-cli/tests/agent.test.ts:140`); codex and antigravity do not; web leaves `executor.model` empty (`worker.ts:124-129`) though it reads the UI-selected model (`turn.ts:195`, `evidence.ts:63`) | Section 4.2 separates the five identities; option a (record only, operator 2026-12-16) fills existing fields; a missing report is "unknown", never "downgraded" | implementation (R1) |
-| F6 | No contract or Artifact gap | too categorical | **Qualified** | `sources` has `id,url,quote,claims,answered` only (`citations.ts:100-122`); web keeps only annotation URLs in `links.json` (`worker.ts:216`), dropping title and spans; `WorkerResult.partial` (`packages/work/src/registry.ts:47`) is an Artifact map of a failed or cancelled attempt, not `answered: partial` | Mapping matrix with deliberate losses in section 4.1; interrupted stream and partial answer separated in 4.3 | tests if an API arm is ever added |
+| F4 | Provider identity is not recorded | canonical Provider vs display name; reconstruction not proven | **Qualified; not closed** | web: `WorkerPort.provider` is the map's canonical `site.provider` (`openai`, `google`; `packages/runtime-web/src/worker.ts:98`, `ui/chatgpt.ui.yaml:37`), but `conversation@1` stores the display name `site.name` (`ChatGPT`; `worker.ts:225`), an unverified assertion by its own notice (`packages/work/src/conversation.ts:11-12`). A past web Attempt's canonical Provider is reconstructable from `web-evidence@1` `uiMap.hash`/`revision` and the map in git (Inferred, not tested). CLI: the Provider is an adapter constant (`adapters/codex.ts:176`, `antigravity.ts:200`, `claude-code.ts:289`) inferred from the Runtime in `executor.ref`; no System revision is recorded per Attempt (`packages/work/src/record.ts:50-61`), so the mapping is not pinned | Wording corrected; no stored key proposed. The limitation stands: CLI Provider is inferred, web Provider is reconstructable only through the UI map revision | a reconstruction test from a recorded Work, if Provider strata matter for R2 |
+| F5 | Served model only from Claude Code, never compared | five identities; missing is not a downgrade; a pre-send model is not served | **Qualified; R1 Implemented and Tested, not Verified on a real Host** | on `dev`: only `adapters/claude-code.ts:141` fills `servedModels` (Tested `packages/runtime-cli/tests/agent.test.ts:140`); web leaves `executor.model` empty (`worker.ts:124-129`). In #1431: the asked tier and model are set before the attempt; `servedModels` and the conversation `model` only for an answer that came back; pre-send, post-send failure, cancel, timeout and unreadable cases each have an assertion | §4.2 keeps the five identities apart; a web "served" model is the page's statement, never provider-attested | review of #1431; a real-Host Work |
+| F6 | No contract or Artifact gap | too categorical | **Qualified** | `sources` has `id,url,quote,claims,answered` only (`citations.ts:100-122`); web keeps only annotation URLs in `links.json` (`worker.ts:216`), dropping title and spans; `WorkerResult.partial` (`packages/work/src/registry.ts:47`) is an Artifact map of a failed or cancelled attempt, not `answered: partial` | Mapping matrix with deliberate losses in section 4.1 (title, offsets, grounding segments, search queries, per-source retrieval time, original provider response); keeping native metadata as a `conversation@1` attachment is a Documented hypothesis, not Tested; interrupted stream and partial answer separated in 4.3 | tests if an API arm is ever added |
 | F7 | Option A rejected | supported | **Confirmed** | ADR-0026 decisions 1-6; browser-shaped code `worker.ts:65-110, 183-207`; ADR-0031 classes are web-specific | None | a new ADR to ever reverse |
 | F8 | gemini-app2api excluded | separate technique, security, policy, law | **Confirmed as a current choice; legal wording withdrawn** | section 6 | "quota evasion" and "terms bar it" restated as risk readings, not legal findings | operator, only if ever reopened |
 | F9 | Provider terms | quote clauses, do not universalise | **Qualified** | clauses quoted with dates in section 5; two re-read by the author, the rest by a delegated reader | Section 5 rewritten | operator decisions on policy gates |
@@ -107,8 +114,9 @@ What these do not show: search quality, grounding or Deep Research. Those are R2
 | Span in the answer | `start_index`, `end_index` | `groundingSupports[].segment` | `claims[]` text and `[id]` in the report | **lost** as offsets; the claim text replaces them |
 | Quote from the source | none | none | `sources[].quote`, checked by fetch | System-only: neither API gives a quote |
 | Search queries | `web_search_call` action | `webSearchQueries` | none | **lost**; could go in a run's log Artifact, no schema change |
-| Retrieval time | none | none | `citation-check@1` fetch result (`citations.ts:664-688`) | the verifier's own fetch time |
+| Retrieval time | none | none | the `citation-check@1` Artifact's envelope `createdAt` (`packages/artifacts/src/envelope.ts:45`), once per check, not per source | **lost** per source |
 | Content snapshot | none | none | `contentHash`, `passage` in `citation-check@1` | System-only |
+| Original provider response | the Responses object | the `generateContent` response | web: the page's answer text in `conversation@1` (`response.md`, `links.json`); CLI: the run log Artifact | **lost** as a structured provider object; for Gemini grounding, storing it is also limited by the terms (RES-0065) |
 
 No API provides the quote that `citations-v9` checks; a Worker must still write `sources`. So an API arm would not
 need a new Artifact kind, but its native citation metadata would be lossy unless kept as an attachment of
@@ -125,9 +133,12 @@ is ever approved.
 | Provider-reported served | what the provider says it served | `executor.servedModels` (`packages/work/src/record.ts:59`), Claude Code only |
 | Independently verified | proven by an outside check | none, and no practical way exists |
 
-Option a (operator, 2026-12-16): the web executor fills the existing `model` (requested) and `servedModels`
-(UI-selected, labelled as such in the README); `conversation@1` already has a `model` field
-(`conversation.ts:9`). No new stored key. A mismatch is recorded; a missing value is "unknown", never a downgrade.
+Option a (operator, 2026-12-16), as #1431 implements it: the web executor records the asked `tier` and `model` on
+every attempt, and fills the existing `servedModels` and the conversation's `model` only for an answer that came back,
+with the model the page showed for it. A failed, unsent, cancelled or timed-out request records no served model (the
+page's reading stays in `web-evidence@1`); a model the page did not show is unknown, never a downgrade. No new stored
+key. "Served" for web means *what the page said*, not a provider attestation, and nothing compares it with the
+request.
 
 ### 4.3 Interrupted output versus a partial answer
 
@@ -204,48 +215,27 @@ stops once something was committed.
 | Research quality, latency, reliability, quota | unknown | unknown | unknown | unknown: **to be measured by R2** |
 | Verification quality | same verifier | same verifier | same verifier | same verifier |
 | Credentials | n/a | ChatGPT login or API key (ADR-0005) | API key | as today |
-| Status | **rejected** (ADR-0026) | **closed by decision 1** unless reopened | **not now** | **baseline, chosen** |
+| Status | **rejected** (ADR-0026) | **closed by decision 1** unless reopened | **not now** | **baseline, chosen** (W authorized by decision 1; C eligible, its role open) |
 
 B would be reopened only by evidence, any one of:
 
-1. **Diversity lost:** the web channel closes for a provider under ADR-0044 d9 (a locked Account, or the stale-map
-   rate over 1 in 10 in a release window), leaving `research-lanes` without two Providers.
-2. **Quality gap:** in R2, on one task class, both D arms fall below the pre-registered thresholds of section 9
-   (factual accuracy or completion) with confidence intervals that exclude the threshold.
-3. **Quota gap:** in R2 or real use, research steps wait on `quotaWait` or `limited` for more than a stated share of
-   Works (to be set by the operator), with no D Account free.
+1. **Diversity lost:** a provider locks an Account for automation, which ends that provider's web channel (ADR-0044
+   d9, third condition), and `research-lanes` is left without two Providers. The stale-map condition (more than 1 in
+   10 web attempts of a release window) only stops *adding new Sites*; it does not end an existing Site, so it is not
+   a trigger on its own.
+2. **Quality gap:** in R2, on one task class, every eligible D arm (W-ChatGPT, W-Gemini and, if decision 1 keeps it,
+   C-Claude) falls below the pre-registered thresholds of RES-0065, with intervals that exclude the threshold.
+3. **Quota gap:** research steps wait on `quotaWait` or `limited` for more than a share of Works the operator sets,
+   with no D Account free.
 
 And then only with the operator reversing decision 1 for that case.
 
-## 9. Benchmark specification (R2, pre-registered, not run)
+## 9. Benchmark
 
-Purpose under decision 1: measure whether D meets the operator's research needs, per class and per arm, and give
-the conditions of section 8 numbers. It is a comparison of existing arms, not a promotion contest.
-
-| Item | Pre-registration |
-|---|---|
-| Questions | 60, committed before any run: 20 quick (one fact, gold answer), 20 multi-source (three or more sources, gold claim list), 20 deep (open question, gold rubric). Each class split between software engineering and scientific research (Charter 14) |
-| Gold | written by the operator or checked by the operator before the run; each with the date the answer is stable from |
-| Prompt | the bundled `research` Workflow at a stated version and `prompts/investigate.md` at a stated commit, unchanged; the question is `$work.input` |
-| Arms | W-ChatGPT and W-Gemini (web Sites), C-Claude (`claude-code`). Deep Research mode is a separate arm only if a UI map can select it; otherwise recorded as not reachable |
-| Model and version | the tier `standard`, with each arm's configured model, CLI or UI-map revision and System commit recorded per Work |
-| Accounts | one named Account per arm, the same for the whole run; no rotation |
-| Tools | as shipped: Claude Code `WebSearch`/`WebFetch`; web Site search as the map drives it |
-| Seed and order | a fixed seed committed with the questions; per question, arm order from that seed; each question's arms run within the same hour |
-| Freshness | sources must be retrievable at run time; questions whose gold changed after their stable date are dropped before scoring and listed |
-| Time and retries | the Workflow's own retry (`research.yaml:12`) and stall setting; no added total limit (AGENTS.md) |
-| Missing arm | an arm not eligible, signed out, locked or terms-blocked is recorded as missing with its reason, not as a failure, and its pairs are dropped from that comparison |
-| Attempt-level measures | `durationMs` per Attempt, `failure.kind` counts, time to first useful output where the log shows it |
-| Work-level measures | admitted-to-accepted time, Attempts per Work, accepted / inconclusive / failed, `answered` partial and none |
-| Citation measures | `citation-check@1` per source (valid, quote found) |
-| Independent factual grading | per claim: supported, unsupported or contradicted by the cited passage (entailment, separate from quote matching); per answer: correct against gold (quick), claim recall against the gold list (multi-source), rubric score (deep). Two graders blind to the arm, from a Provider that is not that arm's; disagreements adjudicated by the operator; inter-grader agreement reported |
-| Statistics | per class and arm pair: paired differences with bootstrap 95% intervals (seeded); exact McNemar test for binary outcomes. With 20 pairs per class only large differences are detectable, and the report says so |
-| Thresholds | set by the operator before the run: minimum factual accuracy per class, minimum completion, maximum quota wait share |
-| Raw evidence | a table of Work ID, Attempt IDs, Artifact IDs, verdicts and grades per question and arm |
-| Stop rule | stop an arm on a locked Account or a provider terms notice (ADR-0044 d9); never retry around it |
-
-Readiness: **not ready.** It needs E2E-2 on the Host, the questions and gold, the thresholds, and the operator's
-authorization of the Accounts used. No live call has been made.
+The benchmark protocol moved to RES-0065 (one home), where the API comparison needs it too. It is a protocol to be
+frozen before any run, not pre-registered yet: questions, gold, seed, thresholds and Account authorization do not
+exist. Its missing-arm rule now keeps an intention-to-run analysis, so a signed-out or locked arm counts as an
+operational failure rather than disappearing from the comparison.
 
 ## 10. ADR compatibility
 
@@ -259,7 +249,7 @@ authorization of the Accounts used. No live call has been made.
 | ADR-0026, ADR-0031 | support rejecting A |
 | ADR-0044 | d9 first condition holds; dated note added beside the historical sentence (operator decision 3); its other two stop conditions still apply to the web arms |
 | ADR-0040 | unaffected (remote steps) |
-| AGENTS.md | one ledger, no new stored key (F4 resolved without one; F5 uses existing fields), no total-time limit, N-1 rules |
+| AGENTS.md | one ledger, no new stored key (F4 handled as a stated limitation, F5 uses existing fields), no total-time limit, N-1 rules |
 
 ## Operator decisions (2026-12-16)
 
@@ -272,9 +262,12 @@ authorization of the Accounts used. No live call has been made.
 
 ### Still open for the operator
 
-- Approve R1 as two code changes in a separate pull request: the ability validation of section 3 test 1 (with tests
-  2-4) and the web executor filling `model` and `servedModels`.
-- Set the R2 thresholds and authorize the Accounts for the benchmark.
+- R1 was approved and is pull request #1431 (Implemented and Tested); it awaits review, not merged.
+- Decision 1 and Claude Code: should C keep taking `research` steps (it is enabled and eligible today, and it is the
+  CLI Runtime ADR-0044 d9's first condition counts), or should research be pinned to the web Sites? The operator's
+  later note (2026-12-16) said Claude could be dropped once Gemini proves stable; that needs an ADR-0044 amendment
+  and R2 evidence first.
+- Set the R2 thresholds and authorize the Accounts for the benchmark (RES-0065).
 - Whether operator-present use of the ChatGPT Site needs a policy gate beyond ADR-0044 d9 (section 5).
 
 ## Unresolved
