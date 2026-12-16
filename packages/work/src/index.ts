@@ -381,7 +381,7 @@ export class WorkService {
 
   /**
    * `items.migrate` (ADR-0049 decision 7): store each Item file at the fetched tip as an `item@1` Artifact and a row, then the repository's marker, in the
-   * commit lane. A repository that has its marker is left as it is; an ID whose row holds different content is refused, with nothing written.
+   * commit lane. A repository that has its marker is left as it is; a rerun after an interruption makes the rows match the tip (R9 B2).
    */
   async migrateItems(
     repository: string,

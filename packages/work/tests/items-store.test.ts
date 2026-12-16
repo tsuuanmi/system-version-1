@@ -1,5 +1,7 @@
 /** itemstore (ADR-0049): the `items` table of `system_work`, its versions, the fallback to `.system/items/` and the migration marker. */
 import assert from 'node:assert/strict'
+import { rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { DomainFacility, defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { readStored } from '@system/artifacts/contract'
@@ -88,6 +90,7 @@ function memoryItems() {
       if (state.failMarker && 'marker' in value) throw new Error('stopped before the marker')
       rows.set(key, value as never)
     },
+    delete: async (key) => rows.delete(key),
     keys: () => rows.keys(),
     unreadable: () => false,
     unreadableKeys: () => [],
@@ -195,13 +198,36 @@ test('itemstore: a migration stopped before its marker leaves the repository rea
   }
 })
 
-test('itemstore: a row with different content refuses the migration of its ID and writes nothing else', async () => {
-  const s = setup({ 'src/a.ts': 'export const a = 1\n', '.system/items/a-1.yaml': yamlOf('a-1', 'First'), '.system/items/a-2.yaml': yamlOf('a-2', 'Second') })
+test('itemstore: a migration interrupted at tip A and rerun at tip B, where one Item changed and one was removed, matches tip B and leaves no ghost Item', async () => {
+  const s = setup({
+    'src/a.ts': 'export const a = 1\n',
+    '.system/items/a-1.yaml': yamlOf('a-1', 'First'),
+    '.system/items/a-2.yaml': yamlOf('a-2', 'Second'),
+    '.system/items/a-3.yaml': yamlOf('a-3', 'Third'),
+  })
   try {
-    const key = identityOf(s.dir, 'origin')
-    await s.store.store(key, fileOf('a-2', 'Not the file'), { type: 'operator', ref: 'tan' }, 'new')
-    await assert.rejects(s.service.migrateItems(s.dir, caller), /Item a-2 .*differs/)
-    assert.equal(s.items.rows.size, 1, 'a-1 was not stored and there is no marker')
+    s.items.state.failMarker = true
+    await assert.rejects(s.service.migrateItems(s.dir, caller), /stopped before the marker/)
+    s.items.state.failMarker = false
+    const first = new Map([...s.items.rows].map(([k, v]) => [k, (v as { artifact?: string }).artifact]))
+    // the tip moves to B: a-2 changed, a-3 removed
+    writeFileSync(join(s.dir, '.system/items/a-2.yaml'), yamlOf('a-2', 'Second, changed'))
+    rmSync(join(s.dir, '.system/items/a-3.yaml'))
+    git(s.dir, 'add', '-A')
+    git(s.dir, 'commit', '-q', '-m', 'tip B')
+    git(s.dir, 'push', '-q', 'origin', 'HEAD:dev')
+    const done = await s.service.migrateItems(s.dir, caller)
+    assert.equal(done.items, 2)
+    const after = await readStatus(s.dir, { items: s.store })
+    assert.equal(after.source, 'store')
+    assert.deepEqual(
+      after.items.map((i) => i.id),
+      ['a-1', 'a-2'],
+      'no ghost a-3',
+    )
+    assert.equal(after.itemFiles?.get('a-2')?.title, 'Second, changed')
+    // the Artifacts written at tip A stay readable
+    for (const artifact of first.values()) if (artifact) assert.ok(s.artifacts.content(artifact, 'item'), `${artifact} is still readable`)
   } finally {
     s.cleanup()
   }

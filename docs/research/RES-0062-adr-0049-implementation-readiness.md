@@ -72,7 +72,7 @@ No answer changes what an interactive caller may do; each only decides what a Pa
 | Every version is recoverable | yes, if the row keeps `versions[]` | an Item's content is inline (under 256 KiB), so it lives in `state.sqlite`, not in the attachments |
 | Row and history stay consistent | needs a rule | write the Artifact first, then the row, inside the commit lane; a crash between them leaves an unreferenced Artifact, never a row naming a missing one (the order Artifacts already use for bytes) |
 | Concurrent updates cannot overwrite each other | **gap** | `item.update` has no expected version. Add an optional `base` (the Artifact ID the caller read); refuse when the row has moved. A new param, no new stored key |
-| Retries are idempotent | yes | `item.new` is `once` with `commandId` (the `commands` table, i-52); an `item.update` of equal content gives the same Artifact ID and adds no version |
+| Retries are idempotent | yes | `item.new` is `once` with `commandId` (the `commands` table, i-52); an `item.update` of equal content gives the same Artifact ID and adds no version; R9 B1 found that a base-less `item.update` repeated after a newer version replaced it, so `item.update` is now `once` too |
 | Task and Work pin the version | yes | `task.new` puts the `item@1` Artifact in the Task's context (`index.ts`, ADR-0033 decision 6); after ADR-0049 it must name the row's Artifact, not store a fresh one |
 | Repository identity across checkouts | yes | `repositoryKey` (`repo-identity.ts`, i-221); i-221 itself is held and edits the same files as i-223 with no `after` |
 | Anchors checked at the integration tip | yes | `anchorProblemsAt(status.repository, status.commit, …)` after a fetch |
@@ -87,7 +87,7 @@ Cases each implementation slice must test (red first), on a test Host:
 | Migrate System, then DNA | every Item file at the tip becomes one Artifact and one row; the marker is written last; `status` names the store as source |
 | Migrate again | nothing changes; same Artifact IDs |
 | Interrupted after k of n Items | no marker; the Host still reads `.system/items/`; a rerun completes |
-| An ID whose row holds different content | refused, naming the ID; nothing else written |
+| Interrupted, then rerun after the tip moved | the rows match the new tip: a changed Item gets a new version, a removed Item's row is dropped (ADR-0049 settled 4, R9 B2) |
 | Old Works and stored Tasks | readable; `status` derives the same states as before migration |
 | An Item updated after migration | a new version; the repository file is ignored and named as drift |
 | Revert N to N-1 | N-1 opens the store (untested: does DSH open a domain with a table it does not declare?) and reads `.system/items/` as of migration; Items written or changed in N are not seen until N is back. A known limitation, written in the release notes |

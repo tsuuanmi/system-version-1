@@ -152,7 +152,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
     }
     const follow = (item: ParsedStatusItem, workId: string, failedCount: number) => {
       const works: string[] = []
-      const carried = runAndMaybeRetry(host, item.repository, item.id, item.itemLine, workId, failedCount, true, works)
+      const carried = runAndMaybeRetry(host, item.repository, item.id, item.itemLine, workId, failedCount, true, works, true)
       const derived = carried.then(
         (result) => ({ key: item.key, result }),
         (error: unknown) => {

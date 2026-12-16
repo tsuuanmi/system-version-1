@@ -92,7 +92,7 @@ test('itemf-7: the Item resources read', async () => {
   )
 })
 
-const IDEMPOTENT_WRITES = new Set(['intent.new', 'item.update', 'artifact.put', 'credentials.set'])
+const IDEMPOTENT_WRITES = new Set(['intent.new', 'artifact.put', 'credentials.set'])
 
 test('mcpmeta-1: through a real Host, every listed tool has a title, an outputSchema and openWorldHint false, and idempotentHint is true for reads and idempotent rows only', async () => {
   // The approval tools are listed to a client named in the profile's `approval.clients`.

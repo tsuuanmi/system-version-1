@@ -362,7 +362,7 @@ export class Host {
   }
 
   /**
-   * i-52: do `act` once per `commandId`, for an operation that writes outside the Work record (`item.new`, `defect.add`, `defect.withdraw`,
+   * i-52: do `act` once per `commandId`, for an operation that writes outside the Work record (`item.new`, `item.update`, `defect.add`, `defect.withdraw`,
    * `artifact.confirm`, `release.approve`). It checks and joins as `once` does; besides the memory, the first successful result is written to the
    * `commands` table and read again after a restart. A refusal is not remembered (i-54). When the write of the row fails after `act` succeeded, the
    * result rejects (the act is done, but a repeat after a restart does it again).
