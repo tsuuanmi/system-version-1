@@ -17,7 +17,7 @@ already rates "a vague idea to scoped, accepted work" as partial. This document 
 **How it was read.** Source and docs on `dev`, plus the git history of `.system/items/`. It was not read from a running
 Host: a cloud session has no Host socket. So it has no Work records, no `work report` figures and no timings. Each
 claim below is marked by its kind of evidence: **[S]** source, **[D]** an accepted decision or doc, **[H]** git
-history. Where evidence is missing, the gap matrix says so.
+history, **[R]** another thread's recorded run. Where evidence is missing, the gap matrix says so.
 
 ## The journey in one picture
 
@@ -50,10 +50,14 @@ idea ──(grilling, brainstorm/research Works)──> settled Intent (intent@1
    rewrites Item files (the `item-line` skill is judgement no parser checks; [D] ADR-0029), and it chooses the
    Workflow and the split. In an interactive session it also picks which Item to run, and it decides what happens
    after a failed Work: rewrite the Item, retry, or land by hand.
-4. **Context supplied by hand.** For an Item, none: "the Worker needs nothing more; write no context pack for it"
-   ([S] `packages/mcp/src/mcp.ts:121-124`). Everything the Worker needs must already be in the Item file: anchors,
-   files, tests and doneWhen. For a Task without an Item, the caller writes a context pack (Goal, Files, Tests,
-   Invariants, Out of scope, Done when; [S] `mcp.ts:125-129`). The real manual work is the Item file itself (answer 10a).
+4. **Context supplied by hand.** The caller guidance says none for an Item: "the Worker needs nothing more; write no
+   context pack for it" ([S] `packages/mcp/src/mcp.ts:121-124`). That is an instruction, not proof that an Item's
+   scope is enough. In E2E-1 of 2026-12-15, Item i-10 listed 4 files while 15 files on `dev` use the file it deletes,
+   and two tests it did not name failed ([R] RES-0059 E2E-1, pull request #1406; [S] `.system/items/i-10.yaml`
+   `files`). That under-scoping explains those fast failures, not the run's 1800 s unit timeout, which is still
+   undiagnosed (#1406 review). So the Item file is where the hand-written context goes, and how reliable it is gets
+   measured, not assumed (answer 10a). For a Task without an Item, the caller writes a context pack (Goal, Files,
+   Tests, Invariants, Out of scope, Done when; [S] `mcp.ts:125-129`).
 5. **When research becomes a proposal Artifact.** Research becomes an Artifact by itself only as a Work output.
    `research`, `research-lanes`, `investigate` and `synthesise` store report Artifacts, and `plan` stores an `items`
    Artifact checked by `plan.items-check` ([S] `packages/workflows/plan.yaml`, steps `check` and `accept`). Nothing
@@ -67,7 +71,11 @@ idea ──(grilling, brainstorm/research Works)──> settled Intent (intent@1
    ([D] `.system/checks.yaml` `gates:`). In practice the caller commits Item files straight to `dev` and records the
    operator's agreement in the commit message, for example "items: verifier upgrade Items i-215..i-220 (operator
    approved 2026-12-15)" ([H] `4adb65c`, `4c22412`). The `plan` Workflow states the same rule: "only after the
-   operator agrees writes them" ([S] `plan.yaml` header).
+   operator agrees writes them" ([S] `plan.yaml:1-5`). ADR-0012 asks for Items "written through reviewed changes"
+   (decision 3, location since replaced by ADR-0033) and keeps picking a caller's act (decision 2). In practice,
+   then, **pushing an Item file to `dev` is the step that authorizes it**: a Scheduled session carries every Ready
+   Item it reads from `origin/dev` ([D] PLAN "No Item caps"). Whoever pushes Item files holds execution authority,
+   whatever the tool.
 7. **When Work is admitted and dispatched.** Admission happens in `work.submit`: the Workflow is checked (cycles, outputs, capabilities
    no enabled Worker or verifier provides) and the resolved spec is pinned. The Work runs unless `run: false`. After a
    restart the Host resumes every admitted Work ([D] ADR-0012 decision 1). Dispatch waits for an Account with room
@@ -77,23 +85,38 @@ idea ──(grilling, brainstorm/research Works)──> settled Intent (intent@1
    ADR-0003, ADR-0027; GLOSSARY Item). A Workflow with no effect step is done by its result Artifacts ([D] ADR-0042).
    A Satisfied Work is proved by the named tests on the base ([S] `develop.yaml` header). Nothing proves the
    Intent's Outcome (GLOSSARY Outcome), and [RES-0057](RES-0057-verification-research.md) says what a pass does not prove.
-9. **Interventions for authority, not for technical reasons.** For authority: settling an Intent, and an Approval of a
-   Work held on a Gate path or an inconclusive Verdict. Verifying again, approving a release and merging `dev` into
-   `main` are also the operator's ([D] ADR-0008, ADR-0019, ADR-0044 "never a model's"; delegated only under ADR-0045).
-   So is a credential at a terminal (ADR-0038). Technical ones: rewriting an Item whose line was wrong after a failed
-   Work ([D] item-line "almost every Escaped defect started in a line written by the calling session"), fixing a stale
-   Anchor ([H] `8bcc358`, "i-220's KNOWN_CRITERIA anchor names citations-v8"), moving an Item to another Workflow
-   ([H] `3c37373`), signing an Account in again or rechecking it, and committing Item files by hand.
+9. **Interventions for authority, and those that are only technical.** Three groups:
+   - **Authority:** settling an Intent; agreeing to a batch of Items (the consent boundary `plan.yaml:1-5` states,
+     enforced by practice); an Approval of a Work held on a Gate path or an inconclusive Verdict; verifying again;
+     approving a release; merging `dev` into `main` ([D] ADR-0008, ADR-0019, ADR-0044 "never a model's"; delegated
+     only under ADR-0045). A rewrite that changes an Item's scope or goal is also the operator's: "Changing the Item
+     needs the operator, who already holds 'rewrite or delete i-10'" ([R] #1406 E2E-1).
+   - **Security-sensitive, not freely automatable:** signing an Account in, rechecking it and storing a credential.
+     ADR-0045 decision 2 keeps the prompt on `workers.recheck` and `workers.loginRemote`, and ADR-0038 keeps secrets at
+     a terminal. The cause is technical (a locked Account); the act is about identity.
+   - **Technical only:** fixing a stale Anchor's excerpt when the scope is unchanged ([H] `8bcc358`, "i-220's
+     KNOWN_CRITERIA anchor names citations-v8"), and the mechanics of committing an Item file the operator agreed to.
+     Moving an Item to another Workflow ([H] `3c37373`) is in between: it changes how the Item is checked.
 10. **Repeated manual operations that could go without changing an accepted ADR.** See the "Improvement" column
     below. In short:
-    a. The caller's Item-file edits after a failed or stale Item (implementation: `items.query` already flags `stale`
-       Anchors, [S] `operations.ts:582`, but nothing proposes the fix).
-    b. Measuring the journey (evidence: no report gives the time from a settled Intent to its first admitted Work or
-       to its last Item done, although `items.query` filters by `intent` and lists each Item's Works with `admittedAt`).
-    c. Per-Item operator agreement on a verified `plan` output. This is a rule in the `plan` Workflow's header and in
-       commit practice, not in an accepted ADR. Lifting it for Items of a settled Intent would be the operator's
-       decision. Before anyone proposes it, measure how many agreed Items the operator changed (answer 9: Items are
-       still the main source of Escaped defects).
+    a. Proposing the fix for a `stale` Anchor whose scope is unchanged (`items.query` already flags `stale`, [S]
+       `operations.ts:582`). The proposal is a reviewed change, never a silent rewrite. A rewrite that changes scope
+       stays the operator's (answer 9).
+    b. Reporting the journey's durations. This is a small reporting feature that is not built, and the inputs must be
+       specified first. The start is the `intent@1` Artifact's `createdAt` (its store time, [S]
+       `operator-records.ts:161`; the schema itself has no settled time, `:30-42`), so "settled" means "stored". The
+       first admitted Work is the earliest `admittedAt` over the Works of the Items that carry the Intent. The last
+       Item done is the time of the merged or effect-less Work that made the last Item done. An Intent with any Item
+       not done has no end time, and a superseded Intent is counted under its newest revision. None of this is
+       computed today.
+    c. Per-batch operator agreement on a verified `plan` output. It is a Workflow rule and a practice, not an accepted
+       ADR, but it is a real consent boundary (answer 6). Changing `plan.yaml` needs a recorded operator decision with
+       evidence first: how many agreed Items were later rewritten, and why. ADR-0012's caller-owned choice stays
+       either way.
+    d. Committing `item.new` output. This is **implementation conditional on explicit authorization and reviewed
+       push semantics**, not friction removal. Pushing an Item file authorizes it in practice (answer 6), so a helper
+       that pushes Items confers execution authority. It may only carry an agreement the operator gave, and it needs
+       the same review that ADR-0012 asks for.
 
 ## Gap matrix
 
@@ -105,37 +128,38 @@ decisions, **E** missing evidence (behaviour exists, its effect on the operator 
 | Explore the idea | Conversation in a caller session; optional `brainstorm`, `research`, `investigate` Works | [D] `.agents/README.md`, `mcp.ts:141-152` | answers questions | yes: the Intent is the operator's | none in the core; record the Works that informed the Intent as its context | E |
 | Settle the Intent | `intent.new` stores `intent@1`, `settledByOperator` counts as an operator act; optional for an Item | [S] `operations.ts:454-470`; `mcp.ts:157-166`; [H] 228 of 249 Item files carry `intent:` | "chốt" / "yes" | yes (ADR-0044 level 1) | none | - |
 | Research to proposal | Reports are Artifacts; a PROP, RES or ADR is a caller's pull request | [S] `plan.yaml`, Workflow files; [H] RES-0056 | reads and asks for the doc | partly: the content is the operator's decision, the transcription is not | a `synthesise` result already links its sources; turning it into a doc stays manual | E |
-| Intent to Items | `plan` proposes `item@1` YAML checked for schema and Intent hex; the caller shows it and writes after agreement | [S] `plan.yaml`; `item.new` `operations.ts:652` | agrees to each batch of Items | for now: Items are the main source of Escaped defects | measure agreed-then-changed Items before deciding on 10c | E, then A |
-| Item becomes eligible | No "authorized" state: file on `origin/dev`, Ready derived, Anchors checked at `task.new`; `.system/items/` is not a Gate path | [S] `operations.ts:412, 551`; [D] `.system/checks.yaml` | commits Item files (caller) | no for the commit itself; yes for the agreement | a caller helper that commits `item.new` output with the agreement note is caller tooling, not core | I (caller side) |
+| Intent to Items | `plan` proposes `item@1` YAML checked for schema and Intent hex; the caller shows it and writes after agreement | [S] `plan.yaml`; `item.new` `operations.ts:652` | agrees to each batch of Items | yes: a consent boundary (`plan.yaml:1-5`), not an ADR | record agreed-then-rewritten Items; decide 10c with that evidence | E, then policy decision |
+| Item becomes eligible | No "authorized" state: pushing the file to `origin/dev` is what authorizes it in practice; Ready derived; Anchors checked at `task.new`; `.system/items/` is not a Gate path | [S] `operations.ts:412, 551, 652`; [D] ADR-0012 decisions 2-3, `.system/checks.yaml`; [H] `4adb65c` | agrees; the caller commits | yes: the push confers execution authority | a commit helper only under explicit authorization and reviewed push semantics (10d) | I, conditional on authorization |
 | Pick the Item | Interactive caller, or Scheduled session over every Ready `todo` Item; Claim | [D] ADR-0012, ADR-0020; PLAN "No Item caps" | none when scheduled | no | - | - |
 | Build the Task | `task.new` from the Item: YAML, `item@1`, `intent@1` (refused unless exactly one stored), fresh base, `after` results | [S] `operations.ts:409-412` | none for an Item | no | - | - |
 | Admit and dispatch | `work.submit` validates, pins, runs; Headroom routing; Quota wait | [S] `operations.ts:201-206`; [D] ADR-0012, ADR-0018 | none | no | - | - |
-| Execute | Attempt in a Sandboxed worktree; Preflight; one automatic re-run on failed checks | [S] `develop.yaml`; [D] ADR-0016, ADR-0023, ADR-0027 | Account sign-in or recheck when locked | technical, not authority | - (ADR-0038, ADR-0045 already route it through MCP) | - |
+| Execute | Attempt in a Sandboxed worktree; Preflight; one automatic re-run on failed checks | [S] `develop.yaml`; [D] ADR-0016, ADR-0023, ADR-0027 | Account sign-in or recheck when locked | yes: identity is security-sensitive (ADR-0045 decision 2 keeps the prompt) | - | - |
 | Verify | Verdict on the exact merge with the tip, pinned criteria; inconclusive holds | [D] ADR-0003, ADR-0027, ADR-0028 | resolve an inconclusive hold | yes (authority) | ADR-0028 already re-verifies once after an environment change | - |
 | Publish | Merge into `dev`; a Gate path holds for Approval; PR on GitHub | [D] ADR-0008, ADR-0043; `.system/checks.yaml` `gates:` | Approval of a Gate-path change | yes (authority) | - | - |
-| After a failed Work | Failure fields placed as Outside, Process or the change's; the caller rewrites or retries | [D] GLOSSARY Outside/Process failure; item-line | rewrites the Item, retries | technical: the line was wrong | propose the fix for a `stale` Anchor (10a); keep the rewrite the caller's | I |
+| After a failed Work | Failure fields placed as Outside, Process or the change's; the caller rewrites or retries | [D] GLOSSARY Outside/Process failure; item-line; [R] #1406 E2E-1 (i-10 under-scoped) | rewrites the Item, retries | a scope change: yes (operator); a stale excerpt only: no | propose the excerpt fix as a reviewed change (10a) | I |
 | Item done | Derived from a merged Work, Satisfied, or an effect-less Work's result | [D] ADR-0042; GLOSSARY Item | none | no | - | - |
 | Release | `dev` into `main` by the operator, or by a caller under an approved commit | [D] ADR-0008, ADR-0019 | approves the release | yes (authority) | - | - |
 | Intent outcome | Not recorded or accepted; `items.query --intent` shows its Items and their Works | [S] `operations.ts:582`; GLOSSARY Outcome | judges by reading | yes | an Intent-level acceptance record needs its own ADR | A |
-| Measure the journey | Headline measure per operator act; no Intent-to-first-Work or Intent-to-last-done time | [S] `work.report`, `items.query`; Charter headline | none | - | add those two durations to a report from `items.query`'s existing fields (no new record) | E |
+| Measure the journey | Headline measure per operator act; no Intent-to-first-Work or Intent-to-last-done time | [S] `work.report`, `items.query`, `operator-records.ts:30-42, 161`; Charter headline | none | - | a small reporting feature, not built, with its inputs specified first (10b) | I and E |
 
 ## What this means
 
 - **There is one architecture gap, and it is already named:** Intent-level acceptance (Outcome). Autonomous Item
   admission is a second possible gap, but per-Item agreement is a Workflow rule and a practice, not an ADR. Changing
   it is the operator's decision, and only after evidence (10c).
-- **Missing implementation is small, and all of it is on the caller side:** committing `item.new` output, and proposing
-  the fix for a `stale` Anchor. Neither changes who may do what.
-- **Most of the gaps are missing evidence.** Nothing measures how long the journey takes or how often a caller
-  rewrites an agreed Item. The Host already holds the data for the first measure (`items.query` gives each Item's
-  `intent` and its Works' `admittedAt`). Measuring the journey on the real Host is the next step. Thread B's E2E-1 run
-  is the natural place to do it.
+- **Missing implementation is small, but not all of it is free of authority.** Proposing a stale-excerpt fix and a
+  duration report (10a, 10b) change nothing about who may do what. A helper that commits `item.new` output (10d) does,
+  because pushing an Item authorizes it. It is conditional on the operator's explicit authorization and reviewed push
+  semantics.
+- **Most of the gaps are missing evidence.** Nothing measures how long the journey takes, how often an agreed Item is
+  rewritten, or how often an Item's scope is enough. E2E-1 (#1406) gave one data point: Item i-10 was under-scoped.
+  The duration report needs its inputs specified (10b) before it is built.
 
 ## Open questions for the operator
 
-1. Should a report give the time from a settled Intent to its first admitted Work and to its last Item done, computed
-   from existing records (no new record kind)?
+1. Should the duration report of 10b be built, with "settled" read as the Intent's store time and an Intent with open
+   Items having no end?
 2. After measuring 10c, should Items from a verified `plan` output of a settled Intent still need your agreement per
    batch? This changes no ADR, only `plan.yaml`'s rule and the practice.
-3. Should the caller tooling that commits `item.new` output (with the agreement in the message) be built? It is caller
-   tooling, not part of the Host.
+3. Should a helper that commits `item.new` output be built? It would confer execution authority (10d), so it needs your
+   explicit authorization and a reviewed push path.
