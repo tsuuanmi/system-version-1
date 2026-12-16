@@ -439,25 +439,11 @@ test('a checks file holds up to 40 checks and refuses 41, naming the limit; afte
   assert.match((after as { problem: string }).problem, /20/)
 })
 
-test('items check is selected by YAML/schema/tool changes and not by STATUS.md', async () => {
+test('ADR-0049: the repository has no items check; the Host checks every Item write, and .system/items/ is not read once migrated', async () => {
   const { readFileSync } = await import('node:fs')
   const { parse } = await import('yaml')
   const { checksFileSchema } = await import('../../work/src/checks-file.ts')
-  const { checkSelected: selected } = await import('@system/work/contract')
   const own = checksFileSchema.parse(parse(readFileSync(new URL('../../../.system/checks.yaml', import.meta.url), 'utf8')))
-  assert.ok(!own.checks.some((c) => c.name === 'statusmd'))
-  const items = own.checks.find((c) => c.name === 'items')!
-  assert.equal(items.run, 'node packages/work/bin/check-items.ts')
-  assert.deepEqual(items.reads, ['base'])
-  assert.equal(items.preflight, true)
-  for (const touched of [
-    '.system/items/i-1.yaml',
-    '.system/item.schema.json',
-    'packages/work/bin/check-items.ts',
-    'packages/work/src/anchors.ts',
-    'packages/work/src/item.ts',
-    '.system/checks.yaml',
-  ])
-    assert.ok(selected(items, [touched], 'release'), touched)
-  assert.ok(!selected(items, ['STATUS.md'], 'release'))
+  assert.ok(!own.checks.some((c) => c.name === 'statusmd' || c.name === 'items'))
+  assert.ok(!own.checks.some((c) => c.run.includes('check-items.ts')))
 })

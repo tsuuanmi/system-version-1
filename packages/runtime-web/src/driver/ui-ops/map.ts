@@ -62,6 +62,15 @@ export interface NetworkPattern {
   header?: { name: string; equals?: string }
 }
 
+/** `ui-map@1.15` (ADR-0051): where the answer is in the stream the page receives; nothing reads it yet. */
+export interface StreamSection {
+  response: { url: string; method?: string }
+  framing: 'length-prefixed-json'
+  payload: number[]
+  encoding: 'base64-protobuf'
+  fields: { answer: string; conversation?: string }
+}
+
 /** What the Site puts over its page that is no part of a request (`ui-map@1.12`): while `when` holds, the `dismiss` action removes it. */
 export interface OverlayRule {
   when: Condition
@@ -240,7 +249,7 @@ export type UiComposer = Section<'composer'>
 export type UiModel = Section<'model'>
 
 export interface UiMap {
-  schema: `ui-map@1.${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14}`
+  schema: `ui-map@1.${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15}`
   provider: string
   uiRevision: string
   locales: string[]
@@ -256,6 +265,7 @@ export interface UiMap {
   elements: Record<string, ElementSpec>
   actions: Record<string, ActionSpec>
   network: Record<string, NetworkPattern>
+  stream?: StreamSection
   states: Record<string, Condition>
   overlays: OverlayRule[]
   errors: ErrorRule[]
@@ -402,6 +412,7 @@ export function loadUiMap(text: string): UiMap {
     ...(file.site ? { site: file.site } : {}),
     ...(file.modes ? { modes: file.modes } : {}),
     ...(file.attach ? { attach: file.attach } : {}),
+    ...(file.stream ? { stream: file.stream } : {}),
     elements: file.elements,
     actions: file.actions ?? {},
     network: file.network ?? {},
