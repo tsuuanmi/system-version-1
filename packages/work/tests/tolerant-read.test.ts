@@ -83,7 +83,7 @@ test('a stored Work with an extra key reads without it and is frozen; one with a
 test('every table schema of the Work row is a tolerant reader', () => {
   const tables: Record<string, { valueSchema: unknown }> = workDomain.tables
   const names = Object.keys(tables)
-  assert.deepEqual(names.sort(), ['claims', 'commands', 'item_ids', 'work'])
+  assert.deepEqual(names.sort(), ['claims', 'commands', 'item_ids', 'items', 'work'])
   for (const name of names) assert.ok(isTolerantReader(tables[name]!.valueSchema), `${name} reads strictly`)
 })
 

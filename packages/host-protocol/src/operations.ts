@@ -52,12 +52,29 @@ export interface Services {
   ): Promise<{ task: string; base?: string; note?: string }>
   /** ckt-8: the Task of the integration Work of milestone branch `branch` (base: `origin/dev`), and the Items merged into the branch since it was cut. */
   milestoneTask(repository: string, branch: string, caller: Caller): Promise<{ task: string; base?: string; items: string[] }>
-  /** `item.new` / `item.update`: write `.system/items/<id>.yaml` into the repository's checkout (nothing committed). */
+  /**
+   * `item.new` / `item.update`: store the Item as an `item@1` Artifact and its row when the repository is migrated (ADR-0049), else write
+   * `.system/items/<id>.yaml` into the repository's checkout. Nothing is committed.
+   */
   writeItem(
     repository: string,
     file: Omit<ItemFile, 'id'> & { id?: string },
     mode: 'new' | 'update',
-  ): Promise<{ path: string; yaml: string; id: string; warnings: string[] }>
+    options?: { caller?: Caller; lane?: <T>(name: string, section: () => Promise<T>) => Promise<T>; base?: string },
+  ): Promise<{ path: string; yaml: string; id: string; warnings: string[]; artifact?: string }>
+  /** `items.migrate`: store the Item files of the tip and the repository's marker. */
+  migrateItems(
+    repository: string,
+    caller: Caller,
+    lane?: <T>(name: string, section: () => Promise<T>) => Promise<T>,
+  ): Promise<{ repository: string; commit: string; items: number; stored: number; already: boolean }>
+  /** `items.show`: an Item's current YAML. */
+  showItem(repository: string, id: string): Promise<{ id: string; source: 'store' | 'tip'; artifact?: string; yaml: string }>
+  /** `items.history`: the versions of an Item of a migrated repository. */
+  itemHistory(
+    repository: string,
+    id: string,
+  ): Promise<{ id: string; versions: { artifact: string; producer: { type: string; ref: string }; at: string; current: boolean }[] }>
   /** The operator's records: Intents, confirmations, Escaped defects and their withdrawals, release approvals. */
   operatorRecords: OperatorRecords
   /** A Workflow file a Workflow uses: `workflows/<name>` at the base commit of the `input` Task, else beside the Host's own code; undefined when neither has it. */
@@ -151,6 +168,7 @@ export function operations(services: Services) {
   /** What `status` and `status.items` both print: the Items of the repository's `.system/items/` files as data, and the notes on reading it. */
   const statusData = async (host: Host, p: { repository: string; state?: 'todo' | 'doing' | 'done'; item?: string }) => {
     const status = await projectStatus(p.repository, {
+      read: host.readItems,
       records: host.view.list(),
       claims: host.view.claims(),
       releaseHolds,
@@ -593,6 +611,7 @@ export function operations(services: Services) {
         .strict(),
       handler: (host, p) =>
         itemsQuery(p.repository, {
+          read: host.readItems,
           records: host.view.list(),
           claims: host.view.claims(),
           releaseHolds,
@@ -647,21 +666,57 @@ export function operations(services: Services) {
     'item.new': row({
       once: true,
       authority: 'caller',
-      result: z.looseObject({ path: z.string(), yaml: z.string(), id: z.string(), warnings: z.array(z.string()) }),
+      result: z.looseObject({ path: z.string(), yaml: z.string(), id: z.string(), warnings: z.array(z.string()), artifact: z.string().optional() }),
       summary:
-        "Write a new Item file `.system/items/<id>.yaml` (ADR-0033, ADR-0041) into the repository's checkout: `item` is checked against `item@1` (a refusal names each field) and its Anchors at the tip of the integration branch (fetched now). Leave `id` out: the Host gives the Item `i-<n>`, one more than the highest the repository has had, and never gives one twice. Returns `{ path, yaml, id, warnings }`. `warnings` is an array of strings, empty when there is nothing to say: one for each other Item that is not done, names a path that `item.files` also names, and is not before or after this one through `after`; it names that Item's ID and the shared paths. It never refuses and adds no `after`. An `id` you give is kept; it is refused when it exists (as a file), and a hand-picked `i-<n>` raises the count to at least `n`. It commits and pushes nothing: the caller commits it, and the repository check checks it.",
+        "Write a new Item (ADR-0033, ADR-0041, ADR-0049): `item` is checked against `item@1` (a refusal names each field) and its Anchors at the tip of the integration branch (fetched now). Leave `id` out: the Host gives the Item `i-<n>`, one more than the highest the repository has had, and never gives one twice. In a repository migrated to the Host's store (`items.migrate`) the Item is stored as an `item@1` Artifact with the caller as its producer and a row names it, at once: it is Ready as `status` shows, and nothing is written into the checkout or committed. In a repository that is not migrated it writes `.system/items/<id>.yaml` into the checkout and the caller commits it. Returns `{ path, yaml, id, warnings, artifact? }` (`artifact` is the stored version's ID). `warnings` is an array of strings, empty when there is nothing to say: one for each other Item that is not done, names a path that `item.files` also names, and is not before or after this one through `after`; it names that Item's ID and the shared paths. It never refuses and adds no `after`. An `id` you give is kept; it is refused when the Item exists, and a hand-picked `i-<n>` raises the count to at least `n`.",
       params: z.object({ repository: z.string().min(1), item: newItemSchema, commandId }).strict(),
       handler: (host, { commandId, ...p }, caller) =>
-        host.command(commandId, 'item.new', { ...p, operatorId: caller.operatorId }, () => services.writeItem(p.repository, p.item, 'new')),
+        host.command(commandId, 'item.new', { ...p, operatorId: caller.operatorId }, () =>
+          services.writeItem(p.repository, p.item, 'new', { caller, lane: (name, section) => host.exclusive(name, section) }),
+        ),
     }),
     'item.update': row({
       idempotent: true,
       authority: 'caller',
-      result: z.looseObject({ path: z.string(), yaml: z.string(), id: z.string(), warnings: z.array(z.string()) }),
+      result: z.looseObject({ path: z.string(), yaml: z.string(), id: z.string(), warnings: z.array(z.string()), artifact: z.string().optional() }),
       summary:
-        "Replace the file `.system/items/<id>.yaml` of an existing Item with `item`, checked as `item.new` checks it. Returns `{ path, yaml, id, warnings }`. `warnings` is an array of strings, empty when there is nothing to say: one for each other Item that is not done, names a path that `item.files` also names, and is not before or after this one through `after`; it names that Item's ID and the shared paths. It never refuses and adds no `after`. `item` needs its `id`. Refused when the Item has no file. It commits and pushes nothing.",
-      params: z.object({ repository: z.string().min(1), item: itemSchema, commandId }).strict(),
-      handler: (_host, p) => services.writeItem(p.repository, p.item, 'update'),
+        'Replace an existing Item with `item`, checked as `item.new` checks it: in a migrated repository it appends a version (a new `item@1` Artifact; the earlier ones stay readable, `items.history`), else it replaces the file `.system/items/<id>.yaml` in the checkout. `base` is the Artifact ID of the version you read (`items.show`): the update is refused when the Item has moved since, so two updates never overwrite each other; without it the update is taken as it comes. An update of equal content adds no version. Returns `{ path, yaml, id, warnings, artifact? }`; `warnings` as for `item.new`. `item` needs its `id`. Refused when the Item has no version in the store (or no file). It commits and pushes nothing.',
+      params: z.object({ repository: z.string().min(1), item: itemSchema, base: artifactId.optional(), commandId }).strict(),
+      handler: (host, p, caller) =>
+        services.writeItem(p.repository, p.item, 'update', { caller, base: p.base, lane: (name, section) => host.exclusive(name, section) }),
+    }),
+    'items.migrate': row({
+      once: true,
+      authority: 'operator',
+      result: z.looseObject({ repository: z.string(), commit: z.string(), items: z.number(), stored: z.number(), already: z.boolean() }),
+      summary:
+        "Move a repository's Items into the Host's store (ADR-0049 decision 7): each Item file of `.system/items/` at the fetched tip of the integration branch is stored as an `item@1` Artifact and a row, then the repository's marker row is written last (the commit read and the number of Items). It is idempotent: a repository that has its marker is left as it is (`already`), and a rerun after an interruption completes it. It is refused, with nothing written, when a file is not a valid Item, when the tip has no `.system/items/`, or when an ID already has a row with different content. From the marker on, `status` reads the store and names each repository file that differs from it. Only a human caller, on the operator socket; the CLI sends it as `system items migrate`.",
+      params: z.object({ repository: z.string().min(1), commandId }).strict(),
+      handler: (host, { commandId, ...p }, caller) =>
+        host.command(commandId, 'items.migrate', { ...p, operatorId: caller.operatorId }, () =>
+          services.migrateItems(p.repository, caller, (name, section) => host.exclusive(name, section)),
+        ),
+    }),
+    'items.show': row({
+      read: true,
+      authority: 'caller',
+      result: z.looseObject({ id: z.string(), source: z.enum(['store', 'tip']), artifact: z.string().optional(), yaml: z.string() }),
+      summary:
+        "An Item's current YAML: `{ id, source, artifact?, yaml }`. `source` is `store` (the Host's store, with `artifact`, the version's ID to give `item.update` as `base`) for a migrated repository, else `tip` (its file at the tip of the integration branch).",
+      params: z.object({ repository: z.string().min(1), item: z.string().regex(ITEM_ID) }).strict(),
+      handler: (_host, p) => services.showItem(p.repository, p.item),
+    }),
+    'items.history': row({
+      read: true,
+      authority: 'caller',
+      result: z.looseObject({
+        id: z.string(),
+        versions: z.array(z.looseObject({ artifact: z.string(), producer: anObject, at: z.string(), current: z.boolean() })),
+      }),
+      summary:
+        'The versions of an Item of a migrated repository, oldest first: `{ id, versions: [{ artifact, producer, at, current }] }`, each an immutable `item@1` Artifact (`artifact.show`). Refused for a repository that is not migrated: its history is in git.',
+      params: z.object({ repository: z.string().min(1), item: z.string().regex(ITEM_ID) }).strict(),
+      handler: (_host, p) => services.itemHistory(p.repository, p.item),
     }),
     'artifact.put': row({
       idempotent: true,

@@ -69,6 +69,15 @@ function services(f: Fixture, artifacts: Artifacts): Services & { seen: Record<s
     async writeItem(repository, file, mode) {
       return { path: `.system/items/${file.id}.yaml`, yaml: `${mode}:${repository}:${file.id}\n`, id: file.id ?? 'i-1', warnings: [] }
     },
+    async migrateItems(repository) {
+      return { repository, commit: 'c', items: 0, stored: 0, already: false }
+    },
+    async showItem(_repository, id) {
+      return { id, source: 'tip' as const, yaml: '' }
+    },
+    async itemHistory(_repository, id) {
+      return { id, versions: [] }
+    },
     async milestoneTask(repository, branch) {
       return { task: input(f), items: [`item-of:${repository}:${branch}`] }
     },
@@ -347,6 +356,11 @@ test('every method of the table round-trips over the socket', async () => {
     id: 'p-7',
     warnings: [],
   })
+  // items.migrate (operator), items.show and items.history go to the Services (ADR-0049); item.update takes the `base` Artifact.
+  assert.deepEqual(await call('items.migrate', { repository: project }), { repository: project, commit: 'c', items: 0, stored: 0, already: false })
+  assert.deepEqual(await call('items.show', { repository: project, item: 'p-7' }), { id: 'p-7', source: 'tip', yaml: '' })
+  assert.deepEqual(await call('items.history', { repository: project, item: 'p-7' }), { id: 'p-7', versions: [] })
+  await assert.rejects(call('item.update', { repository: project, item: file, base: 'not-an-id' }), /-32602|base|invalid/i)
   await assert.rejects(call('item.new', { repository: project, item: { ...file, goal: '' } }), /-32602|goal/)
   await assert.rejects(call('status', { repository: project, item: 'Bad' }), /-32602|invalid|item/i)
   await assert.rejects(call('task.new', { instructions: 'x', item: 'Bad' }), /-32602|invalid|item/i)
