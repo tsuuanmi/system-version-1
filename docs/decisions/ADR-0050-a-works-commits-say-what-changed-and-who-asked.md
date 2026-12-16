@@ -3,7 +3,7 @@ id: ADR-0050
 type: decision
 status: proposed
 date: 2026-12-16
-summary: "A Work's commits name the operator from the repository's own git config as author and keep System as committer, so the forge shows who asked and that a machine made the commit; the subject is the Item's ID and title read from the Task's `item@1` Artifact, not the first line of the instructions; the merge commit repeats that subject; the `Item:`, `Work:` and `Attempt:` trailers stay and name no path under `.system/items/`."
+summary: "A Work's commits name the operator from the repository's own git config as author and keep System as committer, so the forge shows who asked and that a machine made the commit; the subject is the Item's ID and title read from the Task's `item@1` Artifact, not the first line of the instructions; the body is a new optional Item field `summary` (two releases); the merge commit repeats subject and body; the `Item:`, `Work:` and `Attempt:` trailers stay, no `Co-authored-by:` is added, and no message names `.system/items/`."
 related: [ADR-0003, ADR-0016, ADR-0019, ADR-0033, ADR-0049]
 ---
 
@@ -11,7 +11,8 @@ related: [ADR-0003, ADR-0016, ADR-0019, ADR-0033, ADR-0049]
 
 **Proposed 2026-12-16; not accepted, not built.** The operator asked on 2026-12-16, with Items leaving the repository
 ([ADR-0049](ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md)), that the commits System makes carry the
-identity of the operator's git setup instead of "System", and a message that says what the commit does.
+identity of the operator's git setup instead of "System", and a message that says what the commit does. On the
+first draft they chose (2026-12-16) a body taken from a field of the Item, and no `Co-authored-by:` trailer.
 
 ## Context
 
@@ -47,19 +48,21 @@ identity of the operator's git setup instead of "System", and a message that say
    Artifact in the Task's context, cut at 72 characters on a word. Without one, the present goal-line rule stays. No
    message names `.system/items/`.
 3. **The merge commit repeats the change's subject.** The publish Effect's merge commit is `Merge "<subject of the
-   change>" into <base>` with the trailers `Work:` and `Branch: system/<work-uuid>`, so the branch stays findable.
-4. **Trailers stay.** `Item:`, `Work:` and `Attempt:` stay in that order; they are what provenance reads. Nothing new is
-   stored, so no stored record or public file gets a new key (no two-release rule applies). The commits of a Work
-   already published keep their messages.
-
-### Not decided here
-
-- A body written from the change itself (a summary by the Worker, or a list of what the diff touches). A Worker's
-  summary is model text in a commit System signs for by committing; it could come later as an optional output slot of
-  a Workflow. The Item's goal is not copied into the body: ADR-0049 takes Items out of the public repository, and the
-  body would publish them again.
-- A `Co-authored-by:` trailer for the Runtime that wrote the change (for example Claude or Codex). The Attempt record
-  already names it; a trailer would show it on the forge.
+   change>" into <base>`, with the change's body (decision 4) and the trailers `Work:` and `Branch:
+   system/<work-uuid>`, so the branch stays findable.
+4. **The body is the Item's `summary`.** `item@1` gets an optional field `summary`: a few lines, written by whoever
+   writes the Item, that say what the change does for a reader of `git log`. It is the body of the Item's commits and
+   of the merge commit, as written, before the trailers. It is published with every commit, so it holds nothing that
+   should stay in the store (ADR-0049 keeps the goal there). An Item without it gets no body, as today. Neither the
+   Item's `goal` nor a Worker's own text is copied into the body: the goal is long and is kept out of the public
+   repository by ADR-0049, and a Worker's text would be model output published under System's name unreviewed.
+5. **Trailers stay, none is added.** `Item:`, `Work:` and `Attempt:` stay in that order; they are what provenance
+   reads. No `Co-authored-by:` is added for the operator or for the Runtime (operator, 2026-12-16): the author shows the
+   operator, and the Attempt record names the Runtime. The commits of a Work already published keep their messages.
+6. **`summary` takes two releases.** The `item@1` schema is strict (`additionalProperties: false`), and an Item is a
+   stored record and, until ADR-0049 lands, a public file: release N reads `summary` (schema, `item.schema.json`,
+   commit body), release N+1 lets `item.new` and `item.update` write it. Decisions 1 to 3 add no key and ship in one
+   release.
 
 ## Considered
 
@@ -73,7 +76,8 @@ identity of the operator's git setup instead of "System", and a message that say
 ## Consequences
 
 - Code: `@system/git` lets a caller give the author for a commit; `capture` in `packages/attempt/src/workspace.ts`
-  reads the title from the Task's context; `packages/effects/src/github.ts` writes the new merge message. Tests that
+  reads the title and `summary` from the Task's context; `packages/work/src/item.ts` and `.system/item.schema.json`
+  gain `summary`; `packages/effects/src/github.ts` writes the new merge message. Tests that
   assert `System <system@localhost>` as author (`packages/runtime-cli/tests/runtimes.test.ts:395`) change to assert the
   split.
 - The line `Carry out Item <id> (.system/items/<id>.yaml)` in `packages/work/src/index.ts:512` is ADR-0049's (i-224)
