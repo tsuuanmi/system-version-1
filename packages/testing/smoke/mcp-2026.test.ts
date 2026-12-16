@@ -46,6 +46,7 @@ before(async () => {
   )
   git('add', '.')
   git('commit', '--quiet', '-m', 'init')
+  cli.migrate(project)
 })
 
 after(async () => {

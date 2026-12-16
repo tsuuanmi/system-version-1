@@ -105,8 +105,9 @@ Work records, which name an Item by ID and repository.
 6a. **No silent overwrite.** The Artifact is stored before the row, in the commit lane. `item.update` takes an optional
    `base`, the Artifact ID the caller read; it is refused when the row names another one.
 6b. **A repository is migrated when its marker says so.** `system items migrate` writes, last, one marker row for the
-   repository (the commit it read and the number of Items); a repository with rows and no marker is read from
-   `.system/items/` as before, so an interrupted migration loses nothing and a rerun completes it.
+   repository (the commit it read and the number of Items); a repository with rows and no marker has no Items yet
+   (release N read its `.system/items/` as before; release N+1 does not), so an interrupted migration loses nothing and
+   a rerun completes it.
 6c. **An unattended Pass takes a confirmed version only** (operator, 2026-12-16, option G1 of RES-0062). `status`,
    `task.new` and an interactive caller treat every Item as before. A Pass of the Scheduled session takes an Item only
    when its current `item@1` Artifact has a `confirmation@1` (`artifact.confirm`); an `item.update` makes a new
@@ -131,7 +132,9 @@ Work records, which name an Item by ID and repository.
      tell whether the Host has migrated a repository, so it does not refuse the change itself. System and DNA are
      migrated in release N, as soon as it is installed (operator, 2026-12-16).
    - Release N+1: deletes `.system/items/` from each migrated repository in one commit, the repository fallback, the
-     `items` check and `check-items.ts`, and fixes the docs.
+     `items` check and `check-items.ts`, and fixes the docs. The fallback goes in two steps: System's own directory
+     first (i-227), then the Host's read (i-229, settled 5): outside `items migrate` and the drift note nothing reads
+     `.system/items/`.
    - A Work record, Task or `item@1` Artifact stored before the move stays readable.
 8. **Not added.** No new database file (the table is in the existing domain), no event log or Work ledger, no
    scheduler, no sync service, no new Item field.
@@ -184,3 +187,11 @@ Work records, which name an Item by ID and repository.
    are provisional, so an Item whose file changed gets a new version and the row of an Item the tip no longer has is
    dropped (its Artifacts stay readable). This replaces the earlier refusal of an ID whose row held other content,
    which could never be cleared and left a removed Item Ready once the marker was written.
+5. **A new repository is migrated by its first `item.new`** (i-229, release N+1). A repository without its marker has
+   no Items: `status` lists none, and when its tip still has `.system/items/` says in one note that they are not read
+   until `system items migrate`; with neither marker nor directory it is not an error. `item.new` on a repository
+   with neither writes the marker (0 Items, the tip commit) and then stores the Item, so a new repository needs no
+   operator step; when the tip has `.system/items/` it is refused naming `system items migrate`, as is `item.update`
+   (those files are imported only by the operator, and nothing is written into a checkout any more). `items migrate` of
+   a repository whose tip has no `.system/items/` writes the marker with 0 Items instead of refusing. N-1 still reads
+   files, so a revert sees no store Items, as the release notes say.

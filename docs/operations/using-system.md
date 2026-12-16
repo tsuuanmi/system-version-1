@@ -37,14 +37,12 @@ The client loads `system items` and the Schedule commands as an extension from t
 ## The status of a project
 
 A repository lists its planned work as one Item each, with an id such
-as `df-3`, stored in the Host (`item_new`, read with `items_show`; an `item@1` Artifact per version, ADR-0049; a repository not yet migrated, by `system items migrate`, keeps `.system/items/<id>.yaml` files) (Item and Blocked: [GLOSSARY](../../GLOSSARY.md)); `STATUS.md` is never read to decide
+as `df-3`, stored in the Host (`item_new`, read with `items_show`; an `item@1` Artifact per version, ADR-0049; a repository with `.system/items/<id>.yaml` files is imported by `system items migrate`, and a new one is migrated by its first `item_new`) (Item and Blocked: [GLOSSARY](../../GLOSSARY.md)); `STATUS.md` is never read to decide
 a live Item, whatever it holds. Live reads (`status`, `status.items`, `workers.list`, `task new`, `item.claim`, work
-admission, Pass and `bootstrap check`) take the Items from the Host's store in a migrated repository; in one not yet migrated they take them from the tip of the integration branch, and a
-directory absent at that tip is a missing list with one problem naming `.system/items/` and the ref
-read, and every entry refuses with that one problem (`force` goes past a gate refusal, never past
-a broken Anchor). A tracked `.system/items/.gitkeep` with no YAML is a valid empty list; a merely untracked
-empty directory is absent at the tip. `item.new` creates the first real file in a repository
-with no directory. A stored Task or Work keeps working from its own record and Artifacts, never from
+admission, Pass and `bootstrap check`) take the Items from the Host's store only; a repository that is not migrated has none, and when its tip still has
+`.system/items/`, `status` says in one note that they are not read until `system items migrate` (`force` goes past a gate
+refusal, never past a broken Anchor). `item.new` on a repository with no `.system/items/` migrates it (0 Items) and stores the
+first Item, and is refused naming `system items migrate` when the directory is there. A stored Task or Work keeps working from its own record and Artifacts, never from
 today's Item file or `STATUS.md`. The text below describes the markers of the Item
 list; a file Item holds them as `after`, `released`, `intent`, `workflow` and `branch` fields. A file that
 does not parse is skipped and reported by `system status` as a `note:`. `after` makes the Item Blocked until each named Item is done;

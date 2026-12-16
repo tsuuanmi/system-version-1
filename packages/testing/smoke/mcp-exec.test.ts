@@ -83,6 +83,7 @@ test('after the install moves to a second release and the Host restarts, status 
     writeFileSync(join(project, '.system', 'items', 'n-1.yaml'), itemYaml('n-1', 'Do the thing'))
     git('add', '.')
     git('commit', '-qm', 'status')
+    cli.migrate(project)
 
     await tool('status', { repository: project, state: 'todo' })
     assert.match(log, new RegExp(`client code ${v1}`))
@@ -92,6 +93,7 @@ test('after the install moves to a second release and the Host restarts, status 
     const seed = makeRepo({ branch: 'dev', remote: true, files: { 'README.md': 'Aim: a project\n', '.system/items/c-1.yaml': itemYaml('c-1', 'Carried') } })
     try {
       const local = seed.clone('local')
+      cli.migrate(local.dir)
       const other = seed.clone('other')
       other.commit('two', { 'two.txt': 'two\n' })
       other.git('push', '-q', 'origin', 'dev')

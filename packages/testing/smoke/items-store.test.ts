@@ -150,3 +150,46 @@ test('itemstore: items.show and items.history answer through a real Host, items 
   assert.equal(history.versions.length, 2)
   await assert.rejects(() => host.call('items.migrate', { repository: project }), /operator authority is served only on the operator socket/)
 })
+
+test("itemstore-nofallback: through a real Host, an unmigrated repository's .system/items/ is not read and status says to migrate, item.new on a repository with neither marker nor directory writes the marker and makes the Item Ready, and item.new on one with the directory is refused naming system items migrate", async () => {
+  // (1) the tip has Item files and the repository has no marker: no Items, one note naming the command, no problem
+  const files = realpathSync(mkdtempSync(join(home, 'files-')))
+  gitIn(files, ['init', '--quiet', '-b', 'dev'])
+  writeFileSync(join(files, 'README.md'), 'smoke test\n')
+  mkdirSync(join(files, '.system', 'items'), { recursive: true })
+  writeFileSync(join(files, '.system', 'items', 'f-1.yaml'), stringify(itemOf('f-1', 'Only a file')))
+  gitIn(files, ['add', '.'])
+  gitIn(files, ['commit', '--quiet', '-m', 'init'])
+  const unread = cli.run(['status', '--repo', files])
+  assert.equal(unread.status, 0, unread.stderr)
+  assert.doesNotMatch(unread.stdout, /f-1/)
+  assert.match(unread.stdout, /note: .*items migrate/)
+  const unreadJson = JSON.parse(cli.run(['status', '--repo', files, '--json']).stdout) as { items: unknown[]; source?: string }
+  assert.deepEqual([unreadJson.items, unreadJson.source], [[], 'tip'], 'not read from the store: the wire value `tip` means no marker')
+  // item.new and item.update are refused, naming the operator's command, and nothing is written
+  const before = gitIn(files, ['rev-list', '--count', '--all']).trim()
+  await assert.rejects(() => host.call('item.new', { repository: files, item: itemOf('f-2', 'Refused') as never }), /system items migrate/)
+  await assert.rejects(() => host.call('item.update', { repository: files, item: itemOf('f-1', 'Refused') as never }), /system items migrate/)
+  assert.equal(gitIn(files, ['status', '--porcelain']).trim(), '', 'nothing is written into the checkout')
+  assert.equal(gitIn(files, ['rev-list', '--count', '--all']).trim(), before)
+  assert.match(cli.run(['status', '--repo', files]).stdout, /note: .*items migrate/, 'the refusal migrated nothing')
+
+  // (2) neither a marker nor .system/items/: a new repository is no error, and its first item.new writes the marker and stores the Item
+  const fresh = realpathSync(mkdtempSync(join(home, 'new-')))
+  gitIn(fresh, ['init', '--quiet', '-b', 'dev'])
+  writeFileSync(join(fresh, 'README.md'), 'smoke test\n')
+  gitIn(fresh, ['add', '.'])
+  gitIn(fresh, ['commit', '--quiet', '-m', 'init'])
+  const empty = cli.run(['status', '--repo', fresh])
+  assert.equal(empty.status, 0, empty.stderr)
+  assert.doesNotMatch(empty.stdout + empty.stderr, /no \.system\/items|items migrate/)
+  const made = (await host.call('item.new', { repository: fresh, item: { ...itemOf('x', 'First of a new repository'), id: undefined } })) as unknown as {
+    id: string
+  }
+  assert.equal(gitIn(fresh, ['status', '--porcelain']).trim(), '', 'nothing is written into the checkout')
+  const readyJson = JSON.parse(cli.run(['status', '--repo', fresh, '--json']).stdout) as { source?: string }
+  assert.equal(readyJson.source, 'store', 'the marker is written')
+  assert.match(cli.run(['status', '--repo', fresh]).stdout, new RegExp(`\\[ \\] ${made.id} First of a new repository - todo`))
+  assert.match(cli.run(['items', 'show', made.id, '--repo', fresh]).stdout, /title: First of a new repository/)
+  assert.match(migrate(fresh).stdout, /already migrated/, 'the marker is there: migrate has nothing to do')
+})

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { itemFileAnchorProblems } from '../src/anchors.ts'
 import { ItemFinishedError, WorkError } from '../src/errors.ts'
-import { ItemGate, readStatus, type ClaimTable } from '../src/gate.ts'
+import { ItemGate, readStatus, readTipItemFiles, type ClaimTable } from '../src/gate.ts'
 import type { Item, ItemFile } from '../src/item.ts'
 import type { Claim, WorkRecord } from '../src/record.ts'
 import { addWorktree, captureTree, isAncestor } from '@system/git'
@@ -119,11 +119,11 @@ test('gate: unreadable Items refuse an Item, naming the repository; force goes o
   assert.match((await decide('a-2', true))!.note, /not in STATUS\.md/)
 })
 
-test('gate: an Item with no file is refused, unless force', async () => {
+test('gate: an Item with no version in the store is refused, unless force', async () => {
   const { decide } = setup()
   await assert.rejects(
     decide('a-9'),
-    (error: Error) => error.message === `Item a-9 has no file .system/items/a-9.yaml on dev of ${REPO}; to go on without it, give force`,
+    (error: Error) => error.message === `Item a-9 has no version in the Host's store for ${REPO}; to go on without it, give force`,
   )
   assert.ok(await decide('a-9', true))
 })
@@ -172,10 +172,10 @@ test("gate: a claim may carry who scheduled/<name>; any other who is refused; a 
   await assert.rejects(gate.claim(REPO, 'a-2', caller('session-a')), /claimed by scheduled\/daily/)
 })
 
-test('gate: item.claim needs readable Items with a file for the Item; force goes on and names the repository as it is', async () => {
+test('gate: item.claim needs readable Items with a version of the Item in the store; force goes on and names the repository as it is', async () => {
   const { gate } = setup()
   assert.equal(await gate.claimTarget(REPO, 'a-2'), REPO)
-  await assert.rejects(gate.claimTarget(REPO, 'a-9'), /Item a-9 has no file \.system\/items\/a-9\.yaml on dev/)
+  await assert.rejects(gate.claimTarget(REPO, 'a-9'), /Item a-9 has no version in the Host.s store/)
   assert.equal(await gate.claimTarget('/elsewhere', 'a-9', true), REPO, 'force: the top level of a readable repository')
   const gone = setup(new Error('boom'))
   await assert.rejects(gone.gate.claimTarget('/x', 'a-2'), /Items of \/x could not be read: boom; to go on without it, give force/)
@@ -287,7 +287,7 @@ test('itemid-1: task.new refuses an Item whose earlier Work merged, naming the W
 const itemYaml = (id: string) =>
   [`id: ${id}`, `title: T ${id}`, `goal: Do ${id}`, 'anchors: []', 'files: []', 'tests: []', 'entryNone: none', 'doneWhen: []', ''].join('\n')
 
-/** How many git processes `readStatus` starts for a repository of `count` Item files, counted from git's own trace2 events (`start`). */
+/** How many git processes the read of the Item files (`system items migrate`) starts for a repository of `count` Item files, counted from git's own trace2 events (`start`). */
 async function gitProcessesFor(count: number): Promise<number> {
   const files: Record<string, string> = {}
   for (let i = 1; i <= count; i++) files[`.system/items/i-${i}.yaml`] = itemYaml(`i-${i}`)
@@ -300,7 +300,7 @@ async function gitProcessesFor(count: number): Promise<number> {
   writeFileSync(trace, '')
   process.env.PATH = `${bin}:${realPath}`
   try {
-    const st = await readStatus(r.dir)
+    const st = await readTipItemFiles(r.dir, sh(r.dir, 'rev-parse', 'dev'))
     assert.equal(st.items.length, count)
     return readFileSync(trace, 'utf8')
       .split('\n')
@@ -314,7 +314,7 @@ async function gitProcessesFor(count: number): Promise<number> {
   }
 }
 
-test('readStatus starts the same number of git processes for 3 Item files as for 30', async () => {
+test('reading the Item files to migrate starts the same number of git processes for 3 Item files as for 30', async () => {
   const few = await gitProcessesFor(3)
   const many = await gitProcessesFor(30)
   assert.ok(few > 0)
@@ -352,7 +352,6 @@ test('concurrent readStatus calls start one git fetch and a read after a failed 
     writeFileSync(trace, '')
     const concurrent = await Promise.all([readStatus(r1.dir), readStatus(r1.dir), readStatus(r1.dir)])
     for (const st of concurrent) {
-      assert.equal(st.items.length, 1)
       assert.match(st.note, /^read origin\/dev /)
     }
     assert.equal(countGitFetches(trace), 1)
@@ -365,12 +364,10 @@ test('concurrent readStatus calls start one git fetch and a read after a failed 
 
     writeFileSync(trace, '')
     const first = await readStatus(r2.dir)
-    assert.equal(first.items.length, 1)
     assert.match(first.note, /fetch failed \(/)
     assert.equal(countGitFetches(trace), 1)
 
     const second = await readStatus(r2.dir)
-    assert.equal(second.items.length, 1)
     assert.match(second.note, /fetch failed \(/)
     assert.equal(second.note, first.note)
     assert.equal(countGitFetches(trace), 1)
@@ -386,7 +383,7 @@ test('concurrent readStatus calls start one git fetch and a read after a failed 
   }
 })
 
-test('itemf-2: readStatus reads .system/items/ when present, names bad files by path, keeps markers, and checks itemFileAnchorProblems', async () => {
+test('itemf-2: the migration reads .system/items/ when present, names bad files by path, keeps markers, and checks itemFileAnchorProblems', async () => {
   const r = makeRepo({
     branch: 'dev',
     files: {
@@ -434,8 +431,7 @@ test('itemf-2: readStatus reads .system/items/ when present, names bad files by 
     },
   })
   try {
-    const st = await readStatus(r.dir)
-    assert.equal(st.missing, undefined)
+    const st = await readTipItemFiles(r.dir, sh(r.dir, 'rev-parse', 'dev'))
     assert.equal(st.items.length, 1)
     assert.deepEqual(st.items[0], {
       id: 'it-1',
@@ -470,35 +466,35 @@ test('itemf-2: readStatus reads .system/items/ when present, names bad files by 
   }
 })
 
-test('YAML-only reads refuse an absent .system/items/ once and ignore STATUS.md', async () => {
+test('YAML-only reads: an absent .system/items/ is no Items and no problem, and STATUS.md is ignored', async () => {
   const absent = (statusMd?: string) => makeRepo({ branch: 'dev', files: statusMd === undefined ? { 'README.md': 'x\n' } : { 'STATUS.md': statusMd } }).dir
   for (const statusMd of [undefined, '# S\nAim: A.\n- [ ] s-1 Valid line\n', '- [ ] not a valid line ((\n']) {
     const read = await readStatus(absent(statusMd))
-    assert.equal(read.missing, true)
-    assert.deepEqual(read.items, [])
-    assert.equal(read.problems.length, 1)
-    assert.match(read.problems[0]!, /no \.system\/items\/ on dev/)
-    assert.doesNotMatch(read.problems[0]!, /STATUS/)
+    assert.deepEqual([read.items, read.problems, read.notes], [[], [], []])
   }
-  // Admission, claim and task all surface that one root problem, not a second no-file refusal; force goes on.
+  // Admission, claim and task refuse an Item the store has no version of; force goes on.
   const dir = absent('# S\n- [ ] s-1 Valid line\n')
   const gate = new ItemGate({ records: () => [] })
-  const root = /no \.system\/items\/ on dev .*; to go on without it, give force$/
-  await assert.rejects(gate.claimTarget(dir, 's-1'), root)
-  await assert.rejects(gate.checkTask('s-1', dir), root)
+  const none = /Item s-1 has no version in the Host's store for .*; to go on without it, give force$/
+  await assert.rejects(gate.claimTarget(dir, 's-1'), none)
+  await assert.rejects(gate.checkTask('s-1', dir), none)
   const decide = await gate.deciding({ id: 's-1', repository: dir })
-  assert.throws(() => decide!({ id: 's-1', repository: dir }), root)
+  assert.throws(() => decide!({ id: 's-1', repository: dir }), none)
   assert.equal(await gate.claimTarget(dir, 's-1', true), dir)
   // A tracked .gitkeep is a valid empty list; STATUS.md beside Item YAML is ignored.
   const kept = makeRepo({ branch: 'dev', files: { '.system/items/.gitkeep': '', 'STATUS.md': '- [ ] bad ((\n' } }).dir
-  const empty = await readStatus(kept)
-  assert.equal(empty.missing, undefined)
+  const tip = (dir: string) => sh(dir, 'rev-parse', 'dev')
+  const empty = await readTipItemFiles(kept, tip(kept))
   assert.deepEqual([empty.items, empty.problems], [[], []])
   const withYaml = makeRepo({ branch: 'dev', files: { '.system/items/i-1.yaml': 'not: an item\n', 'STATUS.md': '- [ ] s-1 Valid line\n' } }).dir
-  const parsed = await readStatus(withYaml)
+  const parsed = await readTipItemFiles(withYaml, tip(withYaml))
   assert.deepEqual(parsed.items, [])
   assert.equal(parsed.problems.length, 1)
   assert.match(parsed.problems[0]!, /^\.system\/items\/i-1\.yaml:/)
+  // and the status of that repository does not read the file: it says to migrate
+  const status = await readStatus(withYaml)
+  assert.deepEqual([status.items, status.problems], [[], []])
+  assert.match(status.notes![0]!, /system items migrate/)
 })
 
 test('an Item with a Work a newer release wrote is busy', async () => {

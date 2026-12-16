@@ -15,6 +15,7 @@ import { connectMcp } from '../support/mcp.ts'
 import { entryOf, repo, systemCli, type Running } from '../support/cli.ts'
 import { withFakes } from '../support/fakes.ts'
 import { mergedWork } from '../support/records.ts'
+import { confirmItems } from '../support/smoke-items.ts'
 import { gitIn } from '../support/repo.ts'
 import { createPublishEnv } from '../support/publish.ts'
 
@@ -53,14 +54,18 @@ const itemFile = (id: string, title: string, more: Record<string, unknown> = {})
   }),
 })
 
-/** Commits `files` into the repository `dir`. */
-function commitFiles(dir: string, files: Record<string, string>) {
+/** Commits `files` into the repository `dir`; when they hold Item files, the operator then migrates the repository into the Host's store (ADR-0049). */
+async function commitFiles(dir: string, files: Record<string, string>) {
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true })
     writeFileSync(join(dir, path), text)
   }
   gitIn(dir, ['add', '.'])
   gitIn(dir, ['commit', '-qm', 'items'])
+  if (Object.keys(files).some((path) => path.startsWith('.system/items/'))) {
+    cli.migrate(dir)
+    await confirmItems(cli, dir)
+  }
 }
 
 const until = async (what: string, ok: () => boolean | Promise<boolean>, ms = 120_000) => {
@@ -435,7 +440,7 @@ test('status shows an Item as todo, then doing while its Work runs; a second Wor
   const git = (...args: string[]) => gitIn(project, args)
   git('init', '-q', '-b', 'dev')
   writeFileSync(join(project, 'README.md'), 'a project\n')
-  commitFiles(project, {
+  await commitFiles(project, {
     ...itemFile('p-1', 'First'),
     ...itemFile('p-2', 'Second'),
     ...itemFile('p-3', 'Third', { after: ['p-2'] }),
@@ -462,7 +467,7 @@ test('status shows an Item as todo, then doing while its Work runs; a second Wor
   assert.match(system('status', '--repo', project, '--state', 'bogus').stderr, /--state is todo, doing or done/)
   const noLine = system('task', 'new', '--text', 'do p-9', '--repo', project, '--ref', 'dev', '--item', 'p-9')
   assert.equal(noLine.status, 1)
-  assert.match(noLine.stderr, /Item p-9 has no file \.system\/items\/p-9\.yaml/)
+  assert.match(noLine.stderr, /Item p-9 has no version in the Host's store/)
   assert.equal(system('task', 'new', '--text', 'no repo', '--item', 'p-2').status, 1)
   const blocked = system('task', 'new', '--text', 'do p-3', '--repo', project, '--ref', 'dev', '--item', 'p-3')
   assert.equal(blocked.status, 1)
@@ -503,7 +508,7 @@ test('item.claim through the client is accepted by the Host and status shows it'
   const git = (...args: string[]) => gitIn(project, args)
   git('init', '-q', '-b', 'dev')
   writeFileSync(join(project, 'README.md'), 'a project\n')
-  commitFiles(project, itemFile('p-2', 'Second'))
+  await commitFiles(project, itemFile('p-2', 'Second'))
   const claimed = await tool('item.claim', { repository: project, item: 'p-2' })
   assert.equal(claimed.who, 'tester')
   assert.match(system('status', '--repo', project, '--item', 'p-2').stdout, /doing: claimed by tester since/)

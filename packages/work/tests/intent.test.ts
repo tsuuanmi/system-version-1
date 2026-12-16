@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { Artifacts } from '@system/artifacts'
 import type { Envelope } from '@system/artifacts/contract'
 import { memoryBlobStore, memoryRecordTable } from '../../testing/support/memory.ts'
+import { itemService } from './stored-items.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
 import { OperatorRecords, registerRecordKinds } from '../src/operator-records.ts'
 import { GIT_TREE_KIND, TASK_KIND, gitTreeSchema, taskSchema } from '../src/kinds.ts'
@@ -58,7 +59,6 @@ test('a changed intent is a new one that names the earlier one; an unknown or no
 })
 
 test("in-2: task new --item puts the Item's Intent Artifact in the Task's context; an Item without intent is unchanged", async () => {
-  const { WorkService } = await import('../src/index.ts')
   const artifacts = store()
   const intent = await addIntent(artifacts, { title: 'Wanted', body })
   const other = await addIntent(artifacts, { title: 'Other', body })
@@ -93,8 +93,9 @@ test("in-2: task new --item puts the Item's Intent Artifact in the Task's contex
     },
   })
   const dir = repo.dir
-  const service = new WorkService(undefined as never, artifacts, undefined as never)
-  // An Item file's own item@1 Artifact is always in the context (itemf-3); what this test pins is the rest.
+  const { service, migrate } = itemService(artifacts)
+  await migrate(dir)
+  // An Item's own item@1 Artifact is always in the context (itemf-3); what this test pins is the rest.
   const ctx = (id: string) => {
     const context = (artifacts.get(id) as { envelope: { content: { context?: string[] } } }).envelope.content.context ?? []
     const rest = context.filter((c) => (artifacts.get(c) as { envelope: Envelope }).envelope.kind !== 'item')
@@ -112,8 +113,7 @@ test("in-2: task new --item puts the Item's Intent Artifact in the Task's contex
   repo.cleanup()
 })
 
-test('itemf-3: task.new on a file Item stores item@1 at its commit, adds it to context beside intent, and writes its YAML in instructions', async () => {
-  const { WorkService } = await import('../src/index.ts')
+test('itemf-3: task.new on a stored Item adds its item@1 Artifact to context beside intent, and writes its YAML in instructions', async () => {
   const artifacts = store()
   const intent = await addIntent(artifacts, { title: 'Wanted', body })
   const prefix = intent.id.slice('sha256:'.length, 'sha256:'.length + 12)
@@ -143,8 +143,8 @@ test('itemf-3: task.new on a file Item stores item@1 at its commit, adds it to c
       '.system/items/f-1.yaml': yaml,
     },
   })
-  const commit = repo.git('rev-parse', 'dev').trim()
-  const service = new WorkService(undefined as never, artifacts, undefined as never)
+  const { service, migrate } = itemService(artifacts)
+  await migrate(repo.dir)
   const created = await service.newTask('caller instructions', repo.dir, 'dev', { type: 'human', operatorId: 'tan' }, [], 'f-1')
   const taskEnv = (artifacts.get(created.task) as { envelope: { content: { instructions: string; context?: string[] } } }).envelope
   assert.match(taskEnv.content.instructions, /f-1/)
@@ -155,7 +155,7 @@ test('itemf-3: task.new on a file Item stores item@1 at its commit, adds it to c
   const itemEnv = (artifacts.get(itemCtxId) as { envelope: Envelope }).envelope
   assert.equal(itemEnv.kind, 'item')
   assert.equal(itemEnv.schemaVersion, 1)
-  assert.deepEqual(itemEnv.subject, { type: 'git-commit', ref: commit })
+  assert.equal(itemCtxId, (await service.showItem(repo.dir, 'f-1')).artifact, "the Item's current version in the store")
   assert.equal((itemEnv.content as { id: string }).id, 'f-1')
   repo.cleanup()
 })

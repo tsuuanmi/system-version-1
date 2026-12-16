@@ -36,18 +36,14 @@ export interface ClaimTable {
 }
 
 export interface StatusFile extends ParsedStatus {
-  /** True when the tip has no `.system/items/` (then `items` is empty and `problems` holds the one root problem). */
-  missing?: true
-  /** Parsed `item@1` files by ID when the tip has `.system/items/`, or the current versions of the Host's store for a migrated repository. */
+  /** The current versions of the Host's store for a migrated repository, by ID. */
   itemFiles?: ReadonlyMap<string, ItemFile>
-  /** Where the Items were read from: `store` for a migrated repository (ADR-0049 decision 6b); absent when they were read at the tip. */
+  /** Where the Items were read from: `store` for a migrated repository (ADR-0049 decision 6b); absent for a repository without its marker, which has no Items. */
   source?: 'store'
   /** For a repository read from the store: the current `item@1` Artifact of each Item, by ID. */
   itemArtifacts?: ReadonlyMap<string, string>
   /** Notes between `note` and `problems`: for a repository read from the store, the source and each file at the tip that differs from it. */
   notes?: string[]
-  /** For a repository read at the tip: the problems of single files (unreadable, misnamed, repeated), which `problems` also holds. */
-  fileProblems?: string[]
   /** The repository's top level, as a Work's Task records it. */
   repository: string
   /** The tip it was read at. */
@@ -136,11 +132,14 @@ async function driftNotes(repository: string, commit: string, files: ReadonlyMap
   return notes
 }
 
-async function readItemFiles(
-  repository: string,
+/** For `system items migrate`: the Item files of `.system/items/` at `commit` (none when the tip has no such directory), and the problems of single files. */
+export async function readTipItemFiles(
+  path: string,
   commit: string,
-  batchPrefix: string,
 ): Promise<ParsedStatus & { itemFiles: ReadonlyMap<string, ItemFile>; fileProblems: string[] }> {
+  const repository = await toplevel(path)
+  const { batchPrefix } = await repositoryConfig(repository)
+  if (!(await hasItemsDirAt(repository, commit))) return { aim: [], items: [], problems: [], itemFiles: new Map(), fileProblems: [] }
   const batch = batchPattern(batchPrefix)
   const items: Item[] = []
   const problems: string[] = []
@@ -185,7 +184,7 @@ async function readItemFiles(
   return { aim: [], items, problems, itemFiles, fileProblems }
 }
 
-async function hasItemsDirAt(repository: string, commit: string): Promise<boolean> {
+export async function hasItemsDirAt(repository: string, commit: string): Promise<boolean> {
   const out = await git(repository, ['ls-tree', '-z', commit, '--', '.system/items'])
   return out
     .split('\0')
@@ -263,21 +262,19 @@ export async function readStatus(path: string, options: ReadStatusOptions = {}):
       itemArtifacts: stored.artifacts,
     }
   }
-  const hasItemsDir = await hasItemsDirAt(repository, commit)
-  if (hasItemsDir) {
-    const parsed = await readItemFiles(repository, commit, batchPrefix)
-    return { repository, commit, ref, note, ...parsed }
-  }
-  // STATUS.md is never read: an absent `.system/items/` at the tip is one problem naming the directory and the ref read.
+  // ADR-0049 decision 7 (N+1): a repository without its marker has no Items; its `.system/items/` is read only by `system items migrate`.
+  const hasDir = await hasItemsDirAt(repository, commit)
   return {
     repository,
     commit,
     ref,
     note,
-    missing: true as const,
+    notes: hasDir
+      ? [`${ITEMS_DIR} on ${ref} holds Item files; they are not read until \`system items migrate\` (this repository has no Items in the Host's store)`]
+      : [],
     aim: [],
     items: [],
-    problems: [`no ${ITEMS_DIR} on ${ref} (${commit.slice(0, 12)}) in ${repository}; commit ${ITEMS_DIR}.gitkeep or create the first Item with item.new`],
+    problems: [],
   }
 }
 
@@ -333,10 +330,8 @@ export interface GateOptions {
 
 const unreadable = (repository: string, error: unknown): string =>
   `Items of ${repository} could not be read: ${(error as Error).message.replace(/\s+/g, ' ').trim()}; to go on without it, give force`
-const noLine = (item: string, status: Pick<StatusFile, 'ref' | 'repository'>): string =>
-  `Item ${item} has no file ${ITEMS_DIR}${item}.yaml on ${status.ref} of ${status.repository}; to go on without it, give force`
-/** An absent Item directory is one root problem, not a second no-file refusal per Item. */
-const rootProblem = (status: StatusFile): string => `${status.problems[0]}; to go on without it, give force`
+const noLine = (item: string, status: Pick<StatusFile, 'repository'>): string =>
+  `Item ${item} has no version in the Host's store for ${status.repository}; to go on without it, give force`
 
 export class ItemGate {
   private readonly claimed: ClaimTable
@@ -363,7 +358,6 @@ export class ItemGate {
   private refuse(item: string, reading: Reading, blockedEnd: string): void {
     if (!reading.status) throw new WorkError(unreadable(reading.repository!, reading.error))
     const { status } = reading
-    if (status.missing) throw new WorkError(rootProblem(status))
     if (!status.items.some((i) => i.id === item)) throw new WorkError(noLine(item, status))
     const why = itemBlockedBy(status, status.repository, this.options.records(), item, reading.released)
     if (why) throw new WorkError(`Item ${item} is ${blockedText(why)}; ${blockedEnd}`)
@@ -425,7 +419,6 @@ export class ItemGate {
     const reading = await this.reading(repository)
     if (force) return reading.status?.repository ?? repository
     if (!reading.status) throw new WorkError(unreadable(repository, reading.error))
-    if (reading.status.missing) throw new WorkError(rootProblem(reading.status))
     if (!reading.status.items.some((i) => i.id === item)) throw new WorkError(noLine(item, reading.status))
     return reading.status.repository
   }

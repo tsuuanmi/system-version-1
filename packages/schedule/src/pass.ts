@@ -201,13 +201,6 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
               unreadableRepos.add(repository)
               continue
             }
-            if (statusData.missing) {
-              const msg = `${repository}: status cannot be read: ${statusData.notes.at(-1) ?? 'no .system/items/'}`
-              errors.push(msg)
-              io.err(`${msg}\n`)
-              unreadableRepos.add(repository)
-              continue
-            }
             for (const item of parseStatusItems(repository, statusData.items)) {
               if (inFlight.has(item.key) || settled.has(item.key)) continue
               if (item.kind === 'claimed' && item.claimedBy !== me) {

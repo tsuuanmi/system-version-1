@@ -9,6 +9,7 @@ import { TASK_KIND, taskSchema } from '@system/work'
 import { fixture, workflowFile, type Fixture } from '../../testing/support/fixture.ts'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
+import { storedItems } from '../../work/tests/stored-items.ts'
 import { NOT_ALLOWED, VERSION, connect, serve, tableOf, type Client, type Methods } from '../src/index.ts'
 import { operations, type Services } from '../src/operations.ts'
 
@@ -36,6 +37,11 @@ const itemFile = (id: string, title: string, after: string[] = []): string =>
     doneWhen: [],
     ...(after.length ? { after } : {}),
   })
+/** The `confirmation@1` records the stub holds: the Items of the store wait for one (ADR-0049 decision 6c). */
+const confirmations: { subject: string }[] = []
+const confirm = async (stored: ReturnType<typeof storedItems>, dir: string) => {
+  for (const subject of await stored.artifactsOf(dir)) confirmations.push({ subject })
+}
 const b64 = (text: string) => Buffer.from(text).toString('base64')
 
 /** Services over in-memory stand-ins; what they were asked is recorded in `seen`. */
@@ -61,7 +67,7 @@ function services(f: Fixture, artifacts: Artifacts): Services & { seen: Record<s
         const key = { intent: input.title, defect: input.subject, withdrawal: input.withdraws, confirmation: input.subject, approval: input.commit }[kind]
         return { [kind]: `${kind}:${key}` }
       },
-      all: () => [],
+      all: (kind: string) => (kind === 'confirmation' ? confirmations : []),
     } as unknown as Services['operatorRecords'],
     async newTask(instructions, repository, ref, context) {
       return { task: `task:${instructions}:${repository ?? ''}:${ref ?? ''}:${context.join(',')}` }
@@ -105,13 +111,19 @@ function services(f: Fixture, artifacts: Artifacts): Services & { seen: Record<s
   }
 }
 
-async function started(options: { setup?: (f: Fixture) => void; stallMinutes?: number } = {}) {
+async function started(
+  options: {
+    setup?: (f: Fixture) => void
+    stallMinutes?: number
+    items?: Parameters<Fixture['startHost']>[1] extends infer O ? (O extends { items?: infer I } ? I : never) : never
+  } = {},
+) {
   const { artifacts } = memoryArtifacts({ ...TASK_KIND, content: taskSchema })
   const f = fixture()
   options.setup?.(f)
   const home = join(dir, `n${count++}`)
   mkdirSync(home)
-  const host = await f.startHost(home, { stallMinutes: options.stallMinutes })
+  const host = await f.startHost(home, { stallMinutes: options.stallMinutes, items: options.items })
   const svc = services(f, artifacts)
   const table: Methods = operations(svc)
   const path = join(sockets, `${count++}.sock`)
@@ -148,7 +160,9 @@ const terminal = async (client: Client, workId: string) => {
 }
 
 test('every method of the table round-trips over the socket', async () => {
-  const { f, svc, table, open, artifacts } = await started()
+  // ADR-0049 N+1: the Host reads Items only from its store; the repositories below are migrated into it.
+  const stored = storedItems()
+  const { f, svc, table, open, artifacts } = await started({ items: stored.store })
   const client = await open()
   const operator = await open(human, 'operator')
   const called = new Set<string>()
@@ -223,6 +237,8 @@ test('every method of the table round-trips over the socket', async () => {
       '.system/items/rm-3.yaml': itemFile('rm-3', 'Done'),
     },
   }).dir
+  await stored.migrate(statusRepo)
+  await confirm(stored, statusRepo)
   // An Item is done by a stored Work that succeeded for it, not by a mark in a file.
   const specStore = f.specStore
   specStore.withNote = async (id) => id
@@ -243,7 +259,7 @@ test('every method of the table round-trips over the socket', async () => {
   assert.equal(both[0]!.count, 1)
   assert.equal(both[1]!.count, undefined)
   assert.ok(both[1]!.error)
-  // A claimed Item is `doing` (as `item.list` shows it), so it is not Ready; a dev without .system/items/ is an error, not 0.
+  // A claimed Item is `doing` (as `item.list` shows it), so it is not Ready; a dev without .system/items/ has no Items: 0, not an error.
   await call('item.claim', { repository: statusRepo, item: 'rm-1', commandId: 'c-ready' })
   assert.deepEqual(((await call('workers.list', { repository: statusRepo })) as { room: { ready: unknown } }).room.ready, [
     { repository: realpathSync(statusRepo), count: 0 },
@@ -252,8 +268,7 @@ test('every method of the table round-trips over the socket', async () => {
   emptyDev.commit('empty')
   const bare = emptyDev.dir
   const none = ((await call('workers.list', { repository: bare })) as { room: { ready: { count?: number; error?: string }[] } }).room.ready
-  assert.equal(none[0]!.count, undefined)
-  assert.match(none[0]!.error!, /no \.system\/items\//)
+  assert.deepEqual(none, [{ repository: realpathSync(bare), count: 0 }])
   // A Runtime without sign-in or recheck is refused by name (ADR-0018 decision 2); the working path is in the test below.
   for (const method of ['workers.login', 'workers.loginRemote', 'workers.loginWait', 'workers.recheck', 'workers.move']) {
     await assert.rejects(call(method, { ref: 'fake/claude' }), /not supported by runtime/, method)
@@ -265,32 +280,36 @@ test('every method of the table round-trips over the socket', async () => {
     { name: 'known', configured: true, source: 'store' },
     { name: 'other', configured: false },
   ])
-  // The status of a project: its Items from `.system/items/` on dev; a Work finished p-1, so it is done, the others todo; a bad file is a note.
-  const project = makeRepo({
+  // The status of a project: its Items from the store; a Work finished p-1, so it is done, the others todo; a bad file is a note.
+  const projectRepo = makeRepo({
     tmp: dir,
     branch: 'dev',
     files: {
       '.system/items/p-1.yaml': itemFile('p-1', 'First'),
       '.system/items/p-2.yaml': itemFile('p-2', 'Second'),
       '.system/items/p-3.yaml': itemFile('p-3', 'Third', ['p-2']),
-      '.system/items/broken.yaml': 'id: [unclosed\n',
     },
-  }).dir
+  })
+  await stored.migrate(projectRepo.dir)
+  await confirm(stored, projectRepo.dir)
+  // a file that appears at the tip after the migration is a note, not an Item
+  projectRepo.commit('a file the store does not have', { '.system/items/broken.yaml': 'id: [unclosed\n' })
+  const project = projectRepo.dir
   const finished = await complete(project, 'p-1')
   const lines = (await call('status', { repository: project })) as string[]
   assert.match(lines[0]!, new RegExp(`^\\[x\\] p-1 First - done; last ${finished}, sha256:`))
   assert.deepEqual(lines.slice(1, 3), ['[ ] p-2 Second - todo: nobody', '[ ] p-3 Third - todo (blocked by p-2)'])
   assert.match(lines[3]!, /^note: read dev \(/)
-  assert.match(lines[4]!, /^note: \.system\/items\/broken\.yaml: /)
+  assert.match(lines[4]!, /^note: Items are read from the Host's store/)
+  assert.match(lines[5]!, /^note: \.system\/items\/broken\.yaml: /)
   assert.deepEqual(
     ((await call('status', { repository: project, state: 'todo', item: 'p-2' })) as string[]).filter((l) => !l.startsWith('note: read ')),
-    ['[ ] p-2 Second - todo: nobody', lines[4]],
+    ['[ ] p-2 Second - todo: nobody', lines[4], lines[5]],
   )
   // `status.items` is the same Items as data, so a caller never reads the lines.
   const data = (await call('status.items', { repository: project })) as {
     items: { id: string; listed: boolean; state: string; line: string; blocked?: string }[]
     notes: string[]
-    missing?: true
   }
   assert.deepEqual(
     data.items.map((i) => [i.id, i.state, i.blocked]),
@@ -304,7 +323,6 @@ test('every method of the table round-trips over the socket', async () => {
     data.items.map((i) => i.line),
     lines.slice(0, 3),
   )
-  assert.equal(data.missing, undefined)
   // `items.query` counts the same Items (Item itemf-6).
   const queried = (await call('items.query', { repository: project, state: 'todo' })) as { items: { id: string }[]; totals: { items: { todo: number } } }
   assert.deepEqual(
@@ -312,7 +330,7 @@ test('every method of the table round-trips over the socket', async () => {
     ['p-2', 'p-3'],
   )
   assert.equal(queried.totals.items.todo, 2)
-  assert.equal(data.notes[1], lines[4]!.slice('note: '.length))
+  assert.equal(data.notes[2], lines[5]!.slice('note: '.length))
   // A claim before a Work: status shows who and since when; an Item without a file cannot be claimed.
   const claimed = (await call('item.claim', { repository: project, item: 'p-2', commandId: 'c-claim' })) as { who: string; at: string }
   assert.equal(claimed.who, 'tan')
@@ -328,7 +346,7 @@ test('every method of the table round-trips over the socket', async () => {
   await new Promise((resolve) => setTimeout(resolve, 25))
   assert.deepEqual(await call('item.claim', { repository: project, item: 'p-3', commandId: 'c-twice' }), first)
   await assert.rejects(call('item.claim', { repository: project, item: 'p-2', commandId: 'c-twice' }), /different arguments/)
-  await assert.rejects(call('item.claim', { repository: project, item: 'p-9' }), /p-9 has no file \.system\/items\/p-9\.yaml/)
+  await assert.rejects(call('item.claim', { repository: project, item: 'p-9' }), /p-9 has no version in the Host's store/)
   // item.release ends the claim; with none left it is refused (the smoke test items.test.ts drives it through MCP).
   await assert.rejects(call('item.release', { repository: project, item: 'p-2', who: 'scheduled/other' }), /claimed by scheduled\/daily/)
   assert.equal(((await call('item.release', { repository: project, item: 'p-2', force: true })) as { who: string }).who, 'scheduled/daily')
@@ -401,7 +419,7 @@ test('every method of the table round-trips over the socket', async () => {
   await assert.rejects(call('task.new', { instructions: 'x', repository: nogit, item: 'p-2' }), unreadable)
   await assert.rejects(call('item.claim', { repository: nogit, item: 'p-2' }), unreadable)
   await call('task.new', { instructions: 'x', repository: nogit, item: 'p-2', force: true })
-  await assert.rejects(call('task.new', { instructions: 'x', repository: project, ref: 'dev', item: 'p-9' }), /p-9 has no file \.system\/items\/p-9\.yaml/)
+  await assert.rejects(call('task.new', { instructions: 'x', repository: project, ref: 'dev', item: 'p-9' }), /p-9 has no version in the Host's store/)
   const status = (await call('host.status')) as { works: number; recordBytes: number }
   assert.equal(status.works, 6)
   assert.ok(status.recordBytes > 0)
