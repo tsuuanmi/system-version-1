@@ -79,8 +79,8 @@ more?**
    model's weakness: it reaches what the providers' websites offer, which grows (new models and features often reach
    the Site first), and quota the operator already pays for. It grows by data, a UI map per Site, not by code per
    Site. Three conditions bound it:
-   - no Workflow runs on the web Runtime alone: today only it declares `web.search`, so `research` depends on it;
-     at least one CLI Runtime declares `web.search` too;
+   - no Workflow runs on the web Runtime alone: at least one CLI Runtime declares `web.search` too (the
+     `claude-code` Runtime does; wording corrected by the operator on 2026-12-16, RES-0064);
    - when more than 1 in 10 web attempts of a release window fail as a Process failure of a stale UI map (ADR-0031),
      no new Site is added until the rate is back under it;
    - an Account a provider locks for automation ends the channel for that provider; System does not work around it.

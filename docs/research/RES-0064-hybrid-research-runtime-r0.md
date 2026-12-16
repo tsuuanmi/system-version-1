@@ -3,7 +3,7 @@ id: RES-0064
 type: research
 status: active
 date: 2026-12-16
-summary: "Gate R0 of the Hybrid Research Runtime proposal: source-linked map of how research Workers run today (runtime-web Sites, runtime-cli Runtimes, capability routing, citations-v9), the official and unofficial ways to reach ChatGPT and Gemini research, a review of gemini-app2api, a contract gap matrix, failure ownership, four options and a paired benchmark plan; recommends no new package and no gateway, and at most a runtime-cli adapter change after E2E-2 and operator decisions."
+summary: "Gate R0 of the Hybrid Research Runtime proposal: source-linked map of how research Workers run today (runtime-web Sites, runtime-cli Runtimes, capability routing, citations-v9), the official and unofficial ways to reach ChatGPT and Gemini research, a review of gemini-app2api, a contract gap matrix, failure ownership, four options and a paired benchmark plan; recommends no new package and no gateway; the operator kept research on the existing website Accounts and their credential storage, and corrected ADR-0044 decision 9."
 related: [ADR-0004, ADR-0005, ADR-0012, ADR-0013, ADR-0018, ADR-0025, ADR-0026, ADR-0031, ADR-0040, ADR-0044, ADR-0048, RES-0057, RES-0059]
 ---
 
@@ -219,19 +219,48 @@ UI map exposes it, otherwise recorded as not reachable.
 ## 8. Gates and next actions
 
 - **R0 (this document):** done, pending review.
-- **R1 (after decisions 1-2):** one Item in `runtime-cli`, its tests failing first (`codex` invocation with web
-  search; a check that a profile cannot grant `web.search` to a Runtime that lacks it), disabled by default, in a
-  separate implementation PR. No controller change.
+- **R1:** as narrowed by the operator's decisions below ("What R1 becomes").
 - **R2:** after E2E-2 has verified `research` on `citations-v9`.
 - **R3:** promote, keep experimental, keep browser-only, or revisit, by the rule above.
 
-## Operator decisions needed before R1
+## Operator decisions (2026-12-16)
 
-1. Whether `codex/1` (ChatGPT login) may run research with web search under Codex's non-interactive guidance, or
-   whether a separate API-key Account is required.
-2. Whether System may hold a provider API key at all (ADR-0005; the same open decision as RES-0063).
-3. Whether to correct the stale sentence in ADR-0044 decision 9.
-4. How a served-model mismatch should be treated (record only, hold, or fail), before any code compares them.
+The operator answered the four questions R0 raised:
+
+1. **Research runs only on the existing website Accounts** (ChatGPT and Gemini Sites of `runtime-web`). No new
+   research transport: option B's `codex` candidate and option C are dropped, and Codex's ChatGPT login is not used
+   for research. The `claude-code` Runtime keeps its `web.search` as today.
+2. **Credentials are stored as the current Accounts are**: one Chrome profile per web Account (ADR-0026 decision 6),
+   CLI tokens in the DSH credential store (ADR-0005). No new secret store, and ADR-0005 is unchanged.
+3. **ADR-0044 decision 9 corrected**: its stop condition now says that `claude-code` already declares `web.search`.
+4. **Served-model mismatch: brainstormed below; the operator settles it.**
+
+### Served-model mismatch: options
+
+A web Site may answer with another model than the one asked, for example after a plan limit. Today the web
+Runtime reads the model the page shows once selected (`evidence.modelSelected`,
+`packages/runtime-web/src/turn.ts:195`) but leaves `executor.model` and `executor.servedModels` empty
+(`packages/runtime-web/src/worker.ts:124-129`), and nothing compares the two.
+
+| Option | What happens on a mismatch | Cost | Risk |
+|---|---|---|---|
+| a. Record only | the web executor fills `model` (requested) and `servedModels` (shown) on every Attempt; R2 counts mismatches | runtime-web only; both keys already exist in `ExecutorRecord` (`packages/work/src/record.ts:57-59`), so no new stored key | a downgraded answer is still accepted when its citations pass |
+| b. Hold for the operator | the step ends `inconclusive` and waits for `system approve`, as ADR-0048 does for a partial answer | verifier or controller change, new cause | operator load on every plan-limit fallback |
+| c. Fail, retryable | the Attempt fails and the step goes to another Account | new failure cause, routing churn | burns quota on answers that may have been right |
+| d. Fail only when the step pins a model | as c, but only for a step that names a model | needs a model pin in Workflow config, which no step has today | none today; equals a until a step pins |
+
+**Recommendation: a.** Research correctness is judged on the exact Artifact by `citation-check@1`, not by the
+model's name (AGENTS.md, verification as capability); ADR-0044 builds for smarter models, so the model is evidence
+to record, not a gate. Option a needs no new key and no controller change, and gives R2 the data to show whether
+mismatched Attempts verify worse. Reopen b or c only if R2 or an Escaped defect traces a wrong answer to a
+downgraded model.
+
+### What R1 becomes
+
+With decision 1 there is no adapter to add. R1 is the smallest gap fixes, each with a failing test first, in a
+separate implementation PR: the web executor records `model` and `servedModels` (if option a is chosen), and a
+profile cannot grant `web.search` to a Runtime that lacks it. R2 compares the web Sites with the existing
+`claude-code` Worker, arms B-D of section 7 shrinking to what already runs.
 
 ## Unresolved
 
