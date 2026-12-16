@@ -614,7 +614,7 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(ran.status, 1, ran.stderr)
     const record = await show(ran.stdout.trim())
     assert.equal(record.state.status, 'failed', JSON.stringify(record))
-    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v8')
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v9')
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations')
     assert.equal(verified.at(-1)!.verdict, 'fail')
     const verdict = await artifact(verified.at(-1)!.verdictId!)
@@ -672,7 +672,7 @@ describe('verify', { concurrency: true }, () => {
     assert.equal((reopened[0] as { failure?: string }).failure, verified[0]!.verdictId)
   })
 
-  test('cite7-3: through a real Host, the bundled research Workflow records citations-v8 and reopens investigate once after a below-ratio fail', async () => {
+  test('cite7-3: through a real Host, the bundled research Workflow records citations-v9 and reopens investigate once after a below-ratio fail', async () => {
     const ran = await system([
       'work',
       'submit',
@@ -684,7 +684,7 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(ran.status, 1, ran.stderr)
     const record = await show(ran.stdout.trim())
     assert.equal(record.state.status, 'failed', JSON.stringify(record))
-    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v8')
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v9')
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations')
     assert.equal(verified.length, 2, JSON.stringify(record))
     for (const v of verified) assert.equal(v.verdict, 'fail')
@@ -707,6 +707,14 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(verified.verdict, 'inconclusive', JSON.stringify(record))
     const verdict = await artifact(verified.verdictId!)
     assert.deepEqual(verdict.envelope.content.failure, { kind: 'check', check: 'citations', cause: 'unreadable' })
+  })
+
+  test('partialhold-pin: through a real Host, the bundled research Workflow records citations-v9 and holds a partial answer whose quotes hold', async () => {
+    const ran = await system(['work', 'submit', '--workflow', RESEARCH, '--input', await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:answered=partial`)])
+    assert.equal(ran.status, 3, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    assert.equal(record.state.status, 'held', JSON.stringify(record))
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v9')
   })
 
   test('partialhold: through a real Host, a research Work pinned to citations-v9 whose sources say partial is held on citations with one inconclusive verdict and no automatic reopen; approve accepts it, deny fails it', async () => {
@@ -800,7 +808,7 @@ describe('verify', { concurrency: true }, () => {
     assert.match(results[0]!.extractor ?? '', /^pdftotext version /)
   })
 
-  test('citepdf-pin: through a real Host, the bundled research Workflow records citations-v8 and confirms a quote from a PDF source', async () => {
+  test('citepdf-pin: through a real Host, the bundled research Workflow records citations-v9 and confirms a quote from a PDF source', async () => {
     const ran = await system([
       'work',
       'submit',
@@ -811,7 +819,7 @@ describe('verify', { concurrency: true }, () => {
     ])
     assert.equal(ran.status, 0, ran.stderr)
     const record = await show(ran.stdout.trim())
-    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v8')
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v9')
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
     assert.equal(verified.verdict, 'pass', JSON.stringify(record))
   })
@@ -926,11 +934,8 @@ describe('verify', { concurrency: true }, () => {
     assert.match((await show(ran.stdout.trim())).events.find((e) => e.type === 'verified')!.verdict!, /^fail$/)
   })
 
-  test('Research: a report that says it answered in part, or does not say, fails its citation check', async () => {
-    for (const [flag, pattern] of [
-      ['FAKE:answered=partial', /answered.*partial/],
-      ['FAKE:answered=omit', /answered/],
-    ] as const) {
+  test('Research: a report that does not say whether it answered fails its citation check (a partial answer is held: partialhold-pin)', async () => {
+    for (const [flag, pattern] of [['FAKE:answered=omit', /answered/]] as const) {
       const ran = await system(['work', 'submit', '--workflow', RESEARCH, '--input', await task(`FAKE:outputs FAKE:cite=${site}/article ${flag}`)])
       assert.equal(ran.status, 1, flag)
       const record = await show(ran.stdout.trim())
