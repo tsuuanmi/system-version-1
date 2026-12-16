@@ -57,7 +57,7 @@ export async function carryCheck(host: HostClient, repoPaths: string[], options:
         if (entry.error !== undefined || !(entry.count && entry.count > 0)) continue
         try {
           const data = await host.call('status.items', { repository: entry.repository })
-          for (const item of parseStatusItems(entry.repository, data.items)) if (item.kind === 'ready') wanted.push(item)
+          for (const item of parseStatusItems(entry.repository, data.items)) if (item.kind === 'ready' && !item.awaitsConfirmation) wanted.push(item)
         } catch {
           /* unreadable here: every Account counts */
         }
