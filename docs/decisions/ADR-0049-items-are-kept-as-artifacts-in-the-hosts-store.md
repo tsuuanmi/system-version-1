@@ -4,7 +4,7 @@ type: decision
 status: accepted
 date: 2026-12-16
 summary: "Items move out of each repository's `.system/items/` into the Host's existing store (`$DSH_HOME/system`, `~/.dsh` by default) the way Artifacts are kept: each version of an Item is an immutable `item@1` Artifact and one row per Item names its current version; `item.new` and `item.update` take effect at once with no project commit; the schema, the IDs, computed state and the Anchor rule at the integration tip stay; the store stays where it is; the move takes two releases."
-related: [ADR-0003, ADR-0012, ADR-0016, ADR-0029, ADR-0033, ADR-0041, ADR-0042, RES-0015]
+related: [RES-0061, RES-0062, ADR-0003, ADR-0012, ADR-0016, ADR-0029, ADR-0033, ADR-0041, ADR-0042, RES-0015]
 ---
 
 # Items are kept as Artifacts in the Host's store
@@ -113,6 +113,12 @@ Work records, which name an Item by ID and repository.
    Artifact, so a changed Item needs a new confirmation, and `status` shows an Item that waits for one. A
    confirmation is a caller's record that the operator agreed, as strong as today's "(operator approved)" commit
    message and no stronger; a human-only confirmation would need its own ADR.
+   Against the seven assumptions that held only because of the push
+   ([RES-0061](../research/RES-0061-intent-to-work-journey.md), "Under ADR-0049"): 1, 2, 5, 6 and 7 hold again for a
+   Pass, since any write or change of any field makes a new Artifact that no confirmation covers; an interactive caller
+   gains nothing it lacks today (`task.new` and `work.submit` are caller operations). 3 and 4 hold only as far as a
+   caller's word goes: `confirmation@1`, like the producer, names the connection's operator ID, and neither `item_new`
+   nor `artifact_confirm` prompts in the client. Closing 3 and 4 is the human-only confirmation above.
 
 ### The order
 
@@ -167,7 +173,7 @@ Work records, which name an Item by ID and repository.
 - Open in the implementation: whether DSH lets a domain gain a table without a domain version change, and whether a
   revert to N-1 opens a domain with a table it does not declare. The first Item tests both before anything else.
 - **Items in flight.** The Host gave i-223 and i-224 to this record's own Items (itemstore, itemstore-use). Pull
-  request #1406 had written files with the same IDs by hand; they need IDs from `item_new` before it merges.
+  request #1406 had written files with the same IDs by hand; they became i-225 and i-226.
 
 ## Settled by the operator (2026-12-16)
 
