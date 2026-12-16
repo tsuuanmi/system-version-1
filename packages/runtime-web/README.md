@@ -100,6 +100,12 @@ without a name keeps the model the Site has selected. A name the menu does not o
 as `invalid_request`, listing the names offered. A Power level that cannot be reached or read back fails the same way
 before anything is typed.
 
+What an attempt records of the model (RES-0064, option a): the executor's `tier` and `model` are the tier the step
+asked and the name the Account's `models` gives it, as a CLI Runtime records them; `servedModels` and the
+conversation's `model` hold the model the page showed for the request (the read-back after `selectModel`, else the one
+the page had selected). That is what the page says, not a provider's report. Nothing compares the two, and a model the
+page did not show is unknown, never a change of model.
+
 A Site whose map binds no Power control has no levels: there the model is the level. An Account on it offers only the
 tiers its `models` names, and a step's tier selects that model and nothing else.
 

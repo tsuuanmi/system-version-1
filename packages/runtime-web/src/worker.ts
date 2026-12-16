@@ -195,6 +195,9 @@ async function webAttempt(
       const prompt = webPrompt(ws, request, map.settings.attachMinChars)
       const tier = requestedTier(request.capabilities)
       const model = account.models?.[tier ?? 'standard']
+      // RES-0064 option a: the tier and model asked, as the CLI Runtimes record them; the model the page showed goes in servedModels below. Recorded only, never compared.
+      if (tier) executor.tier = tier
+      if (model !== undefined) executor.model = model
       const response = await ask(
         { site, web, session, label: account.ref },
         {
@@ -207,6 +210,8 @@ async function webAttempt(
         },
         { signal: ctx.signal, id: request.attemptId, evidence, note, onFailure: capture },
       )
+      // The model the page showed for the request (`ask`'s read-back), not a provider's report: unreadable is unknown, never a change of model.
+      if (response.model) executor.servedModels = [response.model]
       // A cancel or the time limit is the lifecycle's to report; nothing of the page is kept for them.
       if (response.status === 'cancelled') return {}
       if (response.error) {
@@ -223,6 +228,7 @@ async function webAttempt(
         },
         {
           provider: map.site?.name ?? map.provider,
+          ...(response.model ? { model: response.model } : {}),
           url: response.url ?? web.url,
           context: [`ui-map:${map.uiRevision}`, ...(web.temporaryChat ? ['temporary-chat'] : [])],
         },

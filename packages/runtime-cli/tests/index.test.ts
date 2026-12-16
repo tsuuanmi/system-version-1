@@ -393,3 +393,20 @@ test('a CLI Account registers with its Runtime abilities and what its profile gr
   )
   assert.deepEqual([...status[0]!.capabilities].sort(), [...a!.capabilities].sort())
 })
+
+test('a profile cannot grant an Ability its Runtime lacks (RES-0064 F3): a Codex Account listing web.search is refused; a Claude Code one registers', async () => {
+  const { accounts, registered } = await cliMount([
+    codex('codex/x1', fakeCodexHome(undefined, 'acct-ab'), { capabilities: ['web.search', 'critique.finding'] }),
+    claude('claude-code/c1', { claudeHome: tempDir(), capabilities: ['web.search', 'research'] }),
+  ])
+  assert.deepEqual(
+    accounts.map((a) => a.available),
+    [false, true],
+  )
+  assert.equal(
+    accounts[0].reason,
+    'web.search is an Ability that Runtime codex does not have; an Ability is declared by the Runtime, not granted in the profile',
+  )
+  assert.ok(!accounts[0].capabilities.includes('web.search'))
+  assert.deepEqual(registered, ['claude-code/c1'])
+})
