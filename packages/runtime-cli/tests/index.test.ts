@@ -408,5 +408,23 @@ test('a profile cannot grant an Ability its Runtime lacks (RES-0064 F3): a Codex
     'web.search is an Ability that Runtime codex does not have; an Ability is declared by the Runtime, not granted in the profile',
   )
   assert.ok(!accounts[0].capabilities.includes('web.search'))
+  assert.ok(accounts[0].capabilities.includes('critique.finding'), 'its Roles are still listed, on an Account that is not routable')
   assert.deepEqual(registered, ['claude-code/c1'])
+})
+
+test('a runtime named like an Object property (toString, constructor) is refused as unknown, not thrown, and never offers an Ability', async () => {
+  const { accounts, registered } = await cliMount([
+    { ref: 'x/1', runtime: 'toString', capabilities: ['research'] },
+    { ref: 'x/2', runtime: 'constructor', capabilities: ['web.search'] },
+    { ref: 'web/chatgpt/1', runtime: 'web', site: 'chatgpt', capabilities: ['research'] },
+  ])
+  assert.deepEqual(
+    accounts.map((a) => [a.available, a.reason]),
+    [
+      [false, 'unknown runtime toString'],
+      [false, 'unknown runtime constructor'],
+      [false, 'unknown runtime web'],
+    ],
+  )
+  assert.deepEqual(registered, [])
 })

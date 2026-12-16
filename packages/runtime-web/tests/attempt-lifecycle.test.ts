@@ -39,11 +39,13 @@ test('a launch that never returns fails at the launch clock, kills the Chrome it
   const health = new AccountHealth(join(root, 'health-launch'), 'web/chatgpt/1', { log: (line) => notices.push(line) })
   const { artifacts } = memory()
   try {
-    const result = await webWorker(account(config, { session, health }), artifacts, join(root, 'attempts')).run(
+    const result = await webWorker(account(config, { session, health, models: { standard: 'GPT-6' } }), artifacts, join(root, 'attempts')).run(
       request({ task: await task(artifacts, 'x') }, ['report']),
     )
     assert.equal(result.status, 'failed')
     assert.deepEqual(result.failure, { kind: 'adapter', cause: 'browser_failed' })
+    // Before any page: the model asked is still recorded (from the request and the Account), and none as served.
+    assert.deepEqual([result.executor?.model, result.executor?.servedModels], ['GPT-6', undefined])
     const evidence = await evidenceOf(artifacts, result)
     assert.equal(evidence.failedStage, 'launch')
     assert.equal(evidence.stages.find((stage: { stage: string }) => stage.stage === 'launch').status, 'failed')
@@ -101,6 +103,7 @@ test('a cancel and the attempt time limit each end Chrome with its tab closed, a
   })
   assert.equal(cancelled.result.status, 'cancelled')
   assert.equal(cancelled.fake.sent.length, 1)
+  assert.equal(cancelled.result.executor?.servedModels, undefined, 'a cancelled answer records no served model')
   const timedOut = await run({ thinkMs: 10_000 }, ['report'], { extra: { attemptTimeoutMinutes: 0.05 } })
   assert.equal(timedOut.result.status, 'failed')
   assert.match(timedOut.result.reason!, /time limit/)

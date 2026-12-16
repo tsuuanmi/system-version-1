@@ -122,6 +122,7 @@ test('a stream error shown after the prompt with no answer turn fails the attemp
   assert.equal(evidence.waitEnded, 'site error')
   assert.equal(fake.retryClicks, 0, 'Retry is never clicked')
   assert.equal(fake.sent.length, 1)
+  assert.equal(result.executor?.servedModels, undefined, 'sent but not answered: no model is recorded as served')
 })
 
 test('login imports cookies into the profile, checks the signed-in state and never prints a value', { skip, timeout: 60_000 }, async () => {

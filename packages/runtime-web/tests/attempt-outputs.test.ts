@@ -110,8 +110,17 @@ test('a model the menu does not offer fails the attempt before anything is sent,
   const { artifacts, result, fake } = await run({}, ['report'], { extra: { models: { standard: 'No Such Model' } } })
   assert.equal(result.status, 'failed')
   assert.equal(fake.sent.length, 0)
+  // Nothing was sent, so nothing was served: the model asked is recorded, the page's default is not (it stays in the evidence).
+  assert.deepEqual([result.executor?.model, result.executor?.servedModels], ['No Such Model', undefined])
   assert.match(result.reason!, /GPT-6/)
   const evidence = await evidenceOf(artifacts, result)
   assert.equal(evidence.failedStage, 'model')
   assert.equal(evidence.promptSendAttempted, false)
+})
+
+test('a model the page does not show is unknown: an answer is still accepted, and no served model is invented', { skip, timeout: 60_000 }, async () => {
+  const { artifacts, result } = await run({ models: [] }, ['report'])
+  assert.equal(result.status, 'succeeded', result.reason)
+  assert.equal(result.executor?.servedModels, undefined)
+  assert.equal(conversationOf(artifacts, result).content.asserted.model, undefined)
 })
