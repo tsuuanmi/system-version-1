@@ -585,7 +585,7 @@ test('a capture that makes no progress for the stall limit ends the attempt as a
       },
     })
   }
-  const go = (artifacts: ReturnType<typeof slowPuts>, outputs: string[]) => {
+  const go = (artifacts: ReturnType<typeof slowPuts>, outputs: string[], stallMs: number) => {
     const req = request(outputs)
     return runAttempt({
       artifacts,
@@ -593,7 +593,7 @@ test('a capture that makes no progress for the stall limit ends the attempt as a
       executor,
       request: req,
       dir: join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_')),
-      stallMs: 100,
+      stallMs,
       cancelReason: 'cancelled; stopped',
       log: () => 'log\n',
       turn: async (ctx) => {
@@ -603,11 +603,13 @@ test('a capture that makes no progress for the stall limit ends the attempt as a
       },
     })
   }
-  const hung = await go(slowPuts('never'), ['report'])
+  const hung = await go(slowPuts('never'), ['report'], 100)
   assert.equal(hung.status, 'failed')
   assert.match(hung.reason!, /^attempt stalled: no output for /)
   assert.equal(hung.failure?.kind, 'timeout')
-  const steady = await go(slowPuts(60), ['a', 'b', 'c'])
+  // Each put is well inside the stall limit and all of them together well past it. With puts of 60 ms against a limit of
+  // 100 ms, a loaded machine's event-loop lag past 40 ms cut the steady capture (3 of 40 runs at once on 4 cores).
+  const steady = await go(slowPuts(200), ['a', 'b', 'c', 'd'], 500)
   assert.equal(steady.status, 'succeeded', steady.reason)
 })
 
