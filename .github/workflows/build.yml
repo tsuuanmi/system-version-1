@@ -26,6 +26,8 @@ jobs:
         run: pnpm typecheck
       - name: Lint
         run: pnpm lint
+      - name: Format (the `format` check of .system/checks.yaml, which `pnpm check` does not run)
+        run: pnpm format:check
 
   unit:
     # pinned like node-version; 26.04 changes how a timed-out check's kill is reported (exit 137), see PLAN section 4
