@@ -179,7 +179,7 @@ export function operations(services: Services) {
       live: (workId) => host.view.live(workId),
       newer: host.view.newer(),
     })
-    return { items: status.items, notes: status.notes, ...(status.missing ? { missing: true as const } : {}) }
+    return { items: status.items, notes: status.notes, ...(status.missing ? { missing: true as const } : {}), source: status.source }
   }
   /** Admit a Work and, unless `run` is false, start it: `work.submit`, and the integration Work of `milestone.merge`. */
   const submit = (host: Host, p: SubmitParams, caller: Caller) => {
@@ -581,9 +581,14 @@ export function operations(services: Services) {
     'status.items': row({
       read: true,
       authority: 'caller',
-      result: z.looseObject({ items: z.array(itemRef.extend({ line: z.string() })), notes, missing: z.boolean().optional() }),
+      result: z.looseObject({
+        items: z.array(itemRef.extend({ line: z.string() })),
+        notes,
+        missing: z.boolean().optional(),
+        source: z.enum(['store', 'tip']).optional(),
+      }),
       summary:
-        "The data behind `status`: `{ items, notes, missing? }`. `missing` is true when the repository's `dev` has no Item files. `items` is one `{ id, listed, title, state, line, blocked?, claimedBy?, workId?, since?, idleSince? }` per line `status` prints (same params, same order), where `state` is `todo`, `doing` or `done`, `line` is that human line, `blocked` is the reason of a Blocked `todo` Item (absent when it is Ready), `claimedBy` and `since` name a session that claimed an Item with no active Work, and `workId` and `since` the first running or held Work of a `doing` Item. `notes` are the `note:` lines without the prefix. Callers decide from these fields, not from `line`. `awaitsConfirmation` (ADR-0049 decision 6c) is true for an Item of the Host's store with no Work whose current `item@1` Artifact has no `confirmation@1` (`artifact.confirm`): the `line` ends `; waits for a confirmation`, and a Pass of the Scheduled session does not take it, nor retry a failed Work of it. A Work a newer release wrote shows its Item as `doing` with its ID in `workId` and the `line` ending `<work> needs a newer release`, and one note names it: no key and no `state` value is new, so a reader of the previous release reads the same shape.",
+        "The data behind `status`: `{ items, notes, missing?, source }`. `missing` is true when the repository's `dev` has no Item files. `source` is `store` for a repository migrated to the Host's store (ADR-0049), whose second note says so, else `tip`. `items` is one `{ id, listed, title, state, line, blocked?, claimedBy?, workId?, since?, idleSince? }` per line `status` prints (same params, same order), where `state` is `todo`, `doing` or `done`, `line` is that human line, `blocked` is the reason of a Blocked `todo` Item (absent when it is Ready), `claimedBy` and `since` name a session that claimed an Item with no active Work, and `workId` and `since` the first running or held Work of a `doing` Item. `notes` are the `note:` lines without the prefix. Callers decide from these fields, not from `line`. `awaitsConfirmation` (ADR-0049 decision 6c) is true for an Item of the Host's store with no Work whose current `item@1` Artifact has no `confirmation@1` (`artifact.confirm`): the `line` ends `; waits for a confirmation`, and a Pass of the Scheduled session does not take it, nor retry a failed Work of it. A Work a newer release wrote shows its Item as `doing` with its ID in `workId` and the `line` ending `<work> needs a newer release`, and one note names it: no key and no `state` value is new, so a reader of the previous release reads the same shape.",
       params: z
         .object({ repository: z.string().min(1), state: z.enum(['todo', 'doing', 'done']).optional(), item: z.string().regex(ITEM_ID).optional() })
         .strict(),

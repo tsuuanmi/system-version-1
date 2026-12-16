@@ -131,7 +131,7 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
 - **Items in the store (ADR-0049, i-223):** the `items` table of `system_work` holds one row per Item (`{ artifact, versions }`: its
   current `item@1` Artifact and every version, newest last) and one marker row per repository, written last by `items.migrate`.
   `status`, the Item gate, `items.query` and the Task of an Item read a repository with its marker from the rows and any other
-  at the tip's `.system/items/`; `status` names the store and each repository file that differs from it. `item.new` and
+  at the tip's `.system/items/`; `status` names the store (`status.items` `source: store`, which the afterInstall `status` check reads) and each repository file that differs from it. `item.new` and
   `item.update` of a migrated repository store the Artifact and then the row inside the commit lane (`Host.exclusive`); `item.update`'s
   `base` is refused when the row has moved. An unmigrated repository still gets the file in its checkout.
   Readers of an Item outside the Host's own reads (i-224): the entry-test rule reads the Item from the `item@1` Artifact in the

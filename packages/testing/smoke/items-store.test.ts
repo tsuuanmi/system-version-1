@@ -3,10 +3,11 @@
  * `item.new` makes an Item Ready at once with no commit, `status` reads the store and names a repository file that differs from it.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { stringify } from 'yaml'
+import { parse, stringify } from 'yaml'
 import { hostClient, openCurrent } from '@system/host-protocol/client'
 import { systemCli } from '../support/cli.ts'
 import { gitIn } from '../support/repo.ts'
@@ -69,6 +70,18 @@ test('itemstore: through a real Host, item.new makes an Item Ready in system sta
   const yaml = cli.run(['items', 'show', made.id, '--repo', project])
   assert.equal(yaml.status, 0, yaml.stderr)
   assert.match(yaml.stdout, /title: Stored at once/)
+})
+
+test("afterInstall status: the check of .system/checks.yaml passes on a migrated repository, whose second note says its Items are in the Host's store", () => {
+  // The JavaScript the `status` check of `afterInstall` runs on `system status --json`, taken from the file as it is (no copy).
+  const checks = parse(readFileSync(new URL('../../../.system/checks.yaml', import.meta.url), 'utf8')) as { afterInstall: { name: string; run: string }[] }
+  const run = checks.afterInstall.find((c) => c.name === 'status')!.run
+  const script = /node -e '([^']+)'/.exec(run)![1]!
+  const json = cli.run(['status', '--repo', project, '--json'])
+  assert.equal(json.status, 0, json.stderr)
+  assert.equal((JSON.parse(json.stdout) as { source?: string }).source, 'store')
+  const checked = spawnSync(process.execPath, ['-e', script], { input: json.stdout, encoding: 'utf8' })
+  assert.equal(checked.status, 0, checked.stderr)
 })
 
 test("itemstore: system items migrate stores the tip's Item files once, a second run changes nothing, and status then ignores and names a changed repository file", () => {

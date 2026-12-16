@@ -227,7 +227,7 @@ every Work-changing decision through a commit lane.
 | [`src/workflow-files.ts`](src/workflow-files.ts) | `@system/work/workflow-files`: `readWorkflowFile` (a Workflow file, or the bare name of a bundled one from `@system/workflows`, with the Sub-workflow files it uses, as a caller sends them) and `usedFiles`. |
 | [`src/item.ts`](src/item.ts) | `item@1` (`itemSchema`, ADR-0033): the schema of an Item file, and `itemJsonSchema`. Nothing reads Item files yet (itemf-2). `newItemSchema` is the parameter of `item.new`: `item@1` with `id` optional (ADR-0041). `item.new` and `item.update` return `warnings` (i-2): one string for each other not-done Item whose `files` share a path with the written Item (`./` normalised) and that is neither before nor after it through `after`; advice only, the file is written as without it. |
 | [`bin/item-schema.ts`](bin/item-schema.ts) | Writes `.system/item.schema.json` from `itemSchema` (`--check` compares); `tests/item.test.ts` keeps it equal. |
-| [`bin/check-items.ts`](bin/check-items.ts) | The `items` check of `.system/checks.yaml`, validating `.system/items/*.yaml` (see [bin/README.md](bin/README.md)). |
+| [`bin/check-items.ts`](bin/check-items.ts) | Validates `.system/items/*.yaml` by hand; no longer a check (ADR-0049) (see [bin/README.md](bin/README.md)). |
 
 ### Under the Host
 

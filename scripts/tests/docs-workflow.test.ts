@@ -1,4 +1,4 @@
-/** Task cidocs-1: the docs job installs the workspace before a step runs code from packages/, and checks Items, not STATUS.md. */
+/** Task cidocs-1: the docs job installs the workspace before a step runs code from packages/; it checks no Item files (ADR-0049: the Host checks every Item write). */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -14,7 +14,9 @@ test('a step that runs node packages/ comes after pnpm install --frozen-lockfile
   })
 })
 
-test('the docs job runs check-items.ts and nothing of the retired check-status.ts', () => {
-  assert.ok(steps.some((s) => s.run?.includes('node packages/work/bin/check-items.ts')))
-  for (const s of steps) assert.ok(!s.run?.includes('check-status.ts'), `${s.name}: runs check-status.ts`)
+test('the docs job runs neither check-items.ts (ADR-0049) nor the retired check-status.ts', () => {
+  for (const s of steps) {
+    assert.ok(!s.run?.includes('check-items.ts'), `${s.name}: runs check-items.ts`)
+    assert.ok(!s.run?.includes('check-status.ts'), `${s.name}: runs check-status.ts`)
+  }
 })
