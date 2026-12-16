@@ -171,3 +171,18 @@ test('i-42: with SYSTEM_CHECK_REPORT set, unit-affected writes a JUnit report an
   assert.match(without.stdout, /names itself/)
   assert.equal(existsSync(report), false)
 })
+
+test('a failing test that leaves a handle open ends the run with its failure, not a hang until the check times out (E2E-1, 2026-12-15)', () => {
+  // A unit test that throws before it closes a Host it started kept its file's process alive: the `unit` check ran until its 1800 s timeout and
+  // reported only the timeout (work:188fe19c, packages/work/tests/slots.test.ts without workflows/checks.yaml).
+  change({ 'packages/d/src/x.ts': 'x' })
+  write('packages/d/tests/leaks.test.ts', "import { test } from 'node:test'\ntest('leaks', () => { setInterval(() => {}, 1000); throw new Error('boom') })\n")
+  git('add', '-A')
+  git('commit', '--quiet', '-m', 'leaking')
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env
+  // A backstop only: without it, a regression would hang this test file instead of failing it.
+  const r = spawnSync(process.execPath, [tool], { cwd: dir, encoding: 'utf8', env: { ...env, SYSTEM_CHECK_BASE: 'base' }, timeout: 120_000 })
+  assert.equal(r.signal, null, 'the run ended by itself')
+  assert.equal(r.status, 1)
+  assert.match(r.stdout, /boom/)
+})
