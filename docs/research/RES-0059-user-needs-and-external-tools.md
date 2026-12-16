@@ -263,8 +263,8 @@ existing mechanisms, then implementation and maintenance cost. A passing unit te
 | D-02 E2E-2 | N10 | Paywalled sources cannot be read by the Worker | `work:b4a164e4` report lists 9 uncertain points, mostly a paywalled full text | the answer stays partial | the report's uncertainty list | — | none | none: recording the uncertainty is the correct behaviour | none (working as intended) |
 | D-03 E2E-2 | N1 | A permission the operator grants in the Claude Code client is not seen by System | `system work report`: `operatorTouches 0` with one client-side grant | operator effort under-counted by one per such grant | — | — | none | none in code: [accounts-and-workers.md](../operations/accounts-and-workers.md) already says conversation with a caller session is not counted; state it next to any E2E metric | P3 (documented limit) |
 | D-04 E2E-2 | N9 | The research ran as a Task with no Item, because no research Item was open and the brief forbade new ones | Thread B's report | no Item or Intent ties the result to the operator's goal | `item.new`, `intent.new` | — | none | none: an authority choice of the brief, not a defect; RES-0061's journey applies | none |
-| D-05 E2E-1 | N9, N10 | An under-scoped Item leaves tests that fail at once: the confirmed cause of the fast failures in E2E-1, **not** of its `unit` timeout (D-06) | `work:188fe19c` FAILED; i-10 lists 4 files, 15 use the bundled `checks.yaml`; deleting it fails 11 tests in `packages/work/tests/{host,slots,effects,upgrade,workflow}` and `packages/host/tests/workflow-file` (#1410 comment 7755621878); leftovers `packages/work/tests/effects.test.ts:487-490`, `packages/host/tests/workflow-file.test.ts:23-24` still name `checks.yaml` [S] and fail in milliseconds without it (reproduced by the standards thread on the Host, not here); i-10's `files` at `.system/items/i-10.yaml:19-28` [S] | 3 failed Works on i-10 (2 on 2026-12-11, E2E-1); E2E-1 alone 2 h 21 min | the operator's Item rewrite; A3's stale-Anchor proposal | — | none | rewrite i-10 (operator); a scope proposal that classifies each reference is on pull request #1407 (comment 7755645378), waiting for the operator; new risk it names: a Workflow file on the operator's Host with `uses: checks.yaml` breaks too; rollback: the Item file's history | **P1** |
-| D-06 E2E-1 | N8, N10 | The `unit` check ran into its 1800 s backstop (exit 124) although the tests it should have failed on fail in milliseconds. **Cause diagnosed** by the standards thread on pull request #1410 (comment 7755621878): tests in `packages/work/tests/slots.test.ts:350-353` and `host.test.ts` start a Host and throw before closing it, so their file process lives on and `node --test` waits for it until the backstop | Verdict `sha256:a63f4d82…`: only `unit` failed, exit 124; reproduced in a cloud container, not on the Host: dev with `checks.yaml` deleted hangs to its backstop before the fix and ends in 27 s after, with the same 11 failing tests both times; the 33 "interrupted" files match the Host's check output | about 60 min per round, two rounds; the Verdict said only "timed out" while 11 real failures were in the output, and the Host kept the last 16 KiB, which shows 1 of them | the check's stored output | `node --test --test-force-exit` | none | #1410: `--test-force-exit` for the `unit` check and the `test` script (every test still runs); red-first `scripts/tests/unit-affected.test.ts`; rollback: revert. Not fixed there: the base run of `unit` prints `no package`, so its "base passes" is empty; tests that do not close a Host in `finally` | **P1**, fixed on `dev` (#1410, `21715ae0`) |
+| D-05 E2E-1 | N9, N10 | An under-scoped Item leaves tests that fail at once: the confirmed cause of the fast failures in E2E-1, **not** of its `unit` timeout (D-06) | `work:188fe19c` FAILED; i-10 lists 4 files, 15 use the bundled `checks.yaml`; deleting it fails 11 tests in `packages/work/tests/{host,slots,effects,upgrade,workflow}` and `packages/host/tests/workflow-file` (#1410 comment 7755621878); leftovers `packages/work/tests/effects.test.ts:487-490`, `packages/host/tests/workflow-file.test.ts:23-24` still name `checks.yaml` [S] and fail in milliseconds without it (reproduced by the standards thread on the Host, not here); i-10's `files` at `.system/items/i-10.yaml:19-28` [S] | 3 failed Works on i-10 (2 on 2026-12-11, E2E-1); E2E-1 alone 2 h 21 min | the operator's Item rewrite; A3's stale-Anchor proposal | — | none | rewrite i-10 (operator); a scope proposal that classifies each reference is on pull request #1407 (comment 7755645378), waiting for the operator; new risk it names: a Workflow file on the operator's Host with `uses: checks.yaml` breaks too; rollback: the Item file's history | **P1**, resolved: the revised scope (#1413) plus one automatic reopen gave a verified Work in E2E-1 run again |
+| D-06 E2E-1 | N8, N10 | The `unit` check ran into its 1800 s backstop (exit 124) although the tests it should have failed on fail in milliseconds. **Cause diagnosed** by the standards thread on pull request #1410 (comment 7755621878): tests in `packages/work/tests/slots.test.ts:350-353` and `host.test.ts` start a Host and throw before closing it, so their file process lives on and `node --test` waits for it until the backstop | Verdict `sha256:a63f4d82…`: only `unit` failed, exit 124; reproduced in a cloud container, not on the Host: dev with `checks.yaml` deleted hangs to its backstop before the fix and ends in 27 s after, with the same 11 failing tests both times; the 33 "interrupted" files match the Host's check output | about 60 min per round, two rounds; the Verdict said only "timed out" while 11 real failures were in the output, and the Host kept the last 16 KiB, which shows 1 of them | the check's stored output | `node --test --test-force-exit` | none | #1410: `--test-force-exit` for the `unit` check and the `test` script (every test still runs); red-first `scripts/tests/unit-affected.test.ts`; rollback: revert. Not fixed there: the base run of `unit` prints `no package`, so its "base passes" is empty; tests that do not close a Host in `finally` | **P1**, fixed on `dev` (#1410, `21715ae0`); confirmed in use by E2E-1 run again (`unit` 82-99 s) |
 | D-07 E2E-1 | N10 | The attempt's worktree path is not in the Work record | Thread B's report | none on the result | the change Artifact is the evidence (ADR-0003) | — | none | none: by design | P3 |
 | D-08 E2E-1 | — | `system work report` has no `--json` flag although its output is JSON | Thread B's report | one failed call | — | — | none | say it in the command's help | P3 |
 
@@ -291,6 +291,27 @@ for, not content checked here.
 The two target runs: **0 of 2 verified**. A separate cohort, every Work on the Host from 15:30Z to 18:00Z (other
 sessions' Works included), had 8 Works and 6 verified, with `change:citations: sources-file` recurring twice; it is
 not a measure of the two scenarios.
+
+### E2E-1 run again (R7)
+
+**Source: the operator's Host, as reported by the standards thread on pull request #1406 (comment 7758057283). Not
+independently reproduced.** i-10 with its revised scope (pull request #1413, approved by the operator) ran as
+`work:7c09b149` on `develop`, from `dev` at `a4e3ddc`, on a Host carrying #1410.
+
+| Metric | E2E-1 run again |
+|---|---|
+| Verified completion | **yes**: `integrate.checks` passed 16/16; Verdict `sha256:2147f98a…` bound to change `sha256:340a119a…` (commit `839120ce`), the commit published to `dev` through pull request #1415 |
+| Admitted to terminal | 35 min (dispatch after 6 s) |
+| Operator interventions | 0 in System (held 0); 1 permission grant in the client, not counted (D-03) |
+| Attempts and retries | 4 attempts, 1 automatic reopen: the first check failed on 2 smoke files the revised scope still missed, and the reopen fixed them in 11 min |
+| `unit` check | 82 s and 99 s, all tests passed, against three earlier runs stopped at 1800 s (D-06 fixed in use) |
+| Cost | about 0.51 USD |
+| Confinement | `bwrap` on each implement attempt reported |
+
+So the two target runs stand at **1 of 2 verified**: E2E-1 now is, E2E-2 waits for i-223 and i-224. Still open from
+this run, each P2: the base run of `unit` checks no package; the Host keeps only the last 16 KiB of check output, so the
+change run's package list was lost; `operatorTouches` does not count client permission grants (D-03); a stale comment
+naming `checks.yaml` at `packages/workflows/develop.yaml:2`.
 
 ### Deliverable D (prioritized next steps)
 
@@ -332,7 +353,7 @@ flag because its output is already JSON (say so in its help); K3 ADR-0039 form; 
 **Not proposed:** an Intent-level acceptance record (A1) waits for the operator's decision on its own ADR. None of
 D-01 to D-08 is met by Orca, T3 Code, Paradev, Paseo or Herdr; no external integration follows from these runs.
 
-**Next validation:** once the Host runs a release with #1410 and i-10 is rescoped, run E2E-1 again; once D-01 is decided, run E2E-2 again;
+**Next validation:** E2E-1 was run again and verified (section above). Once i-223 and i-224 ship, run E2E-2 again and
 report the same table.
 
 ## Not verified
