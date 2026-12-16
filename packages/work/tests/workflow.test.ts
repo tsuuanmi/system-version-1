@@ -607,7 +607,7 @@ test("i-4: canary.yaml resolves to research.yaml's steps under `research` and an
   const investigate = steps.find((s) => s.id === 'research.investigate')
   assert.deepEqual(investigate?.capabilities, research.find((s) => s.id === 'investigate')?.capabilities)
   assert.deepEqual(investigate?.retry, { onFail: ['research.investigate', 'research.citations'], max: 1 })
-  assert.equal(steps.find((s) => s.id === 'research.citations')?.verify.criteria, 'citations-v8')
+  assert.equal(steps.find((s) => s.id === 'research.citations')?.verify.criteria, 'citations-v9')
   assert.deepEqual(steps.find((s) => s.id === 'accept')?.accept, { requires: ['research.citations'], inconclusive: 'fail' })
 })
 

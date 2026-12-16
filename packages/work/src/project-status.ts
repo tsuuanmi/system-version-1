@@ -21,7 +21,7 @@ export interface ProjectStatusOptions {
   filter?: { state?: 'todo' | 'doing' | 'done'; item?: string }
   /** The live attempts of a Work, for the progress of a `doing` Item. */
   live?: (workId: string) => LiveAttempt[]
-  /** Reads the Item files; default `readStatus` (git). A test replaces it. */
+  /** Reads the Item files; default `readStatus` at the tip. The Host passes its own (`Host.readItems`), which reads a migrated repository from the store. */
   read?: (path: string) => Promise<StatusFile>
   /** The Works a newer release wrote (`WorkService.newer`): their Items are `doing` and each Work is one note. */
   newer?: NewerWork[]
@@ -101,7 +101,7 @@ export async function projectStatus(repository: string, options: ProjectStatusOp
     repository: status.repository,
     items,
     itemList: status.items,
-    notes: [status.note, ...newer.map((w) => `${w.id} needs a newer release`), ...status.problems],
+    notes: [status.note, ...(status.notes ?? []), ...newer.map((w) => `${w.id} needs a newer release`), ...status.problems],
     missing: !!status.missing,
     problems: status.problems,
     readyCount: readyCount(status, status.repository, records, claims, released, context),

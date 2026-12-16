@@ -29,7 +29,31 @@ goal: "ADR-0049 (accepted 2026-12-16), decisions 2 to 7 with 6a and 6b (amended
   `system items update <id> <file>` calls item.update. The Task of an Item keeps
   carrying the item@1 Artifact the row points at; its base stays the integration
   tip. Before anything else, a test shows the previous release opens a store
-  that has the new table (a revert), or the Item stops and says so."
+  that has the new table (a revert), or the Item stops and says so. Notes from
+  the first Work (work:fd64f5ab, failed at integrate.checks, 2026-12-16): (a)
+  For a repository with no marker, `status` and `status.items` keep every line
+  and note exactly as today, in the same order (`note: read dev (...)`, then one
+  `note: <path>: <problem>` per bad file;
+  packages/host-protocol/tests/operations.test.ts and
+  packages/testing/smoke/cli-host.test.ts must pass unchanged); a migrated
+  repository gets one new note naming the store and the marker commit, plus one
+  per drifting file. (b) packages/testing/smoke/items-migrate.test.ts guards the
+  retired STATUS.md migration (Item i-28): rewrite it, keeping its point that
+  STATUS.md is never read and nothing is written for a repository with no
+  `.system/items/`, and asserting the new `items migrate` of `.system/items/`
+  instead of its absence from help. (c) Every new file under packages/*/src that
+  defines a stored schema (the items table, the marker) is added to the `paths`
+  of the `upgrade` check in .system/checks.yaml (checks-paths-guard), and the
+  upgrade rehearsal passes: the previous release must still open the store.
+  Notes from the third Work (work:ae64e95e, failed at integrate.checks,
+  2026-12-16; its last change sha256:8a6103ff5d5d may be a starting point): (d)
+  every new Host operation and `system` command (items.migrate, items.show,
+  items.history, the update command) is driven by name from a smoke file through
+  a real Host (packages/testing/tests/entry-coverage.test.ts); none is added to
+  entry-exemptions.json; (e) the params of items.migrate declare `commandId`
+  like the other `once` rows, so the smoke test that passes one typechecks; run
+  `corepack pnpm typecheck` and the unit tests of packages/testing before
+  finishing."
 anchors:
   - path: packages/work/src/index.ts
     excerpt: "    item_ids: domainTable(readStored(itemIdsSchema)),"
@@ -60,6 +84,13 @@ files:
   - path: packages/work/tests/items-store.test.ts
     why: unit tests of the table, versions and fallback
     new: true
+  - path: .system/checks.yaml
+    why: the upgrade check selects the new stored-schema files
+  - path: packages/testing/smoke/items-migrate.test.ts
+    why: the retired STATUS.md migrate test becomes the test of the new migrate
+  - path: packages/testing/tests/entry-coverage.test.ts
+    why: "must pass: each new operation and command driven by a smoke file (no new
+      exemption)"
 tests:
   - path: packages/testing/smoke/items-store.test.ts
     name: "itemstore: through a real Host, item.new makes an Item Ready in system
@@ -121,6 +152,8 @@ invariants:
   - no Work record, Task or stored Artifact changes shape; old ones stay readable
   - an unmigrated repository behaves exactly as today
   - every git call goes through @system/git
+  - for a repository with no marker, status lines and notes are byte-for-byte as
+    before
 outOfScope:
   - deleting .system/items/ from any repository (the itemstore-drop Item)
   - plan, bootstrap, Schedule text and unchangedEntryTests (the itemstore-use

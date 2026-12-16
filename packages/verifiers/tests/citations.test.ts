@@ -318,10 +318,10 @@ test('an unknown criteria version, citations-v1 among them, is refused at admiss
   const artifacts = store()
   const verifier = citationCheck(artifacts, LOCAL)
   const subject = await sources(artifacts, { sources: [{ id: 's1', url: `${base}/article`, quote: 'system verifies citations', claims: ['c'] }] })
-  for (const name of ['citations-v1', 'citations-v9', 'v1']) {
+  for (const name of ['citations-v1', 'citations-v10', 'v1']) {
     await assert.rejects(
       verifier.criteria({ capability: 'research.citation-check', name, operatorId: 't' }),
-      /unknown criteria .* known: citations-v7, citations-v8$/,
+      /unknown criteria .* known: citations-v7, citations-v8, citations-v9$/,
       name,
     )
     // Criteria already pinned under that name (a Work admitted before its removal), with or without the loose-match setting.
@@ -358,7 +358,7 @@ test('citeretire: a stored criteria Artifact of a retired citations version give
   for (const name of ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5', 'citations-v6']) {
     await assert.rejects(
       verifier.criteria({ capability: 'research.citation-check', name, operatorId: 't' }),
-      /unknown criteria .* known: citations-v7, citations-v8$/,
+      /unknown criteria .* known: citations-v7, citations-v8, citations-v9$/,
       name,
     )
     const criteria = (
@@ -371,7 +371,7 @@ test('citeretire: a stored criteria Artifact of a retired citations version give
     ).id
     const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'citations', capability: 'research.citation-check', subject, criteria })
     assert.equal(result.verdict, 'error', name)
-    assert.match(result.reason, /unknown criteria .* known: citations-v7, citations-v8$/)
+    assert.match(result.reason, /unknown criteria .* known: citations-v7, citations-v8, citations-v9$/)
   }
 })
 
@@ -1007,5 +1007,83 @@ test('citations-v8: with no PDF tool on PATH, or a tool that exits non-zero, the
     assert.equal(r.first?.readable, false)
     assert.equal(r.first?.found, false)
     assert.match(r.first?.error ?? '', error)
+  }
+})
+
+/** v9: the sources file the criteria `name` is pinned to, with `answered` as given. */
+async function citeAs(name: string, json: unknown) {
+  const artifacts = store()
+  const verifier = citationCheck(artifacts, LOCAL)
+  const criteria = await verifier.criteria({ capability: 'research.citation-check', name, operatorId: 't' })
+  const subject = await sources(artifacts, json)
+  const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'citations', capability: 'research.citation-check', subject, criteria })
+  const evidence = artifacts.get(result.evidence[0]!)
+  const content = evidence.state === 'stored' ? (evidence.envelope.content as { problems: string[]; results: { id: string; found: boolean }[] }) : undefined
+  return { result, content }
+}
+const twoSources = (quote2: string) => ({
+  sources: [
+    { id: 's1', url: `${base}/article`, quote: 'system verifies citations', claims: ['c'] },
+    { id: 's2', url: `${base}/paris`, quote: quote2, claims: ['c'] },
+  ],
+})
+
+test('citations-v9: a partial answer whose quotes are all confirmed is inconclusive (partial-answer) and records a result for each source', async () => {
+  const { result, content } = await citeAs('citations-v9', { answered: 'partial', ...twoSources('Paris, with a metropolitan population of over 13 million') })
+  assert.equal(result.verdict, 'inconclusive', result.reason)
+  assert.deepEqual(result.failure, { kind: 'check', check: 'citations', cause: 'partial-answer' })
+  assert.match(result.reason, /part of the question/)
+  assert.match(result.reason, /2 of 2/)
+  assert.deepEqual(content?.problems, [])
+  assert.deepEqual(
+    content?.results.map((r) => [r.id, r.found]),
+    [
+      ['s1', true],
+      ['s2', true],
+    ],
+  )
+  const full = await citeAs('citations-v9', { answered: 'full', ...twoSources('Paris, with a metropolitan population of over 13 million') })
+  assert.equal(full.result.verdict, 'pass', full.result.reason)
+})
+
+test('citations-v9: a partial answer with a quote of no words, or below the ratio, fails as v8 does', async () => {
+  const none = await citeAs('citations-v9', { answered: 'partial', ...twoSources('zebra quantum xylophone marmalade') })
+  assert.equal(none.result.verdict, 'fail', none.result.reason)
+  assert.equal(none.result.failure?.cause, 'no-quote-words')
+  const below = await citeAs('citations-v9', {
+    answered: 'partial',
+    sources: [
+      { id: 's1', url: `${base}/article`, quote: 'system verifies citations', claims: ['c'] },
+      { id: 's2', url: `${base}/paris`, quote: 'Its capital is Paris and nothing about zebras quantum xylophone marmalade', claims: ['c'] },
+      { id: 's3', url: `${base}/paris`, quote: 'Its capital is Paris and nothing about zebras quantum xylophone marmalade', claims: ['c'] },
+    ],
+  })
+  assert.equal(below.result.verdict, 'fail', below.result.reason)
+  assert.equal(below.result.failure?.cause, 'below-ratio')
+  const unreadable = await citeAs('citations-v9', {
+    answered: 'partial',
+    sources: [{ id: 's1', url: `${base}/multiple`, quote: 'system verifies citations', claims: ['c'] }],
+  })
+  assert.equal(unreadable.result.verdict, 'inconclusive')
+  assert.equal(unreadable.result.failure?.cause, 'unreadable')
+})
+
+test('citations-v9: none, a missing answered and a value outside the enum fail as sources-file; v8 still fails partial with no result recorded', async () => {
+  const one = [{ id: 's1', url: `${base}/article`, quote: 'system verifies citations', claims: ['c'] }]
+  for (const raw of [
+    { answered: 'none', sources: one },
+    { answered: 'maybe', sources: one },
+    { answered: undefined, sources: one },
+  ]) {
+    const { result, content } = await citeAs('citations-v9', raw)
+    assert.equal(result.verdict, 'fail', JSON.stringify(raw))
+    assert.equal(result.failure?.cause, 'sources-file', JSON.stringify(raw))
+    assert.deepEqual(content?.results, [], JSON.stringify(raw))
+  }
+  for (const name of ['citations-v7', 'citations-v8']) {
+    const { result, content } = await citeAs(name, { answered: 'partial', sources: one })
+    assert.equal(result.verdict, 'fail', name)
+    assert.equal(result.failure?.cause, 'sources-file', name)
+    assert.deepEqual(content?.results, [], name)
   }
 })
