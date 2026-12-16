@@ -1,17 +1,17 @@
 ---
 id: ADR-0048
 type: decision
-status: proposed
+status: accepted
 date: 2026-12-16
-summary: "Proposed, not accepted: a new criteria version citations-v9 checks the quotes of a research answer that declares itself partial and, when they hold, gives an inconclusive Verdict (cause partial-answer) that holds the Work for the operator's approve or deny, never a pass; v7 and v8 keep failing a partial answer, and a Work keeps the criteria it was pinned with."
+summary: "A new criteria version citations-v9 checks the quotes of a research answer that declares itself partial and, when they hold, gives an inconclusive Verdict (cause partial-answer) that holds the Work for the operator's approve or deny, never a pass; v7 and v8 keep failing a partial answer, and a Work keeps the criteria it was pinned with."
 related: [ADR-0003, ADR-0004, ADR-0013, ADR-0028, RES-0057, RES-0059]
 ---
 
 # A partial research answer is held for the operator
 
-**Proposed 2026-12-16; not accepted, not implemented.** It answers D-01 of
+**Accepted by the operator 2026-12-16; not implemented yet** (Items i-223, then i-224). It answers D-01 of
 [RES-0059](../research/RES-0059-user-needs-and-external-tools.md#verified-outcomes-reading-end-to-end-runs-against-the-needs-r6):
-the operator accepts, changes or rejects it. Nothing in this record changes a Verdict until then.
+no Verdict changes until i-223 ships.
 
 ## Context
 
@@ -36,7 +36,7 @@ the operator accepts, changes or rejects it. Nothing in this record changes a Ve
   (`next-move.ts:239-262`), only a human approves it (ADR-0004 decision 11; `system approve`, a terminal and one typed
   confirmation, `packages/cli/src/cli.ts:308-312`), and a model may give it but never accept (ADR-0013).
 
-## Decision (proposed)
+## Decision
 
 1. **A new criteria version, `citations-v9`** (verifier version 12), as v8 except for a sources file whose
    `"answered"` is `"partial"`:
