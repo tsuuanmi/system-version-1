@@ -286,7 +286,7 @@ first lock, sign-out or unknown send. It needs the ADR, the credential exception
 authorization, none of which exists.
 
 **Own implementation (operator, 2026-12-16):** System does not run gemini-app2api; it builds the path itself.
-[ADR-0051](../decisions/ADR-0051-a-website-account-may-answer-without-driving-the-page.md) (proposed) puts it inside
+[ADR-0051](../decisions/ADR-0051-a-website-account-may-answer-without-driving-the-page.md) (accepted 2026-12-16) puts it inside
 `runtime-web`'s `ask`, as a request made from the Account's own open page, and rejects porting the bridge's app
 protocol (another party's OAuth client, 18 scopes, a second credential store). That removes the daemon, the token
 store and the fixed timeout from the obstacles above; the shared account, terms and d9 locks remain.

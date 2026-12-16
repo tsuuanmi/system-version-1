@@ -1,19 +1,18 @@
 ---
 id: ADR-0051
 type: decision
-status: proposed
+status: accepted
 date: 2026-12-16
-summary: "Proposed, not accepted: a website Account may send a turn as the web app's own request, from the page its Chrome already has open, instead of typing into the composer and reading the rendered answer; built inside `@system/runtime-web` behind `ask`, described in the Site's map, beside the UI turn and never replacing it; Gemini first, a paired trial on a test account before any real Work; porting gemini-app2api's app protocol and running it as a daemon are rejected."
+summary: "A website Account may send a turn as the web app's own request, from the page its Chrome already has open, instead of typing into the composer and reading the rendered answer; built inside `@system/runtime-web` behind `ask`, described in the Site's map, beside the UI turn and never replacing it; Gemini first, a paired trial on a test account before any real Work; porting gemini-app2api's app protocol and running it as a daemon are rejected."
 related: [ADR-0005, ADR-0026, ADR-0031, ADR-0044, RES-0060, RES-0064, RES-0065]
 ---
 
 # A website Account may answer without driving the page
 
-**Proposed 2026-12-16; not accepted, not implemented.** The operator asked on 2026-12-16 to call Gemini "like an API"
+**Accepted 2026-12-16 by the operator; not implemented.** The operator asked on 2026-12-16 to call Gemini "like an API"
 the way gemini-app2api does, alongside the browser and not instead of it, built by System itself (in
 `@system/runtime-web` or a package of its own) rather than by running gemini-app2api. Nothing of it was installed or
-run. On 2026-12-16 the operator chose P1 below over P2 and P0 alone; the ADR stays proposed until the operator
-accepts it, and no code is written before that.
+run. On 2026-12-16 the operator chose P1 below over P2 and P0 alone, then accepted this record the same day.
 
 ## Context
 
@@ -55,7 +54,7 @@ expands authority), and adds a second credential store against decision 2. A pac
 too: the Account, its session, slots, health, evidence and failure mapping are `runtime-web`'s, and a second package
 would hold a second copy of them (RES-0064 verdict: no new package).
 
-## Decision (proposed)
+## Decision
 
 1. **Inside `ask`, beside the UI turn.** A Site's map may describe a request path in a new optional section (its
    endpoint, request template and the positions it reads the answer, sources and model from). No Site is named in code.
