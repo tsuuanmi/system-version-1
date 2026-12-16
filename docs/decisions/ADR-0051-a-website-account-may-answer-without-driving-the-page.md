@@ -12,7 +12,8 @@ related: [ADR-0005, ADR-0026, ADR-0031, ADR-0044, RES-0060, RES-0064, RES-0065]
 **Proposed 2026-12-16; not accepted, not implemented.** The operator asked on 2026-12-16 to call Gemini "like an API"
 the way gemini-app2api does, alongside the browser and not instead of it, built by System itself (in
 `@system/runtime-web` or a package of its own) rather than by running gemini-app2api. Nothing of it was installed or
-run.
+run. On 2026-12-16 the operator chose P1 below over P2 and P0 alone; the ADR stays proposed until the operator
+accepts it, and no code is written before that.
 
 ## Context
 
