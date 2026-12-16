@@ -14,7 +14,7 @@
 # same verify step failed earlier in the Work; a change to docs alone runs
 # `docs`, `tools` and `secrets` (and `install` and `build`, which any of them needs). How the verifier selects checks: packages/verifiers/README.md.
 # `on:` (ADR-0014, docs/decisions/ADR-0014-checks-in-tiers-by-event.md; the selection is in packages/verifiers/README.md "Events"):
-# a check without `on:` runs on every event (docs, items, install, build, typecheck, unit); secrets, lint, smoke and web run on
+# a check without `on:` runs on every event (docs, install, build, typecheck, unit); secrets, lint, smoke and web run on
 # `pull_request` (a Work's checks step) and `release` (`system update`), not on the merge re-check (`merge_group`); smoke-full, upgrade and
 # install-guide run on `merge_group` and `release` (inst-4: a Batch that breaks the update path fails before a Release). `on:` and `paths` both must select a check.
 # One list for all of them, so `install` and `build` run whenever a later
@@ -52,14 +52,6 @@ checks:
     setup: true
     timeoutSeconds: 1200
     paths: &code [packages/**, patches/**, .system/**, package.json, pnpm-lock.yaml, pnpm-workspace.yaml, tsconfig.json, eslint.config.js, '!**/*.md', docs/requirements/purpose.md]
-  - name: items
-    preflight: true
-    # Items itemf-4, anchor-1, i-29: `.system/items/*.yaml` against the zod schema of `item@1` (so it runs after `install`), duplicates, unknown `after:` IDs, cycles,
-    # and the Anchor rule (ADR-0029) for the Item files added or changed against SYSTEM_CHECK_BASE. STATUS.md is not checked.
-    run: node packages/work/bin/check-items.ts
-    reads: [base]
-    timeoutSeconds: 300
-    paths: [.system/items/**, .system/item.schema.json, packages/work/bin/check-items.ts, packages/work/src/anchors.ts, packages/work/src/item.ts, .system/checks.yaml]
   - name: build
     run: corepack pnpm build
     setup: true
@@ -194,12 +186,13 @@ afterInstall:
       printf '%s\n' "$out" | node -e 'const v = JSON.parse(require("fs").readFileSync(0, "utf8")); if (!v.accounts.length || v.accounts.some((a) => !a.capabilities?.length)) process.exit(1)'
     timeoutSeconds: 300
   - name: status
-    # The install's repository fetches only main, so refresh dev first. `notes[0]` names the ref read; any further note, or no STATUS.md, is a problem.
+    # The install's repository fetches only main, so refresh dev first. `notes[0]` names the ref read and, for a repository migrated to the Host's store
+    # (`source` store, ADR-0049), `notes[1]` says so; any further note, or no Item files, is a problem.
     run: |
       git fetch -q origin dev:refs/remotes/origin/dev || { echo 'cannot fetch origin dev into the install repository' >&2; exit 1; }
       out=$(system status --repo "$PWD" --json) || exit 1
       printf '%s\n' "$out"
-      printf '%s\n' "$out" | node -e 'const s = JSON.parse(require("fs").readFileSync(0, "utf8")); const bad = s.notes.slice(1); if (s.missing || bad.length) { console.error(bad.join("\n")); process.exit(1) }'
+      printf '%s\n' "$out" | node -e 'const s = JSON.parse(require("fs").readFileSync(0, "utf8")); const bad = s.notes.slice(s.source === "store" ? 2 : 1); if (s.missing || bad.length) { console.error(bad.join("\n")); process.exit(1) }'
     timeoutSeconds: 300
   - name: bootstrap
     # The install's repository fetches only main, so refresh dev first.

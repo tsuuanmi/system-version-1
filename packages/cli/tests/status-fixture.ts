@@ -35,7 +35,7 @@ export function itemsOfLines(lines: string[]): StatusItems {
       ...(claimed ? { claimedBy: claimed[1]!, since: claimed[2]! } : doing ? { workId: /^doing: (\S+)/.exec(text)![1]! } : {}),
     })
   }
-  return { items, notes }
+  return { items, notes, source: 'tip' as const }
 }
 
 /** `fakeHost`, answering `status.items` from the lines of the test's `status` row unless the test gives its own. */
