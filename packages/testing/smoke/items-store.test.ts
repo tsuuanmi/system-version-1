@@ -3,10 +3,11 @@
  * `item.new` makes an Item Ready at once with no commit, `status` reads the store and names a repository file that differs from it.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { stringify } from 'yaml'
+import { parse, stringify } from 'yaml'
 import { hostClient, openCurrent } from '@system/host-protocol/client'
 import { systemCli } from '../support/cli.ts'
 import { gitIn } from '../support/repo.ts'
@@ -71,6 +72,18 @@ test('itemstore: through a real Host, item.new makes an Item Ready in system sta
   assert.match(yaml.stdout, /title: Stored at once/)
 })
 
+test("afterInstall status: the check of .system/checks.yaml passes on a migrated repository, whose second note says its Items are in the Host's store", () => {
+  // The JavaScript the `status` check of `afterInstall` runs on `system status --json`, taken from the file as it is (no copy).
+  const checks = parse(readFileSync(new URL('../../../.system/checks.yaml', import.meta.url), 'utf8')) as { afterInstall: { name: string; run: string }[] }
+  const run = checks.afterInstall.find((c) => c.name === 'status')!.run
+  const script = /node -e '([^']+)'/.exec(run)![1]!
+  const json = cli.run(['status', '--repo', project, '--json'])
+  assert.equal(json.status, 0, json.stderr)
+  assert.equal((JSON.parse(json.stdout) as { source?: string }).source, 'store')
+  const checked = spawnSync(process.execPath, ['-e', script], { input: json.stdout, encoding: 'utf8' })
+  assert.equal(checked.status, 0, checked.stderr)
+})
+
 test("itemstore: system items migrate stores the tip's Item files once, a second run changes nothing, and status then ignores and names a changed repository file", () => {
   const fresh = realpathSync(mkdtempSync(join(home, 'fresh-')))
   gitIn(fresh, ['init', '--quiet', '-b', 'dev'])
@@ -100,6 +113,30 @@ test("itemstore: system items migrate stores the tip's Item files once, a second
   assert.match(shown.stdout, /note: .*store.*marker/)
   assert.match(shown.stdout, /note: \.system\/items\/b-1\.yaml: .*differs/)
   assert.doesNotMatch(shown.stdout, /b-2\.yaml: .*differs/)
+})
+
+test('itemstore-dropfiles: through a real Host, a migrated repository whose tip then deletes .system/items/ keeps its Items from the store, status shows no drift note and no missing directory, and task.new --item still works', async () => {
+  const dropped = realpathSync(mkdtempSync(join(home, 'dropped-')))
+  gitIn(dropped, ['init', '--quiet', '-b', 'dev'])
+  writeFileSync(join(dropped, 'README.md'), 'smoke test\n')
+  mkdirSync(join(dropped, '.system', 'items'), { recursive: true })
+  writeFileSync(join(dropped, '.system', 'items', 'd-1.yaml'), stringify(itemOf('d-1', 'Kept in the store')))
+  gitIn(dropped, ['add', '.'])
+  gitIn(dropped, ['commit', '--quiet', '-m', 'init'])
+  const done = migrate(dropped)
+  assert.equal(done.status, 0, done.stdout + done.stderr)
+  gitIn(dropped, ['rm', '-rq', '.system/items'])
+  gitIn(dropped, ['commit', '--quiet', '-m', 'drop the Item files'])
+  assert.equal(gitIn(dropped, ['ls-tree', '-r', '--name-only', 'HEAD', '.system/items']).trim(), '')
+  const shown = cli.run(['status', '--repo', dropped])
+  assert.equal(shown.status, 0, shown.stderr)
+  assert.match(shown.stdout, /d-1 Kept in the store - todo/)
+  assert.match(shown.stdout, /note: .*store.*marker/)
+  assert.doesNotMatch(shown.stdout, /differs|missing|no \.system\/items/)
+  const json = JSON.parse(cli.run(['status', '--repo', dropped, '--json']).stdout) as { source?: string }
+  assert.equal(json.source, 'store')
+  const task = await host.call('task.new', { instructions: 'x', repository: dropped, item: 'd-1' })
+  assert.match(task.task, /^sha256:/)
 })
 
 test('itemstore: items.show and items.history answer through a real Host, items update adds a version, and items.migrate is refused to an agent caller', async () => {

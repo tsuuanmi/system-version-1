@@ -3,7 +3,7 @@
 System is a DSH-hosted **durable work control plane**, not a new agent runtime.
 The source is in [packages](packages/README.md); [test support](packages/testing/support/README.md)
 holds the shared test stand-ins. Finished milestones and open work are in
-[PLAN.md](PLAN.md) and the Item files in [`.system/items/`](.system/items/); [GLOSSARY.md](GLOSSARY.md) is the
+[PLAN.md](PLAN.md) and the Items in the Host's store (`items_show`, `item_new`; ADR-0049); [GLOSSARY.md](GLOSSARY.md) is the
 vocabulary. Changes to this repository are checked by
 [`.system/checks.yaml`](.system/checks.yaml).
 
@@ -106,8 +106,8 @@ vocabulary. Changes to this repository are checked by
     A stored Artifact or Work record is not under this rule: it stays readable
     for as long as it is stored, and its read path is not removed (operator,
     2026-12-07).
-  - A new key in a stored record or a public file (`.system/items/`,
-    `.system/checks.yaml`, `.system/repository.yaml`) takes two releases: the
+  - A new key in a stored record or a public file (`.system/checks.yaml`,
+    `.system/repository.yaml`) takes two releases: the
     release that reads it, then the release that writes it. Every such
     schema is strict, so the previous release cannot read a key it does not
     know and a revert stops at it. A new Artifact kind needs one release
@@ -121,7 +121,7 @@ vocabulary. Changes to this repository are checked by
 
 A session (Claude Code or another) is only how the operator talks to
 System: any session can be replaced by a new one and everything keeps
-working. Keep project state in the repository (`.system/items/`, PLAN.md, pull requests, docs) or
+working. Keep project state in the repository (PLAN.md, pull requests, docs) or
 in System (Artifacts), never in a session's own memory or
 chat.
 

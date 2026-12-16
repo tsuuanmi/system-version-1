@@ -89,6 +89,18 @@ test('unblocked counts the page text outside the label and the code of the block
   assert.equal(unblocked('x y', [{ label: 'a', code: 'nope' }]), 2)
 })
 
+test('unblocked takes out a last block whose code ends in a space the rendered text trimmed', () => {
+  // A ChatGPT answer (2026-12-15) had both outputs filled and failed outside-blocks: the rendered block's code ended in a
+  // space, the page's text ended without it, so the whole sources block counted as outside.
+  const text = 'report\nthe report\nsources\n{"sources":[{"id":"s1"}]}'
+  const blocks = [
+    { label: 'report', code: 'the report' },
+    { label: 'sources', code: '{"sources":[{"id":"s1"}]} ' },
+  ]
+  assert.equal(unblocked(text, blocks), 0)
+  assert.equal(unblocked('x\n y \n', [{ label: '', code: '\n y \n' }]), 1)
+})
+
 test('webPrompt asks for each output in a four-tilde fence and nothing after the last', () => {
   const dir = join(root, 'prompt-fmt')
   mkdirSync(dir, { recursive: true })

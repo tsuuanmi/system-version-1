@@ -162,7 +162,7 @@ System side of a lane. The caller session spot-checked the files behind the main
 
 ## What System took, by subject
 
-Item state lives in [.system/items/](../../.system/items/) and PLAN.md. The round that found each is in brackets.
+Item state lives in `.system/items/` (retired, ADR-0049) and PLAN.md. The round that found each is in brackets.
 
 - **Antigravity as a Worker and quota.** ag-1, q-1, ag-2, ag-3, qw-1 [1]; agyhome-1 [2]; agyusage-1 [4]. q-1 gates on
   the shape of Codex's quota answer and not on a CLI version string (the lesson from the plugin below). GLOSSARY

@@ -41,6 +41,18 @@ test('an update from the last release keeps this commit as the release, with its
   assert.match(ran.output, /upgrade rehearsal passed/)
 })
 
+test("the rehearsal migrates the install's repository on the last release's Host when it serves items.migrate, and the update's afterInstall status check passes on it", {
+  timeout: 850_000,
+}, async () => {
+  const ran = await good
+  assert.equal(ran.status, 0, ran.output)
+  assert.match(
+    ran.output,
+    /the last release's Host migrated the install's repository to its store \(\d+ Items\)|skipped: the last release's (Host does not serve items\.migrate|afterInstall status check does not read the Host's store)/,
+  )
+  assert.match(ran.output, /afterInstall checks passed/)
+})
+
 test('revertstore-1: after the revert the previous release shows the Work the new release wrote', { timeout: 850_000 }, async () => {
   const ran = await good
   assert.equal(ran.status, 0, ran.output)

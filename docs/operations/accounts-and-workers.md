@@ -146,7 +146,7 @@ file the limit is off, and `system doctor` says `cpu pressure: not available`.
 
 `system workers` ends with one line that says whether there is room for more
 parallel Works; `--repo <path>` (repeatable) adds the Ready Items of that
-project's `.system/items/` on the integration branch. An Item a session has claimed is not Ready, and a
+project's Items (the Host's store). An Item a session has claimed is not Ready, and a
 repository whose Items cannot be read shows its error, not 0. It is information for
 you: the Host never picks an Item.
 

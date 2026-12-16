@@ -320,7 +320,7 @@ The Procedures (`checkAuth`, `openChat`, `ensureMode`, `observeModel`, `selectMo
 `insertInstructions`, `attachText`, `send`, `waitForAnswer`, `readAnswer`) are fixed TypeScript over the UI engine, bound
 to a Site only by its map. The map's explicit sections `auth`, `composer` and `model` beside `site`, `modes`, `answer`
 and `attach` name every state, action and element the Procedures use; `bindings(map)` lists them. A map that leaves a
-binding undefined is refused before a browser opens. The format (`ui-map@1.14`) lives in
+binding undefined is refused before a browser opens. The format (`ui-map@1.15`, whose optional `stream` section says where the answer is in the stream the page receives, ADR-0051) lives in
 [ui/ui-map.v1.json](ui/ui-map.v1.json) and [ui/README.md](ui/README.md). The conformance suite
 ([tests/conformance.ts](tests/conformance.ts)) runs the Procedures on any map and fake page; it runs on ChatGPT's and Gemini's shipped maps (each on its
 fake page) and on an invented hostile Site's.

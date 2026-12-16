@@ -10,7 +10,7 @@ kind: "package-reference"
 Carrying Items (`system items carry`) and Schedule files
 ([ADR-0020](../../docs/decisions/ADR-0020-the-scheduled-session-is-a-deterministic-caller.md),
 [ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md)): the deterministic caller
-that carries Items of `.system/items/` through the [Host](../host-protocol/README.md). A library with no Cordis entry and
+that carries Items of the Host's store through the [Host](../host-protocol/README.md). A library with no Cordis entry and
 no DSH boot. The command line is `system items carry` in the
 [command table of the cli README](../cli/README.md#commands); its commander wiring is `items-command.ts` of
 [`@system/cli`](../cli/README.md), which depends on this package; this one does not depend on the CLI.

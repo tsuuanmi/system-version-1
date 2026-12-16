@@ -1,6 +1,6 @@
 # PLAN.md — System: finished milestones, open work and the standing decisions
 
-> **Status:** updated 2026-11-27. Open work is the Item files of [`.system/items/`](.system/items/) (ADR-0033; STATUS.md was deleted at itemf-10) (state derived by `system status`)
+> **Status:** updated 2026-11-27. Open work is the Items in the Host's store (ADR-0049; `system status`, `items_show`)
 > and section 3 below. Each finished milestone is one line in section 1; its checklist, evidence and decisions as
 > written then are in [PLAN.md at `97a1adb`](https://github.com/tsuuanmi/System/blob/97a1adb2756e31eed15434fb9916b83dd2fa7255/PLAN.md) (sections 3 to 3h), and for the older ones in
 > [PLAN.md at `aaa38f6`](https://github.com/tsuuanmi/System/blob/aaa38f616c53b31003629fdb67a53bec1a06d80f/PLAN.md). The closed records of sections 2 to 4 (FL-close history, DP and RC close, the dated log of 2026-11-19/20 and the review records) as they stood on 2026-11-27 are in
@@ -150,7 +150,7 @@ The `system items migrate` command, `migrateItems` and `migrateStatus` are retir
 
 ## 3. Open work
 
-Items are in [`.system/items/`](.system/items/); this section keeps only the decisions that still bind. Left to the operator (BS):
+Items are in the Host's store (`system status`); this section keeps only the decisions that still bind. Left to the operator (BS):
 the role `research.source` in the profile, so that `research-source.yaml` excludes web Accounts. Closed records (DP and
 RC's close review and measures, the ROI review, EV's and RB's review records, ID's sources, the sb-1, DNA-intent, IR and
 CT log) are in [PLAN.md at `4f6cb24`](https://github.com/tsuuanmi/System/blob/4f6cb243f59581379e1e3babd8cd38708531dd81/PLAN.md).
@@ -196,8 +196,9 @@ CT log) are in [PLAN.md at `4f6cb24`](https://github.com/tsuuanmi/System/blob/4f
 
 - i-213 (operator, 2026-12-15): removed, not reproduced and did not recur. A web Account's second tab ended the open stage only by its backstop on 2026-12-14 (work:0ba39a01, work:1efe91b0, work:cc296818; the canary's work:987d5fde). Two Works could not reproduce it on a fake Site and changed nothing (work:58ad2a34, work:b0409d9c), and the canary passed on every web Account at each of its 8 runs after it. A recurrence opens a new Item with the trace of the run.
 - i-127 (operator, 2026-12-13): commands that wait on a Work exit 130 on Ctrl-C (was 0) and 69 when the Host does not answer (was 6; 1 for no unit or no answer). Exit 6 is gone. Scripts must change 6 to 69 and 0-after-interrupt to 130; the Work's own codes 0, 1, 3, 4, 5 are unchanged.
+- `.system/items/` is retired (operator, Item i-227, 2026-12-16): System was migrated to the Host's store on 2026-12-16 (ADR-0049), the Host ignores the directory of a migrated repository, and `check-items.ts` and the `check-status.ts` shim that ran it are deleted with it; `.system/item.schema.json` stays.
 - revertstore-2 (2026-12-10): the refused-revert rehearsal (`--add-record-key`, added by revertstore-1) was removed: it took 261 s of the `upgrade` check (test file 122 s before, 421 s after); the read-back after the revert stays.
-- RB: the unattended-scale spike (isolation in section 0) comes after the Items still open in `.system/items/`. The
+- RB: the unattended-scale spike (isolation in section 0) comes after the Items still open in the Host's store. The
   Classifier stays off and report-only after two evaluations failed cls-2's gate (63.4%); keep the code, off;
   re-evaluate past 80 labelled failures and delete packages/classifier then if the gate still fails (Charter 9).
   Contracts are JSON Schema; Jev is not adopted now (section 4).
