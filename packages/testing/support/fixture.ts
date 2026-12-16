@@ -90,6 +90,7 @@ export interface Fixture {
     options?: {
       stallMinutes?: number
       readStatus?: HostOptions['readStatus']
+      items?: HostOptions['items']
       cpuPressure?: HostOptions['cpuPressure']
       maxCpuPressure?: number
       logger?: HostOptions['logger']

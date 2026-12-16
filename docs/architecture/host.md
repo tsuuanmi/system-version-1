@@ -130,10 +130,12 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   before the act runs, and the row is left as it is (i-148). `item.claim` and `item.release` stay in memory only.
 - **Items in the store (ADR-0049, i-223):** the `items` table of `system_work` holds one row per Item (`{ artifact, versions }`: its
   current `item@1` Artifact and every version, newest last) and one marker row per repository, written last by `items.migrate`.
-  `status`, the Item gate, `items.query` and the Task of an Item read a repository with its marker from the rows and any other
-  at the tip's `.system/items/`; `status` names the store (`status.items` `source: store`, which the afterInstall `status` check reads) and each repository file that differs from it. `item.new` and
+  `status`, the Item gate, `items.query` and the Task of an Item read a repository with its marker from the rows; a repository without it has no Items
+  (i-229, ADR-0049 settled 5), and `status` says in one note when its tip still has `.system/items/` that `system items migrate` imports them.
+  `status` names the store (`status.items` `source: store`, which the afterInstall `status` check reads) and each repository file that differs from it. `item.new` and
   `item.update` of a migrated repository store the Artifact and then the row inside the commit lane (`Host.exclusive`); `item.update`'s
-  `base` is refused when the row has moved. An unmigrated repository still gets the file in its checkout.
+  `base` is refused when the row has moved. `item.new` on a repository with neither marker nor `.system/items/` first writes the marker (0 Items, the tip), so a
+  new repository needs no operator step; with the directory at its tip `item.new` and `item.update` are refused naming `system items migrate`. Nothing is written into a checkout.
   Readers of an Item outside the Host's own reads (i-224): the entry-test rule reads the Item from the `item@1` Artifact in the
   Task's context (a Task with none names no tests); a plan Task (a repository and an Intent, no Item) carries the repository's
   Items as one YAML stream in its context, so `plan.items-check` needs no `.system/items/`; and `status.items` marks an Item of

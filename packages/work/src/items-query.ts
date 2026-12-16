@@ -52,7 +52,6 @@ export interface ItemsQuery {
     }
   }
   notes: string[]
-  missing?: true
 }
 
 export async function itemsQuery(repository: string, options: ItemsQueryOptions): Promise<ItemsQuery> {
@@ -107,6 +106,5 @@ export async function itemsQuery(repository: string, options: ItemsQueryOptions)
       },
     },
     notes: status.notes,
-    ...(status.missing ? { missing: true as const } : {}),
   }
 }

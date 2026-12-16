@@ -11,7 +11,7 @@ import { publishHarness } from '../support/publish.ts'
 import { stringify } from 'yaml'
 import { makeRepo } from '../support/repo.ts'
 
-const { SE_MERGE, system, restart, github, home, show } = publishHarness('system-item-repo-identity')
+const { SE_MERGE, system, restart, github, home, show, cli } = publishHarness('system-item-repo-identity')
 
 test('itemrepo: through a real Host, an Item merged by a Work submitted from a git worktree is done in `system status` of the main checkout, and an Item after it is not blocked there', async () => {
   const bare = makeRepo({ tmp: home, bare: true, branch: 'dev' }).dir
@@ -35,7 +35,7 @@ test('itemrepo: through a real Host, an Item merged by a Work submitted from a g
       '.system/items/a-1.yaml': stringify({
         id: 'a-1',
         title: 'Once',
-        // A file Item's Task carries its YAML as the Worker's instructions, so the fake agent's marker is in the goal.
+        // An Item's Task carries its YAML as the Worker's instructions, so the fake agent's marker is in the goal.
         goal: 'FAKE:edit',
         anchors: [{ path: 'README.md', excerpt: 'smoke' }],
         files: [{ path: 'README.md', why: 'already there' }],
@@ -70,6 +70,7 @@ test('itemrepo: through a real Host, an Item merged by a Work submitted from a g
 `,
   )
   await restart()
+  cli.migrate(made.dir)
   const worktree = join(home, 'worktree-of-made')
   made.git('worktree', 'add', '--quiet', '-b', 'wt', worktree, 'dev')
   const first = system(['task', 'new', '--text', 'FAKE:edit', '--repo', worktree, '--item', 'a-1'])

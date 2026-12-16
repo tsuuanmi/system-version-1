@@ -11,7 +11,7 @@ import { publishHarness } from '../support/publish.ts'
 import { stringify } from 'yaml'
 import { makeRepo } from '../support/repo.ts'
 
-const { SE_MERGE, system, restart, github, home, show } = publishHarness('system-publish-itemid')
+const { SE_MERGE, system, restart, github, home, show, cli } = publishHarness('system-publish-itemid')
 
 test('an Item whose earlier Work merged is refused by task new, and accepted with --force', async () => {
   const bare = makeRepo({ tmp: home, bare: true, branch: 'dev' }).dir
@@ -59,6 +59,7 @@ test('an Item whose earlier Work merged is refused by task new, and accepted wit
 `,
   )
   await restart()
+  cli.migrate(made.dir)
   const first = system(['task', 'new', '--text', 'FAKE:edit', '--repo', made.dir, '--item', 'a-1'])
   assert.equal(first.status, 0, first.stderr)
   const ran = system(['work', 'submit', '--workflow', SE_MERGE, '--input', first.stdout.trim().split('\n').at(-1)!])

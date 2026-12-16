@@ -43,9 +43,9 @@ export interface HostOptions {
   claims?: ClaimTable
   /** The first successful result of `Host.command`, kept across restarts; in memory only when not given. */
   commands?: CommandsTable
-  /** Reads a repository's Items (`.system/items/`) for the Item gate; default git (a test replaces it). */
+  /** Reads a repository's Items for the Item gate; default `readStatus` over `items` (a test replaces it). */
   readStatus?: GateOptions['readStatus']
-  /** The Items of the store (ADR-0049): a repository with its marker is read from it, by `readItems` and by the Item gate. */
+  /** The Items of the store (ADR-0049): a repository without its marker has no Items (ADR-0049 decision 7). */
   items?: ItemSource
   /** Whether a merge commit is in the running release of a repository, for an Item's `released` list. */
   releaseHolds?: GateOptions['releaseHolds']
@@ -99,7 +99,7 @@ export class Host {
   }
   /** Whether an Item may get a Task, a Claim or a Work. */
   readonly gate: ItemGate
-  /** A repository's Items as `status` shows them: from the store when it is migrated, else from `.system/items/` at the tip (ADR-0049). */
+  /** A repository's Items as `status` shows them: from the store; a repository that is not migrated has none (ADR-0049). */
   readonly readItems: (path: string) => Promise<StatusFile>
   private readonly lock: HostLock
   private readonly lane: Lane

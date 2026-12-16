@@ -14,6 +14,7 @@ import { systemCli } from '../support/cli.ts'
 import { withFakes } from '../support/fakes.ts'
 import { mergedWork } from '../support/records.ts'
 import { gitIn } from '../support/repo.ts'
+import { commitAndMigrate } from '../support/smoke-items.ts'
 
 const cli = systemCli('system-items-carry', { SYSTEM_OPERATOR_ID: 'tester' })
 const home = cli.home
@@ -60,8 +61,7 @@ before(async () => {
   writeItem(project, 'a-1', 'Ready item', { anchor: 'smoke test' })
   writeItem(project, 'a-2', 'Blocked item', { anchor: 'smoke test', after: ['a-1'] })
   mkdirSync(join(project, 'workflows'), { recursive: true })
-  git('add', '.')
-  git('commit', '--quiet', '-m', 'init')
+  await commitAndMigrate(cli, project)
 })
 
 after(async () => {
@@ -90,7 +90,7 @@ test('sch-1: system items carry carries a Ready Item through a real Host and ski
   )
 })
 
-test('itemf-3: a Pass over a file Item gives the Worker a Task whose context holds the item@1 Artifact of that file, at the commit it was read at', async () => {
+test("itemf-3: a Pass over a migrated Item gives the Worker a Task whose context holds the item@1 Artifact of the Item's current version in the store", async () => {
   const fileRepo = mkdtempSync(join(home, 'file-repo-'))
   const git = (...args: string[]) => gitIn(fileRepo, args)
   git('init', '--quiet', '-b', 'dev')
@@ -115,9 +115,7 @@ test('itemf-3: a Pass over a file Item gives the Worker a Task whose context hol
   ].join('\n')
   mkdirSync(join(fileRepo, '.system', 'items'), { recursive: true })
   writeFileSync(join(fileRepo, '.system', 'items', 'f-1.yaml'), yaml)
-  git('add', '.')
-  git('commit', '--quiet', '-m', 'init')
-  const commit = git('rev-parse', 'HEAD').trim()
+  await commitAndMigrate(cli, fileRepo)
 
   rmSync(log, { force: true })
   const res = system(['items', 'carry', '--repo', fileRepo])
@@ -153,12 +151,12 @@ test('itemf-3: a Pass over a file Item gives the Worker a Task whose context hol
   )
   const itemEnv = contextEnvelopes.find((e) => e.state === 'stored' && e.envelope.kind === 'item' && e.envelope.schemaVersion === 1)?.envelope
   assert.ok(itemEnv, 'expected an item@1 Artifact in Task context')
-  assert.deepEqual(itemEnv.subject, { type: 'git-commit', ref: commit })
+  assert.equal(itemEnv.subject, undefined, 'the Artifact of the store is not a git file at a commit')
   assert.equal(itemEnv.content.id, 'f-1')
   assert.equal(itemEnv.content.goal, 'Carry out f-1')
 })
 
-test('sch-2: system items carry --repo <path> without an Item ID runs a pass over two Ready Items through a real Host', () => {
+test('sch-2: system items carry --repo <path> without an Item ID runs a pass over two Ready Items through a real Host', async () => {
   const passRepo = mkdtempSync(join(home, 'pass-repo-'))
   const git = (...args: string[]) => gitIn(passRepo, args)
   git('init', '--quiet', '-b', 'dev')
@@ -168,8 +166,7 @@ test('sch-2: system items carry --repo <path> without an Item ID runs a pass ove
   writeItem(passRepo, 'p-3', 'Blocked', { anchor: 'smoke test', after: ['p-1'] })
   writeItem(passRepo, 'p-4', 'Unanchored')
   mkdirSync(join(passRepo, 'workflows'), { recursive: true })
-  git('add', '.')
-  git('commit', '--quiet', '-m', 'init')
+  await commitAndMigrate(cli, passRepo)
 
   rmSync(log, { force: true })
   const res = system(['items', 'carry', '--repo', passRepo])
@@ -193,8 +190,7 @@ test('anchorfix-2: an Item whose earlier Work merged is reported skipped with ex
   git('init', '--quiet', '-b', 'dev')
   writeFileSync(join(spentRepo, 'README.md'), 'smoke test\n')
   writeItem(spentRepo, 's-1', 'Already finished', { anchor: 'smoke test' })
-  git('add', '.')
-  git('commit', '--quiet', '-m', 'init')
+  await commitAndMigrate(cli, spentRepo)
 
   await cli.stop()
   const db = new DatabaseSync(join(home, 'system', 'state.sqlite'))
@@ -245,15 +241,14 @@ test('anchorfix-2: an Item whose earlier Work merged is reported skipped with ex
   assert.deepEqual(calls(), [])
 })
 
-test('i-12: an Item with workflow: investigate is done after its Work succeeded, the Item after it is Ready, and a second Pass does not carry it out again', () => {
+test('i-12: an Item with workflow: investigate is done after its Work succeeded, the Item after it is Ready, and a second Pass does not carry it out again', async () => {
   const dir = mkdtempSync(join(home, 'investigate-repo-'))
   const git = (...args: string[]) => gitIn(dir, args)
   git('init', '--quiet', '-b', 'dev')
   writeFileSync(join(dir, 'README.md'), 'smoke test\n')
   writeItem(dir, 'v-1', 'Look into it', { anchor: 'smoke test', workflow: 'investigate' })
   writeItem(dir, 'v-2', 'Act on it', { anchor: 'smoke test', after: ['v-1'] })
-  git('add', '.')
-  git('commit', '--quiet', '-m', 'init')
+  await commitAndMigrate(cli, dir)
   const states = () => {
     const read = system(['status', '--repo', dir])
     assert.equal(read.status, 0, read.stderr)
@@ -282,14 +277,13 @@ test('i-12: an Item with workflow: investigate is done after its Work succeeded,
   )
 })
 
-test("an Item whose title contains ' - ' and names a workflow is carried with that workflow", () => {
+test("an Item whose title contains ' - ' and names a workflow is carried with that workflow", async () => {
   const dir = mkdtempSync(join(home, 'dash-repo-'))
   const git = (...args: string[]) => gitIn(dir, args)
   git('init', '--quiet', '-b', 'dev')
   writeFileSync(join(dir, 'README.md'), 'smoke test\n')
   writeItem(dir, 'd-1', 'Fix a - b', { anchor: 'smoke test', workflow: 'investigate' })
-  git('add', '.')
-  git('commit', '--quiet', '-m', 'init')
+  await commitAndMigrate(cli, dir)
   rmSync(log, { force: true })
   const carried = system(['items', 'carry', 'd-1', '--repo', dir])
   assert.equal(JSON.parse(carried.stdout).outcome, 'succeeded', carried.stdout + carried.stderr)
@@ -373,8 +367,7 @@ test('i-13: the Task of an Item after two investigate Items holds their report a
   writeItem(dir, 'w-2', 'Second question', { anchor: 'smoke test', workflow: 'investigate' })
   writeItem(dir, 'w-3', 'Merge them', { anchor: 'smoke test', after: ['w-2', 'w-1'] })
   writeItem(dir, 'w-4', 'Alone', { anchor: 'smoke test' })
-  git('add', '.')
-  git('commit', '--quiet', '-m', 'init')
+  await commitAndMigrate(cli, dir)
   const realHost = hostClient({ open: (who, opts) => openCurrent(home, who, opts), err: () => undefined })
   const resultsOf = async (item: string) => {
     const works = (await realHost.call('work.list', {})).filter((w) => w.item === item)

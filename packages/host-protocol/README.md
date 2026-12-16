@@ -118,8 +118,9 @@ rows as the `system mcp` tool descriptions; people see it in `system <command> -
 **`item.new` and `item.update`.** Both return `{ path, yaml, id, warnings, artifact? }`; `item.new` gives the Item `i-<n>` when `id`
 is left out. For a repository migrated to the Host's store (`items.migrate`, an operator operation; ADR-0049) they store an
 `item@1` Artifact and the Item's row and write nothing into the checkout (`artifact` is the version stored; `item.update` takes
-`base`, the Artifact the caller read, and is refused when the Item has moved); for any other repository they write
-`.system/items/<id>.yaml` as before. `items.show` returns an Item's YAML and `items.history` its versions. `warnings` is an array of strings, empty when there is nothing to say: one for each other Item not done that
+`base`, the Artifact the caller read, and is refused when the Item has moved). A repository with no marker whose tip has no
+`.system/items/` is migrated by its first `item.new` (0 Items); with the directory at its tip both are refused naming `system items migrate`,
+and nothing is written into a checkout (ADR-0049 settled 5). `items.show` returns an Item's YAML and `items.history` its versions. `warnings` is an array of strings, empty when there is nothing to say: one for each other Item not done that
 names a path this one names and is not ordered with it through `after`. It never refuses and adds no `after`; the caller
 reads it and decides. Neither commits or pushes.
 

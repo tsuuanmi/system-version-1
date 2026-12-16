@@ -441,7 +441,8 @@ describe('verify', { concurrency: true }, () => {
       ...itemFile('p-1', 'Already true', 'FAKE:satisfied'),
     })
     git(repository, 'branch', '-m', 'dev')
-    const made = await system(['task', 'new', '--text', 'unused: a file Item carries its YAML', '--repo', repository, '--ref', 'dev', '--item', 'p-1'])
+    cli.migrate(repository)
+    const made = await system(['task', 'new', '--text', 'unused: an Item carries its YAML', '--repo', repository, '--ref', 'dev', '--item', 'p-1'])
     assert.equal(made.status, 0, made.stderr)
     const ran = await system(['work', 'submit', '--workflow', SE, '--input', made.stdout.trim()])
     assert.equal(ran.status, 0, ran.stderr)
@@ -577,8 +578,9 @@ describe('verify', { concurrency: true }, () => {
       ...itemFile('rh-2', 'Two', `FAKE:outputs FAKE:cite=${site}/gone`),
     })
     git(repository, 'branch', '--quiet', 'dev')
+    cli.migrate(repository)
     const itemTask = async (item: string) => {
-      const made = await system(['task', 'new', '--text', 'unused: a file Item carries its YAML', '--repo', repository, '--ref', 'HEAD', '--item', item])
+      const made = await system(['task', 'new', '--text', 'unused: an Item carries its YAML', '--repo', repository, '--ref', 'HEAD', '--item', item])
       assert.equal(made.status, 0, made.stderr)
       return made.stdout.trim().split('\n').at(-1)!
     }
@@ -953,8 +955,8 @@ describe('verify', { concurrency: true }, () => {
 
   // donetest-1: the change must touch each entry test the Item's Done when names.
   describe('an Item whose Done when names a test under entryTests', () => {
-    const itemRepo = (goal: string) =>
-      makeRepo({
+    const itemRepo = (goal: string) => {
+      const made = makeRepo({
         tmp: home,
         branch: 'dev',
         files: {
@@ -970,7 +972,10 @@ describe('verify', { concurrency: true }, () => {
           }),
         },
       })
-    const item = (dir: string) => newId(['--text', 'unused: a file Item carries its YAML', '--repo', dir, '--item', 'd-1'])
+      cli.migrate(made.dir)
+      return made
+    }
+    const item = (dir: string) => newId(['--text', 'unused: an Item carries its YAML', '--repo', dir, '--item', 'd-1'])
 
     test('a change that leaves the named test as it is fails the implement attempt with cause entry-test-unchanged, naming the file', async () => {
       const made = itemRepo('FAKE:edit')

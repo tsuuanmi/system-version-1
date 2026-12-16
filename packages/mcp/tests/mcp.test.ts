@@ -16,6 +16,7 @@ import { entryOf, repo } from '../../testing/support/cli.ts'
 import { fixture } from '../../testing/support/fixture.ts'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
+import { storedItems } from '../../work/tests/stored-items.ts'
 import { NotRunning, RpcError, UPGRADING, VERSION, connect, serve, tableOf } from '../../host-protocol/src/index.ts'
 import { createMcpServer } from '../src/mcp.ts'
 import { operations, type Services } from '../../host-protocol/src/operations.ts'
@@ -27,6 +28,7 @@ const human = { type: 'human', operatorId: 'tan' }
 const { artifacts } = memoryArtifacts({ ...TASK_KIND, content: taskSchema })
 const services = {
   capabilities: undefined as unknown as Services['capabilities'],
+  operatorRecords: { all: () => [] },
   artifact: (id: string) => artifacts.get(id),
   readBytes: (id: string) => artifacts.readBytes(id),
   putFile: (data: Uint8Array, mediaType: string, classification: string, who: { operatorId: string }) =>
@@ -40,6 +42,8 @@ const services = {
     }),
 } as unknown as Services
 const table = tableOf(operations(services))
+/** The Host's Item store (ADR-0049): a repository with Item files is migrated into it. */
+const stored = storedItems()
 let stop: () => Promise<void>
 let human1: Awaited<ReturnType<typeof connect>>
 const clients: McpClient[] = []
@@ -47,7 +51,7 @@ const clients: McpClient[] = []
 before(async () => {
   const f = fixture()
   mkdirSync(join(home, 'data'))
-  const host = await f.startHost(join(home, 'data'))
+  const host = await f.startHost(join(home, 'data'), { items: stored.store })
   services.capabilities = f.capabilities
   mkdirSync(join(home, 'system'))
   const listen = () => serve(host, { path: join(home, 'system', 'host.sock'), methods: operations(services) })
@@ -245,6 +249,7 @@ test('item_claim accepts commandId through MCP and status reports the claim', { 
     '',
   ].join('\n')
   const project = makeRepo({ tmp: home, branch: 'dev', files: { 'README.md': 'hello\n', '.system/items/p-2.yaml': itemYaml } }).dir
+  await stored.migrate(project)
   const client = await mcp()
   const claimed = await call(client, 'item.claim', { repository: project, item: 'p-2', commandId: 'c-mcp' })
   assert.equal(claimed.error, undefined, claimed.error)

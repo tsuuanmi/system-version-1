@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { fakeAgent, systemCli } from '../support/cli.ts'
+import { fakeAgent, systemCli, type SystemCli } from '../support/cli.ts'
 import { withFakes } from '../support/fakes.ts'
 import { stringify } from 'yaml'
 import { git, gitIn } from '../support/repo.ts'
@@ -17,7 +17,7 @@ const setups = {
   one: { refs: ['alpha/one', 'alpha/two'] },
 }
 
-function repoIn(home: string): string {
+function repoIn(home: string, cli: SystemCli): string {
   const repo = mkdtempSync(join(home, 'repo-'))
   const git = (...args: string[]) => gitIn(repo, args)
   git('init', '--quiet', '-b', 'dev')
@@ -38,6 +38,7 @@ function repoIn(home: string): string {
   )
   git('add', '.')
   git('commit', '--quiet', '-m', 'init')
+  cli.migrate(repo)
   return repo
 }
 
@@ -60,7 +61,7 @@ for (const [name, { refs }] of Object.entries(setups)) {
   })
 
   test(`wfail-3: a process failure with ${name} Provider(s)`, () => {
-    const repo = repoIn(home)
+    const repo = repoIn(home, cli)
     // `work report` lists a class from two Works on.
     for (let i = 0; i < (name === 'two' ? 1 : 2); i += 1) cli.run(['items', 'carry', 'f-1', '--repo', repo])
     const report = JSON.parse(cli.run(['work', 'report', '--since', '2000-01-01']).stdout)
@@ -101,7 +102,7 @@ for (const [name, { refs }] of Object.entries(setups)) {
   })
 
   test('signretry-1: a signed-out failure runs again on another Account and succeeds', () => {
-    const repo = repoIn(home)
+    const repo = repoIn(home, cli)
     const result = JSON.parse(cli.run(['items', 'carry', 'f-1', '--repo', repo]).stdout)
     assert.equal(result.outcome, 'succeeded')
     assert.equal(result.account, 'beta/one')
@@ -111,7 +112,7 @@ for (const [name, { refs }] of Object.entries(setups)) {
     assert.equal(attempts, 2)
   })
   test('reportspend-1: through a real Host, work report puts a failed attempt under spend.failed and the attempt that succeeded after it under spend.accepted', () => {
-    const repo = repoIn(home)
+    const repo = repoIn(home, cli)
     assert.equal(JSON.parse(cli.run(['items', 'carry', 'f-1', '--repo', repo]).stdout).outcome, 'succeeded')
     const { spend } = JSON.parse(cli.run(['work', 'report', '--since', '2000-01-01']).stdout)
     const count = (part: { attempts: Record<string, number> }) => Object.values(part.attempts).reduce((n, c) => n + c, 0)
@@ -120,7 +121,7 @@ for (const [name, { refs }] of Object.entries(setups)) {
     assert.equal(count(spend.unaccepted), 0, JSON.stringify(spend))
   })
   test('reportoper-1: through a real Host, work report lists a signed-out failure under needsOperator', () => {
-    const repo = repoIn(home)
+    const repo = repoIn(home, cli)
     // The Host is shared with the tests above, which carried the same Item: only the Works of this carry are in the range.
     const since = new Date().toISOString()
     assert.equal(JSON.parse(cli.run(['items', 'carry', 'f-1', '--repo', repo]).stdout).outcome, 'succeeded')

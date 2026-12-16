@@ -1,6 +1,6 @@
 /** i-39: a real Host starts on a home whose Work row holds a key and an event type this release does not know. */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, test } from 'node:test'
@@ -11,6 +11,7 @@ import { mergedWork } from '../support/records.ts'
 import { connectMcp } from '../support/mcp.ts'
 import { entryOf, repo } from '../support/cli.ts'
 import { gitIn } from '../support/repo.ts'
+import { confirmItems } from '../support/smoke-items.ts'
 
 const cli = systemCli('system-newer-release')
 const home = cli.home
@@ -115,6 +116,7 @@ test('through a real Host, an Item whose Work a newer release wrote is doing, a 
   )
   git('add', '.')
   git('commit', '-qm', 'items')
+  cli.migrate(project)
   const made = cli.run(['task', 'new', '--text', 'do p-2', '--repo', project, '--ref', 'dev', '--item', 'p-2'])
   assert.equal(made.status, 0, made.stderr)
   task = made.stdout.trim()
@@ -186,6 +188,8 @@ test('a Pass skips an Item whose Work a newer release wrote and carries the next
   )
   git('add', '.')
   git('commit', '-qm', 'init')
+  cli.migrate(ready)
+  await confirmItems(cli, ready)
   const file = join(home, 'newer.yaml')
   writeFileSync(file, `kind: items\nrepositories: [${project}, ${ready}]\nat: daily\n`)
   const ran = cli.run(['items', 'carry', '--schedule', file], { env: { SYSTEM_SCHEDULE_NOTIFY_COMMAND: 'true' } })
@@ -262,6 +266,8 @@ test('through a real Host, an unreadable claim row holds its Item and an unreada
   writeFileSync(join(repo3, '.system', 'items', 'p-3.yaml'), stringify(file('p-3')))
   git('add', '.')
   git('commit', '-qm', 'items')
+  cli.migrate(repo3)
+  const itemIds = () => (JSON.parse(cli.run(['status', '--repo', repo3, '--json']).stdout) as { items: { id: string }[] }).items.map((i) => i.id).sort()
   const call = async (name: string, args: Record<string, unknown>) => {
     const { client } = await connectMcp({ args: [entryOf(repo), 'mcp'], env: cli.env as Record<string, string>, name: 'newer' })
     try {
@@ -273,7 +279,7 @@ test('through a real Host, an unreadable claim row holds its Item and an unreada
   }
   const first = await call('item.new', { repository: repo3, item: { ...file('x'), id: undefined } })
   assert.equal(first.isError, false, first.text) // creates the counter row for this repository
-  rmSync(join(repo3, '.system', 'items', JSON.parse(first.text).id + '.yaml'))
+  const firstId = JSON.parse(first.text).id as string
   await cli.stop()
   const open = new DatabaseSync(join(home, 'system', 'state.sqlite'))
   const ids = open.prepare('SELECT key FROM u_system_work_item_ids').all() as { key: string }[]
@@ -297,10 +303,10 @@ test('through a real Host, an unreadable claim row holds its Item and an unreada
   const refused = await call('item.new', { repository: repo3, item: { ...file('x'), id: undefined } })
   assert.equal(refused.isError, true, refused.text)
   assert.match(refused.text, /needs a newer release/)
-  assert.deepEqual(readdirSync(join(repo3, '.system', 'items')), ['p-3.yaml'])
+  assert.deepEqual(itemIds(), ['p-3', firstId].sort(), 'the refused item.new stored nothing')
   const explicit = await call('item.new', { repository: repo3, item: file('p-9') })
   assert.equal(explicit.isError, false, explicit.text)
-  assert.ok(existsSync(join(repo3, '.system', 'items', 'p-9.yaml')))
+  assert.ok(itemIds().includes('p-9'))
   await cli.stop()
   const check = new DatabaseSync(join(home, 'system', 'state.sqlite'))
   assert.equal((check.prepare('SELECT value FROM u_system_work_item_ids').get() as { value: string }).value, idsText)

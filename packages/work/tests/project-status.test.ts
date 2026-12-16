@@ -10,6 +10,7 @@ import { mergedWork } from '../../testing/support/records.ts'
 import { projectStatus } from '../src/project-status.ts'
 import { anchorProblemsOfFiles } from '../src/tip-anchors.ts'
 import { cyclic, type Item } from '../src/item.ts'
+import { storedItems } from './stored-items.ts'
 
 const REPO = '/repo/a'
 const OTHER = '/repo/b'
@@ -42,7 +43,6 @@ test('a read with many blocked Items computes cyclic once', async () => {
   assert.equal(calls, 1)
   assert.equal(result.readyCount, 1)
   assert.deepEqual(result.notes, ['read dev'])
-  assert.equal(result.missing, false)
 })
 
 test('release holds are asked only for the released: dependencies of this repository, once per read, and a true is remembered', async () => {
@@ -136,6 +136,8 @@ async function anchorProcesses(count: number): Promise<{ starts: number; stale: 
     files[`.system/items/i-${i}.yaml`] = anchored(`i-${i}`, i === 1 ? 'src/a.ts' : `src/f${i}.ts`, i === 1 ? 'export const a = 2' : `const f${i} = 1`)
   for (let i = 2; i <= count; i++) files[`src/f${i}.ts`] = `const f${i} = 1\n`
   const r = makeRepo({ branch: 'dev', files })
+  const stored = storedItems()
+  await stored.migrate(r.dir)
   const bin = mkdtempSync(join(tmpdir(), 'system-trace-'))
   const trace = join(bin, 'trace.json')
   const realPath = process.env.PATH
@@ -144,7 +146,7 @@ async function anchorProcesses(count: number): Promise<{ starts: number; stale: 
   writeFileSync(trace, '')
   process.env.PATH = `${bin}:${realPath}`
   try {
-    const result = await projectStatus(r.dir, { records: [] })
+    const result = await projectStatus(r.dir, { records: [], read: stored.read })
     const starts = readFileSync(trace, 'utf8')
       .split('\n')
       .filter(Boolean)
@@ -191,8 +193,10 @@ test('a todo Item whose files[] names a path missing at the tip is stale, with t
       '.system/items/i-2.yaml': filed('i-2', 'src/a.ts', [{ path: 'src/a.ts' }, { path: 'src/created.ts', new: true }]),
     },
   })
+  const stored = storedItems()
+  await stored.migrate(r.dir)
   try {
-    const result = await projectStatus(r.dir, { records: [] })
+    const result = await projectStatus(r.dir, { records: [], read: stored.read })
     assert.deepEqual(
       result.items.filter((i) => i.stale).map((i) => i.id),
       ['i-1'],
@@ -212,6 +216,8 @@ test('the stale check lists the tip once and reads a path two Items anchor once'
   }
   for (const n of names) files[n.path] = 'x\n'
   const r = makeRepo({ branch: 'dev', files })
+  const stored = storedItems()
+  await stored.migrate(r.dir)
   try {
     const trees: string[] = []
     const reads: string[][] = []
@@ -225,7 +231,7 @@ test('the stale check lists the tip once and reads a path two Items anchor once'
         return (await import('@system/git')).readManyAt(repo, rev, paths)
       },
     }
-    const result = await projectStatus(r.dir, { records: [], readers })
+    const result = await projectStatus(r.dir, { records: [], readers, read: stored.read })
     assert.equal(result.items.filter((i) => i.stale).length, 0)
     assert.equal(trees.length, 1)
     assert.equal(reads.length, 1)

@@ -1,6 +1,6 @@
 /** i-52: the same `commandId` twice gives one result for the five write operations, through a real Host, also across a Host restart. */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { connectMcp, type McpClient } from '../support/mcp.ts'
@@ -64,7 +64,8 @@ const item = () => ({
   entryNone: 'a data file',
   doneWhen: [{ text: 'it greets' }],
 })
-const itemFiles = () => (existsSync(join(project, '.system', 'items')) ? readdirSync(join(project, '.system', 'items')).sort() : [])
+/** The IDs of the Items of the Host's store for `project` (ADR-0049). */
+const itemFiles = () => (JSON.parse(cli.run(['status', '--repo', project, '--json']).stdout) as { items: { id: string }[] }).items.map((i) => i.id).sort()
 
 test('defect.add, defect.withdraw, artifact.confirm, release.approve and item.new with the same commandId twice give one result', async () => {
   const defect = { subject: 'ms-1', foundBy: 'operator', reason: 'r', guardrail: 'none: test', date: '2026-12-01' }
@@ -91,7 +92,7 @@ test('defect.add, defect.withdraw, artifact.confirm, release.approve and item.ne
   assert.equal(itemFiles().length, 2)
 })
 
-test('a repeat of item.new after a Host restart gives the same i-<n> and no second file', async () => {
+test('a repeat of item.new after a Host restart gives the same i-<n> and no second Item', async () => {
   const made = await ok('item.new', { repository: project, item: { ...item(), title: 'Another' }, commandId: 'n-restart' })
   const files = itemFiles()
   await client.close()

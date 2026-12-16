@@ -1,9 +1,10 @@
 /**
- * Items as files through a real Host and a real `system mcp` (ADR-0033 decisions 4 and 5, Item itemf-5): `item.new`
- * and `item.update` write `.system/items/<id>.yaml` into the checkout, and `item.release` ends a Claim.
+ * Items through a real Host and a real `system mcp` (ADR-0033 decisions 4 and 5, Item itemf-5; ADR-0049): `item.new` and `item.update` store the Item in
+ * the Host's store (a repository with no `.system/items/` is migrated, with no Items, by its first `item.new`) and write nothing into the checkout, and
+ * `item.release` ends a Claim.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
@@ -65,17 +66,24 @@ after(async () => {
   rmSync(home, { recursive: true, force: true })
 })
 
-test('itemf-5: item.new writes a valid file, refuses a bad one by field and an existing ID; item.update replaces it', async () => {
+/** The current YAML of an Item of `repository`, from the store. */
+const shown = (repository: string, id: string) => {
+  const out = cli.run(['items', 'show', id, '--repo', repository])
+  assert.equal(out.status, 0, out.stderr)
+  return parse(out.stdout) as { title: string }
+}
+
+test('itemf-5: item.new stores a valid Item, refuses a bad one by field and an existing ID; item.update replaces it; nothing is written into the checkout', async () => {
   const made = done(await itemNew({ repository: project, item: item() }))
-  const file = join(project, '.system', 'items', 'w-1.yaml')
-  assert.equal(made.path, '.system/items/w-1.yaml')
-  assert.equal(readFileSync(file, 'utf8'), made.yaml)
+  assert.equal(made.path, 'store:w-1')
   assert.equal((parse(made.yaml as string) as { title: string }).title, 'Write the greeting')
+  assert.equal(shown(project, 'w-1').title, 'Write the greeting')
+  assert.equal(existsSync(join(project, '.system')), false, 'no file is written into the checkout')
 
   const bad = await itemNew({ repository: project, item: item({ id: 'w-2', goal: '' }) })
   assert.equal(bad.isError, true)
   assert.match(bad.text, /goal/)
-  assert.equal(existsSync(join(project, '.system', 'items', 'w-2.yaml')), false)
+  assert.notEqual(cli.run(['items', 'show', 'w-2', '--repo', project]).status, 0)
 
   const anchor = await itemNew({ repository: project, item: item({ id: 'w-3', anchors: [{ path: 'README.md', excerpt: 'absent text' }] }) })
   assert.equal(anchor.isError, true)
@@ -86,16 +94,13 @@ test('itemf-5: item.new writes a valid file, refuses a bad one by field and an e
   assert.match(again.text, /w-1.*exists/i)
 
   const updated = done(await itemUpdate({ repository: project, item: item({ title: 'A new title' }) }))
-  assert.match(readFileSync(file, 'utf8'), /A new title/)
-  assert.equal(updated.path, '.system/items/w-1.yaml')
+  assert.equal(shown(project, 'w-1').title, 'A new title')
+  assert.equal(updated.path, 'store:w-1')
   const missing = await itemUpdate({ repository: project, item: item({ id: 'w-9' }) })
   assert.equal(missing.isError, true)
 })
 
 test('itemf-5: a claim then item.release leaves the Item todo and a second release is refused', async () => {
-  const git = (...args: string[]) => gitIn(project, args)
-  git('add', '.')
-  git('commit', '--quiet', '-m', 'item w-1')
   done(await itemClaim({ repository: project, item: 'w-1' }))
   const claimed = JSON.parse(cli.run(['status', '--repo', project, '--item', 'w-1', '--json']).stdout) as { items: { state: string }[] }
   assert.equal(claimed.items[0]!.state, 'doing')
@@ -110,16 +115,14 @@ const noId = () => {
   const { id: _id, ...rest } = item()
   return rest
 }
-const itemsDir = () => join(project, '.system', 'items')
 
-test("i-1: item.new without an id gives i-1, then i-2; a deleted uncommitted file's ID is not given again; two calls at once get different IDs", async () => {
+test('i-1: item.new without an id gives i-1, then i-2, then i-3; two calls at once get different IDs', async () => {
   const first = done(await itemNew({ repository: project, item: noId() }))
   assert.equal(first.id, 'i-1')
-  assert.equal(first.path, '.system/items/i-1.yaml')
-  assert.equal((parse(readFileSync(join(itemsDir(), 'i-1.yaml'), 'utf8')) as { id: string }).id, 'i-1')
+  assert.equal(first.path, 'store:i-1')
+  assert.equal((parse(first.yaml as string) as { id: string }).id, 'i-1')
   const second = done(await itemNew({ repository: project, item: noId() }))
   assert.equal(second.id, 'i-2')
-  rmSync(join(itemsDir(), 'i-2.yaml'))
   assert.equal(done(await itemNew({ repository: project, item: noId() })).id, 'i-3')
   const both = await Promise.all([itemNew({ repository: project, item: noId() }), itemNew({ repository: project, item: noId() })])
   const ids = both.map((r) => done(r).id)
@@ -137,7 +140,7 @@ test('i-1: item.new with an id is as before, and a hand-picked i-<n> raises the 
   assert.equal(done(await itemNew({ repository: project, item: noId() })).id, 'i-21')
 })
 
-test('i-2: item.new warns naming a todo Item that shares a file, not a done one nor one it comes after, and still writes the file', async () => {
+test('i-2: item.new warns naming a todo Item that shares a file, not a done one nor one it comes after, and still stores the Item', async () => {
   const files = (...paths: string[]) => paths.map((path) => ({ path, why: 'edited', new: true }))
   const base = noId()
   const other = done(await itemNew({ repository: project, item: { ...base, files: files('src/a.ts', 'src/z.ts') } }))
@@ -148,7 +151,7 @@ test('i-2: item.new warns naming a todo Item that shares a file, not a done one 
   const warnings = made.warnings as string[]
   assert.equal(warnings.length, 1)
   assert.ok(warnings[0]!.includes(otherId) && warnings[0]!.includes('src/a.ts'), warnings[0])
-  assert.equal(existsSync(join(itemsDir(), `${made.id}.yaml`)), true)
+  assert.equal(shown(project, made.id as string).title, 'Write the greeting')
 
   const after = done(await itemNew({ repository: project, item: { ...base, files: files('src/z.ts'), after: [otherId] } }))
   assert.deepEqual(after.warnings, [])
@@ -162,7 +165,7 @@ test('i-2: item.new warns naming a todo Item that shares a file, not a done one 
   assert.ok((updated.warnings as string[])[0]!.includes(otherId))
 })
 
-test('item.new can write the first real Item when .system/items/ is absent', async () => {
+test('item.new on a repository with no .system/items/ migrates it (marker, 0 Items) and stores the first Item', async () => {
   const fresh = realpathSync(mkdtempSync(join(home, 'fresh-')))
   const git = (...args: string[]) => gitIn(fresh, args)
   git('init', '--quiet', '-b', 'dev')
@@ -172,7 +175,9 @@ test('item.new can write the first real Item when .system/items/ is absent', asy
   assert.equal(existsSync(join(fresh, '.system')), false)
   const made = done(await itemNew({ repository: fresh, item: item() }))
   assert.equal(made.id, 'w-1')
-  assert.equal(existsSync(join(fresh, '.system', 'items', 'w-1.yaml')), true)
+  assert.equal(existsSync(join(fresh, '.system')), false, 'nothing is written into the checkout')
+  assert.equal(shown(fresh, 'w-1').title, 'Write the greeting')
+  assert.equal((JSON.parse(cli.run(['status', '--repo', fresh, '--json']).stdout) as { source?: string }).source, 'store')
   const auto = done(await itemNew({ repository: fresh, item: (({ id: _id, ...rest }) => rest)(item()) }))
   assert.equal(auto.id, 'i-1')
 })
@@ -186,8 +191,6 @@ test('through a real Host, item.new does not warn about an Item that shares a fi
   git('commit', '--quiet', '-m', 'init')
   const files = (...paths: string[]) => paths.map((path) => ({ path, why: 'edited', new: true }))
   for (const id of ['a-1', 'b-1']) done(await itemNew({ repository: repoDir, item: item({ id, files: files('src/shared.ts') }) }))
-  git('add', '.')
-  git('commit', '--quiet', '-m', 'items')
   // a-1 is done by a merged Work, not by a mark in its file: the Host is stopped while the record is written.
   await cli.stop()
   const db = new DatabaseSync(join(home, 'system', 'state.sqlite'))

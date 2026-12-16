@@ -11,7 +11,7 @@ import { publishHarness } from '../support/publish.ts'
 import { stringify } from 'yaml'
 import { git, makeRepo } from '../support/repo.ts'
 
-const { SE_MERGE, system, restart, github, home, show, commitOf } = publishHarness('system-publish-milestone')
+const { SE_MERGE, system, restart, github, home, show, commitOf, cli } = publishHarness('system-publish-milestone')
 
 /** A repository on `dev` with checks and an Item file a-1 with the fields `extra`, and its bare origin. */
 function project(extra: { branch: string; title: string }) {
@@ -68,6 +68,7 @@ test('a Work of an Item with (branch: m/demo) merges into m/demo, created from d
 `,
   )
   await restart()
+  cli.migrate(p.work)
   const dev = p.ref('dev')
   assert.throws(() => p.ref('m/demo'))
   const made = system(['task', 'new', '--text', 'FAKE:edit', '--repo', p.work, '--item', 'a-1'])
@@ -88,6 +89,7 @@ test('a Work of an Item with (branch: m/demo) merges into m/demo, created from d
   )
   // Another branch name is refused when the Task is made, and creates nothing.
   const other = project({ title: 'Wrong branch', branch: 'main' })
+  cli.migrate(other.work)
   const refused = system(['task', 'new', '--text', 'FAKE:edit', '--repo', other.work, '--item', 'a-1'])
   assert.notEqual(refused.status, 0)
   assert.match(refused.stdout + refused.stderr, /other than m\/<name>/)

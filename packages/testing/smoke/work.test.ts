@@ -96,6 +96,7 @@ test('`work list --json` is one array of the same Works the text lists, with eve
   for (const [path, text] of Object.entries(itemFile('l-1', 'Listed'))) writeFileSync(join(project, path), text)
   gitIn(project, ['add', '.'])
   gitIn(project, ['commit', '-qm', 'status'])
+  cli.migrate(project)
   const plain = system(['work', 'submit', '--capability', 'repo.write', '--input', input])
   assert.equal(plain.status, 0, plain.stderr)
   const task = system(['task', 'new', '--text', 'do l-1', '--repo', project, '--ref', 'dev', '--item', 'l-1'])
@@ -129,6 +130,7 @@ test('`task new --item` with no --ref starts from the remote tip; --ref HEAD sta
   const seed = makeRepo({ branch: 'dev', remote: true, files: { 'README.md': 'hello world\n', ...itemFile('c-1', 'Carried') } })
   try {
     const local = seed.clone('local')
+    cli.migrate(local.dir)
     const other = seed.clone('other')
     other.commit('two', { 'two.txt': 'two\n' })
     other.git('push', '-q', 'origin', 'dev')
@@ -166,6 +168,7 @@ test('anchor-2: `task new --item` refuses a line that breaks the Anchor rule, al
   })
   try {
     const local = seed.clone('local')
+    cli.migrate(local.dir)
     const none = system(['task', 'new', '--text', 'do n-1', '--repo', local.dir, '--item', 'n-1'])
     assert.notEqual(none.status, 0)
     assert.match(none.stderr, /n-1/)
@@ -214,6 +217,7 @@ test('itemf-2: a repository with only .system/items/ lists its Items in status, 
   })
   try {
     const local = seed.clone('local')
+    cli.migrate(local.dir)
     const st = system(['status', '--repo', local.dir])
     assert.equal(st.status, 0, st.stderr)
     assert.match(st.stdout, /ok-1 Fine item - todo: nobody/)
@@ -244,6 +248,7 @@ test('anchordir-1: `task new --item` stores a line that backticks a directory, a
   })
   try {
     const local = seed.clone('local')
+    cli.migrate(local.dir)
     const fine = system(['task', 'new', '--text', 'do d-1', '--repo', local.dir, '--item', 'd-1'])
     assert.equal(fine.status, 0, fine.stderr)
     const dir = system(['task', 'new', '--text', 'do d-2', '--repo', local.dir, '--item', 'd-2'])
@@ -268,6 +273,7 @@ test('anchorfix-1: a refused Item with a branch leaves no branch on the remote; 
   })
   try {
     const local = seed.clone('local')
+    cli.migrate(local.dir)
     const refused = system(['task', 'new', '--text', 'do b-1', '--repo', local.dir, '--item', 'b-1'])
     assert.notEqual(refused.status, 0)
     assert.match(refused.stderr, /does not hold "goodbye"/)
@@ -443,45 +449,30 @@ test('a three-step Work record stays small', () => {
   assert.ok(bytes < 16 * 1024, `record is ${bytes} bytes`)
 })
 
-test('YAML-only entries refuse STATUS-only repositories and accept an empty tracked Item directory', () => {
+test('Item entries read the store only: a STATUS-only repository, one with neither file and one with an empty tracked Item directory have no Items, and STATUS.md is never read', () => {
   const STATUS_LINE = '# Project\n\nAim: x.\n\n- [ ] s-1 A line only STATUS.md has\n'
   const cases: Record<string, Record<string, string>> = {
     'STATUS-only': { 'README.md': 'hello world\n', 'STATUS.md': STATUS_LINE },
     'neither file': { 'README.md': 'hello world\n' },
+    'empty tracked directory': { 'README.md': 'hello world\n', '.system/items/.gitkeep': '', 'STATUS.md': 'junk ((\n' },
   }
   for (const [name, files] of Object.entries(cases)) {
     const seed = makeRepo({ branch: 'dev', remote: true, files })
     try {
       const local = seed.clone('local')
+      cli.migrate(local.dir)
       const status = system(['status', '--repo', local.dir])
-      assert.equal(
-        status.stdout.match(/no \.system\/items\/ on origin\/dev/g)?.length,
-        1,
-        `${name}: one directory-naming problem\n${status.stdout}${status.stderr}`,
-      )
-      assert.doesNotMatch(status.stdout, /s-1/, name)
+      assert.equal(status.status, 0, `${name}: ${status.stderr}`)
+      assert.doesNotMatch(status.stdout, /s-1|STATUS|no \.system\/items\//, name)
       for (const extra of [[], ['--force']]) {
         const made = system(['task', 'new', '--text', 'do s-1', '--repo', local.dir, '--ref', 'dev', '--item', 's-1', ...extra])
         assert.equal(made.status, 1, `${name} ${extra}: ${made.stdout}`)
-        assert.match(made.stderr, /no \.system\/items\/ on origin\/dev/)
-        assert.doesNotMatch(made.stderr, /no (line|file)/)
+        assert.match(made.stderr, /Item s-1 has no version in the Host's store/)
+        assert.doesNotMatch(made.stderr, /STATUS/)
       }
     } finally {
       seed.cleanup()
     }
-  }
-  // A tracked .gitkeep is a valid empty list, whatever STATUS.md says.
-  const kept = makeRepo({ branch: 'dev', remote: true, files: { 'README.md': 'hello world\n', '.system/items/.gitkeep': '', 'STATUS.md': 'junk ((\n' } })
-  try {
-    const local = kept.clone('local')
-    const status = system(['status', '--repo', local.dir])
-    assert.equal(status.status, 0, status.stderr)
-    assert.doesNotMatch(status.stdout, /no \.system\/items\/|STATUS/)
-    const made = system(['task', 'new', '--text', 'do s-1', '--repo', local.dir, '--ref', 'dev', '--item', 's-1'])
-    assert.equal(made.status, 1)
-    assert.match(made.stderr, /Item s-1 has no file \.system\/items\/s-1\.yaml/)
-  } finally {
-    kept.cleanup()
   }
 })
 
