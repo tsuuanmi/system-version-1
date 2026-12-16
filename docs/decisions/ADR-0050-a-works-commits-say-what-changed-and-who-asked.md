@@ -1,7 +1,7 @@
 ---
 id: ADR-0050
 type: decision
-status: proposed
+status: accepted
 date: 2026-12-16
 summary: "The subject of a Work's commit is the Item's ID and title read from the Task's `item@1` Artifact, not the first line of the instructions; the merge commit repeats subject and body; an opt-in Host setting makes the author the repository's configured git identity (attribution, not provenance) with System as committer; the body is a new optional, bounded Item field `summary` (two releases); the `Item:`, `Work:` and `Attempt:` trailers stay, no `Co-authored-by:` is added, and no message names `.system/items/`."
 related: [ADR-0003, ADR-0016, ADR-0019, ADR-0033, ADR-0049]
@@ -9,7 +9,7 @@ related: [ADR-0003, ADR-0016, ADR-0019, ADR-0033, ADR-0049]
 
 # A Work's commits say what changed and who asked
 
-**Proposed 2026-12-16; not accepted, not built.** The operator asked on 2026-12-16, with Items leaving the repository
+**Accepted 2026-12-16 by the operator; not built yet** (slice 1 first). The operator asked on 2026-12-16, with Items leaving the repository
 ([ADR-0049](ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md)), that the commits System makes carry the
 identity of the operator's git setup instead of "System", and a message that says what the commit does. On the
 first draft they chose (2026-12-16) a body taken from a field of the Item, and no `Co-authored-by:` trailer. Review R8
@@ -36,7 +36,7 @@ slices be split; this draft answers it.
 - System signs nothing (`commit.gpgsign=false`, `git/src/index.ts:15`): an author on a System commit is a label, not
   proof. The repository is public.
 
-## Decision (proposed)
+## Decision
 
 The change ships in three slices, each on its own: decisions 1 and 2 add no key and need one release; decision 3 is
 off until the operator turns it on; decision 4 adds a key and takes two releases.
