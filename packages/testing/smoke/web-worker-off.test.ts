@@ -39,7 +39,7 @@ const SE = join(home, 'software-engineering-checks.yaml')
 writeFileSync(
   SE,
   readFileSync(join(repo, 'packages', 'workflows', 'develop.yaml'), 'utf8')
-    .replace('uses: integrate.yaml', 'uses: checks.yaml')
+    .replace('uses: integrate.yaml', 'uses: verify.yaml')
     .replace('    with: { event: pull_request }\n', '')
     .replace('integrate.checks, integrate.publish', 'integrate.checks'),
 )

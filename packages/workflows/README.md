@@ -74,7 +74,7 @@ capabilities: a step needing one is refused at admission.
 ### The bundled Workflows
 
 The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `canary.yaml`, `plan.yaml`,
-`research-lanes.yaml`, `review.yaml`, `brainstorm.yaml`, `investigate.yaml`, `synthesise.yaml`, `merge.yaml` and the Sub-workflows `integrate.yaml` (also run on its own: Land), `verify.yaml`, and `checks.yaml` (see below).
+`research-lanes.yaml`, `review.yaml`, `brainstorm.yaml`, `investigate.yaml`, `synthesise.yaml`, `merge.yaml` and the Sub-workflows `integrate.yaml` (also run on its own: Land) and `verify.yaml`.
 
 - [prompts/investigate.md](prompts/investigate.md) — the instructions of `research.yaml`'s, `canary.yaml`'s and `investigate.yaml`'s `investigate`.
 - [prompts/implement.md](prompts/implement.md) — the instructions of `develop.yaml`'s `implement` (`instructions: { file }`).
@@ -115,8 +115,6 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
 - [verify.yaml](verify.yaml) — `checks` (`code.required-checks` on the input change, criteria pinned from its base).
   On its own, on a task with a base, it checks that commit as it is. `system work retry <work> --step integrate.checks`
   verifies the same change again in Work that uses `integrate.yaml`.
-- [checks.yaml](checks.yaml) — `verify.yaml` under its old name, kept one release: `system update` of an install on the previous release
-  reads it by path from the release it installs. The release after this one removes it (Item i-10); the bare name `checks` is refused.
   - **Q0 rule:** a new criteria version is pinned in a Workflow only in a release after the one that added it,
     because `system update` checks a release with the running Host's verifiers.
   - A check that fails on the change and on its base, and again on both after one re-run (sc-13), is `inconclusive`

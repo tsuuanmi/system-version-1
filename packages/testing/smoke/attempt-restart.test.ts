@@ -59,7 +59,7 @@ test("after a Host restart during an attempt the lost attempt's directory and wo
   writeFileSync(
     workflow,
     readFileSync(join(repo, 'packages', 'workflows', 'develop.yaml'), 'utf8')
-      .replace('uses: integrate.yaml', 'uses: checks.yaml')
+      .replace('uses: integrate.yaml', 'uses: verify.yaml')
       .replace('    with: { event: pull_request }\n', '')
       .replace('integrate.checks, integrate.publish', 'integrate.checks'),
   )

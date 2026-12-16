@@ -240,7 +240,7 @@ test("System's own checks: a change to docs alone runs docs, its setup checks an
   assert.deepEqual(run(['packages/work/src/controller.ts']), ordered([...main, 'references']))
   // Item i-35: a file that defines a stored schema selects `upgrade` (packages/testing/tests/checks-paths-guard.test.ts).
   assert.deepEqual(run(['packages/verifiers/src/checks.ts']), withUpgrade([...main, 'references']))
-  assert.deepEqual(run(['packages/workflows/checks.yaml']), main)
+  assert.deepEqual(run(['packages/workflows/verify.yaml']), main)
   // Item refchk-1: a change to an import or a build reference runs the test that reads them (att-1's import of @system/git without its reference broke `build` on dev).
   for (const file of ['packages/runtime-cli/src/reopen.ts', 'packages/runtime-cli/tsconfig.build.json', 'packages/runtime-cli/package.json'])
     assert.ok(run([file]).includes('references'), file)

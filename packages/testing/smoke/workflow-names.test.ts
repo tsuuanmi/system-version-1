@@ -3,7 +3,7 @@
  * the old name is refused, naming the new one.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { after, before, test } from 'node:test'
@@ -108,7 +108,7 @@ test("i-7: `--workflow ship` is refused naming integrate, and a develop Work's s
   assert.doesNotMatch(shown, /ship\./)
 })
 
-test('i-8: `--workflow verify` admits verify.yaml; `--workflow checks` is refused naming verify; the file checks.yaml given by path is still admitted', async () => {
+test('i-8: `--workflow verify` admits verify.yaml; `--workflow checks` is refused naming verify', async () => {
   const fresh = await specOf('verify')
   assert.match(fresh.stdout, /^work:/m, fresh.stderr)
   assert.doesNotMatch(fresh.stderr, /is now/)
@@ -116,6 +116,12 @@ test('i-8: `--workflow verify` admits verify.yaml; `--workflow checks` is refuse
   assert.notEqual(old.status, 0, old.stdout)
   assert.doesNotMatch(old.stdout, /^work:/m)
   assert.match(old.stderr, /workflow "checks" is now "verify"/)
-  const byPath = await specOf(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'workflows', 'checks.yaml'))
-  assert.match(byPath.stdout, /^work:/m, byPath.stderr)
+})
+
+test('i-10: no bundled file checks.yaml remains, and `--workflow checks` is still refused naming verify', async () => {
+  const packages = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+  assert.equal(existsSync(join(packages, 'workflows', 'checks.yaml')), false)
+  const old = await specOf('checks')
+  assert.notEqual(old.status, 0, old.stdout)
+  assert.match(old.stderr, /workflow "checks" is now "verify"/)
 })

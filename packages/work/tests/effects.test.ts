@@ -485,7 +485,7 @@ test('an effect needing approval holds the Work; only a human approves; a denial
 })
 
 test('an inconclusive verdict is accepted only by a human decision', async () => {
-  const yaml = SE.replace('uses: integrate.yaml', 'uses: checks.yaml')
+  const yaml = SE.replace('uses: integrate.yaml', 'uses: verify.yaml')
     .replace('    with: { event: pull_request }\n', '')
     .replace('integrate.checks, integrate.publish', 'integrate.checks')
   const w = world()

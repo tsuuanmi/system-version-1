@@ -144,7 +144,6 @@ test("the bundled Workflows directory holds exactly the canonical Workflow files
     [
       'brainstorm.yaml',
       'canary.yaml',
-      'checks.yaml',
       'develop.yaml',
       'integrate.yaml',
       'investigate.yaml',
@@ -726,8 +725,8 @@ test("a using step's `when` or `unless` applies to every step of its Sub-workflo
   assert.deepEqual([implement.outputs, implement.optionalOutputs], [['change'], ['satisfied']])
 })
 
-test('checks.yaml pins repo-checks-v2, which the running release (639d336) and later know', () => {
-  assert.match(fixture('checks.yaml'), /criteria: repo-checks-v2\s*$/m)
+test('verify.yaml pins repo-checks-v2, which the running release (639d336) and later know', () => {
+  assert.match(fixture('verify.yaml'), /criteria: repo-checks-v2\s*$/m)
 })
 
 test('develop.yaml implement instructions carry the review, bug-fix, risk, refactor and compatibility rules within 8 KiB', () => {

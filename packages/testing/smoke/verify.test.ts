@@ -181,7 +181,7 @@ const SE = join(home, 'software-engineering-checks.yaml')
 writeFileSync(
   SE,
   readFileSync(join(repo, 'packages', 'workflows', 'develop.yaml'), 'utf8')
-    .replace('uses: integrate.yaml', 'uses: checks.yaml')
+    .replace('uses: integrate.yaml', 'uses: verify.yaml')
     .replace('    with: { event: pull_request }\n', '')
     .replace('integrate.checks, integrate.publish', 'integrate.checks'),
 )
@@ -462,25 +462,25 @@ describe('verify', { concurrency: true }, () => {
     assert.match(line!, /^\[x\] p-1 Already true - done, satisfied; last work:/)
   })
 
-  test('a Workflow file using checks.yaml, not beside it, gets it from workflows/ at the base commit of its input task', async () => {
+  test('a Workflow file using verify.yaml, not beside it, gets it from workflows/ at the base commit of its input task', async () => {
     const dir = mkdtempSync(join(home, 'alone-'))
     const file = join(dir, 'maintain.yaml')
-    writeFileSync(file, 'schema: system.workflow/v1\nid: maintain\nversion: 1\nsteps:\n  - id: c\n    uses: checks.yaml\n')
-    const bundled = readFileSync(join(repo, 'packages', 'workflows', 'checks.yaml'), 'utf8')
-    const repository = gitRepo('checks:\n  - name: readme-exists\n    run: test -f README.md\n', { 'workflows/checks.yaml': bundled })
+    writeFileSync(file, 'schema: system.workflow/v1\nid: maintain\nversion: 1\nsteps:\n  - id: c\n    uses: verify.yaml\n')
+    const bundled = readFileSync(join(repo, 'packages', 'workflows', 'verify.yaml'), 'utf8')
+    const repository = gitRepo('checks:\n  - name: readme-exists\n    run: test -f README.md\n', { 'workflows/verify.yaml': bundled })
     const ran = await system(['work', 'submit', '--workflow', file, '--input', await task('check it', repository)])
     assert.equal(ran.status, 0, ran.stderr)
     const record = await show(ran.stdout.trim())
     assert.equal(record.events.find((e) => e.type === 'verified')!.verdict, 'pass')
   })
 
-  test('checks.yaml on its own checks the base commit of its input task, as it is', async () => {
+  test('verify.yaml on its own checks the base commit of its input task, as it is', async () => {
     const repository = gitRepo('checks:\n  - name: readme-exists\n    run: test -f README.md\n')
     const ran = await system([
       'work',
       'submit',
       '--workflow',
-      join(repo, 'packages', 'workflows', 'checks.yaml'),
+      join(repo, 'packages', 'workflows', 'verify.yaml'),
       '--input',
       await task('check it', repository),
     ])
@@ -1008,7 +1008,7 @@ describe('verify: stored legacy base', () => {
     writeFileSync(
       checksOnly,
       readFileSync(g.SE_MERGE, 'utf8')
-        .replace('uses: integrate.yaml', 'uses: checks.yaml')
+        .replace('uses: integrate.yaml', 'uses: verify.yaml')
         .replace('    with: { event: pull_request }\n', '')
         .replace('integrate.checks, integrate.publish', 'integrate.checks'),
     )
