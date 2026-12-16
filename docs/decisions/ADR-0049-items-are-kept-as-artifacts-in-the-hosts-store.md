@@ -3,17 +3,17 @@ id: ADR-0049
 type: decision
 status: proposed
 date: 2026-12-16
-summary: "Proposed, not accepted: System's whole store (Works, Artifacts, Claims, attachments) moves from `~/.dsh` into `~/.system`, and Items move out of each repository's `.system/items/` into that store the way Artifacts are kept: each version of an Item is an immutable `item@1` Artifact and one row per Item names its current version; `item.new` and `item.update` take effect at once with no project commit; the schema, the IDs, computed state and the Anchor rule at the integration tip stay; the move takes two releases."
+summary: "Proposed, not accepted: Items move out of each repository's `.system/items/` into the Host's existing store (`$DSH_HOME/system`, `~/.dsh` by default) the way Artifacts are kept: each version of an Item is an immutable `item@1` Artifact and one row per Item names its current version; `item.new` and `item.update` take effect at once with no project commit; the schema, the IDs, computed state and the Anchor rule at the integration tip stay; the store stays where it is; the move takes two releases."
 related: [ADR-0003, ADR-0012, ADR-0016, ADR-0029, ADR-0033, ADR-0041, ADR-0042, RES-0015]
 ---
 
-# Items live in the operator's home
+# Items are kept as Artifacts in the Host's store
 
 **Proposed 2026-12-16; not accepted, not implemented.** The operator asked on 2026-12-16 that adding or changing an
 Item no longer cost a commit and no longer be tracked in the project's git, and that Items go to `.system` in the home
-directory. On the first draft of this record the operator chose (2026-12-16) to keep Items the way Artifacts are kept,
-not in a git repository of their own, and to keep the Artifacts under `~/.system` too; they asked to compare how Orca
-and T3 Code keep their tasks. This record lists what assumes Items are in git today, what moving them loses and how
+directory. On the drafts of this record the operator chose (2026-12-16) to keep Items the way Artifacts are kept, not
+in a git repository of their own, and then to keep everything in `~/.dsh` for now rather than move the store into
+`~/.system`; they asked to compare how Orca and T3 Code keep their tasks. This record lists what assumes Items are in git today, what moving them loses and how
 each loss is made up, and the order of the change, so the operator can accept, change or reject it.
 
 ## Context
@@ -79,58 +79,49 @@ Work records, which name an Item by ID and repository.
 
 ## Decision (proposed)
 
-### A. The store moves into `~/.system`
+### Items are kept the way Artifacts are kept
 
-1. **One home for System.** The installed Host's DSH home becomes `~/.system/dsh` (`installDir()`/`dsh`), so
-   `state.sqlite`, the attachments (Artifact bytes) and the profile patch live under `~/.system` with the releases and
-   Schedules. `DSH_HOME` set by hand still wins, as today; a development checkout keeps its own.
-2. **Moved once, by the operator, with the Host stopped.** `system update` to release N does not move anything; a
-   command (`system store move`) renames `~/.dsh/system`, `~/.dsh/attachments` and `~/.dsh/profiles/system` into
-   `~/.system/dsh/` on the same file system and leaves a symbolic link at each old path, so the previous release (N-1)
-   after a revert still finds its store. Release N+1 drops the links and the old default. Before it moves, it runs
-   `system doctor --store`; it refuses when the two paths are on different file systems or the Host holds its lock.
-3. **The Sandbox is unchanged:** `~/.system/dsh` lies in the home and in the install directory, both already hidden;
-   only the running release under `releases/` is bound.
+1. **The store stays where it is.** Items go into the Host's existing store, `$DSH_HOME/system/state.sqlite` and
+   the attachments beside it (`~/.dsh` by default). Moving the store into `~/.system` is left for a later record of its
+   own (see Considered).
 
-### B. Items are kept the way Artifacts are kept
-
-4. **A version is an Artifact.** Each `item.new` and `item.update` stores the Item as an `item@1` Artifact (the kind
+2. **A version is an Artifact.** Each `item.new` and `item.update` stores the Item as an `item@1` Artifact (the kind
    exists, ADR-0033 decision 6): immutable, content-addressed, with the caller as its producer and its time.
-5. **One row per Item names its current version.** A new table `items` in the `system_work` domain, keyed by
+3. **One row per Item names its current version.** A new table `items` in the `system_work` domain, keyed by
    `repositoryKey` and Item ID, holds `{ artifact, versions[] }`: the current `item@1` Artifact ID and every earlier
    one, newest last. History is that list; a diff is two Artifacts. The row is read through `readStored` like every
    other table, so a newer release's row is held, not replaced (i-132).
-6. **A write takes effect at once.** An Item is Ready, Blocked or done as soon as `item.new` returns; no project commit,
+4. **A write takes effect at once.** An Item is Ready, Blocked or done as soon as `item.new` returns; no project commit,
    no push, no fetch. A person reads Items with `system status`, `system items show <id>` (the YAML) and the MCP
    resources `system://items/<repo>` and `system://item/<repo>/<id>` (ADR-0033 decision 5, ADR-0035); an edit is
    `item_update` or `system items update <id> <file>`. There is no hand edit of a file in the store.
-7. **What stays checked at the integration tip.** `item.new`, `item.update` and the Task of an Item still fetch the
+5. **What stays checked at the integration tip.** `item.new`, `item.update` and the Task of an Item still fetch the
    integration branch and check the Anchors there; the Task's base is still that tip; the Task carries the Artifact
    the row pointed at, so a Work's provenance names the exact Item version it ran on.
-8. **Workers never see Items except through their Task.** A Worker change can no longer edit its own or another Item.
+6. **Workers never see Items except through their Task.** A Worker change can no longer edit its own or another Item.
 
-### C. The order
+### The order
 
-9. **Two releases (AGENTS.md N-1).**
-   - Release N: A1 to A3; B4 to B8; `system items migrate <repository>` stores each Item file at the tip as an
+7. **Two releases (AGENTS.md N-1).**
+   - Release N: decisions 1 to 6; `system items migrate <repository>` stores each Item file at the tip as an
      `item@1` Artifact and a row, and refuses an ID whose row already holds different content. The Host reads the
      rows of a migrated repository and `.system/items/` at the tip of one that is not, and says which in `status`.
      Once a repository is migrated, its repository check refuses a change under `.system/items/`.
    - Release N+1: deletes `.system/items/` from each migrated repository in one commit, the repository fallback, the
-     `items` check and `check-items.ts`, the links of A2, and fixes the docs.
+     `items` check and `check-items.ts`, and fixes the docs.
    - A Work record, Task or `item@1` Artifact stored before the move stays readable.
-10. **Not added.** No new database file (the table is in the existing domain), no event log or Work ledger, no
-    scheduler, no sync service, no new Item field.
+8. **Not added.** No new database file (the table is in the existing domain), no event log or Work ledger, no
+   scheduler, no sync service, no new Item field.
 
 ## Considered
 
 - **A git repository of its own under `~/.system/items/` (the first draft).** Plain files and git history, but a second
   store beside the Artifacts with its own history and its own hand-edit checks. The operator chose Artifacts.
-- **Only `state.sqlite` moved, attachments left in `~/.dsh`.** The bundle patch sets the SQLite path, but
-  `dsh-attachment-local` derives its root from `DSH_HOME`; the Artifact bytes would stay behind and the store would be
-  split across two homes.
-- **`DSH_HOME` set to `~/.system` itself.** DSH's `system/`, `profiles/` and `attachments/` would mix with the releases,
-  `bin` and `schedules` of the install; a subdirectory keeps the two apart.
+- **The whole store moved into `~/.system` (the second draft).** The installed Host's DSH home would become
+  `~/.system/dsh`, moved once with the Host stopped and links left for the previous release. It gives one home, as T3
+  Code has `~/.t3`, but `~/.dsh` is DSH's home and the move needs a stopped Host, links and a revert path for a
+  tidier path only. Not now (operator, 2026-12-16); it can be its own record later. Moving only `state.sqlite` would
+  not do: `dsh-attachment-local` derives its root from `DSH_HOME`, so the Artifact bytes would stay behind.
 - **A stored `status` per Item, as Orca keeps it.** State would be in two places; it is computed from Works.
 - **An event log, as T3 Code keeps it.** System's Work records already are the log of what happened; Items need
   versions, not events.
@@ -144,14 +135,13 @@ Work records, which name an Item by ID and repository.
 | Review of an Item in a pull request (ChatGPT review on the PR) | `plan` already returns Items as a verified Artifact the operator reads before `item_new`; a proposal that wants review can still put the Item YAML in a docs PR's text |
 | Every checkout and every machine sees the same Items through `origin/dev` | there is one Host and one store (as ADR-0040 and the proposed [ADR-0047](ADR-0047-a-machine-may-be-a-mac.md) policy 2 assume); checkouts share Items by `repositoryKey`; a Machine of ADR-0040 never reads Items |
 | Cloud sessions with no Host read and write Items by cloning the repository | they reach Items through System MCP in a Remote Control session, as they already must to start a Work |
-| A backup on GitHub | everything of System is now one directory, `~/.system`, for the operator's backup |
+| A backup on GitHub | the operator's backup of `~/.dsh/system` and `~/.dsh/attachments`, as for every Work and Artifact today |
 | Editing an Item file by hand | `system items show` and `system items update`, checked like every write |
 | The rule "a new key in `.system/items/` takes two releases" | the same rule for the row and for `item@1` (stored records) |
 
 ## Consequences
 
 - Writing an Item is one MCP call; it is Ready at once. Item IDs, titles and goals leave the public repository.
-- All of System's state is under `~/.system`, as T3 Code's is under `~/.t3`.
 - A thread with no Host can no longer read open work from a clone; it needs System MCP.
 - A revert from N to N-1 sees Items as `.system/items/` held them when the repository was migrated; Items written in
   N come back with N.
@@ -165,9 +155,6 @@ Work records, which name an Item by ID and repository.
 
 ## Open questions for the operator
 
-1. Is the private remote of the first draft still wanted? With Artifacts there is nothing to push; cloud threads read
-   Items through System MCP only.
-2. During release N, refuse edits under `.system/items/` at once, or only after `system items migrate` has run for
+1. During release N, refuse edits under `.system/items/` at once, or only after `system items migrate` has run for
    that repository (proposed: after)?
-3. DNA has Items too: migrate it in the same release, or after System's own migration has run for a week?
-4. A and B are independent: ship them in one release, or A first?
+2. DNA has Items too: migrate it in the same release, or after System's own migration has run for a week?
