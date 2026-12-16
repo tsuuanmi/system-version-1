@@ -121,11 +121,16 @@ async function webAttempt(
   const { web, site, session } = account
   const { map } = site
   const startedAt = Date.now()
+  // RES-0064 option a: the tier and model asked, known before any page, as the CLI Runtimes record them. Recorded only, never compared.
+  const askedTier = requestedTier(request.capabilities)
+  const askedModel = account.models?.[askedTier ?? 'standard']
   const executor: NonNullable<WorkerResult['executor']> = {
     ref: account.ref,
     account: account.ref.split('/').slice(1).join('/') || account.ref,
     command: account.command,
     version: await account.version(),
+    ...(askedTier ? { tier: askedTier } : {}),
+    ...(askedModel === undefined ? {} : { model: askedModel }),
   }
   const log: string[] = []
   const note = (line: string) => {
@@ -214,6 +219,9 @@ async function webAttempt(
         const fields = failureOf(response.error)
         return { failure: response.error.message, partial, ...(fields ? { fields } : {}) }
       }
+      // Only an answer that came back has a served model: the model the page showed for it (`ask`'s read-back), not a provider's
+      // report. A failed, unsent or cancelled request records none (the page's reading stays in web-evidence@1); unreadable is unknown.
+      if (response.model) executor.servedModels = [response.model]
       const links = response.output.flatMap((item) => item.content.flatMap((part) => part.annotations.map((link) => link.url)))
       const conversation = await addConversation(
         artifacts,
@@ -224,6 +232,7 @@ async function webAttempt(
         },
         {
           provider: map.site?.name ?? map.provider,
+          ...(response.model ? { model: response.model } : {}),
           url: response.url ?? web.url,
           context: [`ui-map:${map.uiRevision}`, ...(web.temporaryChat ? ['temporary-chat'] : [])],
         },

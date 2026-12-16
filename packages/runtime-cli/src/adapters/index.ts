@@ -15,5 +15,6 @@ export const ADAPTERS: Record<Runtime, CliAdapter> = { 'claude-code': claudeCode
 
 /** The adapter of a Runtime; undefined for one that is not a CLI (`web`). */
 export function adapterFor(runtime: string): CliAdapter | undefined {
-  return (ADAPTERS as Record<string, CliAdapter | undefined>)[runtime]
+  // Own keys only: a runtime named like an Object property (`toString`) is unknown, not an inherited function.
+  return Object.hasOwn(ADAPTERS, runtime) ? (ADAPTERS as Record<string, CliAdapter>)[runtime] : undefined
 }

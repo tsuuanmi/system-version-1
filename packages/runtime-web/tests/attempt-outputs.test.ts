@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CHATGPT, MAP, POWER_CHATGPT } from './chatgpt-site.ts'
-import { evidenceOf, run, skip, text } from './attempt-support.ts'
+import { conversationOf, evidenceOf, run, skip, text } from './attempt-support.ts'
 
 // WW5b (live 2026-11-07): one widget labelled `review` whose raw text holds ```ts and ```json fences, and Copy gives nothing.
 const REVIEW = '## 1. Verdict\n\nneeds changes\n\n## 2. Defects\n\n```ts\nconst before = 1\n```\n\n```json\n{"a":1}\n```'
@@ -87,6 +87,9 @@ test('a model asked through the Account is selected before the prompt is typed, 
   assert.equal(fake.sent[0]!.model, 'GPT-6')
   const evidence = await evidenceOf(artifacts, result)
   assert.equal(evidence.modelSelected, 'GPT-6')
+  // RES-0064 option a: the model asked and the model the page showed are recorded on the executor and the conversation; nothing compares them.
+  assert.deepEqual([result.executor?.tier, result.executor?.model, result.executor?.servedModels], [undefined, 'GPT-6', ['GPT-6']])
+  assert.equal(conversationOf(artifacts, result).content.asserted.model, 'GPT-6')
   const stages: string[] = evidence.stages.map((stage: { stage: string }) => stage.stage)
   assert.ok(stages.includes('model') && stages.indexOf('model') < stages.indexOf('insert'))
 })
@@ -100,14 +103,24 @@ test('on a Site with no Power control the tier of a step selects the model the A
   assert.equal(fake.sent[0]!.model, 'GPT-6')
   const evidence = await evidenceOf(artifacts, result)
   assert.deepEqual([evidence.modelSelected, evidence.powerTarget], ['GPT-6', undefined])
+  assert.deepEqual([result.executor?.tier, result.executor?.model, result.executor?.servedModels], ['frontier', 'GPT-6', ['GPT-6']])
 })
 
 test('a model the menu does not offer fails the attempt before anything is sent, naming the models offered', { skip, timeout: 60_000 }, async () => {
   const { artifacts, result, fake } = await run({}, ['report'], { extra: { models: { standard: 'No Such Model' } } })
   assert.equal(result.status, 'failed')
   assert.equal(fake.sent.length, 0)
+  // Nothing was sent, so nothing was served: the model asked is recorded, the page's default is not (it stays in the evidence).
+  assert.deepEqual([result.executor?.model, result.executor?.servedModels], ['No Such Model', undefined])
   assert.match(result.reason!, /GPT-6/)
   const evidence = await evidenceOf(artifacts, result)
   assert.equal(evidence.failedStage, 'model')
   assert.equal(evidence.promptSendAttempted, false)
+})
+
+test('a model the page does not show is unknown: an answer is still accepted, and no served model is invented', { skip, timeout: 60_000 }, async () => {
+  const { artifacts, result } = await run({ models: [] }, ['report'])
+  assert.equal(result.status, 'succeeded', result.reason)
+  assert.equal(result.executor?.servedModels, undefined)
+  assert.equal(conversationOf(artifacts, result).content.asserted.model, undefined)
 })
