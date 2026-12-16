@@ -77,7 +77,7 @@ async function start(checks: string, text = 'FAKE:edit') {
   writeFileSync(
     workflow,
     readFileSync(join(repo, 'packages', 'workflows', 'develop.yaml'), 'utf8')
-      .replace('uses: integrate.yaml', 'uses: checks.yaml')
+      .replace('uses: integrate.yaml', 'uses: verify.yaml')
       .replace('    with: { event: pull_request }\n', '')
       .replace('integrate.checks, integrate.publish', 'integrate.checks'),
   )
@@ -131,7 +131,7 @@ test("a reopened Attempt runs the base commit's setup checks, not the ones its e
   writeFileSync(
     workflow,
     readFileSync(join(repo, 'packages', 'workflows', 'develop.yaml'), 'utf8')
-      .replace('uses: integrate.yaml', 'uses: checks.yaml')
+      .replace('uses: integrate.yaml', 'uses: verify.yaml')
       .replace('    with: { event: pull_request }\n', '')
       .replace('integrate.checks, integrate.publish', 'integrate.checks'),
   )
