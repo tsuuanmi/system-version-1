@@ -335,14 +335,13 @@ reuse, cost):
    `files` cover every user that `git grep` finds. This removes the fast failures; on its own it does **not** make
    E2E-1 verified; the Host also needs a release that carries #1410. Rollback: the Item file's history.
 3. **What a partial research answer earns (D-01): decided; `citations-v9` on `dev`, not released.** i-225 was
-   merged at `282a354f` (pull request #1420, `work:da6a1566`; Host report). **Release-compatibility finding (open):**
-   i-226 was also merged into `dev`, at `efdfdefd` (pull request #1421), so `dev`'s `packages/workflows/research.yaml:22`
-   pins `citations-v9` in the same release window that adds it. That is against ADR-0048 point 3 and i-226's own text
-   ("the release after partialhold"). `main`, the release on the Host, pins `citations-v7` and its verifier does not
-   know v9 (`main:packages/verifiers/src/citations.ts:278`). The Q0 test passes only because
-   `packages/verifiers/tests/criteria-pins.test.ts:103-105` adds `citations-v9` to its allowlist, as was done for v4
-   and v5. Green CI does not show that the previous release accepts the pin. Two ways out, both the operator's: revert
-   the pin on `dev` until a release carries v9, or amend ADR-0048 point 3 to accept the v4/v5 precedent. The operator
+   merged at `282a354f` (pull request #1420, `work:da6a1566`; Host report). **Release compatibility, decided:** i-226 was also merged into
+   `dev`, at `efdfdefd` (pull request #1421), so `research.yaml:22` pins `citations-v9` in the release that adds it,
+   while `main` still pins v7 and does not know v9. The first text of ADR-0048 point 3 put the pin one release later.
+   On 2026-12-16 the operator chose to keep the pin and amend point 3, following the v4/v5 precedent. The Q0 test
+   allows it through `packages/verifiers/tests/criteria-pins.test.ts:103-105`, an N-1 line removed after that release.
+   Green CI is not proof that the previous release accepts the pin; the reason it is safe is an inference, not a run.
+   The operator
    accepted
    [ADR-0048](../decisions/ADR-0048-a-partial-research-answer-is-held-for-the-operator.md) on 2026-12-16 (Items i-225,
    then i-226 in the next release): `citations-v9` checks the quotes of a partial answer and, where v8 would pass, gives `inconclusive`

@@ -9,9 +9,8 @@ related: [ADR-0003, ADR-0004, ADR-0013, ADR-0028, ADR-0036, ADR-0045, RES-0057, 
 
 # A partial research answer is held for the operator
 
-**Accepted by the operator 2026-12-16.** `citations-v9` is on `dev` (i-225, pull request #1420), and so is its pin in
-`research.yaml` (i-226, pull request #1421), which point 3 puts in the release after. Neither is released. RES-0059
-(Deliverable D, P1 item 3) records the conflict, and the operator decides it. It answers D-01 of
+**Accepted by the operator 2026-12-16; point 3 amended the same day.** `citations-v9` is on `dev` (i-225, pull
+request #1420), and so is its pin in `research.yaml` (i-226, pull request #1421). Neither is released yet. It answers D-01 of
 [RES-0059](../research/RES-0059-user-needs-and-external-tools.md#verified-outcomes-reading-end-to-end-runs-against-the-needs-r6):
 no Verdict changes until i-225 ships.
 
@@ -84,8 +83,14 @@ no Verdict changes until i-225 ships.
    ("inconclusive verification needs an operator decision") and it is approved or denied through the existing paths
    (`system approve` or deny at a terminal, or `approval.decide`, with the limitation in Context). There is no new verdict value, no new approval channel, no new record kind and no change
    to the Work ledger. A retry does not follow `inconclusive`, so the repeated attempt of E2E-2 is not paid.
-3. **Pins move by the Q0 rule.** The release that carries v9 adds it to `KNOWN_CRITERIA`; the next release pins it,
-   first in `research.yaml` only, with a new Workflow version and `prompts/investigate.md` saying that a partial answer
+3. **v9 and its pin ship in one release** (amended by the operator on 2026-12-16 on a decision card, option "keep
+   the pin, amend ADR-0048"; the first text put the pin in the release after). This follows the precedent of
+   `citations-v4` and `citations-v5`. The Q0 test allows it through one N-1 line
+   (`packages/verifiers/tests/criteria-pins.test.ts:103-105`), and that line is removed once the release that adds v9
+   is the last release. Why it is taken as safe: the Q0 rule exists because `system update` checks a release with the
+   running Host's verifiers (`packages/workflows/README.md`, the Q0 rule). That check uses the code checks of
+   `verify.yaml`, not `research.citation-check`. On the previous release, a `research` Work uses that release's own
+   bundled `research.yaml` (v7 or v8). This is an inference from the README and the tests; it was not run. v9 is pinned in `research.yaml` only, with a new Workflow version and `prompts/investigate.md` saying that a partial answer
    whose quotes hold is held for the operator. `research-lanes.yaml` and `synthesise.yaml` keep v8 until a held partial
    answer has been seen on the Host.
 4. **History is unchanged.** v7 and v8 keep their rule; a stored Verdict and a Work pinned to them read as before. v9 is
