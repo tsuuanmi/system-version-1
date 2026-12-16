@@ -56,6 +56,12 @@
  * the bytes already fetched, and its quote is matched on that text by v7's rule. A missing tool, a non-zero exit or
  * no text makes the source unreadable with an `error` (`pdf: pdftotext not found`), never a fail. The result records
  * the extractor and its version (the first line of `<tool> -v`, as printed).
+ *
+ * `citations-v9` (verifier version 12): as v8, except that `"answered": "partial"` is not a problem of the sources
+ * file, so the quotes are read and checked by v8's rule and every result is recorded. The outcomes keep v8's order
+ * (`no-quote-words` and `below-ratio` fail, no readable source is `inconclusive` `unreadable`); only where v8 would
+ * pass, v9 gives `inconclusive` with cause `partial-answer`, never a pass. `"none"`, a missing `"answered"` and every
+ * other problem stay `fail` (`sources-file`).
  */
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -277,7 +283,7 @@ function decodeCommon(text: string): string {
     .replace(/&#39;|&apos;/g, "'")
 }
 
-const KNOWN_CRITERIA: string[] = ['citations-v7', 'citations-v8']
+const KNOWN_CRITERIA: string[] = ['citations-v7', 'citations-v8', 'citations-v9']
 const USER_AGENT_V2 = 'System-citation-check/1.0 (+https://github.com/tsuuanmi/System)'
 const MAX_PASSAGE = 300
 
@@ -588,7 +594,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
   const producer = { type: 'verifier' as const, ref: 'research.citation-check' }
   return {
     ref: 'research.citation-check',
-    version: '11',
+    version: '12',
     capabilities: ['research.citation-check'],
     accepts: ['file'],
     async criteria({ name }) {
@@ -612,7 +618,9 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
         }
       const problems: string[] = []
       const results: CheckResult[] = []
-      const isV8 = criteria.name === 'citations-v8'
+      const isV9 = criteria.name === 'citations-v9'
+      // v8 and v9 read a PDF source as the text its extractor gives.
+      const isV8 = criteria.name === 'citations-v8' || isV9
       let parsed: z.infer<typeof sourcesSchemaV4> | undefined
       try {
         const raw = JSON.parse(Buffer.from(await artifacts.readBytes(request.subject)).toString('utf8')) as unknown
@@ -624,7 +632,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
       }
       if (parsed) {
         if (parsed.answered === undefined) problems.push('missing "answered" (must be "full")')
-        else if (parsed.answered !== 'full') problems.push(`"answered" is "${parsed.answered}", not "full"`)
+        else if (parsed.answered !== 'full' && !(isV9 && parsed.answered === 'partial')) problems.push(`"answered" is "${parsed.answered}", not "full"`)
       }
       if (parsed) {
         if (parsed.sources.length < criteria.minSources) problems.push(`${parsed.sources.length} source(s); at least ${criteria.minSources} required`)
@@ -718,6 +726,12 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
         )
       if (confirmedRatio === undefined) return result('inconclusive', `no source could be read: ${unreadable.join(', ')}`, 'unreadable')
       if (confirmedRatio < minConfirmedRatio) return result('fail', `${tally}; ${note}`, 'below-ratio')
+      if (isV9 && parsed?.answered === 'partial')
+        return result(
+          'inconclusive',
+          `the report answers part of the question; ${confirmed} of ${counted.length} readable quote(s) confirmed${note ? `; ${note}` : ''}`,
+          'partial-answer',
+        )
       return result('pass', note ? `${tally}; ${note}` : `all ${counted.length} quote(s) found at their URLs`)
     },
   }

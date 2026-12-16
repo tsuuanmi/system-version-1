@@ -15,7 +15,12 @@ goal: "ADR-0049, the consumers of Items outside the Host's own reads, once
   text, the System MCP instructions (step 4: nothing is committed) and the CLI
   help stop naming `.system/items/`. (5) The docs that describe where Items live
   (control-plane.md Item row, GLOSSARY Item, using-system.md,
-  scheduled-session.md, the skill item-line) say the Host's store and item_new."
+  scheduled-session.md, the skill item-line) say the Host's store and item_new.
+  (6) ADR-0049 decision 6c (operator, 2026-12-16): a Pass of the Scheduled
+  session takes an Item only when its current item@1 Artifact has a
+  confirmation@1 (artifact.confirm); an item.update needs a new confirmation;
+  status shows an Item that waits for one; task.new and interactive callers are
+  unchanged."
 anchors:
   - path: packages/work/src/index.ts
     excerpt: "      const file = await readAt(repository, base,
@@ -27,6 +32,8 @@ anchors:
     excerpt: const ITEMS_DIR = '.system/items/'
   - path: packages/schedule/src/carry.ts
     excerpt: "Carry out Item ${id} of .system/items/: ${itemLine}"
+  - path: packages/schedule/src/candidates.ts
+    excerpt: "      if (!i.blocked) found.push({ ...base, kind: 'ready' })"
 files:
   - path: packages/work/src/index.ts
     why: unchangedEntryTests reads the Task's item@1 Artifact; the plan Task's Items
@@ -50,6 +57,8 @@ files:
   - path: packages/work/tests/entry-tests-artifact.test.ts
     why: unit test of unchangedEntryTests from the Artifact
     new: true
+  - path: packages/schedule/src/candidates.ts
+    why: a Pass takes only a confirmed Item version (ADR-0049 6c)
 tests:
   - path: packages/testing/smoke/plan-items.test.ts
     name: "itemstore-use: through a real Host, a plan Work is admitted on a
@@ -59,6 +68,11 @@ tests:
   - path: packages/work/tests/entry-tests-artifact.test.ts
     name: "itemstore-use: unchangedEntryTests reads the Item from the Task's item@1
       Artifact when the base has no Item file"
+    redFirst: true
+  - path: packages/testing/smoke/items-carry.test.ts
+    name: "itemstore-use: a Pass skips a Ready Item whose current version has no
+      confirmation, and takes it after artifact.confirm; an update needs a new
+      one"
     redFirst: true
 entry: packages/testing/smoke/plan-items.test.ts
 doneWhen:
@@ -74,6 +88,12 @@ doneWhen:
       path: packages/work/tests/entry-tests-artifact.test.ts
       name: "itemstore-use: unchangedEntryTests reads the Item from the Task's item@1
         Artifact when the base has no Item file"
+  - text: A Pass runs only confirmed Item versions
+    test:
+      path: packages/testing/smoke/items-carry.test.ts
+      name: "itemstore-use: a Pass skips a Ready Item whose current version has no
+        confirmation, and takes it after artifact.confirm; an update needs a new
+        one"
 after:
   - i-223
 tier: frontier

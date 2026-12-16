@@ -4,7 +4,7 @@ type: decision
 status: accepted
 date: 2026-12-16
 summary: "Items move out of each repository's `.system/items/` into the Host's existing store (`$DSH_HOME/system`, `~/.dsh` by default) the way Artifacts are kept: each version of an Item is an immutable `item@1` Artifact and one row per Item names its current version; `item.new` and `item.update` take effect at once with no project commit; the schema, the IDs, computed state and the Anchor rule at the integration tip stay; the store stays where it is; the move takes two releases."
-related: [ADR-0003, ADR-0012, ADR-0016, ADR-0029, ADR-0033, ADR-0041, ADR-0042, RES-0015]
+related: [RES-0061, RES-0062, ADR-0003, ADR-0012, ADR-0016, ADR-0029, ADR-0033, ADR-0041, ADR-0042, RES-0015]
 ---
 
 # Items are kept as Artifacts in the Host's store
@@ -100,12 +100,32 @@ Work records, which name an Item by ID and repository.
    the row pointed at, so a Work's provenance names the exact Item version it ran on.
 6. **Workers never see Items except through their Task.** A Worker change can no longer edit its own or another Item.
 
+### Amended 2026-12-16 after the readiness review ([RES-0062](../research/RES-0062-adr-0049-implementation-readiness.md))
+
+6a. **No silent overwrite.** The Artifact is stored before the row, in the commit lane. `item.update` takes an optional
+   `base`, the Artifact ID the caller read; it is refused when the row names another one.
+6b. **A repository is migrated when its marker says so.** `system items migrate` writes, last, one marker row for the
+   repository (the commit it read and the number of Items); a repository with rows and no marker is read from
+   `.system/items/` as before, so an interrupted migration loses nothing and a rerun completes it.
+6c. **An unattended Pass takes a confirmed version only** (operator, 2026-12-16, option G1 of RES-0062). `status`,
+   `task.new` and an interactive caller treat every Item as before. A Pass of the Scheduled session takes an Item only
+   when its current `item@1` Artifact has a `confirmation@1` (`artifact.confirm`); an `item.update` makes a new
+   Artifact, so a changed Item needs a new confirmation, and `status` shows an Item that waits for one. A
+   confirmation is a caller's record that the operator agreed, as strong as today's "(operator approved)" commit
+   message and no stronger; a human-only confirmation would need its own ADR.
+   Against the seven assumptions that held only because of the push
+   ([RES-0061](../research/RES-0061-intent-to-work-journey.md), "Under ADR-0049"): 1, 2, 5, 6 and 7 hold again for a
+   Pass, since any write or change of any field makes a new Artifact that no confirmation covers; an interactive caller
+   gains nothing it lacks today (`task.new` and `work.submit` are caller operations). 3 and 4 hold only as far as a
+   caller's word goes: `confirmation@1`, like the producer, names the connection's operator ID, and neither `item_new`
+   nor `artifact_confirm` prompts in the client. Closing 3 and 4 is the human-only confirmation above.
+
 ### The order
 
 7. **Two releases (AGENTS.md N-1).**
-   - Release N: decisions 1 to 6; `system items migrate <repository>` stores each Item file at the tip as an
-     `item@1` Artifact and a row, and refuses an ID whose row already holds different content. The Host reads the
-     rows of a migrated repository and `.system/items/` at the tip of one that is not, and says which in `status`.
+   - Release N: decisions 1 to 6c; `system items migrate <repository>` stores each Item file at the tip as an
+     `item@1` Artifact and a row, writes the marker last (6b), and refuses an ID whose row already holds different
+     content. The Host reads the rows of a migrated repository and `.system/items/` at the tip of one that is not, and says which in `status`.
      Once a repository is migrated, the Host never reads its `.system/items/` again, and `status` names each file
      there that differs from the Item's current version (it is ignored, never imported). A repository check cannot
      tell whether the Host has migrated a repository, so it does not refuse the change itself. System and DNA are
@@ -152,11 +172,11 @@ Work records, which name an Item by ID and repository.
   tables name this record. The docs that name `.system/items/` change with the code that moves Items.
 - Open in the implementation: whether DSH lets a domain gain a table without a domain version change, and whether a
   revert to N-1 opens a domain with a table it does not declare. The first Item tests both before anything else.
-- **Items in flight.** Items i-223 and i-224 of pull request #1406 are written in the repository under the current
-  rule; if #1406 merges before release N, `system items migrate` carries them like every other Item. If the move lands
-  first, they are written with `item_new` instead. Nothing in them depends on where Items live.
+- **Items in flight.** The Host gave i-223 and i-224 to this record's own Items (itemstore, itemstore-use). Pull
+  request #1406 had written files with the same IDs by hand; they became i-225 and i-226.
 
 ## Settled by the operator (2026-12-16)
 
 1. An edit under `.system/items/` is turned away only once that repository is migrated (decision 7).
 2. DNA is migrated in the same release as System, as soon as it is installed.
+3. A Pass takes only a confirmed Item version (decision 6c).
