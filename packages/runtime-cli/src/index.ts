@@ -22,12 +22,13 @@ import { LOCKED_REASON } from '@system/work/contract'
 import { REGISTERING, SIGNED_OUT_REASON, type AccountRuntime, type AccountStatus } from './service.ts'
 
 /** What a Runtime can do, declared in code; none for a runtime that is refused. */
-const abilitiesOf = (runtime: string): readonly string[] => (RUNTIME_ABILITIES as Record<string, readonly string[]>)[runtime] ?? []
-/** Every Ability any Runtime declares: a profile grants Roles and Tiers, never one of these (nm-1, RES-0064 F3). */
+const abilitiesOf = (runtime: string): readonly string[] =>
+  Object.hasOwn(RUNTIME_ABILITIES, runtime) ? (RUNTIME_ABILITIES as Record<string, readonly string[]>)[runtime]! : []
+/** Every Ability any Runtime declares, a closed vocabulary: a profile grants Roles and Tiers, never one of these (nm-1, RES-0064 F3). */
 const ABILITIES: ReadonlySet<string> = new Set(Object.values(RUNTIME_ABILITIES).flat())
 /** The profile's grants that are Abilities its Runtime does not have; none for a Runtime this row does not know (refused as unknown below). */
 const borrowedAbilities = (runtime: string, granted: readonly string[]): string[] =>
-  runtime in RUNTIME_ABILITIES ? granted.filter((c) => ABILITIES.has(c) && !abilitiesOf(runtime).includes(c)) : []
+  Object.hasOwn(RUNTIME_ABILITIES, runtime) ? granted.filter((c) => ABILITIES.has(c) && !abilitiesOf(runtime).includes(c)) : []
 
 export const name = 'system-runtime-cli'
 export const inject = ['capabilities', 'artifacts', 'subprocess', 'credentials', 'storageDomain']
