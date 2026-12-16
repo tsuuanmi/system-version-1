@@ -233,7 +233,7 @@ The operator answered the four questions R0 raised:
 2. **Credentials are stored as the current Accounts are**: one Chrome profile per web Account (ADR-0026 decision 6),
    CLI tokens in the DSH credential store (ADR-0005). No new secret store, and ADR-0005 is unchanged.
 3. **ADR-0044 decision 9 corrected**: its stop condition now says that `claude-code` already declares `web.search`.
-4. **Served-model mismatch: brainstormed below; the operator settles it.**
+4. **Served-model mismatch: record only (option a below)**, chosen by the operator on 2026-12-16.
 
 ### Served-model mismatch: options
 
@@ -258,7 +258,7 @@ downgraded model.
 ### What R1 becomes
 
 With decision 1 there is no adapter to add. R1 is the smallest gap fixes, each with a failing test first, in a
-separate implementation PR: the web executor records `model` and `servedModels` (if option a is chosen), and a
+separate implementation PR: the web executor records `model` and `servedModels` (option a), and a
 profile cannot grant `web.search` to a Runtime that lacks it. R2 compares the web Sites with the existing
 `claude-code` Worker, arms B-D of section 7 shrinking to what already runs.
 
