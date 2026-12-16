@@ -99,6 +99,8 @@ export async function runAndMaybeRetry(
   includeRepository: boolean,
   /** Filled with every Work ID as it is submitted, so a caller whose follow rejects still knows them. */
   works: string[] = [],
+  /** ADR-0049 decision 6c, for a Pass: the retry is submitted only while the Item's current version is confirmed (an update while the first Work ran is not). */
+  confirmedOnly = false,
 ): Promise<ItemCarryResult> {
   works.push(firstWorkId)
   const ran: WorkRecord[] = []
@@ -107,6 +109,7 @@ export async function runAndMaybeRetry(
   let failedCount = priorFailedCount
 
   let currentId = firstWorkId
+  let reason: string | undefined
   for (;;) {
     const followed = await host.wait(currentId)
     if (typeof followed === 'string') {
@@ -124,6 +127,10 @@ export async function runAndMaybeRetry(
     failedCount += 1
     if (failedCount >= 2) break
     priorVerdict = factsOf(followed).failedVerdict
+    if (confirmedOnly && (await host.call('status.items', { repository, item: id })).items.find((i) => i.id === id)?.awaitsConfirmation) {
+      reason = `not retried: Item ${id} waits for a confirmation of its current version (artifact.confirm); a Pass takes only a confirmed version`
+      break
+    }
     currentId = await submitWork(host, repository, id, itemLine, priorVerdict)
     works.push(currentId)
   }
@@ -134,6 +141,7 @@ export async function runAndMaybeRetry(
     item: id,
     works,
     outcome,
+    ...(reason ? { reason } : {}),
     account,
     tokens,
     cacheReadShare,

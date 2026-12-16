@@ -589,6 +589,23 @@ test('the same work.submit with the same commandId gives one Work, and another b
   await assert.rejects(client.call('work.submit', { ...params, capabilities: undefined, workflow: `${workflow}\n# another body` }), /different arguments/)
 })
 
+test('R9 B1: an item.update repeated with its commandId after a newer update is answered from its receipt and does not replace the newer one', async () => {
+  const { svc, open } = await started()
+  const client = await open()
+  // The stub keeps the last write, as an update without `base` does in the store.
+  let current = ''
+  svc.writeItem = async (_repository, file) => {
+    current = file.goal
+    return { path: `.system/items/${file.id}.yaml`, yaml: `${file.goal}\n`, id: file.id ?? 'i-1', warnings: [] }
+  }
+  const item = (goal: string) => ({ id: 'p-8', title: 't', goal, anchors: [], files: [], tests: [], entryNone: 'x', doneWhen: [] })
+  const first = await client.call('item.update', { repository: '/r', item: item('B'), commandId: 'lost-answer' })
+  await client.call('item.update', { repository: '/r', item: item('C'), commandId: 'next' })
+  assert.deepEqual(await client.call('item.update', { repository: '/r', item: item('B'), commandId: 'lost-answer' }), first)
+  assert.equal(current, 'C')
+  await assert.rejects(client.call('item.update', { repository: '/r', item: item('D'), commandId: 'lost-answer' }), /different arguments/)
+})
+
 test('work.events with a cursor returns only newer events, and the current status', async () => {
   const { f, open } = await started()
   const client = await open()

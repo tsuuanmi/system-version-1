@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import { git } from '@system/git'
 import { ANCHORS_REQUIRED, RpcError } from '@system/host-protocol'
 import type { HostClient } from '@system/host-protocol/client'
+import { failedWork } from '../../testing/support/records.ts'
+import { runAndMaybeRetry } from '../src/carry.ts'
 import { carryPass } from '../src/pass.ts'
 import { parseSchedule, readSchedule } from '../src/schedule.ts'
 
@@ -211,4 +213,34 @@ test('i-111: a read that fails for one Item fails that Item alone and the Pass c
     rmSync(home, { recursive: true, force: true })
     rmSync(repo, { recursive: true, force: true })
   }
+})
+
+test('R9 B3: a Pass does not retry a failed Work of an Item whose current version was updated and not confirmed since; a confirmed one is retried', async () => {
+  const run = async (awaitsConfirmation: boolean) => {
+    const asked: string[] = []
+    const host = {
+      async wait(workId: string) {
+        return failedWork(workId, { item: { id: 'a-1', repository: '/r' } })
+      },
+      async call(method: string) {
+        asked.push(method)
+        if (method === 'status.items')
+          return {
+            items: [{ id: 'a-1', listed: true, title: 'One', state: 'todo', line: 'a-1', ...(awaitsConfirmation ? { awaitsConfirmation } : {}) }],
+            notes: [],
+          }
+        if (method === 'task.new') throw new Error('retry submitted')
+        throw new Error(`unexpected method: ${method}`)
+      },
+    } as unknown as HostClient
+    return { asked, result: runAndMaybeRetry(host, '/r', 'a-1', '[ ] a-1 One - todo: nobody', 'work:1', 0, true, [], true) }
+  }
+  const waiting = await run(true)
+  const result = await waiting.result
+  assert.equal(result.outcome, 'failed')
+  assert.deepEqual(result.works, ['work:1'])
+  assert.match(result.reason ?? '', /not retried: Item a-1 waits for a confirmation/)
+  assert.ok(!waiting.asked.includes('task.new'))
+  const confirmed = await run(false)
+  await assert.rejects(confirmed.result, /retry submitted/)
 })

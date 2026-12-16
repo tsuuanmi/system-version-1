@@ -583,7 +583,7 @@ export function operations(services: Services) {
       authority: 'caller',
       result: z.looseObject({ items: z.array(itemRef.extend({ line: z.string() })), notes, missing: z.boolean().optional() }),
       summary:
-        "The data behind `status`: `{ items, notes, missing? }`. `missing` is true when the repository's `dev` has no Item files. `items` is one `{ id, listed, title, state, line, blocked?, claimedBy?, workId?, since?, idleSince? }` per line `status` prints (same params, same order), where `state` is `todo`, `doing` or `done`, `line` is that human line, `blocked` is the reason of a Blocked `todo` Item (absent when it is Ready), `claimedBy` and `since` name a session that claimed an Item with no active Work, and `workId` and `since` the first running or held Work of a `doing` Item. `notes` are the `note:` lines without the prefix. Callers decide from these fields, not from `line`. `awaitsConfirmation` (ADR-0049 decision 6c) is true for an Item of the Host's store with no Work whose current `item@1` Artifact has no `confirmation@1` (`artifact.confirm`): the `line` ends `; waits for a confirmation`, and a Pass of the Scheduled session does not take it. A Work a newer release wrote shows its Item as `doing` with its ID in `workId` and the `line` ending `<work> needs a newer release`, and one note names it: no key and no `state` value is new, so a reader of the previous release reads the same shape.",
+        "The data behind `status`: `{ items, notes, missing? }`. `missing` is true when the repository's `dev` has no Item files. `items` is one `{ id, listed, title, state, line, blocked?, claimedBy?, workId?, since?, idleSince? }` per line `status` prints (same params, same order), where `state` is `todo`, `doing` or `done`, `line` is that human line, `blocked` is the reason of a Blocked `todo` Item (absent when it is Ready), `claimedBy` and `since` name a session that claimed an Item with no active Work, and `workId` and `since` the first running or held Work of a `doing` Item. `notes` are the `note:` lines without the prefix. Callers decide from these fields, not from `line`. `awaitsConfirmation` (ADR-0049 decision 6c) is true for an Item of the Host's store with no Work whose current `item@1` Artifact has no `confirmation@1` (`artifact.confirm`): the `line` ends `; waits for a confirmation`, and a Pass of the Scheduled session does not take it, nor retry a failed Work of it. A Work a newer release wrote shows its Item as `doing` with its ID in `workId` and the `line` ending `<work> needs a newer release`, and one note names it: no key and no `state` value is new, so a reader of the previous release reads the same shape.",
       params: z
         .object({ repository: z.string().min(1), state: z.enum(['todo', 'doing', 'done']).optional(), item: z.string().regex(ITEM_ID).optional() })
         .strict(),
@@ -679,21 +679,24 @@ export function operations(services: Services) {
         ),
     }),
     'item.update': row({
-      idempotent: true,
+      // R9 B1: not `idempotent`: a repeat without `base` after a newer version would replace it. A repeat is answered from its receipt.
+      once: true,
       authority: 'caller',
       result: z.looseObject({ path: z.string(), yaml: z.string(), id: z.string(), warnings: z.array(z.string()), artifact: z.string().optional() }),
       summary:
-        'Replace an existing Item with `item`, checked as `item.new` checks it: in a migrated repository it appends a version (a new `item@1` Artifact; the earlier ones stay readable, `items.history`), else it replaces the file `.system/items/<id>.yaml` in the checkout. `base` is the Artifact ID of the version you read (`items.show`): the update is refused when the Item has moved since, so two updates never overwrite each other; without it the update is taken as it comes. An update of equal content adds no version. Returns `{ path, yaml, id, warnings, artifact? }`; `warnings` as for `item.new`. `item` needs its `id`. Refused when the Item has no version in the store (or no file). It commits and pushes nothing.',
+        'Replace an existing Item with `item`, checked as `item.new` checks it: in a migrated repository it appends a version (a new `item@1` Artifact; the earlier ones stay readable, `items.history`), else it replaces the file `.system/items/<id>.yaml` in the checkout. `base` is the Artifact ID of the version you read (`items.show`): the update is refused when the Item has moved since, so two updates never overwrite each other; without it the update is taken as it comes. A repeat of the same `commandId` is answered from its first result and writes nothing. An update of equal content adds no version. Returns `{ path, yaml, id, warnings, artifact? }`; `warnings` as for `item.new`. `item` needs its `id`. Refused when the Item has no version in the store (or no file). It commits and pushes nothing.',
       params: z.object({ repository: z.string().min(1), item: itemSchema, base: artifactId.optional(), commandId }).strict(),
-      handler: (host, p, caller) =>
-        services.writeItem(p.repository, p.item, 'update', { caller, base: p.base, lane: (name, section) => host.exclusive(name, section) }),
+      handler: (host, { commandId, ...p }, caller) =>
+        host.command(commandId, 'item.update', { ...p, operatorId: caller.operatorId }, () =>
+          services.writeItem(p.repository, p.item, 'update', { caller, base: p.base, lane: (name, section) => host.exclusive(name, section) }),
+        ),
     }),
     'items.migrate': row({
       once: true,
       authority: 'operator',
       result: z.looseObject({ repository: z.string(), commit: z.string(), items: z.number(), stored: z.number(), already: z.boolean() }),
       summary:
-        "Move a repository's Items into the Host's store (ADR-0049 decision 7): each Item file of `.system/items/` at the fetched tip of the integration branch is stored as an `item@1` Artifact and a row, then the repository's marker row is written last (the commit read and the number of Items). It is idempotent: a repository that has its marker is left as it is (`already`), and a rerun after an interruption completes it. It is refused, with nothing written, when a file is not a valid Item, when the tip has no `.system/items/`, or when an ID already has a row with different content. From the marker on, `status` reads the store and names each repository file that differs from it. Only a human caller, on the operator socket; the CLI sends it as `system items migrate`.",
+        "Move a repository's Items into the Host's store (ADR-0049 decision 7): each Item file of `.system/items/` at the fetched tip of the integration branch is stored as an `item@1` Artifact and a row, then the repository's marker row is written last (the commit read and the number of Items). It is idempotent: a repository that has its marker is left as it is (`already`), and a rerun after an interruption completes it, making the rows match the tip it reads (a changed Item gets a new version, the row of an Item the tip no longer has is dropped). It is refused, with nothing written, when a file is not a valid Item, when the tip has no `.system/items/`, or when a row was written by a newer release. From the marker on, `status` reads the store and names each repository file that differs from it. Only a human caller, on the operator socket; the CLI sends it as `system items migrate`.",
       params: z.object({ repository: z.string().min(1), commandId }).strict(),
       handler: (host, { commandId, ...p }, caller) =>
         host.command(commandId, 'items.migrate', { ...p, operatorId: caller.operatorId }, () =>

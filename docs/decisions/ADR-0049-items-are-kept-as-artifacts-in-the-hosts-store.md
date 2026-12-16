@@ -124,8 +124,8 @@ Work records, which name an Item by ID and repository.
 
 7. **Two releases (AGENTS.md N-1).**
    - Release N: decisions 1 to 6c; `system items migrate <repository>` stores each Item file at the tip as an
-     `item@1` Artifact and a row, writes the marker last (6b), and refuses an ID whose row already holds different
-     content. The Host reads the rows of a migrated repository and `.system/items/` at the tip of one that is not, and says which in `status`.
+     `item@1` Artifact and a row and writes the marker last (6b); a rerun after an interruption makes the rows match
+     the tip it reads (settled 4). The Host reads the rows of a migrated repository and `.system/items/` at the tip of one that is not, and says which in `status`.
      Once a repository is migrated, the Host never reads its `.system/items/` again, and `status` names each file
      there that differs from the Item's current version (it is ignored, never imported). A repository check cannot
      tell whether the Host has migrated a repository, so it does not refuse the change itself. System and DNA are
@@ -180,3 +180,7 @@ Work records, which name an Item by ID and repository.
 1. An edit under `.system/items/` is turned away only once that repository is migrated (decision 7).
 2. DNA is migrated in the same release as System, as soon as it is installed.
 3. A Pass takes only a confirmed Item version (decision 6c).
+4. A migration interrupted and rerun after the tip moved follows the new tip (R9 B2): rows written before the marker
+   are provisional, so an Item whose file changed gets a new version and the row of an Item the tip no longer has is
+   dropped (its Artifacts stay readable). This replaces the earlier refusal of an ID whose row held other content,
+   which could never be cleared and left a removed Item Ready once the marker was written.

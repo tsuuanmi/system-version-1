@@ -52,7 +52,7 @@ test('system schema prints one entry per operation: name, summary, authority, ac
 })
 
 // The writes whose row says `idempotent` (i-53); `system schema` does not print the flag.
-const IDEMPOTENT_WRITES = ['intent.new', 'item.update', 'artifact.put', 'credentials.set']
+const IDEMPOTENT_WRITES = ['intent.new', 'artifact.put', 'credentials.set']
 
 test('the printed table matches the registered MCP tools, with their annotations', async () => {
   // `approval.policy` is the Host's read for `system mcp` itself (mcpappr-4), not a tool.

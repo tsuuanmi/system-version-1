@@ -8,7 +8,6 @@
  *
  * The Artifact is stored before the row, and a caller holds the commit lane while it writes (6a). Nothing here reads git.
  */
-import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { Artifacts } from '@system/artifacts/contract'
 import { WorkError } from './errors.ts'
@@ -28,6 +27,7 @@ export type ItemsMarker = z.infer<typeof markerSchema>['marker']
 export interface ItemsTable {
   get(key: string): ItemRow | ItemsMarkerRow | undefined
   put(key: string, value: ItemRow | ItemsMarkerRow): Promise<void>
+  delete(key: string): Promise<boolean>
   keys(): IterableIterator<string>
   unreadable(key: string): boolean
   unreadableKeys(): string[]
@@ -127,8 +127,10 @@ export class ItemStore implements ItemSource {
   }
 
   /**
-   * `system items migrate`: store each of `files` (the Item files of `commit`) as an Artifact and a row, then the marker. Refuses, writing nothing, an ID whose row
-   * holds different content. A repository that has its marker is left as it is. Call it in the commit lane.
+   * `system items migrate`: make the rows match `files` (the Item files of `commit`), then write the marker. Before the marker the rows are only an
+   * interrupted run's (6b), so a rerun at a newer tip reconciles them (operator, 2026-12-16, R9 B2): an Item whose file changed gets a new version, and
+   * the row of an ID the tip no longer has is dropped (its Artifacts stay readable). A row a newer release wrote refuses the run, writing nothing. A
+   * repository that has its marker is left as it is. Call it in the commit lane.
    */
   async migrate(
     repository: string,
@@ -138,18 +140,13 @@ export class ItemStore implements ItemSource {
   ): Promise<{ commit: string; items: number; stored: number; already: boolean }> {
     const marker = this.marker(repository)
     if (marker) return { commit: marker.commit, items: marker.items, stored: 0, already: true }
-    const held = this.read(repository)
-    for (const [id, file] of files) {
-      const row = this.row(repository, id)
+    if (this.table.unreadable(repository)) throw new WorkError('the marker row of this repository needs a newer release; nothing is migrated')
+    const ids = this.ids(repository)
+    for (const id of ids)
       if (this.table.unreadable(ItemStore.rowKey(repository, id))) throw new WorkError(`Item ${id}: its row needs a newer release; nothing is migrated`)
-      if (row && !isDeepStrictEqual(held.files.get(id), file))
-        throw new WorkError(
-          `Item ${id} has a row in the store with content that differs from .system/items/${id}.yaml at ${commit.slice(0, 12)}; nothing is migrated`,
-        )
-    }
     let stored = 0
     for (const file of files.values()) if ((await this.store(repository, file, producer, this.row(repository, file.id) ? 'update' : 'new')).changed) stored += 1
-    if (this.table.unreadable(repository)) throw new WorkError('the marker row of this repository needs a newer release; nothing is migrated')
+    for (const id of ids) if (!files.has(id)) await this.table.delete(ItemStore.rowKey(repository, id))
     await this.table.put(repository, { marker: { commit, items: files.size, at: new Date().toISOString() } })
     return { commit, items: files.size, stored, already: false }
   }
