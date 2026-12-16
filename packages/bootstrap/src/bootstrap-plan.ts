@@ -58,11 +58,9 @@ export async function bootstrapPlan(path: string): Promise<BootstrapPlan> {
       `# 2. Review the draft above, save it as ${CHECKS_FILE}, and commit it directly on ${integrationBranch}:`,
       `git -C ${repo} add ${CHECKS_FILE}`,
       `git -C ${repo} commit -m ${shell('Add System checks')}`,
-      `# 3. Write each Item as a file .system/items/<id>.yaml (the MCP tool item_new writes one) and commit them on ${integrationBranch}:`,
-      `git -C ${repo} add .system/items/`,
-      `git -C ${repo} commit -m ${shell('Add System Items')}`,
-      '# 4. Push:',
+      '# 3. Push:',
       `git -C ${repo} push -u ${shell(remote)} ${integration}`,
+      '# 4. Create each Item with the MCP tool item_new; the Host stores it at once and nothing is committed (its Anchors are checked at the pushed tip):',
       '# 5. Check the result:',
       `system bootstrap check --repo ${repo}`,
     ].join('\n') + '\n'

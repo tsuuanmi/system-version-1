@@ -26,11 +26,12 @@ retries a verify step, releases, or writes Items.
 A pass applies fixed rules:
 
 1. Read the Items of each repository in the order given (`status.items`, each Item's state as data, never the text of
-   `status`) and take Ready Items in the order `status.items` lists them: by file name in `.system/items/`
-   (`readItemFiles`, `packages/work/src/gate.ts`).
+   `status`) and take Ready Items in the order `status.items` lists them: by Item ID, and only an Item whose current version
+   has a confirmation (`artifact.confirm`; ADR-0049 decision 6c): `status.items` marks one that waits with `awaitsConfirmation`,
+   and a Pass skips it, naming the wait. An `item.update` makes a new version that needs a new confirmation.
 2. Pick the Workflow (`develop.yaml`, or `<name>.yaml` when the line carries `(workflow: <name>)`; from
    `<repo>/workflows/` when present, else the bundled Workflow of that name, `packages/workflows/`), store the Task
-   `Carry out Item <id> of .system/items/: <line>` (plus a line `Keep <doc> in step` for each doc that
+   `Carry out Item <id>: <line>` (plus a line `Keep <doc> in step` for each doc that
    `scripts/docs.py trace` says covers a tracked path the line names, when the repository has that tool; a path the
    tool does not know, its exit code 3, adds nothing for that path), then claim the Item.
    A failure in any of these is that Item's result (`failed` with the cause, in the report and the notifier line); the

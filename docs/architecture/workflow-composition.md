@@ -18,7 +18,7 @@ is the basic durable unit. A Workflow is a versioned **config file** interpreted
 by a single generic Work Controller; it is not a code module per use case.
 The decision is [ADR-0002](../decisions/ADR-0002-work-primitive-configured-workflows.md).
 The Scheduled session ([ADR-0020](../decisions/ADR-0020-the-scheduled-session-is-a-deterministic-caller.md))
-never runs `packages/workflows/plan.yaml`; only the Operator's caller session does (`plan.yaml` proposes a YAML stream of `item@1` files (a base without a tracked `.system/items/` is refused), verified by `plan.items-check`, ADR-0033 decision 6).
+never runs `packages/workflows/plan.yaml`; only the Operator's caller session does (`plan.yaml` proposes a YAML stream of `item@1` files (its Task context holds the repository's current Items, ADR-0049; the base needs no `.system/items/`), verified by `plan.items-check`, ADR-0033 decision 6).
 
 ## Ownership and lifecycle
 

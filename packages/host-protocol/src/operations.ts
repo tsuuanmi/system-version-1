@@ -167,8 +167,11 @@ export function operations(services: Services) {
   const releaseHolds = services.releaseHolds?.bind(services)
   /** What `status` and `status.items` both print: the Items of the repository's `.system/items/` files as data, and the notes on reading it. */
   const statusData = async (host: Host, p: { repository: string; state?: 'todo' | 'doing' | 'done'; item?: string }) => {
+    // Read once, and only when a repository of the store asks (a file Item needs no confirmation).
+    let confirmed: Set<string> | undefined
     const status = await projectStatus(p.repository, {
       read: host.readItems,
+      confirmed: (artifact) => (confirmed ??= new Set(services.operatorRecords.all('confirmation').map((c) => c.subject))).has(artifact),
       records: host.view.list(),
       claims: host.view.claims(),
       releaseHolds,
@@ -580,7 +583,7 @@ export function operations(services: Services) {
       authority: 'caller',
       result: z.looseObject({ items: z.array(itemRef.extend({ line: z.string() })), notes, missing: z.boolean().optional() }),
       summary:
-        "The data behind `status`: `{ items, notes, missing? }`. `missing` is true when the repository's `dev` has no Item files. `items` is one `{ id, listed, title, state, line, blocked?, claimedBy?, workId?, since?, idleSince? }` per line `status` prints (same params, same order), where `state` is `todo`, `doing` or `done`, `line` is that human line, `blocked` is the reason of a Blocked `todo` Item (absent when it is Ready), `claimedBy` and `since` name a session that claimed an Item with no active Work, and `workId` and `since` the first running or held Work of a `doing` Item. `notes` are the `note:` lines without the prefix. Callers decide from these fields, not from `line`. A Work a newer release wrote shows its Item as `doing` with its ID in `workId` and the `line` ending `<work> needs a newer release`, and one note names it: no key and no `state` value is new, so a reader of the previous release reads the same shape.",
+        "The data behind `status`: `{ items, notes, missing? }`. `missing` is true when the repository's `dev` has no Item files. `items` is one `{ id, listed, title, state, line, blocked?, claimedBy?, workId?, since?, idleSince? }` per line `status` prints (same params, same order), where `state` is `todo`, `doing` or `done`, `line` is that human line, `blocked` is the reason of a Blocked `todo` Item (absent when it is Ready), `claimedBy` and `since` name a session that claimed an Item with no active Work, and `workId` and `since` the first running or held Work of a `doing` Item. `notes` are the `note:` lines without the prefix. Callers decide from these fields, not from `line`. `awaitsConfirmation` (ADR-0049 decision 6c) is true for an Item of the Host's store with no Work whose current `item@1` Artifact has no `confirmation@1` (`artifact.confirm`): the `line` ends `; waits for a confirmation`, and a Pass of the Scheduled session does not take it. A Work a newer release wrote shows its Item as `doing` with its ID in `workId` and the `line` ending `<work> needs a newer release`, and one note names it: no key and no `state` value is new, so a reader of the previous release reads the same shape.",
       params: z
         .object({ repository: z.string().min(1), state: z.enum(['todo', 'doing', 'done']).optional(), item: z.string().regex(ITEM_ID).optional() })
         .strict(),

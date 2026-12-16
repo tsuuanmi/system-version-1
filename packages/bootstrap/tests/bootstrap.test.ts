@@ -47,13 +47,13 @@ const failures = async (dir: string) => (await bootstrapCheck(dir)).filter((r) =
 test('a passing repository passes every item, one line each', async () => {
   const dir = repository({ files: { 'scripts/docs.py': 'import sys\nsys.exit(0)\n' } })
   const results = await bootstrapCheck(dir)
-  assert.equal(results.length, 6)
+  assert.equal(results.length, 5)
   assert.deepEqual(
     results.filter((r) => r.problem),
     [],
   )
   const text = formatBootstrap(results)
-  assert.equal(text.trimEnd().split('\n').length, 6)
+  assert.equal(text.trimEnd().split('\n').length, 5)
   assert.ok(
     text
       .trimEnd()
@@ -86,7 +86,7 @@ test('item 2: with neither dev nor origin/dev, the item fails and so do those th
   const failed = await failures(repository({ dev: 'none' }))
   assert.deepEqual(
     failed.map((r) => r.name),
-    ['dev', 'checks', 'guard', 'status'],
+    ['dev', 'checks', 'guard'],
   )
 })
 
@@ -123,38 +123,10 @@ test('item 4: a check without paths, or with a path that reaches code, passes th
 
 const NO_ITEMS = { '.system/items/bs-1.yaml': null }
 
-test('bootstrap refuses absent .system/items/ and accepts tracked .gitkeep regardless of STATUS.md', async () => {
-  for (const text of [null, STATUS, 'junk line\n']) {
-    const failed = await failures(repository({ files: { ...NO_ITEMS, 'STATUS.md': text } }))
-    assert.deepEqual(
-      failed.map((r) => r.name),
-      ['status'],
-      String(text),
-    )
-    assert.match(failed[0]!.problem!, /^no \.system\/items\/ on /)
-    assert.doesNotMatch(failed[0]!.problem!, /STATUS/)
-    assert.deepEqual(await failures(repository({ files: { ...NO_ITEMS, '.system/items/.gitkeep': '', 'STATUS.md': text } })), [], String(text))
-  }
-})
-
-test('item 5: Item files under .system/items/ stand in for STATUS.md; a bad one fails', async () => {
-  const files = { '.system/items/bs-1.yaml': ITEM_FILE('bs-1') }
-  assert.deepEqual(await failures(repository({ files })), [])
-  const wrongName = await failures(repository({ files: { ...files, '.system/items/bs-2.yaml': ITEM_FILE('bs-3') } }))
-  assert.deepEqual(
-    wrongName.map((r) => r.name),
-    ['status'],
-  )
-  const junk = await failures(repository({ files: { ...files, '.system/items/bs-4.yaml': 'id: bs-4\n' } }))
-  assert.deepEqual(
-    junk.map((r) => r.name),
-    ['status'],
-  )
-})
-
-test('item 5: a .system/items/ holding no Item (only .gitkeep, every Item done and pruned) passes', async () => {
-  const files = { '.system/items/bs-1.yaml': null, '.system/items/.gitkeep': '' }
-  assert.deepEqual(await failures(repository({ files })), [])
+test("bootstrap needs no .system/items/ (ADR-0049: Items are in the Host's store) and reads no Item file or STATUS.md", async () => {
+  for (const text of [null, STATUS, 'junk line\n'])
+    assert.deepEqual(await failures(repository({ files: { ...NO_ITEMS, 'STATUS.md': text } })), [], String(text))
+  assert.deepEqual(await failures(repository({ files: { '.system/items/bs-4.yaml': 'id: bs-4\n' } })), [], 'a bad Item file is not a bootstrap problem')
 })
 
 test('item 6: a failing scripts/docs.py fails; a repository without it skips the item', async () => {
@@ -165,7 +137,7 @@ test('item 6: a failing scripts/docs.py fails; a repository without it skips the
   )
   assert.match(failed[0]!.problem!, /broken link/)
   const results = await bootstrapCheck(repository())
-  assert.equal(results.length, 6)
+  assert.equal(results.length, 5)
   assert.equal(results.find((r) => r.name === 'docs')!.problem, undefined)
 })
 

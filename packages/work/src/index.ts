@@ -635,6 +635,29 @@ export class WorkService {
       ).id
     }
     if (itemArtifact && !context.includes(itemArtifact)) context = [...context, itemArtifact]
+    // ADR-0049 (Item i-224): a plan Task (a repository, an Intent in its context, no Item) carries the repository's current Items as one YAML stream, since
+    // the Worker cannot see the Host's store and `.system/items/` may not exist.
+    if (
+      repository &&
+      !item &&
+      context.some((id) => {
+        const read = this.artifacts.get(id)
+        return read.state === 'stored' && read.envelope.kind === recordKind('intent').kind
+      })
+    ) {
+      const status = await readStatus(repository, { ...(this.items ? { items: this.items } : {}) })
+      const files = [...(status.itemFiles?.values() ?? [])]
+      const text = files.length ? files.map((f) => stringifyYaml(f)).join('---\n') : '# no Items\n'
+      const stored = await this.artifacts.putBytes({
+        kind: 'file',
+        schemaVersion: 1,
+        data: Buffer.from(text),
+        mediaType: 'application/yaml',
+        classification: 'local-private',
+        producer,
+      })
+      context = [...context, stored.id]
+    }
     for (const c of carried) for (const [, id] of c.results) if (!context.includes(id)) context = [...context, id]
     if (intent && !context.includes(intent)) context = [...context, intent]
     const task = await this.artifacts.put({
@@ -698,10 +721,9 @@ export function specStore(artifacts: Artifacts, dispose?: (() => void)[]): SpecS
       }
       const entryTests = config?.entryTests ?? []
       if (!entryTests.length) return []
-      // The Item as the Task's base holds it: its file. A base without one (an old STATUS.md base) names no tests; STATUS.md is never read.
-      const file = await readAt(repository, base, `.system/items/${task.item}.yaml`)
-      const parsed = file === undefined ? undefined : itemSchema.safeParse(parseYaml(file))
-      const named = parsed?.success ? doneWhenFileTests(parsed.data, entryTests) : []
+      // ADR-0049: the Item as the Task carries it, its item@1 Artifact. A Task stored before the move has none for its Item, and names no tests.
+      const carried = (task.context ?? []).map((c) => artifacts.content<ItemFile>(c, ITEM_KIND.kind)).find((i) => i?.id === task.item)
+      const named = carried ? doneWhenFileTests(carried, entryTests) : []
       if (!named.length) return []
       const touched = new Set((await git(repository, ['diff', '--name-only', '--no-renames', '-z', base, tree.commit])).split('\0'))
       return named.filter((path) => !touched.has(path))

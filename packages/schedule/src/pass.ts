@@ -214,6 +214,10 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                 skipItem(item, `Item ${item.id} is claimed by ${item.claimedBy}; a Pass takes only its own Claims (${me})`)
                 continue
               }
+              if (item.awaitsConfirmation) {
+                skipItem(item, `Item ${item.id} waits for a confirmation of its current version (artifact.confirm); a Pass takes only a confirmed version`)
+                continue
+              }
               candidates.push(item)
             }
           }

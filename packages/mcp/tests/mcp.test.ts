@@ -249,7 +249,9 @@ test('item_claim accepts commandId through MCP and status reports the claim', { 
   const claimed = await call(client, 'item.claim', { repository: project, item: 'p-2', commandId: 'c-mcp' })
   assert.equal(claimed.error, undefined, claimed.error)
   assert.equal(claimed.value.who, 'o1')
-  assert.match(((await call(client, 'status', { repository: project, item: 'p-2' })).value as string[])[0]!, /doing: claimed by o1 since/)
+  const shown = await call(client, 'status', { repository: project, item: 'p-2' })
+  assert.equal(shown.error, undefined, shown.error)
+  assert.match((shown.value as string[])[0]!, /doing: claimed by o1 since/)
 })
 
 test('work.submit runs the Work unless run is false; work.list shows an unrun Work as admitted, not running', { timeout: 120_000 }, async () => {
@@ -609,7 +611,7 @@ test('the bootstrap steps cite a section that exists in documentation-architectu
   assert.match(INSTRUCTIONS, /section 9, "Repository profile and agent\s+contract"/)
   assert.match(INSTRUCTIONS, /system bootstrap plan --repo <path>/)
   assert.match(INSTRUCTIONS, /system bootstrap check/)
-  assert.match(INSTRUCTIONS, /\.system\/items\//)
+  assert.doesNotMatch(INSTRUCTIONS, /\.system\/items\//, "Items are in the Host's store (ADR-0049)")
   assert.match(INSTRUCTIONS, /item_new/)
   assert.doesNotMatch(INSTRUCTIONS, /STATUS\.md/)
   assert.match(INSTRUCTIONS, /Only a human approves/)

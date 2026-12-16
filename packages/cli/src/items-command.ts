@@ -10,9 +10,7 @@ export const itemsCommand: Extension = ({ program, host, io, select, home }) => 
   const items = program.command('items').description("carry out Items, and keep them in the Host's store (ADR-0049)")
   items
     .command('carry [id]')
-    .description(
-      'carry one Item of .system/items/, or without an Item ID run one pass over the given repositories in order (up to free Accounts and --max-parallel)',
-    )
+    .description('carry one Item, or without an Item ID run one pass over the given repositories in order (up to free Accounts and --max-parallel)')
     .option('--repo <path>', 'a git repository of the project (repeatable for a pass)', collect, [])
     .option('--max-parallel <n>', 'maximum Works to run in parallel during a pass')
     .option('--schedule <file>', 'a Schedule file (~/.system/schedules/<name>.yaml): its repositories and maxParallel')
