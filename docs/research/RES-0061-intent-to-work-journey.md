@@ -4,7 +4,7 @@ type: research
 status: active
 date: 2026-12-15
 summary: The operator's journey from an idea to an admitted, verified Work as System runs it on dev e5b078a - who acts at each stage, what is automatic, which interventions are the operator's authority and which only make up for a missing mechanism - with a gap matrix that keeps architecture gaps, missing implementation and missing evidence apart; no autonomous Item admission or Intent-level acceptance is proposed.
-related: [ADR-0012, ADR-0020, ADR-0029, ADR-0033, ADR-0036, ADR-0041, ADR-0042, ADR-0044, ADR-0045, RES-0059, RES-0057]
+related: [ADR-0012, ADR-0020, ADR-0029, ADR-0033, ADR-0036, ADR-0041, ADR-0042, ADR-0044, ADR-0045, ADR-0049, RES-0059, RES-0057]
 ---
 
 # From Intent to Work: the operator's journey and its gaps (2026-12-15)
@@ -149,6 +149,44 @@ policy or Workflow rule that needs the operator's authorization to change; **-**
 | Intent outcome | Not recorded or accepted; `items.query --intent` shows its Items and their Works | [S] `operations.ts:582`; GLOSSARY Outcome | judges by reading | yes | an Intent-level acceptance record needs its own ADR | A |
 | Measure the journey | Headline measure per operator act; no Intent-to-first-Work or Intent-to-last-done time | [S] `work.report`, `items.query`, `operator-records.ts:30-42, 161`; Charter headline | none | - | a small reporting feature, not built, with its inputs specified first (10b) | E, I |
 
+## Under ADR-0049: what the push boundary becomes (accepted, not built)
+
+[ADR-0049](../decisions/ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md) was accepted on 2026-12-16,
+after this document was first written. It changes where Items live, not who may decide them. This section keeps the
+two states apart. Nothing in it is shipped, and it decides nothing: the authority questions below are for the
+implementation's readiness review and, where they need it, an operator decision.
+
+**Implemented today (`dev`).** An Item is `.system/items/<id>.yaml`, read only at the fetched tip of the integration
+branch ([S] `packages/work/src/gate.ts:73` `readItemFiles`). `item.new` writes the file into a checkout and "commits
+and pushes nothing" ([S] `packages/host-protocol/src/operations.ts:647-656`). An Item is invisible to the Host, and so
+to a Scheduled session, until someone commits and pushes it. That commit and push is the practical authorization
+boundary of answer 6: it is a separate step, visible in git history, and it is where the operator's agreement is
+written today ([H] `4adb65c`). It is a practice, not a technical guard: no check tells an agreed Item from any other
+pushed file.
+
+**Accepted, not built (ADR-0049 decisions 2 to 4 and 7).** Each `item.new` and `item.update` stores an immutable
+`item@1` Artifact with the caller as its producer, and one row per repository and Item names the current version. A
+write takes effect at once: the Item is Ready as soon as `item.new` returns, with no commit, push or fetch. Release N
+migrates System and DNA; release N+1 deletes `.system/items/`. Until release N is installed, the behaviour above holds.
+
+**Assumptions to revalidate when the implementation lands.** Each holds today only because of the push step.
+
+| # | Assumption today | Evidence on `dev` | What changes under ADR-0049 |
+|---|---|---|---|
+| 1 | Writing an Item does not make it executable; the push does | `item.new` writes a checkout file; the Host reads the tip only | the write itself makes the Item Ready |
+| 2 | Any caller may call `item.new` because the call grants nothing | `item.new` and `item.update` are `authority: 'caller'`: an agent caller is served, with no human-caller check ([S] `operations.ts:647-660`) | the same callers would grant execution eligibility |
+| 3 | The operator's agreement is recorded somewhere reviewable | the commit message of the push ([H] `4adb65c`, `4c22412`) | the `item@1` producer and the command receipt carry the connection's operator ID ([S] `operations.ts:655`), not the caller type, a channel or an agreement; producer metadata alone is not proof of consent |
+| 4 | Items need no client prompt | MCP lists `item_new` without `anthropic/requiresUserInteraction`; only the approval tools carry it ([S] `packages/mcp/src/mcp.ts:286-293`) | no prompt and no push would stand between an agent's call and a Ready Item |
+| 5 | A Scheduled session runs only Items someone pushed | it carries every listed Ready Item of `status.items` ([S] `packages/schedule/src/candidates.ts:33-45`) and never writes Items ([D] ADR-0020 decision 9) | it would carry an Item that a delegated or agent caller wrote a moment earlier |
+| 6 | A scope change is reviewed like a creation | `item.update` rewrites the checkout file; the change still needs a push | `item.update` takes effect at once; `versions[]` keeps the history, but nobody reviews it before the next Pass |
+| 7 | Authority-sensitive fields (`files`, `tests`, `doneWhen`, `released`) change only through review | the `items` repository check validates schema, cycles and Anchors, not who changed what ([D] `.system/checks.yaml`) | the Host's write check replaces the repository check (ADR-0049, table of places); it checks shape, not consent |
+
+None of this reopens ADR-0049: the operator accepted the move. It does mean that the boundary of answer 6 moves from
+"pushed to `dev`" to "written through `item.new`", so the per-batch agreement of `plan.yaml:1-5` (kind P) loses the
+separate step it lives in today. Whether a write needs a human caller, a client prompt or a recorded agreement before
+a Scheduled session may carry the Item is an authority question (kind A or P, not I). It must be settled before
+release N reaches a Host that runs Scheduled sessions.
+
 ## What this means
 
 - **There is one architecture gap (A), and it is already named:** Intent-level acceptance (Outcome). Autonomous Item
@@ -162,6 +200,7 @@ policy or Workflow rule that needs the operator's authorization to change; **-**
   semantics.
 - **Most of the gaps are missing evidence.** Nothing measures how long the journey takes, how often an agreed Item is
   rewritten, or how often an Item's scope is enough. E2E-1 (#1406) gave one data point: Item i-10 was under-scoped.
+  After its scope was revised (#1413), the rerun was reported verified by the Host and merged as #1415 (`839120c`).
   The duration report needs its inputs specified (10b) before it is built.
 
 ## Open questions for the operator
@@ -172,3 +211,5 @@ policy or Workflow rule that needs the operator's authorization to change; **-**
    batch? This changes no ADR, only `plan.yaml`'s rule and the practice.
 3. Should a helper that commits `item.new` output be built? It would confer execution authority (10d), so it needs your
    explicit authorization and a reviewed push path.
+4. When ADR-0049 lands, what replaces the push as the point where you agree to an Item before a Scheduled session may
+   carry it (assumptions 1 to 7 above)? This belongs to the implementation's readiness review; ADR-0049 itself stands.
