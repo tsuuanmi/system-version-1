@@ -19,7 +19,7 @@ import { bindsModel, bindsPower, pageDiagnostics, type PageDiagnostics, type Pow
 import { createEvidence, type Evidence } from './evidence.ts'
 import { unavailableWorker, type AccountHealth } from './health.ts'
 import { holderText } from './launch.ts'
-import { fillOutputs } from './outputs.ts'
+import { fencedBlocks, fillOutputs } from './outputs.ts'
 import { webPrompt } from './prompt.ts'
 import { sessionOf, type BrowserSession } from './session.ts'
 import type { Site } from './sites.ts'
@@ -195,6 +195,7 @@ async function webAttempt(
       const prompt = webPrompt(ws, request, map.settings.attachMinChars)
       const tier = requestedTier(request.capabilities)
       const model = account.models?.[tier ?? 'standard']
+      const streamed: { text?: string } = {}
       const response = await ask(
         { site, web, session, label: account.ref },
         {
@@ -205,7 +206,7 @@ async function webAttempt(
           ...(prompt.body === undefined ? { input: prompt.header } : { instructions: prompt.header, input: prompt.body }),
           store: !web.temporaryChat,
         },
-        { signal: ctx.signal, id: request.attemptId, evidence, note, onFailure: capture },
+        { signal: ctx.signal, id: request.attemptId, evidence, note, onFailure: capture, streamed },
       )
       // A cancel or the time limit is the lifecycle's to report; nothing of the page is kept for them.
       if (response.status === 'cancelled') return {}
@@ -244,6 +245,18 @@ async function webAttempt(
         outsideChars: found.outside,
         ...(Object.keys(found.stripped).length ? { stripped: found.stripped } : {}),
       })
+      // Shadow (ADR-0051): the stream's own Markdown filled the same way; whether it gives the page read's outputs decides nothing.
+      if (streamed.text !== undefined && evidence.data.stream) {
+        const other = fillOutputs({ text: streamed.text, blocks: fencedBlocks(streamed.text) }, request.outputs, map.answer.leakedTokens, {
+          inOrder: map.answer.blocksInOrder === true,
+        })
+        const slots = Object.keys(found.contents)
+        const same =
+          !other.ambiguous &&
+          slots.length === Object.keys(other.contents).length &&
+          slots.every((slot) => other.contents[slot]?.trim() === found.contents[slot]!.trim())
+        evidence.set({ stream: { ...evidence.data.stream, matched: same } })
+      }
       const outputs: Record<string, string> = {}
       for (const [slot, content] of Object.entries(found.contents)) outputs[slot] = await put(Buffer.from(content), mediaTypeOf(Buffer.from(content)))
       const captured = { outputs: { ...outputs, ...kept }, missing: found.missing, empty: found.empty }

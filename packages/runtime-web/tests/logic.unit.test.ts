@@ -18,6 +18,8 @@ import { fillOutputs, parseBlocks, stripLanguageLabel, stripLeaked, unblocked } 
 import { webPrompt } from '../src/prompt.ts'
 import { parseCookies } from '../src/login.ts'
 import { failureOf } from '../src/worker.ts'
+import { decodeStream } from '../src/stream.ts'
+import { geminiStream } from './fake-gemini.ts'
 import { standInChrome } from './stand-in-chrome.ts'
 import { CHATGPT, MAP } from './chatgpt-site.ts'
 
@@ -508,4 +510,32 @@ test('a ProviderError has a kind and its optional markers and no disposition', (
   assert.equal(marked.feature, 'f')
   assert.equal(marked.siteError, true)
   assert.equal(marked.attach, true)
+})
+
+test('webstream-2: length-prefixed frames of base64 protobuf give the value at a field path; a keep-alive and a truncated frame give none', () => {
+  const section = {
+    response: { url: '/v1/processSession' },
+    framing: 'length-prefixed-json' as const,
+    payload: [1, 0],
+    encoding: 'base64-protobuf' as const,
+    fields: { answer: '2.7.1.4.4.5.2.1', conversation: '2.7.1.4.4.2.1' },
+  }
+  const body = geminiStream('Hello — wörld\n```a\nx\n```', 'c_42')
+  assert.deepEqual(decodeStream(body, section), { answer: 'Hello — wörld\n```a\nx\n```', conversation: 'c_42' })
+  // The last value wins: a later frame carries the longer answer.
+  assert.equal(decodeStream(geminiStream('first', 'c_1') + geminiStream('first and more', 'c_1'), section).answer, 'first and more')
+  // A keep-alive entry gives no value.
+  const alive = decodeStream('15\n[[1,["noop"]]]\n', section)
+  assert.equal(alive.answer, undefined)
+  assert.equal(alive.conversation, undefined)
+  // A frame cut short of its length is not read.
+  const cut = decodeStream(body.slice(0, body.length - 5), section)
+  assert.equal(cut.answer, undefined)
+  assert.equal(cut.conversation, undefined)
+  assert.deepEqual(decodeStream('', section), {})
+  // A payload that is no protobuf is named when nothing else gave an answer, and the later frames are still read.
+  const bad = '[[1,["/////w=="]]]'
+  const broken = `${bad.length + 1}\n${bad}\n`
+  assert.match(decodeStream(broken, section).error ?? '', /protobuf/)
+  assert.deepEqual(decodeStream(broken + body, section), { answer: 'Hello — wörld\n```a\nx\n```', conversation: 'c_42' })
 })

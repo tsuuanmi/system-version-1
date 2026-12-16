@@ -322,6 +322,14 @@ The page logic was ported from System 1 (`tsuuanmi/system`, commit `f199a277b263
 file starts with a line naming its source path and that commit, and the code and comments in them are System 1's. What
 was not ported, and every change since, is in git history, not here.
 
+### The answer stream (shadow)
+
+When the map has a `stream` section (Gemini's), `ask` listens, passively, to the responses its own tab receives that match
+`stream.response` (no request of its own, no token or cookie read), decodes each by the section and records in the
+evidence's `stream` key whether it was seen and decoded, the answer's length and, from the web Worker, whether its
+fenced blocks give the page read's outputs (`matched`) or what failed (`error`). It decides nothing: the answer, outputs
+and failures stay the page read's, and a missing, undecodable or different stream never changes an attempt or sends again.
+
 ### Tests
 
 The tests that drive a real headed Chrome run in `corepack pnpm test:web` (the `web` check of `.system/checks.yaml`);

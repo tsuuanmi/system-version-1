@@ -5,6 +5,7 @@
 - [ask.ts](ask.ts) — the core: one request to a Site in the shape of OpenAI's Responses API, one response; `AskErrorCode` lists the failures.
 - [turn.ts](turn.ts) — the staged turn through the Procedures; `requireSignedIn` and `enterChat`, which login and recheck run too.
 - [prompt.ts](prompt.ts) — the prompt of an attempt in two parts, each output asked for as a labelled fenced block.
+- [stream.ts](stream.ts) — a page's answer stream read by the map's `stream` section: frames, payloads, the protobuf value at a field path (ADR-0051, shadow).
 - [outputs.ts](outputs.ts) — `fillOutputs` and the parsing of labelled blocks.
 - [config.ts](config.ts) — the Account's settings and clocks (`TIMEOUT_DEFAULTS`), and the map on those clocks.
 - [sites.ts](sites.ts) — the Site registry: the shipped UI maps and the files of the row's `sites`; nothing names a Site.

@@ -6,13 +6,15 @@
  * with `status: failed` and one of the codes of `AskErrorCode`, whatever the Site.
  */
 import { randomUUID } from 'node:crypto'
-import { errors, type Page } from 'patchright-core'
+import { errors, type Page, type Response } from 'patchright-core'
 import { launchTimeoutMs, navigationMs, TimedOut, type WebConfig } from './config.ts'
 import { ProviderError, type PowerTier, type ProviderErrorKind } from './driver/index.ts'
 import { createEvidence, type Evidence } from './evidence.ts'
 import { Failure } from './failure.ts'
 import type { BrowserSession, Tab } from './session.ts'
 import type { Site } from './sites.ts'
+import type { StreamSection } from './driver/ui-ops/map.ts'
+import { decodeStream, type Decoded } from './stream.ts'
 import { genericTurn } from './turn.ts'
 
 /** How much the Site should think, by the position of its levels: the lowest, the middle one, the highest. */
@@ -115,6 +117,50 @@ export interface AskOptions {
   note?: (line: string) => void
   /** Runs on the page of a failed request before its tab closes: the caller's screenshot and snapshot. */
   onFailure?: (page: Page) => Promise<void>
+  /** Filled with the answer decoded from the page's own stream (the map's `stream` section), when one was; it is never the response's answer (ADR-0051, shadow). */
+  streamed?: { text?: string }
+}
+
+/**
+ * The responses its own tab receives that match the map's `stream.response`, listened to as `NetworkObserver` does: no request
+ * of the engine's own, no token or cookie read. Each body is read once it ends; one that fails to read is recorded, never thrown.
+ */
+function listenToStream(page: Page, section: StreamSection): { finish: (graceMs: number) => Promise<Decoded & { seen: boolean }>; dispose: () => void } {
+  const url = new RegExp(section.response.url)
+  const bodies: Array<Promise<string | Error>> = []
+  const onResponse = (response: Response): void => {
+    const request = response.request()
+    if (section.response.method && request.method() !== section.response.method) return
+    if (!url.test(new URL(request.url()).pathname) && !url.test(request.url())) return
+    bodies.push(response.text().catch((error: Error) => error))
+  }
+  page.on('response', onResponse)
+  return {
+    dispose: () => page.off('response', onResponse),
+    finish: async (graceMs) => {
+      // The stream normally ended before the page shows the answer; a body still open is given the grace, then left: the page read never waits for it.
+      let stop = (): void => {}
+      const grace = new Promise<undefined>((resolve) => {
+        const timer = setTimeout(resolve, graceMs)
+        stop = () => clearTimeout(timer)
+      })
+      const ended = await Promise.race([Promise.all(bodies), grace]).finally(stop)
+      const decoded: Decoded & { seen: boolean } = { seen: bodies.length > 0 }
+      if (!ended) return { ...decoded, error: 'the stream had not ended when the page read was done' }
+      for (const body of ended) {
+        if (body instanceof Error) {
+          decoded.error ??= body.message.split('\n')[0]
+          continue
+        }
+        const found = decodeStream(body, section)
+        if (found.answer !== undefined) {
+          decoded.answer = found.answer
+          delete decoded.error
+        } else if (decoded.answer === undefined) decoded.error ??= found.error
+      }
+      return decoded
+    },
+  }
 }
 
 const CODE_OF_KIND: Partial<Record<ProviderErrorKind, AskErrorCode>> = {
@@ -206,6 +252,7 @@ export async function ask(deps: AskDeps, request: AskRequest, options: AskOption
     }
   }
   let tab: Tab | undefined
+  let stopListening: (() => void) | undefined
   let closing: Promise<void> | undefined
   const close = (): Promise<void> =>
     (closing ??= (async () => {
@@ -232,6 +279,8 @@ export async function ask(deps: AskDeps, request: AskRequest, options: AskOption
     const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight })).catch(() => undefined)
     evidence.set({ ...(viewport ? { viewport } : {}), pages: tab.facts(), sharedBrowser: tab.shared })
     tab.check()
+    const listener = map.stream ? listenToStream(page, map.stream) : undefined
+    stopListening = listener?.dispose
     const answer = await genericTurn({
       page,
       map,
@@ -248,6 +297,23 @@ export async function ask(deps: AskDeps, request: AskRequest, options: AskOption
     })
     tab.check()
     evidence.set({ waitEnded: 'done' })
+    // Shadow mode: what the stream said is recorded beside the page read, whatever it is, and decides nothing.
+    if (listener) {
+      const stream = await listener
+        .finish(web.timeouts.stable * 1000)
+        .catch((error: Error) => ({ seen: false, error: error.message.split('\n')[0] }) as Decoded & { seen: boolean })
+      const decoded = stream.answer !== undefined
+      if (decoded && options.streamed) options.streamed.text = stream.answer
+      evidence.set({
+        stream: {
+          seen: stream.seen,
+          decoded,
+          ...(decoded ? { answerChars: stream.answer!.length } : {}),
+          ...(!decoded && stream.seen ? { error: stream.error ?? 'the stream holds no value at fields.answer' } : {}),
+          ...(!decoded && !stream.seen && stream.error ? { error: stream.error } : {}),
+        },
+      })
+    }
     note(`answer of ${answer.text.length} characters, ${answer.links.length} link(s)`)
     response.status = 'completed'
     response.output_text = answer.text
@@ -284,6 +350,7 @@ export async function ask(deps: AskDeps, request: AskRequest, options: AskOption
     }
   } finally {
     signal.removeEventListener('abort', onAbort)
+    stopListening?.()
     if (tab) {
       response.url = tab.page.url() || null
       evidence.set({ pages: tab.facts() })
