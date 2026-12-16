@@ -13,7 +13,7 @@ goal: "ADR-0048 (accepted 2026-12-16). citations-v4..v8 fail a sources file whos
   confirmed. \"none\", a missing \"answered\" and every other problem stay fail,
   cause sources-file. v7 and v8 keep exactly their behaviour. No bundled
   Workflow pins v9 in this Item: by the Q0 rule it is pinned in the next release
-  (i-224). No new verdict value, no new record kind, no change to the Work
+  (i-226). No new verdict value, no new record kind, no change to the Work
   ledger or to how an inconclusive verdict is held and approved."
 anchors:
   - path: packages/verifiers/src/citations.ts
@@ -76,7 +76,7 @@ invariants:
   - a source is never fetched twice
   - no regex over English text; the cause is a code, not a parsed reason
 outOfScope:
-  - pinning v9 in any Workflow or changing a prompt (i-224)
+  - pinning v9 in any Workflow or changing a prompt (i-226)
   - a retry filter by cause in the Workflow schema
   - research-lanes and synthesise
-id: i-223
+id: i-225

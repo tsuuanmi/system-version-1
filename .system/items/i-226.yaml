@@ -1,6 +1,6 @@
 title: "partialhold-pin: research.yaml pins citations-v9 (the release after
   partialhold)"
-goal: "ADR-0048 point 3. partialhold (i-223) adds citations-v9; by the Q0 rule
+goal: "ADR-0048 point 3. partialhold (i-225) adds citations-v9; by the Q0 rule
   it is pinned only in the release after the one that carried it. Pin
   citations-v9 in packages/workflows/research.yaml only, raise its version, and
   make prompts/investigate.md say that a partial answer whose quotes hold is
@@ -38,10 +38,10 @@ doneWhen:
         records citations-v9 and holds a partial answer whose quotes hold"
   - text: research-lanes.yaml and synthesise.yaml still pin citations-v8
 after:
-  - i-223
+  - i-225
 tier: standard
 invariants:
   - a Work already pinned to v7 or v8 keeps its criteria
 outOfScope:
   - research-lanes and synthesise
-id: i-224
+id: i-226
