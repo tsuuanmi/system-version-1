@@ -491,3 +491,43 @@ test('itemstore-use: a Pass skips a Ready Item whose current version has no conf
   assert.match(fourth.stdout, /^sha256:[0-9a-f]{64}$/m)
   assert.ok(calls().length >= 1, 'the confirmed version is carried')
 })
+
+test('confirmready: through a real Host, workers.list room.ready and items carry --check count only the confirmed Ready Item of a migrated repository, and count both once the second is confirmed', async () => {
+  const dir = mkdtempSync(join(home, 'confirmready-repo-'))
+  const git = (...args: string[]) => gitIn(dir, args)
+  git('init', '--quiet', '-b', 'dev')
+  writeFileSync(join(dir, 'README.md'), 'smoke test\n')
+  mkdirSync(join(dir, '.system', 'items'), { recursive: true })
+  writeFileSync(join(dir, '.system', 'items', '.gitkeep'), '')
+  git('add', '.')
+  git('commit', '--quiet', '-m', 'init')
+  const migrated = cli.run(['items', 'migrate', '--repo', dir], { terminal: true })
+  assert.equal(migrated.status, 0, migrated.stdout + migrated.stderr)
+  const host = hostClient({ open: (who, opts) => openCurrent(home, who, opts), err: () => undefined })
+  const file = (title: string) => ({
+    title,
+    goal: `Carry out ${title}`,
+    anchors: [{ path: 'README.md', excerpt: 'smoke test' }],
+    files: [{ path: 'README.md', why: 'smoke test' }],
+    tests: [],
+    entryNone: 'smoke test',
+    doneWhen: [{ text: 'it passes' }],
+  })
+  const made = async (title: string) =>
+    (await host.call('item.new', { repository: dir, item: file(title) as never })) as unknown as { id: string; artifact: string }
+  const counted = async () => {
+    const room = ((await host.call('workers.list', { repository: [dir] })) as unknown as { room: { ready: { count?: number; error?: string }[] } }).room
+    assert.equal(room.ready.length, 1)
+    assert.equal(room.ready[0]!.error, undefined)
+    return room.ready[0]!.count
+  }
+  const a = await made('Confirmed first')
+  const b = await made('Confirmed second')
+  assert.equal(await counted(), 0)
+  await host.call('artifact.confirm', { subject: a.artifact, note: 'the operator agreed' })
+  assert.equal(await counted(), 1)
+  const check = cli.run(['items', 'carry', '--repo', dir, '--check'])
+  assert.doesNotMatch(check.stderr, /2 Ready Items/)
+  await host.call('artifact.confirm', { subject: b.artifact, note: 'the operator agreed' })
+  assert.equal(await counted(), 2)
+})

@@ -9,7 +9,7 @@ import type { Services } from './operations.ts'
  */
 export async function workersView(
   host: Host,
-  services: Pick<Services, 'workers' | 'capabilities'>,
+  services: Pick<Services, 'workers' | 'capabilities' | 'operatorRecords'>,
   releaseHolds: Services['releaseHolds'],
   p: { repository?: string | string[] },
 ) {
@@ -49,11 +49,14 @@ export async function workersView(
     if (!account || !registered.has(account)) continue
     busy.push(entry(account, record, lost.stepId, dispatched?.type === 'dispatched' ? dispatched.at : record.events[0]!.at, true))
   }
+  // ADR-0049 decision 6c, read once and only when a repository of the store asks, as `status.items` does.
+  let confirmations: Set<string> | undefined
   const ready = await Promise.all(
     ([p.repository ?? []].flat(2) as string[]).map(async (path: string) => {
       try {
         const status = await projectStatus(path, {
           read: host.readItems,
+          confirmed: (artifact) => (confirmations ??= new Set(services.operatorRecords.all('confirmation').map((c) => c.subject))).has(artifact),
           records,
           claims: host.view.claims(),
           newer: host.view.newer(),

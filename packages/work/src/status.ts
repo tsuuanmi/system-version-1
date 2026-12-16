@@ -348,6 +348,8 @@ export const readyCount = (
   claims: Claim[] = [],
   released?: (mergeCommit: string) => boolean | undefined,
   context: StatusContext = statusContext(status, records),
+  /** Items to leave out (ADR-0049 decision 6c: one that awaits a confirmation, which a Pass does not take). */
+  leaveOut: (id: string) => boolean = () => false,
 ): number =>
   itemStates(
     status,
@@ -359,7 +361,7 @@ export const readyCount = (
     released,
     context,
   )
-    .filter((i) => !i.blocked)
+    .filter((i) => !i.blocked && !leaveOut(i.id))
     .filter((i) => !i.listed || !skippedByFailures(context.works({ id: i.id, repository }))).length
 
 /** The most recent earlier Works a Worker is told of in detail. */
