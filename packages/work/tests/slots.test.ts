@@ -316,9 +316,9 @@ test('three Works reach their checks at once: only two run until one finishes, a
   const host = await f.startHost(newHome())
   try {
     const ids = [
-      (await host.submit(f.admission('checks.yaml'))).id,
-      (await host.submit(f.admission('checks.yaml'))).id,
-      (await host.submit(f.admission('checks.yaml'))).id,
+      (await host.submit(f.admission('verify.yaml'))).id,
+      (await host.submit(f.admission('verify.yaml'))).id,
+      (await host.submit(f.admission('verify.yaml'))).id,
     ]
     f.hold('checks')
     const runs = ids.map((id) => host.run(id))
@@ -350,7 +350,7 @@ test('a lost check keeps its check slot until its process is confirmed gone, the
   const f = fixture({ checks: 1 })
   const home = newHome()
   const first = await f.startHost(home)
-  const { id } = await first.submit(f.admission('checks.yaml'))
+  const { id } = await first.submit(f.admission('verify.yaml'))
   f.hold('checks')
   const running = first.run(id)
   await f.arrived('checks')
@@ -363,7 +363,7 @@ test('a lost check keeps its check slot until its process is confirmed gone, the
     const lost = second.slots.uncertain()
     assert.equal(lost.length, 1)
     assert.equal(lost[0]!.stepId, 'checks')
-    const other = await second.submit(f.admission('checks.yaml'))
+    const other = await second.submit(f.admission('verify.yaml'))
     const otherRun = second.run(other.id)
     await turns(50)
     assert.equal(f.checkAttempts.length, 1, 'the lost check still holds the only slot')

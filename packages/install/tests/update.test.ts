@@ -1331,13 +1331,9 @@ test('a Host that never answers upgrading is not said to be draining', async () 
   assert.equal(m.log.filter((line) => /finishing its attempts/.test(line)).length, 0)
 })
 
-test("i-8: the update path reads verify.yaml of the release it installs, and a release still holds checks.yaml for the previous release's update", async () => {
+test('i-8: the update path reads verify.yaml of the release it installs', async () => {
   const m = machine({ current: OLD })
   assert.equal(await update(m.deps), 0)
   assert.ok(m.ran.some((line) => line.includes(`--workflow /i/releases/${SHA}/packages/workflows/verify.yaml --input`)))
   assert.ok(!m.ran.some((line) => line.includes('workflows/checks.yaml')))
-  // The previous release's update.mjs reads checks.yaml of the release it installs (REMOVE with Item i-10).
-  const kept = readFileSync(new URL('../../workflows/checks.yaml', import.meta.url), 'utf8')
-  assert.match(kept, /Item i-10/)
-  assert.match(kept, /^id: checks$/m)
 })

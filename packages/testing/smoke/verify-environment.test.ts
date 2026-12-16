@@ -61,7 +61,7 @@ test('a Work held inconclusive is verified again once when the Host starts with 
   writeFileSync(
     workflow,
     readFileSync(join(repo, 'packages', 'workflows', 'develop.yaml'), 'utf8')
-      .replace('uses: integrate.yaml', 'uses: checks.yaml')
+      .replace('uses: integrate.yaml', 'uses: verify.yaml')
       .replace('    with: { event: pull_request }\n', '')
       .replace('integrate.checks, integrate.publish', 'integrate.checks'),
   )
@@ -112,7 +112,7 @@ test('failcount-1: through a real Host, a Work held on an inconclusive verdict a
   writeFileSync(
     workflow,
     readFileSync(join(repo, 'packages', 'workflows', 'develop.yaml'), 'utf8')
-      .replace('uses: integrate.yaml', 'uses: checks.yaml')
+      .replace('uses: integrate.yaml', 'uses: verify.yaml')
       .replace('    with: { event: pull_request }\n', '')
       .replace('integrate.checks, integrate.publish', 'integrate.checks'),
   )

@@ -93,7 +93,7 @@ test('inst-2: a Host holding Worker attempts for an update runs a verify-only Wo
   host.view.holdWorkers(true)
   const brainstorm = await host.submit(f.admission('brainstorm.yaml'))
   const running = host.run(brainstorm.id)
-  const check = await host.submit(f.admission('checks.yaml'))
+  const check = await host.submit(f.admission('verify.yaml'))
   // The check's drive takes several sections of the lane after the brainstorm's first decision: by its end the held step was decided.
   assert.equal((await host.run(check.id)).state.status, 'succeeded')
   assert.equal(f.checkAttempts.length, 1)

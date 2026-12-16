@@ -44,7 +44,7 @@ export function bundledWorkflowPath(name: string): string {
       return []
     }
   }
-  // An old name is refused even while its file stays one release (checks.yaml, for the update path: a path is not a name).
+  // An old name is refused even though no file bears it any more.
   const now = Object.hasOwn(RENAMED, name) ? RENAMED[name] : undefined
   if (now) throw new Error(`workflow "${name}" is now "${now}"; name ${now} instead`)
   if (isWorkflowName(name) && names().includes(name)) return join(dir, file)
