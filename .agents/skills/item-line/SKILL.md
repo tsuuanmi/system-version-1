@@ -1,6 +1,6 @@
 ---
 name: item-line
-description: Use before writing or rewriting an Item (a file `.system/items/<id>.yaml`, or a line of a not yet migrated STATUS.md) that System carries out (any repository), before a task_new or work_submit, and before a Review's finding becomes an Item. It is the caller's half of ADR-0029, the judgement no parser can check. It grants no permission to submit, merge or release.
+description: Use before writing or rewriting an Item (an `item@1` Artifact in the Host's store made with `item_new`, or a line of a not yet migrated STATUS.md) that System carries out (any repository), before a task_new or work_submit, and before a Review's finding becomes an Item. It is the caller's half of ADR-0029, the judgement no parser can check. It grants no permission to submit, merge or release.
 ---
 
 # Write an Item line a Worker can trust
@@ -12,7 +12,7 @@ names the defect that taught it.
 ## Before you write
 
 1. **Fetch first.** Run `git fetch origin <integration branch>` and read files with `git show origin/<branch>:<path>`.
-   Take Item state from `system status`, not the checkout's `.system/items/`.
+   Take Item state from `system status`, not the checkout (Items are in the Host's store, ADR-0049).
 2. **Follow the call from the real entry.** Start at the CLI command, the Host operation handler or the MCP tool, and
    follow the call down to the function you name. The function alone is not enough: a handler can replace or ignore
    what you change (carrybase-1 changed `newTask`, and the handler never reached that branch).

@@ -1,4 +1,4 @@
-/** Which Items of `.system/items/` a Pass may take: `status.items` read as Ready, claimed or active candidates, and the paths each Item's line names. */
+/** Which Items a Pass may take: `status.items` read as Ready, claimed or active candidates, and the paths each Item's line names. */
 import { git } from '@system/git'
 import type { Result } from '@system/host-protocol/client'
 import { canonicalRepo } from './repository.ts'
@@ -14,6 +14,8 @@ export interface ParsedStatusItem {
   workId?: string
   kind: 'ready' | 'claimed' | 'active'
   claimedBy?: string
+  /** ADR-0049 decision 6c: the Item's current version has no confirmation, so a Pass does not take it. */
+  awaitsConfirmation?: boolean
 }
 
 /** The files the index tracks (`ls-files`, not HEAD's tree: a staged add or remove counts). A git failure throws. */
@@ -36,7 +38,14 @@ export function parseStatusItems(repository: string, items: StatusItems['items']
   const found: ParsedStatusItem[] = []
   for (const i of items) {
     if (!i.listed || i.state === 'done') continue
-    const base = { repository, canonical, id: i.id, key: `${canonical}\0${i.id}`, itemLine: i.line }
+    const base = {
+      repository,
+      canonical,
+      id: i.id,
+      key: `${canonical}\0${i.id}`,
+      itemLine: i.line,
+      ...(i['awaitsConfirmation'] === true ? { awaitsConfirmation: true } : {}),
+    }
     if (i.state === 'todo') {
       if (!i.blocked) found.push({ ...base, kind: 'ready' })
     } else if (i.workId) found.push({ ...base, kind: 'active', workId: i.workId })

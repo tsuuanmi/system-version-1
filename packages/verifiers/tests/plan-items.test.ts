@@ -201,7 +201,7 @@ test('criteria pinned status-lines get an error verdict that names the format, a
   }
 })
 
-test('new criteria are item-files only: a missing .system/items/, a missing Task and a missing base refuse clearly; a tracked .gitkeep directory pins item-files', async () => {
+test('new criteria are item-files only: a missing Task and a missing base refuse clearly; a base with no .system/items/ and one with a tracked .gitkeep directory pin item-files', async () => {
   const { dir, artifacts } = makeArtifacts()
   try {
     const verifier = planItemsCheck(artifacts)
@@ -219,10 +219,9 @@ test('new criteria are item-files only: a missing .system/items/, a missing Task
         })
       ).id
     }
-    await assert.rejects(
-      async () => criteria(await taskOn(makeRepo(join(dir, 'status-only'), false))),
-      /the directory \.system\/items\/ is missing at [0-9a-f]{12} of /,
-    )
+    // ADR-0049 (Item i-224): Items live in the Host's store, so a base with no `.system/items/` is admitted.
+    const bare = await criteria(await taskOn(makeRepo(join(dir, 'status-only'), false)))
+    assert.equal((artifacts.get(bare) as { envelope: { content: { format: string } } }).envelope.content.format, 'item-files')
     await assert.rejects(async () => criteria(await taskOn(undefined)), /the Task has no base repository \(give --repo and --ref\)/)
     await assert.rejects(() => criteria(), /: no Task was given$/)
     await assert.rejects(() => criteria('sha256:' + '0'.repeat(64)), /: no Task was given$/)

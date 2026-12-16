@@ -390,10 +390,10 @@ is its scratch directory.
 ### `plan.items-check` (version 2)
 
 - **Accepts:** `file` (the Worker's `items` output of `plan.yaml`).
-- **Criteria:** `plan-items-v1`, pinned as `plan-items-criteria@1` at admission as `item-files` from the Task's base commit,
-  and the first 12 hex digits of any `intent@1` Artifact in the Task's context. Admission refuses, in one message that
-  names `.system/items/`, a missing Task, a Task with no base, or a base that does not track that directory (a tracked
-  `.gitkeep` is enough). Version 1 also pinned `status-lines`; those stored criteria and evidence keep their enum value.
+- **Criteria:** `plan-items-v1`, pinned as `plan-items-criteria@1` at admission as `item-files`,
+  and the first 12 hex digits of any `intent@1` Artifact in the Task's context. Admission refuses a missing Task or a Task
+  with no base; the base needs no `.system/items/` (ADR-0049: Items are in the Host's store, and the Task's context holds
+  the repository's current Items). Version 1 also pinned `status-lines`; those stored criteria and evidence keep their enum value.
 - **Verify:** parses the `items` file as a YAML stream of `itemSchema` documents (`item-files`; stored
   `status-lines` criteria give an `error` verdict naming the format and version 1; the controller refuses their pin first); refusing syntax errors, schema errors, duplicate IDs, dependency cycles, empty output, or a missing
   or mismatched `intent` when one was pinned. Evidence is `plan-items-check@1`.

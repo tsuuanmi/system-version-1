@@ -36,8 +36,8 @@ The client loads `system items` and the Schedule commands as an extension from t
 
 ## The status of a project
 
-A repository lists its planned work as one `.system/items/<id>.yaml` file per Item, with an id such
-as `df-3` (Item and Blocked: [GLOSSARY](../../GLOSSARY.md)); `STATUS.md` is never read to decide
+A repository lists its planned work as one Item each, with an id such
+as `df-3`, stored in the Host (`item_new`; an `item@1` Artifact per version, ADR-0049; a repository not yet migrated keeps `.system/items/<id>.yaml` files) (Item and Blocked: [GLOSSARY](../../GLOSSARY.md)); `STATUS.md` is never read to decide
 a live Item, whatever it holds. Live reads (`status`, `status.items`, `workers.list`, `task new`, `item.claim`, work
 admission, Pass and `bootstrap check`) take the Items from the tip of the integration branch. A
 directory absent at that tip is a missing list with one problem naming `.system/items/` and the ref
@@ -100,8 +100,7 @@ refused, naming both commits, when the branch lacks commits of the origin (use
 `--ref origin/<branch>`); a failed fetch is reported on stderr as a `note:`. An
 `origin/...` ref or a commit is not checked. `work report --since` with a date
 that has no zone reads it as UTC and prints that instant (`sinceUtc`, and on
-stderr). `task new --item` is refused when the Item has no file in
-`.system/items/` on `dev`; it and `work submit` are refused for a Blocked Item unless
+stderr). `task new --item` is refused when the repository has no such Item; it and `work submit` are refused for a Blocked Item unless
 `--force`. Works do not edit Item files: done is derived.
 
 ## Preflight

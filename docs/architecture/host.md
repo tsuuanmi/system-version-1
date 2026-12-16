@@ -134,6 +134,10 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   at the tip's `.system/items/`; `status` names the store and each repository file that differs from it. `item.new` and
   `item.update` of a migrated repository store the Artifact and then the row inside the commit lane (`Host.exclusive`); `item.update`'s
   `base` is refused when the row has moved. An unmigrated repository still gets the file in its checkout.
+  Readers of an Item outside the Host's own reads (i-224): the entry-test rule reads the Item from the `item@1` Artifact in the
+  Task's context (a Task with none names no tests); a plan Task (a repository and an Intent, no Item) carries the repository's
+  Items as one YAML stream in its context, so `plan.items-check` needs no `.system/items/`; and `status.items` marks an Item of
+  the store with no Work whose current Artifact has no `confirmation@1` as `awaitsConfirmation` (decision 6c), which a Pass skips.
 - **Repeat after a lost connection (i-53):** each table row says how a repeat is handled: `read`; `once` (the Host honours its
   `commandId`, in memory or in the table); `idempotent` (a repeat gives the same result by content, `intent.new`, `item.update`,
   `artifact.put`, `credentials.set`; MCP `idempotentHint`). After `NotAnswering` the client and `system mcp` send again only such a

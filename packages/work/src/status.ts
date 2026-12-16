@@ -252,6 +252,8 @@ export interface ItemState {
   staleReason?: string[]
   /** A Claim with no Work for `claimIdleDays` (the repository's config). Set by `projectStatus`. */
   idleClaim?: true
+  /** ADR-0049 decision 6c: an Item of the Host's store, not done and with no Work, whose current `item@1` Artifact has no `confirmation@1`; a Pass of the Scheduled session takes only a confirmed version. Set by `projectStatus`. */
+  awaitsConfirmation?: true
 }
 
 /** `; outside failures: <n>` over the Works of a done Item, or nothing. */
