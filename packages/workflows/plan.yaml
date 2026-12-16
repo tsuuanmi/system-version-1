@@ -1,14 +1,14 @@
-# Plan items (in-3, itemf-8, ADR-0033 decision 6). From an Intent, one read-only Worker proposes Items for the repository:
-# a YAML stream of `item@1` documents. The repository must track `.system/items/` at the Task's base (a `.gitkeep` is
-# enough); admission of the `check` criteria refuses a Task without a base or without that directory. Nothing
+# Plan items (in-3, itemf-8, ADR-0033 decision 6, ADR-0049). From an Intent, one read-only Worker proposes Items for the repository:
+# a YAML stream of `item@1` documents. The repository's current Items are in the Task's context as one YAML stream (the Host's
+# store is not in the Worker's worktree); admission of the `check` criteria refuses a Task without a base. Nothing
 # is written to the repository: the caller session shows the verified `items` to the operator and only after the operator
-# agrees writes them. The scheduled session never runs it.
+# agrees stores them (item_new). The scheduled session never runs it.
 # The Task is taken as `$work.input`, like develop.yaml; its context holds the `intent@1` Artifact. The `check` step
 # (`plan.items-check`, `plan-items-v1`) verifies that `items` parses as `item@1` documents and carries the Intent's
 # 12 hex digits.
 schema: system.workflow/v1
 id: plan
-version: 3
+version: 4
 steps:
   - id: propose
     capabilities: [repo.read, tier.standard]
@@ -17,8 +17,10 @@ steps:
     outputs: [items]
     instructions: |
       The Task's context holds an Intent (an intent@1 Artifact: Outcome, Why,
-      Constraints and more). Read it, then read PLAN.md and the repository's
-      Items (`.system/items/*.yaml`). Do not change any file.
+      Constraints and more). Read it, then read PLAN.md. The repository's
+      existing Items are in the Task's context, as one YAML stream of item@1
+      documents (a file Artifact): read them there, not in your worktree.
+      Do not change any file.
 
       Read the skill item-line (.agents/skills/item-line/SKILL.md) in the
       repository first. Items are small enough for one Work each, in the order
@@ -28,8 +30,8 @@ steps:
       Write the output "items" as a YAML stream (documents separated by `---`),
       one document per Item, each accepted by `itemSchema`
       (`.system/item.schema.json`):
-      - Required fields: `id` (prefix, dash, number, not already used in
-        `.system/items/` or another proposed Item), `title`, `goal`, `anchors`
+      - Required fields: `id` (prefix, dash, number, not already used by
+        an existing Item in the context or another proposed Item), `title`, `goal`, `anchors`
         (list of `{path, excerpt}`, verbatim excerpts from the files you read),
         `files` (list of `{path, why, new?}`), `tests` (list of
         `{path, name, redFirst?}`), `doneWhen` (list of `{text, test?}`), and

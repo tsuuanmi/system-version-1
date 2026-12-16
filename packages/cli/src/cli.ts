@@ -421,7 +421,7 @@ export function buildProgram(
       "the commit or branch in --repo (default: with --item, the commit the Item's file was read at, or the Batch branch's tip; without, the fetched tip of the remote's integration branch; HEAD means the checkout)",
     )
     .option('--context <id>', 'an Artifact the Worker reads as data, such as a conversation (repeatable)', collect, [])
-    .option('--item <id>', "the Item of the repository's .system/items/ this task is for (see system status)")
+    .option('--item <id>', 'the Item of the repository this task is for (see system status)')
     .option('--against <ref>', 'with --repo: the commit --ref is a change from; checks are then selected by the files that differ between the two')
     .option('--force', 'store the Task although its Item is Blocked (comes after Items not done)')
     .action((options: { text?: string; file?: string; repo?: string; ref?: string; context: string[]; item?: string; against?: string; force?: boolean }) => {
@@ -490,9 +490,7 @@ export function buildProgram(
     })
   program
     .command('status')
-    .description(
-      'the status of a project: one line per Item file of its .system/items/ on dev, done, doing (which Work, step, account, since when, progress) or todo (nobody)',
-    )
+    .description('the status of a project: one line per Item of the repository, done, doing (which Work, step, account, since when, progress) or todo (nobody)')
     .option('--repo <path>', 'a git repository of the project', '.')
     .option('--state <state>', 'only Items that are todo, doing or done')
     .option('--item <id>', 'only this Item')

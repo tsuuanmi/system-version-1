@@ -1,6 +1,6 @@
 /**
- * itemf-8, i-28: `plan` proposes YAML Item files and refuses a repository without a tracked `.system/items/`,
- * verified by `plan.items-check` through a real Host with the fake Worker.
+ * itemf-8, i-28, i-224: `plan` proposes YAML Item files, verified by `plan.items-check` through a real Host with the fake Worker. A repository needs no
+ * `.system/items/` (ADR-0049); the plan Task carries the repository's current Items as one context Artifact.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -136,7 +136,7 @@ test('itemf-8: a plan Work on a repository with .system/items/ yields Items that
   assert.equal(badVerified?.verdict, 'fail')
 })
 
-test('new plan Works emit YAML only; absent Item directories refuse and tracked empty directories plan normally', async () => {
+test('new plan Works emit YAML only; a repository with no Item directory and one with an empty tracked directory plan normally', async () => {
   const proposal = VALID_ITEM_YAML('s-2', intentHex)
   const keep = gitRepo({ '.system/items/.gitkeep': '', 'proposed.yaml': proposal })
   const okRun = await system(['work', 'submit', '--workflow', 'plan', '--input', await taskFor('FAKE:outputs FAKE:output-file=proposed.yaml', keep)])
@@ -145,21 +145,14 @@ test('new plan Works emit YAML only; absent Item directories refuse and tracked 
   assert.equal(okWork.state.status, 'succeeded', okWork.state.reason)
   assert.equal(okWork.events.find((e) => e.type === 'verified')?.verdict, 'pass')
 
-  // No Markdown fallback: a repository with only STATUS.md refuses, naming the directory, and starts no Work.
+  // No Markdown fallback: STATUS.md is never read; a repository with only STATUS.md plans as one with no Items (ADR-0049: no directory is required).
   const statusOnly = gitRepo({
     'STATUS.md': '# Project\n\nAim: test\n\n- [ ] s-1 Existing item\n',
-    'proposed-lines.txt': `- [ ] s-2 New item \`README.md\`: "base" Done when: tested (intent: ${intentHex})\n`,
+    'proposed.yaml': proposal,
   })
-  const refused = await system([
-    'work',
-    'submit',
-    '--workflow',
-    'plan',
-    '--input',
-    await taskFor('FAKE:outputs FAKE:output-file=proposed-lines.txt', statusOnly),
-  ])
-  assert.notEqual(refused.status, 0)
-  assert.match(`${refused.stdout}${refused.stderr}`, /\.system\/items\//)
+  const noDir = await system(['work', 'submit', '--workflow', 'plan', '--input', await taskFor('FAKE:outputs FAKE:output-file=proposed.yaml', statusOnly)])
+  assert.equal(noDir.status, 0, noDir.stderr)
+  assert.equal((await show(noDir.stdout.trim())).events.find((e) => e.type === 'verified')?.verdict, 'pass')
 
   // A Task with no base refuses clearly rather than defaulting to status-lines.
   const noBase = (await system(['task', 'new', '--text', 'FAKE:outputs', '--context', intentId])).stdout.trim().split('\n').at(-1)!
@@ -176,9 +169,37 @@ test('i-142: through a real Host, a plan Work refused for its Task names the rea
   assert.match(text(noBaseRun), /the Task has no base repository/)
   assert.doesNotMatch(text(noBaseRun), /is missing at/)
 
-  const noDirectory = gitRepo({ 'README.md': 'x\n' })
-  const noDirRun = await system(['work', 'submit', '--workflow', 'plan', '--input', await taskFor('FAKE:outputs', noDirectory)])
-  assert.notEqual(noDirRun.status, 0)
-  assert.match(text(noDirRun), /the directory \.system\/items\/ is missing at/)
-  assert.doesNotMatch(text(noDirRun), /has no base repository/)
+  // A repository with no `.system/items/` is not refused for it (ADR-0049); only the missing base is.
+  const noDirectory = gitRepo({ 'README.md': 'x\n', 'proposed.yaml': VALID_ITEM_YAML('d-1', intentHex) })
+  const noDirRun = await system(['work', 'submit', '--workflow', 'plan', '--input', await taskFor('FAKE:outputs FAKE:output-file=proposed.yaml', noDirectory)])
+  assert.equal(noDirRun.status, 0, text(noDirRun))
+  assert.doesNotMatch(text(noDirRun), /is missing at/)
+})
+
+test("itemstore-use: through a real Host, a plan Work is admitted on a repository with no .system/items/ and its Worker gets the repository's Items in its Task context", async () => {
+  // A migrated repository whose directory is then removed: its Items live in the Host's store only.
+  const repository = gitRepo({ '.system/items/p-1.yaml': VALID_ITEM_YAML('p-1', intentHex), 'proposed.yaml': VALID_ITEM_YAML('p-2', intentHex) })
+  const migrated = cli.run(['items', 'migrate', '--repo', repository], { terminal: true })
+  assert.equal(migrated.status, 0, migrated.stdout + migrated.stderr)
+  git(repository, 'rm', '--quiet', '-r', '.system/items')
+  git(repository, 'commit', '--quiet', '-m', 'drop the directory')
+  const run = await system(['work', 'submit', '--workflow', 'plan', '--input', await taskFor('FAKE:outputs FAKE:output-file=proposed.yaml', repository)])
+  assert.equal(run.status, 0, run.stderr)
+  const work = await show(run.stdout.trim())
+  assert.equal(work.state.status, 'succeeded', work.state.reason)
+  const host = hostClient({ open: (who, opts) => openCurrent(home, who, opts), err: () => undefined })
+  const record = await host.call('work.show', { workId: run.stdout.trim() })
+  const taskId = (record.events[0] as { input?: string }).input!
+  const task = (await host.call('artifact.show', { id: taskId })) as { envelope: { content: { context?: string[] } } }
+  const texts: string[] = []
+  for (const id of task.envelope.content.context ?? []) {
+    const cat = await system(['artifact', 'cat', id])
+    if (cat.status === 0) texts.push(cat.stdout)
+  }
+  const items = texts.find((t) => /^id: p-1$/m.test(t))
+  assert.ok(items, `expected the Items of the repository in the Task context, got ${JSON.stringify(texts.map((t) => t.slice(0, 40)))}`)
+  assert.deepEqual(
+    parseAllDocuments(items).map((d) => itemSchema.parse(d.toJS()).id),
+    ['p-1'],
+  )
 })

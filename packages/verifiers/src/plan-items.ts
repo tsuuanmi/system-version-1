@@ -1,16 +1,15 @@
 /**
  * `plan.items-check`: verify the `items` output of `plan.yaml` (ADR-0033 decision 6, Item itemf-8; YAML only since Item i-28).
  *
- * At admission, requires a Task whose base commit tracks `.system/items/` (even when it holds only `.gitkeep`) and pins
- * `format: 'item-files'` and the first 12 hex digits of any `intent@1` Artifact in the Task's context; a missing Task, base
- * or directory refuses. At verification, checks that the `items` file Artifact parses in the pinned format: a YAML stream of
+ * At admission, requires a Task with a base repository and pins `format: 'item-files'` and the first 12 hex digits of any
+ * `intent@1` Artifact in the Task's context; a missing Task or base refuses. The base needs no `.system/items/` (ADR-0049, Item i-224:
+ * Items live in the Host's store; the Task's context holds the repository's current Items). At verification, checks that the `items` file Artifact parses in the pinned format: a YAML stream of
  * `itemSchema` documents, with no duplicate IDs, no dependency cycles, and every Item carrying the Intent's 12 hex when one
  * was pinned. Criteria pinned `status-lines` by version 1 still parse (a stored Artifact stays readable), but no Work reaches them:
  * the controller refuses a pin whose version differs from the enabled verifier, so `verify` returns an `error` verdict for them.
  * The line decoder was deleted (AGENTS.md: code nothing reaches is deleted).
  */
 import { describeIssues, type Artifacts } from '@system/artifacts/contract'
-import { git } from '@system/git'
 import type { VerifyResult } from '@system/work'
 import { GIT_TREE_KIND, TASK_KIND, itemSchema, type ItemFile, type VerifierPort } from '@system/work/contract'
 import { parseAllDocuments } from 'yaml'
@@ -39,14 +38,6 @@ export const planItemsCheckSchema = z
     problems: z.array(z.string()),
   })
   .strict()
-
-async function hasItemsDirectory(repository: string, commit: string): Promise<boolean> {
-  const out = await git(repository, ['ls-tree', '-z', commit, '--', '.system/items'])
-  return out
-    .split('\0')
-    .filter(Boolean)
-    .some((entry) => entry.slice(0, entry.indexOf('\t')).split(' ')[1] === 'tree')
-}
 
 function itemCycles(items: readonly ItemFile[]): string[][] {
   const by = new Map(items.map((i) => [i.id, i]))
@@ -119,7 +110,7 @@ export function planItemsCheck(artifacts: Artifacts): VerifierPort {
     async criteria({ name, input }) {
       if (name !== PLAN_ITEMS_CRITERIA) throw new Error(`unknown criteria ${name} for plan.items-check; known: ${PLAN_ITEMS_CRITERIA}`)
       const refuse = (why: string): never => {
-        throw new Error(`plan needs a Task whose base tracks .system/items/ with Item files: ${why}`)
+        throw new Error(`plan needs a Task with a base repository: ${why}`)
       }
       const taskRead = input ? artifacts.get(input) : undefined
       if (!taskRead || taskRead.state !== 'stored' || taskRead.envelope.kind !== TASK_KIND.kind) return refuse('no Task was given')
@@ -127,9 +118,6 @@ export function planItemsCheck(artifacts: Artifacts): VerifierPort {
       if (!task.base) return refuse('the Task has no base repository (give --repo and --ref)')
       const baseRead = artifacts.get(task.base)
       if (baseRead.state !== 'stored' || baseRead.envelope.kind !== GIT_TREE_KIND.kind) return refuse('the Task base is not a stored git tree')
-      const base = baseRead.envelope.content as { repository: string; commit: string }
-      if (!(await hasItemsDirectory(base.repository, base.commit)))
-        return refuse(`the directory .system/items/ is missing at ${base.commit.slice(0, 12)} of ${base.repository}; track it (a .gitkeep is enough)`)
       const format: PlanItemsCriteria['format'] = 'item-files'
       let intent: string | undefined
       for (const id of task.context ?? []) {

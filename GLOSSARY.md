@@ -123,10 +123,10 @@ _Avoid_: result (a Work's), done (an Item's)
 
 **Item**:
 A planned piece of a project's work, with a stable ID in the project's
-status list (`.system/items/<id>.yaml`). An Item can get several Tasks over time (a request rewritten
+status list, kept as `item@1` Artifacts in the Host's store (`item_new`; ADR-0049). An Item can get several Tasks over time (a request rewritten
 after a failure); Works carry them out, and the change that finishes it
 marks it done (a Work that merged, or ended Satisfied, or succeeded on a Workflow
-with no effect step, which merges nothing). The Item's file is the brief: it names its files, its
+with no effect step, which merges nothing). The Item is the brief: it names its files, its
 tests and what shows it is done, and is the Task's instructions.
 _Avoid_: task, ticket, issue, todo
 

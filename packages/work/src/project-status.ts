@@ -21,8 +21,10 @@ export interface ProjectStatusOptions {
   filter?: { state?: 'todo' | 'doing' | 'done'; item?: string }
   /** The live attempts of a Work, for the progress of a `doing` Item. */
   live?: (workId: string) => LiveAttempt[]
-  /** Reads the Item files; default `readStatus` (git). A test replaces it. */
+  /** Reads the Item files; default `readStatus` at the tip. The Host passes its own (`Host.readItems`), which reads a migrated repository from the store. */
   read?: (path: string) => Promise<StatusFile>
+  /** ADR-0049 decision 6c: whether a stored `item@1` Artifact has a `confirmation@1`. Without it no Item awaits one. */
+  confirmed?: (artifact: string) => boolean
   /** The Works a newer release wrote (`WorkService.newer`): their Items are `doing` and each Work is one note. */
   newer?: NewerWork[]
   /** The Items that come after themselves; default `cyclic`. A test counts the calls. */
@@ -74,6 +76,17 @@ async function flagged(status: StatusFile, items: ItemState[], now: number, read
   return out
 }
 
+/** ADR-0049 decision 6c: mark each Item of the store that no Work has taken and whose current version has no confirmation; `status` says it waits. */
+function awaiting(status: StatusFile, items: ItemState[], confirmed: ((artifact: string) => boolean) | undefined): ItemState[] {
+  if (!confirmed || status.source !== 'store') return items
+  return items.map((item) => {
+    const artifact = status.itemArtifacts?.get(item.id)
+    const open = item.state === 'todo' || (item.state === 'doing' && item.workId === undefined)
+    if (artifact === undefined || !open || confirmed(artifact)) return item
+    return { ...item, line: `${item.line}; waits for a confirmation`, awaitsConfirmation: true as const }
+  })
+}
+
 export interface ProjectStatus {
   /** The repository's top level, as the Item files names it. */
   repository: string
@@ -96,12 +109,16 @@ export async function projectStatus(repository: string, options: ProjectStatusOp
   const status = await read(repository)
   const released = await releaseMap(status, records, releaseHolds)
   const context = statusContext(status, records, cyclic, newer)
-  const items = await flagged(status, itemStates(status, status.repository, records, live, filter, claims, released, context), Date.now(), options.readers)
+  const items = awaiting(
+    status,
+    await flagged(status, itemStates(status, status.repository, records, live, filter, claims, released, context), Date.now(), options.readers),
+    options.confirmed,
+  )
   return {
     repository: status.repository,
     items,
     itemList: status.items,
-    notes: [status.note, ...newer.map((w) => `${w.id} needs a newer release`), ...status.problems],
+    notes: [status.note, ...(status.notes ?? []), ...newer.map((w) => `${w.id} needs a newer release`), ...status.problems],
     missing: !!status.missing,
     problems: status.problems,
     readyCount: readyCount(status, status.repository, records, claims, released, context),

@@ -25,8 +25,10 @@ import { batchPattern, parseRepositoryConfig } from './repository.ts'
 import { repoRef } from './refs.ts'
 import { OperatorRecords, recordKind, registerRecordKinds } from './operator-records.ts'
 import { readStatus, type ClaimTable, type GateOptions } from './gate.ts'
+import { ItemStore, itemsRowSchema, type ItemVersion, type ItemsTable } from './item-store.ts'
 import { AnchorError, WorkError } from './errors.ts'
 import { doneWhenFileTests, itemFileAnchorProblems } from './anchors.ts'
+import { noLane, type Lane } from './lane.ts'
 import { Host, type CommandsTable, type HostOptions } from './host.ts'
 import { ITEM_KIND, itemSchema, type Item, type ItemFile } from './item.ts'
 import { DEFAULT_STALL_MINUTES } from './live.ts'
@@ -110,6 +112,8 @@ export const workDomain = defineDomain({
     claims: domainTable(readStored(claimSchema)),
     item_ids: domainTable(readStored(itemIdsSchema)),
     commands: domainTable(readStored(commandSchema)),
+    // ADR-0049: the Items of the Host's store, and one migration marker per repository (item-store.ts)
+    items: domainTable(readStored(itemsRowSchema)),
   },
 })
 
@@ -207,12 +211,20 @@ export const Config: Schema<Config> = Schema.object({
     .description('Approvals through `system mcp` (ADR-0036).'),
 })
 
+/** What `item.new` and `item.update` take beside the Item: the caller (the producer of the Artifact), the commit lane and, for an update, the Artifact the caller read. */
+export interface ItemWriteOptions {
+  caller?: Caller
+  lane?: Lane
+  base?: string
+}
+
 /** What the Host core is built over: the row's own table and specs. */
 interface HostStorage {
   table: GuardedWorkTable
   claims: ClaimTable
   itemIds: ItemIdsTable
   commands: CommandsTable
+  items: ItemsTable
   specs: SpecStore
 }
 
@@ -223,6 +235,8 @@ export class WorkService {
   private readonly artifacts: Artifacts
   private readonly storage: HostStorage
   private readonly config: Config
+  /** The Items of the Host's store (ADR-0049); absent in a service built without storage. */
+  private readonly items: ItemStore | undefined
   /** The operator's records (Intents, Escaped defects, confirmations, release approvals). */
   readonly operatorRecords: OperatorRecords
 
@@ -236,6 +250,7 @@ export class WorkService {
     this.artifacts = artifacts
     this.storage = storage
     this.config = config
+    this.items = storage?.items ? new ItemStore(storage.items, artifacts) : undefined
     this.operatorRecords = new OperatorRecords(artifacts)
   }
 
@@ -249,10 +264,13 @@ export class WorkService {
     home: string,
     options: { releaseHolds?: GateOptions['releaseHolds']; cpuPressure?: PressureReader; logger?: HostOptions['logger'] } = {},
   ): Promise<Host> {
+    // the Host reads Items through the store, not through its table
+    const { items: _table, ...storage } = this.storage
     return Host.start({
       home,
       capabilities: this.capabilities,
-      ...this.storage,
+      ...storage,
+      ...(this.items ? { items: this.items } : {}),
       stallMinutes: this.config.stallMinutes,
       maxCpuPressure: this.config.admission.maxCpuPressure,
       ...(options.cpuPressure ? { cpuPressure: options.cpuPressure } : {}),
@@ -294,20 +312,23 @@ export class WorkService {
   private writing: Promise<unknown> = Promise.resolve()
 
   /**
-   * `item.new` and `item.update` (ADR-0033 decision 5): check `file` against `itemSchema` (the caller did) and its Anchors at the tip of the
-   * integration branch, then write `.system/items/<id>.yaml` into the repository's checkout. It commits and pushes nothing.
+   * `item.new` and `item.update` (ADR-0033 decision 5, ADR-0049): check `file` against `itemSchema` (the caller did) and its Anchors at the tip of the
+   * integration branch. For a migrated repository (its marker row exists) store it as an `item@1` Artifact and point the Item's row at it, in the commit lane
+   * (`options.lane`), the Artifact first (decision 6a); `options.base`, the Artifact the caller read, must still be the row's. Nothing is written into the checkout.
+   * For a repository that is not migrated, write `.system/items/<id>.yaml` into its checkout as before; it commits and pushes nothing.
    * ADR-0041: `item.new` given an Item without `id` gives it `i-<n>`, one more than the highest the repository has had (see `highestItemNumber`).
    */
   async writeItem(
     repository: string,
     file: Omit<ItemFile, 'id'> & { id?: string },
     mode: 'new' | 'update',
-  ): Promise<{ path: string; yaml: string; id: string; warnings: string[] }> {
+    options: ItemWriteOptions = {},
+  ): Promise<{ path: string; yaml: string; id: string; warnings: string[]; artifact?: string }> {
     if (mode === 'update') {
       if (file.id === undefined) throw new WorkError('item.update needs the id of the Item to replace')
-      return this.write(repository, file as ItemFile, mode)
+      return this.write(repository, file as ItemFile, mode, options)
     }
-    const run = this.writing.then(() => this.write(repository, file, mode))
+    const run = this.writing.then(() => this.write(repository, file, mode, options))
     this.writing = run.catch(() => undefined)
     return run
   }
@@ -316,13 +337,36 @@ export class WorkService {
     repository: string,
     given: Omit<ItemFile, 'id'> & { id?: string },
     mode: 'new' | 'update',
-  ): Promise<{ path: string; yaml: string; id: string; warnings: string[] }> {
-    const status = await readStatus(repository, { fetchAfterMs: 0 })
+    options: ItemWriteOptions,
+  ): Promise<{ path: string; yaml: string; id: string; warnings: string[]; artifact?: string }> {
+    const status = await readStatus(repository, { fetchAfterMs: 0, ...(this.items ? { items: this.items } : {}) })
     const key = identityOf(status.repository, (await repoRef(status.repository)).config.remote)
+    const stored = status.source === 'store'
     const id = given.id ?? `i-${(await this.highestItemNumber(status, key)) + 1}`
     const file = { ...given, id } as ItemFile
     const path = `.system/items/${id}.yaml`
     const target = join(status.repository, path)
+    const n = Number(AUTO_ID.exec(id)?.[1] ?? 0)
+    const count = async () => {
+      if (mode === 'new' && !this.storage.itemIds.unreadable(key) && n > (this.storage.itemIds.get(key)?.n ?? 0)) await this.storage.itemIds.put(key, { n })
+    }
+    if (stored) {
+      const listed = status.items.some((i) => i.id === id)
+      if (mode === 'new' && listed) throw new WorkError(`Item ${id} exists already in the store; item.update replaces it`)
+      if (mode === 'update' && !listed) throw new WorkError(`Item ${id} has no version in the store; item.new makes one`)
+      const problems = await anchorProblemsAt(status.repository, status.commit, file)
+      if (problems.length) throw new AnchorError(id, problems)
+      if (!options.caller) throw new WorkError('item.new and item.update of a migrated repository need the caller (the producer of the Artifact)')
+      const caller = options.caller
+      const section = async () => {
+        const done = await this.items!.store(key, file, { type: 'operator', ref: caller.operatorId }, mode, options.base)
+        await count()
+        return done
+      }
+      const done = await (options.lane ?? noLane)(`item.${mode} ${id}`, section)
+      return { path: `store:${id}`, yaml: stringifyYaml(file), id, warnings: this.overlapWarnings(status, file), artifact: done.artifact }
+    }
+    if (options.base !== undefined) throw new WorkError('base is the Artifact of an Item in the store; this repository is not migrated (system items migrate)')
     const listed = status.items.some((i) => i.id === id)
     if (mode === 'new' && (listed || existsSync(target))) throw new WorkError(`Item ${id} exists already (${path} on ${status.ref}); item.update replaces it`)
     if (mode === 'update' && !status.itemFiles?.has(id) && !existsSync(target)) throw new WorkError(`Item ${id} has no file ${path}; item.new makes one`)
@@ -331,9 +375,46 @@ export class WorkService {
     const yaml = stringifyYaml(file)
     await mkdir(dirname(target), { recursive: true })
     await writeFile(target, yaml)
-    const n = Number(AUTO_ID.exec(id)?.[1] ?? 0)
-    if (mode === 'new' && !this.storage.itemIds.unreadable(key) && n > (this.storage.itemIds.get(key)?.n ?? 0)) await this.storage.itemIds.put(key, { n })
-    return { path, yaml, id, warnings: await this.overlapWarnings(status, file) }
+    await count()
+    return { path, yaml, id, warnings: this.overlapWarnings(status, file) }
+  }
+
+  /**
+   * `items.migrate` (ADR-0049 decision 7): store each Item file at the fetched tip as an `item@1` Artifact and a row, then the repository's marker, in the
+   * commit lane. A repository that has its marker is left as it is; an ID whose row holds different content is refused, with nothing written.
+   */
+  async migrateItems(
+    repository: string,
+    caller: Caller,
+    lane: Lane = noLane,
+  ): Promise<{ repository: string; commit: string; items: number; stored: number; already: boolean }> {
+    if (!this.items) throw new WorkError('this Host has no Item store')
+    const status = await readStatus(repository, { fetchAfterMs: 0 })
+    if (status.missing) throw new WorkError(`${status.problems[0]?.split(';')[0]}; nothing to migrate`)
+    if (status.fileProblems?.length) throw new WorkError(`${status.fileProblems.join('; ')}; fix or remove the files first, nothing is migrated`)
+    const key = identityOf(status.repository, (await repoRef(status.repository)).config.remote)
+    const done = await lane(`items.migrate ${key}`, () =>
+      this.items!.migrate(key, status.itemFiles ?? new Map(), status.commit, { type: 'operator', ref: caller.operatorId }),
+    )
+    return { repository: status.repository, ...done }
+  }
+
+  /** `items.show`: an Item's current YAML, from the store for a migrated repository, else from the tip. */
+  async showItem(repository: string, id: string): Promise<{ id: string; source: 'store' | 'tip'; artifact?: string; yaml: string }> {
+    const status = await readStatus(repository, { ...(this.items ? { items: this.items } : {}) })
+    const file = status.itemFiles?.get(id)
+    if (!file) throw new WorkError(`Item ${id} has no version in ${status.source === 'store' ? "the Host's store" : `${status.ref} of ${status.repository}`}`)
+    const artifact = status.itemArtifacts?.get(id)
+    return { id, source: status.source ?? 'tip', ...(artifact ? { artifact } : {}), yaml: stringifyYaml(file) }
+  }
+
+  /** `items.history`: the versions of an Item of a migrated repository, oldest first, with producer and time. */
+  async itemHistory(repository: string, id: string): Promise<{ id: string; versions: ItemVersion[] }> {
+    const status = await readStatus(repository, { ...(this.items ? { items: this.items } : {}) })
+    if (status.source !== 'store' || !this.items)
+      throw new WorkError(`${status.repository} is not migrated: the history of ${id} is in its git history (system items migrate)`)
+    const key = identityOf(status.repository, (await repoRef(status.repository)).config.remote)
+    return { id, versions: this.items.history(key, id) }
   }
 
   /**
@@ -342,13 +423,15 @@ export class WorkService {
    */
   private overlapWarnings(status: Awaited<ReturnType<typeof readStatus>>, file: ItemFile): string[] {
     const known = new Map<string, ItemFile>(status.itemFiles ?? [])
+    const stored = status.source === 'store'
     // done as `status` derives it (a merged Work, Satisfied, no change, or the hand mark), from the same function
     const records = [...this.storage.table.keys()].flatMap((key) => this.storage.table.get(key) ?? [])
     const works = statusContext(status, records).works
     const doneIds = new Set(status.items.filter((i) => isDone(i, works({ id: i.id, repository: status.repository }))).map((i) => i.id))
     for (const id of doneIds) known.delete(id)
     const dir = join(status.repository, '.system', 'items')
-    if (existsSync(dir))
+    // a migrated repository's checkout is never read (ADR-0049)
+    if (!stored && existsSync(dir))
       for (const name of readdirSync(dir).filter((f) => f.endsWith('.yaml'))) {
         const id = name.slice(0, -'.yaml'.length)
         if (doneIds.has(id)) continue
@@ -395,7 +478,7 @@ export class WorkService {
       )
     const ids: string[] = [...status.items.map((i) => i.id), ...(status.itemFiles?.keys() ?? [])]
     const dir = join(status.repository, '.system', 'items')
-    if (existsSync(dir))
+    if (status.source !== 'store' && existsSync(dir))
       ids.push(
         ...readdirSync(dir)
           .filter((f) => f.endsWith('.yaml'))
@@ -458,10 +541,11 @@ export class WorkService {
       // Every Worker is told the Item's line, so an Item without one is refused here.
       if (!repository) throw new WorkError(`Item ${item} needs a repository: its file is read from .system/items/ of its integration branch`)
       // carrybase-3: a fresh read (the Gate's reuse of a fetch would start the Item without another Item's merge); line and base stay one commit.
-      const status = await readStatus(repository, { fetchAfterMs: 0 })
+      const status = await readStatus(repository, { fetchAfterMs: 0, ...(this.items ? { items: this.items } : {}) })
       if (status.missing) throw new WorkError(`${status.problems[0]}`)
       const line = status.items.find((i) => i.id === item)
       const itemFile = status.itemFiles?.get(item)
+      const storedArtifact = status.itemArtifacts?.get(item)
       if (!line || !itemFile)
         throw new WorkError(`Item ${item} has no file .system/items/${item}.yaml on ${status.ref} of ${status.repository}; add the file first`)
       if (line.branch !== undefined) {
@@ -500,16 +584,19 @@ export class WorkService {
       if (line.after?.length) carried = this.afterResults(status.items, line.after, status.repository)
       {
         // ADR-0033 decision 6: the Task of a file Item carries its `item@1` Artifact (at the commit it was read at) and its YAML in instructions.
-        itemArtifact = (
-          await this.artifacts.put({
-            ...ITEM_KIND,
-            content: itemFile,
-            ...(status.commit ? { subject: { type: 'git-commit', ref: status.commit } } : {}),
-            classification: 'local-private',
-            producer,
-          })
-        ).id
-        instructions = `Carry out Item ${item} (.system/items/${item}.yaml):\n\n${stringifyYaml(itemFile).trimEnd()}`
+        // ADR-0049: for a migrated repository the Task carries the Artifact the Item's row points at (its base is still the integration tip).
+        itemArtifact =
+          storedArtifact ??
+          (
+            await this.artifacts.put({
+              ...ITEM_KIND,
+              content: itemFile,
+              ...(status.commit ? { subject: { type: 'git-commit', ref: status.commit } } : {}),
+              classification: 'local-private',
+              producer,
+            })
+          ).id
+        instructions = `Carry out Item ${item} (${storedArtifact ? `of the Host's store, ${storedArtifact}` : `.system/items/${item}.yaml`}):\n\n${stringifyYaml(itemFile).trimEnd()}`
       }
       if (carried.length) {
         // i-13: one line for each such Item, so the Worker knows which report belongs to which Item; the Artifacts join `context` below.
@@ -548,6 +635,29 @@ export class WorkService {
       ).id
     }
     if (itemArtifact && !context.includes(itemArtifact)) context = [...context, itemArtifact]
+    // ADR-0049 (Item i-224): a plan Task (a repository, an Intent in its context, no Item) carries the repository's current Items as one YAML stream, since
+    // the Worker cannot see the Host's store and `.system/items/` may not exist.
+    if (
+      repository &&
+      !item &&
+      context.some((id) => {
+        const read = this.artifacts.get(id)
+        return read.state === 'stored' && read.envelope.kind === recordKind('intent').kind
+      })
+    ) {
+      const status = await readStatus(repository, { ...(this.items ? { items: this.items } : {}) })
+      const files = [...(status.itemFiles?.values() ?? [])]
+      const text = files.length ? files.map((f) => stringifyYaml(f)).join('---\n') : '# no Items\n'
+      const stored = await this.artifacts.putBytes({
+        kind: 'file',
+        schemaVersion: 1,
+        data: Buffer.from(text),
+        mediaType: 'application/yaml',
+        classification: 'local-private',
+        producer,
+      })
+      context = [...context, stored.id]
+    }
     for (const c of carried) for (const [, id] of c.results) if (!context.includes(id)) context = [...context, id]
     if (intent && !context.includes(intent)) context = [...context, intent]
     const task = await this.artifacts.put({
@@ -611,10 +721,9 @@ export function specStore(artifacts: Artifacts, dispose?: (() => void)[]): SpecS
       }
       const entryTests = config?.entryTests ?? []
       if (!entryTests.length) return []
-      // The Item as the Task's base holds it: its file. A base without one (an old STATUS.md base) names no tests; STATUS.md is never read.
-      const file = await readAt(repository, base, `.system/items/${task.item}.yaml`)
-      const parsed = file === undefined ? undefined : itemSchema.safeParse(parseYaml(file))
-      const named = parsed?.success ? doneWhenFileTests(parsed.data, entryTests) : []
+      // ADR-0049: the Item as the Task carries it, its item@1 Artifact. A Task stored before the move has none for its Item, and names no tests.
+      const carried = (task.context ?? []).map((c) => artifacts.content<ItemFile>(c, ITEM_KIND.kind)).find((i) => i?.id === task.item)
+      const named = carried ? doneWhenFileTests(carried, entryTests) : []
       if (!named.length) return []
       const touched = new Set((await git(repository, ['diff', '--name-only', '--no-renames', '-z', base, tree.commit])).split('\0'))
       return named.filter((path) => !touched.has(path))
@@ -679,6 +788,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const claims = readable(domain.table('claims') as never) as unknown as ClaimTable
   const itemIds = readable(domain.table('item_ids') as never) as unknown as ItemIdsTable
   const commands = readable(domain.table('commands') as never) as unknown as CommandsTable
+  const items = readable(domain.table('items') as never) as unknown as ItemsTable
   const specs = specStore(artifacts, dispose)
   ctx.effect(
     () => () => {
@@ -687,5 +797,5 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     'work kinds',
   )
   ctx.provide('capabilities', capabilities)
-  ctx.provide('work', new WorkService(capabilities, artifacts, { table, claims, itemIds, commands, specs }, config))
+  ctx.provide('work', new WorkService(capabilities, artifacts, { table, claims, itemIds, commands, items, specs }, config))
 }

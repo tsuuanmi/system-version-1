@@ -23,7 +23,8 @@ import {
   type WorkTable,
 } from './controller.ts'
 import { WorkError } from './errors.ts'
-import { ItemGate, type ClaimTable, type GateOptions } from './gate.ts'
+import { ItemGate, readStatus, type ClaimTable, type GateOptions, type StatusFile } from './gate.ts'
+import type { ItemSource } from './item-store.ts'
 import { acquireHostLock, type HostLock } from './host-lock.ts'
 import { CLOCKS } from './clocks.ts'
 import { commitLane, type Lane } from './lane.ts'
@@ -44,6 +45,8 @@ export interface HostOptions {
   commands?: CommandsTable
   /** Reads a repository's Items (`.system/items/`) for the Item gate; default git (a test replaces it). */
   readStatus?: GateOptions['readStatus']
+  /** The Items of the store (ADR-0049): a repository with its marker is read from it, by `readItems` and by the Item gate. */
+  items?: ItemSource
   /** Whether a merge commit is in the running release of a repository, for an Item's `released` list. */
   releaseHolds?: GateOptions['releaseHolds']
   specs: SpecStore
@@ -96,6 +99,8 @@ export class Host {
   }
   /** Whether an Item may get a Task, a Claim or a Work. */
   readonly gate: ItemGate
+  /** A repository's Items as `status` shows them: from the store when it is migrated, else from `.system/items/` at the tip (ADR-0049). */
+  readonly readItems: (path: string) => Promise<StatusFile>
   private readonly lock: HostLock
   private readonly lane: Lane
   /** The lane sections that run now: one at a time, so at most one. */
@@ -118,6 +123,7 @@ export class Host {
     this.lock = lock
     this.commandRows = options.commands
     this.logger = options.logger
+    this.readItems = (path) => readStatus(path, { items: options.items })
     const sequence = commitLane()
     // A closed Host writes nothing more, even for an attempt that was still running.
     const quietMs = options.laneQuietMs ?? CLOCKS.laneQuietMs
@@ -152,7 +158,7 @@ export class Host {
       records: () => c.list(),
       newer: () => options.table.newer?.() ?? [],
       claims: options.claims,
-      readStatus: options.readStatus,
+      readStatus: options.readStatus ?? this.readItems,
       commitOf: options.specs.commitOf?.bind(options.specs),
       releaseHolds: options.releaseHolds,
     })
@@ -303,6 +309,11 @@ export class Host {
         return this.controller.admit(admission, { workId, command, decide })
       })
     })
+  }
+
+  /** Run `section` in the commit lane, one at a time with every other write (the store of Items, ADR-0049 decision 6a). */
+  exclusive<T>(name: string, section: () => Promise<T>): Promise<T> {
+    return this.lane(name, section)
   }
 
   /** Claim an Item for a session before it submits a Work for it. */

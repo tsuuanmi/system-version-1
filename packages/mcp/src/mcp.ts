@@ -128,6 +128,8 @@ Steps (the tools may be shown as status, item_claim, task_new, work_submit, with
    files the Worker reads first); Tests to add or update; Invariants not to
    change; Out of scope; Done when (what shows it is finished).
    \`item_new\` gives an Item without \`id\` the next \`i-<n>\`: leave \`id\` out.
+   In a repository migrated to the Host's store (\`system items migrate\`) \`item_new\` and \`item_update\`
+   take effect at once and commit nothing; \`item_update\` takes the \`base\` Artifact you read (\`items_show\`).
    Read the skill \`item-line\` before writing or rewriting an Item line
    (system init and system update
    install it): a claim about the code rests on an
@@ -171,7 +173,7 @@ Bootstrap of a new repository (you do this, there is no script)
 2. Ask the operator before creating the integration branch (\`dev\`) from the release branch (\`main\`).
 3. The first \`.system/checks.yaml\` is a direct commit on \`dev\` that the operator reviews: admission
    refuses a Work without one.
-4. Write the Items as files, \`.system/items/<id>.yaml\` (the tool \`item_new\`), and commit them on \`dev\` before the push.
+4. Create the Items with the tool \`item_new\`: the Host stores each at once and nothing is committed (push \`dev\` first: its Anchors are checked at the pushed tip).
 5. Run \`system bootstrap check\` until it passes. If AGENTS.md is missing, write it from
    section 9, "Repository profile and agent
    contract", of ~/.system/current/docs/governance/documentation-architecture.md.

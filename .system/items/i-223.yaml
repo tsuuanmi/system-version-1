@@ -44,7 +44,16 @@ goal: "ADR-0049 (accepted 2026-12-16), decisions 2 to 7 with 6a and 6b (amended
   instead of its absence from help. (c) Every new file under packages/*/src that
   defines a stored schema (the items table, the marker) is added to the `paths`
   of the `upgrade` check in .system/checks.yaml (checks-paths-guard), and the
-  upgrade rehearsal passes: the previous release must still open the store."
+  upgrade rehearsal passes: the previous release must still open the store.
+  Notes from the third Work (work:ae64e95e, failed at integrate.checks,
+  2026-12-16; its last change sha256:8a6103ff5d5d may be a starting point): (d)
+  every new Host operation and `system` command (items.migrate, items.show,
+  items.history, the update command) is driven by name from a smoke file through
+  a real Host (packages/testing/tests/entry-coverage.test.ts); none is added to
+  entry-exemptions.json; (e) the params of items.migrate declare `commandId`
+  like the other `once` rows, so the smoke test that passes one typechecks; run
+  `corepack pnpm typecheck` and the unit tests of packages/testing before
+  finishing."
 anchors:
   - path: packages/work/src/index.ts
     excerpt: "    item_ids: domainTable(readStored(itemIdsSchema)),"
@@ -79,6 +88,9 @@ files:
     why: the upgrade check selects the new stored-schema files
   - path: packages/testing/smoke/items-migrate.test.ts
     why: the retired STATUS.md migrate test becomes the test of the new migrate
+  - path: packages/testing/tests/entry-coverage.test.ts
+    why: "must pass: each new operation and command driven by a smoke file (no new
+      exemption)"
 tests:
   - path: packages/testing/smoke/items-store.test.ts
     name: "itemstore: through a real Host, item.new makes an Item Ready in system
