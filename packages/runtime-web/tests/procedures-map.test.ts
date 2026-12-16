@@ -126,6 +126,35 @@ describe('the bindings of a map', () => {
   })
 })
 
+describe('the stream section of a map', () => {
+  const STREAM = `stream:
+  response: { url: '/answer\\\\?', method: POST }
+  framing: length-prefixed-json
+  payload: [0, 2]
+  encoding: base64-protobuf
+  fields: { answer: '2.7.1.4.4.5.2.1', conversation: '1.2' }`
+  const v15 = (section: string): string => withSection(section).replace('ui-map@1.10', 'ui-map@1.15')
+
+  it('webstream-1: a ui-map@1.15 map with a stream section loads and binds as the same map without it', () => {
+    const plain = loadUiMap(v15(''))
+    const map = loadUiMap(v15(STREAM))
+    assert.equal(map.stream?.fields.answer, '2.7.1.4.4.5.2.1')
+    assert.equal(map.stream?.framing, 'length-prefixed-json')
+    assert.equal(plain.stream, undefined)
+    assert.deepEqual(bindingProblems(map), bindingProblems(plain))
+    assert.deepEqual(bindings(map), bindings(plain))
+  })
+
+  it('webstream-1: a stream section without fields.answer, or with an unknown framing or encoding, does not load and names the section', () => {
+    assert.throws(
+      () => loadUiMap(v15(STREAM.replace("fields: { answer: '2.7.1.4.4.5.2.1', conversation: '1.2' }", 'fields: { conversation: "1.2" }'))),
+      /stream\/fields/,
+    )
+    assert.throws(() => loadUiMap(v15(STREAM.replace('length-prefixed-json', 'ndjson'))), /stream\/framing/)
+    assert.throws(() => loadUiMap(v15(STREAM.replace('base64-protobuf', 'json'))), /stream\/encoding/)
+  })
+})
+
 describe('whether a page is at the Site', () => {
   it('compares origins, not the start of a string', () => {
     assert.equal(atOrigin('https://chatgpt.com/c/1', 'https://chatgpt.com'), true)
