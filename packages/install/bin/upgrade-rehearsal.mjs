@@ -86,8 +86,20 @@ async function releaseRef(names) {
   throw new Failed(`no last release to rehearse from: none of ${refs.join(', ')} names a commit in this clone (pass --release <ref>)`)
 }
 
-/** The commit under check, with each check's `run` replaced (see the header); a commit of the repository's own objects, in a scratch index. */
-function rehearsalCommit(scratch) {
+/**
+ * N-1 (removed by the release after the first one whose afterInstall `status` check reads `source` "store", ADR-0049): the revert runs the last
+ * release's own afterInstall checks, so a last release whose `status` check does not read the store is neither migrated nor given a tip without `.system/items/`.
+ */
+function readsStore(last) {
+  const file = parse(git('show', `${last}:.system/checks.yaml`))
+  return (file.afterInstall ?? []).some((check) => check.name === 'status' && String(check.run).includes('"store"'))
+}
+
+/**
+ * The commit under check, with each check's `run` replaced (see the header); it also has the last release's commit as a parent, so the install's
+ * unforced `git fetch origin dev:refs/remotes/origin/dev` advances the `dev` that the last release's commit was published as (a fast-forward, as the operator's
+ * dev is). A commit of the repository's own objects, in a scratch index. */
+function rehearsalCommit(scratch, last, keepItemsDirectory) {
   const named = option('--commit')
   const head = git('rev-parse', 'HEAD')
   const index = { ...process.env, GIT_INDEX_FILE: join(scratch, 'index') }
@@ -99,6 +111,10 @@ function rehearsalCommit(scratch) {
   if (key) file.checks[0][key] = 1
   const blob = sh('git', ['hash-object', '-w', '--stdin'], { input: stringify(file) })
   gitIn(repo, index, 'update-index', '--cacheinfo', `100644,${blob},.system/checks.yaml`)
+  if (keepItemsDirectory) {
+    const empty = sh('git', ['hash-object', '-w', '--stdin'], { input: '' })
+    gitIn(repo, index, 'update-index', '--add', '--cacheinfo', `100644,${empty},.system/items/.gitkeep`)
+  }
   const tree = gitIn(repo, index, 'write-tree')
   const env = {
     ...process.env,
@@ -107,7 +123,7 @@ function rehearsalCommit(scratch) {
     GIT_COMMITTER_NAME: 'rehearsal',
     GIT_COMMITTER_EMAIL: 'rehearsal@localhost',
   }
-  return gitIn(repo, env, 'commit-tree', tree, '-p', named ?? head, '-m', 'upgrade rehearsal: the commit under check')
+  return gitIn(repo, env, 'commit-tree', tree, '-p', named ?? head, '-p', last, '-m', 'upgrade rehearsal: the commit under check')
 }
 
 /** Run `system host --supervise` of the install; resolves once the Host listens. */
@@ -139,7 +155,7 @@ async function rehearse(scratch) {
   const releaseBranch = names.releaseBranch
   const ref = await releaseRef(names)
   const old = git('rev-parse', ref)
-  const next = rehearsalCommit(scratch)
+  const next = rehearsalCommit(scratch, old, !readsStore(old))
   log(`the last release is ${ref} ${old.slice(0, 12)}; the commit under check, as rehearsed, ${next.slice(0, 12)}`)
   const origin = join(scratch, 'origin.git')
   const install = join(scratch, 'i')
@@ -214,7 +230,37 @@ async function rehearse(scratch) {
   const host = startHost(cli, env)
   try {
     await host.listening
-    log("the last release's Host is up; publishing the commit under check as the release and integration branches of the local origin")
+    log("the last release's Host is up; migrating the install's repository to its store, as the operator's Host does (ADR-0049)")
+    // The operator's repository is migrated, so the update runs on one: the last release's commit is the integration branch's tip while the
+    // last release's Host migrates `<install>/source` over the operator socket (as the defect.add step below connects), when it serves items.migrate.
+    git('-c', 'core.hooksPath=/dev/null', 'push', '-q', '--force', origin, `${old}:${names.localRef(names.integrationBranch)}`)
+    const lastProtocol = join(release, 'packages', 'host-protocol', 'lib')
+    const migrated = !readsStore(old)
+      ? { status: 0, stdout: 'skipped-status' }
+      : spawnSync(
+          process.execPath,
+          [
+            '--input-type=module',
+            '-e',
+            `const { connectHello, VERSION } = await import(${JSON.stringify(pathToFileURL(join(lastProtocol, 'index.js')).href)})
+const { operatorSocketPath } = await import(${JSON.stringify(pathToFileURL(join(lastProtocol, 'socket.js')).href)})
+const { operations } = await import(${JSON.stringify(pathToFileURL(join(lastProtocol, 'operations.js')).href)})
+if (!Object.hasOwn(operations({}), 'items.migrate')) { console.log('skipped'); process.exit(0) }
+const client = await connectHello(operatorSocketPath(process.env.DSH_HOME), { version: VERSION, caller: { type: 'human', operatorId: 'rehearsal' } })
+const done = await client.call('items.migrate', { repository: process.argv[1], commandId: 'rehearsal-items-migrate' })
+client.close()
+console.log(done.items)`,
+            join(install, 'source'),
+          ],
+          { env, encoding: 'utf8' },
+        )
+    if (migrated.status !== 0)
+      throw new Failed(`the last release's Host could not migrate the install's repository:\n${migrated.stderr.trim().split('\n').slice(-4).join('\n')}`)
+    if (migrated.stdout.trim() === 'skipped-status')
+      log("skipped: the last release's afterInstall status check does not read the Host's store, and the revert runs it (its tip keeps `.system/items/`)")
+    else if (migrated.stdout.trim() === 'skipped') log("skipped: the last release's Host does not serve items.migrate")
+    else log(`ok: the last release's Host migrated the install's repository to its store (${migrated.stdout.trim()} Items)`)
+    log('publishing the commit under check as the release and integration branches of the local origin')
     const branches = [...new Set([releaseBranch, names.integrationBranch])]
     git('-c', 'core.hooksPath=/dev/null', 'push', '-q', '--force', origin, ...branches.map((b) => `${next}:${names.localRef(b)}`))
     const updateWith = (extra) =>

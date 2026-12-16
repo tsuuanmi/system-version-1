@@ -230,7 +230,7 @@ evidence for it, not proof.
 | Concept | Recorded as | Made by | Built |
 |---|---|---|---|
 | Intent | `intent@1` Artifact | a caller, settled with the Operator | yes |
-| Item | an `item@1` Artifact in the Host's store, one row per Item naming its current version (ADR-0049; a repository not yet migrated keeps `.system/items/<id>.yaml`), ID from the Host ([ADR-0041](../decisions/ADR-0041-the-host-allocates-item-ids.md)) | a caller | yes |
+| Item | an `item@1` Artifact in the Host's store, one row per Item naming its current version (ADR-0049), ID from the Host ([ADR-0041](../decisions/ADR-0041-the-host-allocates-item-ids.md)) | a caller | yes |
 | Task | immutable record; an Item's file is its instructions | a caller | yes |
 | Work | [Work record](work-record.md), pinned Workflow | the Host, on a caller's submit ([ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md)) | yes |
 | Attempt | the Work's history, an Attempt log Artifact | the Host, on one Worker | yes |

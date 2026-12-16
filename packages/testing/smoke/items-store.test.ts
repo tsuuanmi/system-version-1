@@ -115,6 +115,30 @@ test("itemstore: system items migrate stores the tip's Item files once, a second
   assert.doesNotMatch(shown.stdout, /b-2\.yaml: .*differs/)
 })
 
+test('itemstore-dropfiles: through a real Host, a migrated repository whose tip then deletes .system/items/ keeps its Items from the store, status shows no drift note and no missing directory, and task.new --item still works', async () => {
+  const dropped = realpathSync(mkdtempSync(join(home, 'dropped-')))
+  gitIn(dropped, ['init', '--quiet', '-b', 'dev'])
+  writeFileSync(join(dropped, 'README.md'), 'smoke test\n')
+  mkdirSync(join(dropped, '.system', 'items'), { recursive: true })
+  writeFileSync(join(dropped, '.system', 'items', 'd-1.yaml'), stringify(itemOf('d-1', 'Kept in the store')))
+  gitIn(dropped, ['add', '.'])
+  gitIn(dropped, ['commit', '--quiet', '-m', 'init'])
+  const done = migrate(dropped)
+  assert.equal(done.status, 0, done.stdout + done.stderr)
+  gitIn(dropped, ['rm', '-rq', '.system/items'])
+  gitIn(dropped, ['commit', '--quiet', '-m', 'drop the Item files'])
+  assert.equal(gitIn(dropped, ['ls-tree', '-r', '--name-only', 'HEAD', '.system/items']).trim(), '')
+  const shown = cli.run(['status', '--repo', dropped])
+  assert.equal(shown.status, 0, shown.stderr)
+  assert.match(shown.stdout, /d-1 Kept in the store - todo/)
+  assert.match(shown.stdout, /note: .*store.*marker/)
+  assert.doesNotMatch(shown.stdout, /differs|missing|no \.system\/items/)
+  const json = JSON.parse(cli.run(['status', '--repo', dropped, '--json']).stdout) as { source?: string }
+  assert.equal(json.source, 'store')
+  const task = await host.call('task.new', { instructions: 'x', repository: dropped, item: 'd-1' })
+  assert.match(task.task, /^sha256:/)
+})
+
 test('itemstore: items.show and items.history answer through a real Host, items update adds a version, and items.migrate is refused to an agent caller', async () => {
   const shown = await host.call('items.show', { repository: project, item: 'a-1' })
   assert.equal(shown.source, 'store')

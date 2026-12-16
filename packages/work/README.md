@@ -123,7 +123,7 @@ A Worker attempt is not an external effect; external effects are never re-run bl
 ### Input kinds
 
 [src/kinds.ts](src/kinds.ts): `task@1` (`instructions`, optional `base`, optional `context`: Artifacts the Worker
-reads as data, also listed as the task's inputs, optional `item`: the Item of the repository's `.system/items/`; i-13: the Task of an Item also carries, in `context` and by one line each in its instructions, the results of the Items it names directly in `after` that a succeeded Work on a Workflow with no effect step finished) and
+reads as data, also listed as the task's inputs, optional `item`: an Item of the repository (the Host's store); i-13: the Task of an Item also carries, in `context` and by one line each in its instructions, the results of the Items it names directly in `after` that a succeeded Work on a Workflow with no effect step finished) and
 `git-tree@1` (`repository`, `commit`, `tree`, `parent`), registered by this row.
 
 [src/operator-records.ts](src/operator-records.ts): the operator's records: `intent@1` (`title`, Markdown `body`, optional `supersedes`: a stored `intent@1`), what the operator settled with a
@@ -227,7 +227,6 @@ every Work-changing decision through a commit lane.
 | [`src/workflow-files.ts`](src/workflow-files.ts) | `@system/work/workflow-files`: `readWorkflowFile` (a Workflow file, or the bare name of a bundled one from `@system/workflows`, with the Sub-workflow files it uses, as a caller sends them) and `usedFiles`. |
 | [`src/item.ts`](src/item.ts) | `item@1` (`itemSchema`, ADR-0033): the schema of an Item file, and `itemJsonSchema`. Nothing reads Item files yet (itemf-2). `newItemSchema` is the parameter of `item.new`: `item@1` with `id` optional (ADR-0041). `item.new` and `item.update` return `warnings` (i-2): one string for each other not-done Item whose `files` share a path with the written Item (`./` normalised) and that is neither before nor after it through `after`; advice only, the file is written as without it. |
 | [`bin/item-schema.ts`](bin/item-schema.ts) | Writes `.system/item.schema.json` from `itemSchema` (`--check` compares); `tests/item.test.ts` keeps it equal. |
-| [`bin/check-items.ts`](bin/check-items.ts) | Validates `.system/items/*.yaml` by hand; no longer a check (ADR-0049) (see [bin/README.md](bin/README.md)). |
 
 ### Under the Host
 

@@ -36,7 +36,7 @@ describe('the hook runs the checks', () => {
     stub(
       nodeDir,
       'node',
-      `case "$1" in *check-items.ts) echo "check-items base=$SYSTEM_CHECK_BASE" >> "$UNITLOG";; esac\ncase "$1" in *unit-affected.ts|*lint-affected.ts) echo "$*" >> "$UNITLOG"; case "$1" in *"/$FAIL.ts") [ -n "$FAIL" ] && exit 1;; esac; exit 0;; esac\n${check}`,
+      `case "$1" in *unit-affected.ts|*lint-affected.ts) echo "$*" >> "$UNITLOG"; case "$1" in *"/$FAIL.ts") [ -n "$FAIL" ] && exit 1;; esac; exit 0;; esac\n${check}`,
     )
     stub(nodeDir, 'corepack', `case "$*" in *"pnpm build"*|*"pnpm typecheck"*) [ -n "$UNITLOG" ] && echo "corepack $*" >> "$UNITLOG";; esac\n${check}`) // corepack is run beside the chosen Node, not from PATH (Item ns-2)
     const remote = join(root, 'remote.git')
@@ -123,14 +123,12 @@ describe('the hook runs the checks', () => {
     const r = pushUnits()
     assert.equal(r.status, 0, r.stderr)
     const head = sh(repo, 'git', ['rev-parse', 'HEAD']).stdout.trim()
-    assert.equal(unitLog().length, 5)
-    // Item cistatus-1: the Item check gets the base, so the Anchor rule runs on the push.
-    assert.equal(unitLog()[0], 'check-items base=origin/dev')
-    assert.equal(unitLog()[1], 'corepack pnpm build')
-    assert.equal(unitLog()[2], 'corepack pnpm typecheck')
-    assert.match(unitLog()[3]!, new RegExp(`unit-affected\\.ts --base origin/dev --head ${head}$`))
+    assert.equal(unitLog().length, 4)
+    assert.equal(unitLog()[0], 'corepack pnpm build')
+    assert.equal(unitLog()[1], 'corepack pnpm typecheck')
+    assert.match(unitLog()[2]!, new RegExp(`unit-affected\\.ts --base origin/dev --head ${head}$`))
     // A hand push skips the pull_request tier, where the `lint` check runs.
-    assert.match(unitLog()[4]!, new RegExp(`lint-affected\\.ts --base origin/dev --head ${head}$`))
+    assert.match(unitLog()[3]!, new RegExp(`lint-affected\\.ts --base origin/dev --head ${head}$`))
   })
 
   test('a push to dev builds before the affected unit tests, and a failing build refuses the push, naming it', () => {
