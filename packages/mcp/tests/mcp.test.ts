@@ -249,7 +249,9 @@ test('item_claim accepts commandId through MCP and status reports the claim', { 
   const claimed = await call(client, 'item.claim', { repository: project, item: 'p-2', commandId: 'c-mcp' })
   assert.equal(claimed.error, undefined, claimed.error)
   assert.equal(claimed.value.who, 'o1')
-  assert.match(((await call(client, 'status', { repository: project, item: 'p-2' })).value as string[])[0]!, /doing: claimed by o1 since/)
+  const shown = await call(client, 'status', { repository: project, item: 'p-2' })
+  assert.equal(shown.error, undefined, shown.error)
+  assert.match((shown.value as string[])[0]!, /doing: claimed by o1 since/)
 })
 
 test('work.submit runs the Work unless run is false; work.list shows an unrun Work as admitted, not running', { timeout: 120_000 }, async () => {
@@ -609,7 +611,7 @@ test('the bootstrap steps cite a section that exists in documentation-architectu
   assert.match(INSTRUCTIONS, /section 9, "Repository profile and agent\s+contract"/)
   assert.match(INSTRUCTIONS, /system bootstrap plan --repo <path>/)
   assert.match(INSTRUCTIONS, /system bootstrap check/)
-  assert.match(INSTRUCTIONS, /\.system\/items\//)
+  assert.doesNotMatch(INSTRUCTIONS, /\.system\/items\//, "Items are in the Host's store (ADR-0049)")
   assert.match(INSTRUCTIONS, /item_new/)
   assert.doesNotMatch(INSTRUCTIONS, /STATUS\.md/)
   assert.match(INSTRUCTIONS, /Only a human approves/)
@@ -781,8 +783,8 @@ test('a list whose Host answers within connectRetryMs is complete in the first a
   }
 })
 
-/** A raw `system mcp` over stdio on a Host whose `work.submit` waits for `release()`: the SDK client cannot offer the Tasks extension. */
-async function heldSubmit() {
+/** A raw `system mcp` over stdio on a Host whose `work.submit` (or `gated`) waits for `release()`: the SDK client cannot offer the Tasks extension. */
+async function heldSubmit(gated: 'work.submit' | 'work.show' = 'work.submit') {
   const dir = mkdtempSync('/tmp/sm-held-')
   mkdirSync(join(dir, 'system'))
   mkdirSync(join(dir, 'data'))
@@ -793,8 +795,13 @@ async function heldSubmit() {
   const gate = new Promise<void>((resolve) => {
     release = resolve
   })
-  const submit = methods['work.submit']
-  const held = { ...methods, 'work.submit': { ...submit, handler: async (h: any, p: unknown, c: any) => (await gate, submit.handler(h, p, c)) } }
+  let arrived!: () => void
+  /** Resolves once a call of `gated` has reached the Host and waits at the gate. */
+  const reached = new Promise<void>((resolve) => {
+    arrived = resolve
+  })
+  const submit = methods[gated] as (typeof methods)['work.submit']
+  const held = { ...methods, [gated]: { ...submit, handler: async (h: any, p: unknown, c: any) => (arrived(), await gate, submit.handler(h, p, c)) } }
   const server = await serve(host, { path: join(dir, 'system', 'host.sock'), methods: held as typeof methods })
   const child = spawn(process.execPath, [entry, 'mcp'], { env: { ...process.env, DSH_HOME: dir, SYSTEM_OPERATOR_ID: 'o1' }, stdio: ['pipe', 'pipe', 'ignore'] })
   const replies = new Map<number, (reply: any) => void>()
@@ -807,16 +814,18 @@ async function heldSubmit() {
   const answer = (id: number) =>
     new Promise<any>((resolve) => (got.find((r) => r.id === id) ? resolve(got.find((r) => r.id === id)) : replies.set(id, resolve)))
   let next = 0
-  const send = (method: string, params: Record<string, unknown>, tasks: boolean): number => {
+  /** Sends a request; `id` reuses one already sent (a client breaking JSON-RPC), else the next. */
+  const send = (method: string, params: Record<string, unknown>, tasks: boolean, id?: number): number => {
     const meta = {
       'io.modelcontextprotocol/protocolVersion': '2026-07-28',
       'io.modelcontextprotocol/clientInfo': { name: 'raw', version: '0' },
       'io.modelcontextprotocol/clientCapabilities': tasks ? { extensions: { 'io.modelcontextprotocol/tasks': {} } } : {},
     }
-    next += 1
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: next, method, params: { ...params, _meta: meta } })}\n`)
-    return next
+    if (id === undefined) id = next += 1
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params: { ...params, _meta: meta } })}\n`)
+    return id
   }
+  const cancel = (requestId: number) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId } })}\n`)
   const close = async () => {
     release()
     child.kill()
@@ -824,7 +833,7 @@ async function heldSubmit() {
     await host.close()
     rmSync(dir, { recursive: true, force: true })
   }
-  return { send, answer, release, got, close }
+  return { send, answer, release, reached, cancel, got, close }
 }
 
 test('a Tasks work.submit that the Host holds does not delay the answer to a later tools/list', { timeout: 120_000 }, async () => {
@@ -859,6 +868,100 @@ test('two Tasks requests at once each get their own answer', { timeout: 120_000 
     assert.equal(a.result.resultType, 'task')
     assert.equal(b.result.resultType, 'task')
     assert.notEqual(a.result.taskId, b.result.taskId)
+  } finally {
+    await raw.close()
+  }
+})
+
+test('a cancelled Tasks work.submit gets no late answer; by design its write, already sent, still admits the Work', { timeout: 120_000 }, async () => {
+  const raw = await heldSubmit()
+  try {
+    const submit = raw.send('tools/call', { name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } }, true)
+    // The write has reached the Host when it is cancelled.
+    await raw.reached
+    raw.cancel(submit)
+    // The Host runs in this process: an answered request sent after the cancel on the same stream shows the server read the cancel before the
+    // Host is released (else the Host may answer first, and a cancel after the answer is rightly too late; see the test below with 20 requests).
+    await raw.answer(raw.send('tools/list', {}, false))
+    raw.release()
+    let works: { id: string }[] = []
+    for (let i = 0; i < 100 && works.length === 0; i += 1) {
+      const listed = await raw.answer(raw.send('tools/call', { name: 'work.list', arguments: {} }, false))
+      works = JSON.parse(listed.result.content[0].text)
+      if (works.length === 0) await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    assert.equal(works.length, 1, 'the admitted Work stays: cancelling the request neither cancels nor rolls it back')
+    // Core cancellation: the receiver SHOULD NOT answer a cancelled request. One more round trip, then no answer to it.
+    await raw.answer(raw.send('tools/list', {}, false))
+    assert.equal(
+      raw.got.some((r) => r.id === submit),
+      false,
+      JSON.stringify(raw.got.find((r) => r.id === submit)),
+    )
+  } finally {
+    await raw.close()
+  }
+})
+
+test('a cancelled tasks/get stops waiting for the Host and gets no late answer', { timeout: 120_000 }, async () => {
+  const raw = await heldSubmit('work.show')
+  try {
+    const get = raw.send('tasks/get', { taskId: 'no-such-work' }, true)
+    await raw.reached
+    raw.cancel(get)
+    // The read is abandoned at once: a later request is answered while the Host still holds it.
+    await raw.answer(raw.send('tools/list', {}, false))
+    raw.release()
+    await raw.answer(raw.send('tools/list', {}, false))
+    assert.equal(
+      raw.got.some((r) => r.id === get),
+      false,
+      JSON.stringify(raw.got.find((r) => r.id === get)),
+    )
+  } finally {
+    await raw.close()
+  }
+})
+
+test('two requests that reuse one id each keep their own cancel: a cancel ends only the newer, and the earlier is answered once', {
+  timeout: 120_000,
+}, async () => {
+  const raw = await heldSubmit('work.show')
+  try {
+    const id = raw.send('tasks/get', { taskId: 'no-such-work' }, true)
+    raw.send('tasks/get', { taskId: 'no-such-work' }, true, id)
+    await raw.reached
+    // The id names the newest request; the earlier one is not touched.
+    raw.cancel(id)
+    // The Host runs in this process: an answered request sent after the cancel on the same stream shows the server read the cancel before the
+    // Host is released (else the Host may answer first, and a cancel after the answer is rightly too late; see the test below with 20 requests).
+    await raw.answer(raw.send('tools/list', {}, false))
+    raw.release()
+    await raw.answer(raw.send('tools/list', {}, false))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await raw.answer(raw.send('tools/list', {}, false))
+    const answers = raw.got.filter((r) => r.id === id)
+    assert.equal(answers.length, 1, JSON.stringify(answers))
+    assert.equal(answers[0].error?.code, -32602)
+  } finally {
+    await raw.close()
+  }
+})
+
+test('cancelled and answered Tasks requests leave no pending entry: after many, a later request is still answered at once', { timeout: 120_000 }, async () => {
+  const raw = await heldSubmit('work.show')
+  try {
+    const ids = Array.from({ length: 20 }, () => raw.send('tasks/get', { taskId: 'no-such-work' }, true))
+    await raw.reached
+    for (const id of ids.slice(0, 10)) raw.cancel(id)
+    // The Host runs in this process: released before the server has read the cancels, it may answer first, and a cancel that comes
+    // after the answer is (rightly) too late. An answered tools/list, sent after the cancels on the same stream, shows they were read.
+    await raw.answer(raw.send('tools/list', {}, false))
+    raw.release()
+    await raw.answer(raw.send('tools/list', {}, false))
+    for (const id of ids.slice(10)) assert.equal((await raw.answer(id)).error?.code, -32602)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.equal(raw.got.filter((r) => ids.slice(0, 10).includes(r.id)).length, 0)
   } finally {
     await raw.close()
   }

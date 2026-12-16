@@ -192,3 +192,16 @@ the capability as research or a pure library.
 **Accepted system rules still win.** Any change to the seven layer
 table, DSH plugin behavior or caller/Host authority needs the
 appropriate operator-reviewed ADR/test changes.
+
+## Standards-first interoperability (proposed clarification, 2026-12-15)
+
+**Reuse an established protocol at its actual interoperability boundary; retain System domain semantics where no external protocol provides the same guarantees.** This guidance does not change ADR-0017/0025 or authorize an adapter migration.
+
+- **MCP**: caller-to-System tools, resources and Tasks through the existing `@system/mcp`. Reuse the pinned SDK's capabilities and negotiation; check the [measured client matrix](../operations/mcp-clients.md) before relying on an optional feature. Do not invent a second caller-facing protocol.
+- **ACP**: candidate interface for controlling ACP-compatible coding agents from an agent client. ACP is not the caller-to-System protocol and must not redefine Work, Attempt, Artifact or Verdict. Prefer an optional adapter after compatibility and failure-mode tests, not a blanket replacement for CLI adapters.
+- **DSH/Cordis**: selected plugin lifecycle, injection, configuration and composition mechanism. No new plugin framework or per-capability process is implied.
+- **Vendor APIs/CLIs and external workspaces**: retain provider-specific semantics behind narrow adapters. Reuse Git worktrees, terminals and remote session tools when they solve a measured gap; do not grant them authority over System's Work ledger or approvals.
+
+A plugin proposal must include a **standard/SDK version matrix**, supported/unsupported capabilities, session/attempt ID mapping, auth boundary, cancellation/reconnect/unknown-outcome behavior, exact-subject evidence mapping, conformance tests and rollback path. See the [MCP/ACP conformance audit](../research/RES-0060-package-and-protocol-conformance.md).
+
+The current packages should be audited **in place first**. In particular `@system/mcp`, `@system/runtime-cli`, `@system/runtime-web`, `@system/attempt`, `@system/host-protocol` and the Cordis bundle already exist; avoid duplicate abstractions and do not rename packages without an accepted ADR and layer-test update.

@@ -1,15 +1,16 @@
 /** `system items carry`: the command line over the functions of `@system/schedule`, which the thin client's program takes as an `Extension`. */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { parse as parseYaml } from 'yaml'
 import { carryItem, carryPass, carrySchedule } from '@system/schedule'
 import type { Extension } from './cli.ts'
 import { collect } from './io.ts'
 
 export const itemsCommand: Extension = ({ program, host, io, select, home }) => {
-  const items = program.command('items').description("carry out Items of a project's .system/items/ files")
+  const items = program.command('items').description("carry out Items, and keep them in the Host's store (ADR-0049)")
   items
     .command('carry [id]')
-    .description(
-      'carry one Item of .system/items/, or without an Item ID run one pass over the given repositories in order (up to free Accounts and --max-parallel)',
-    )
+    .description('carry one Item, or without an Item ID run one pass over the given repositories in order (up to free Accounts and --max-parallel)')
     .option('--repo <path>', 'a git repository of the project (repeatable for a pass)', collect, [])
     .option('--max-parallel <n>', 'maximum Works to run in parallel during a pass')
     .option('--schedule <file>', 'a Schedule file (~/.system/schedules/<name>.yaml): its repositories and maxParallel')
@@ -32,6 +33,62 @@ export const itemsCommand: Extension = ({ program, host, io, select, home }) => 
           throw new Error('--max-parallel is a positive integer')
         }
         return carryPass(host, options.repo, { maxParallel, home }, io)
+      })
+    })
+  const repo = (path: string): string => resolve(path)
+  items
+    .command('migrate')
+    .description(
+      "move the repository's Items into the Host's store (ADR-0049): each .system/items/ file at the fetched tip becomes an item@1 Artifact and a row, then the repository's marker is written last. Idempotent; refused when an ID already has different content. Operator socket",
+    )
+    .option('--repo <path>', 'a git repository of the project', '.')
+    .action((options: { repo: string }) => {
+      select(async () => {
+        const done = await host.call('items.migrate', { repository: repo(options.repo) })
+        io.out(
+          done.already
+            ? `${done.repository}: already migrated at ${done.commit.slice(0, 12)} (${done.items} Items); nothing changed\n`
+            : `${done.repository}: migrated ${done.items} Items from ${done.commit.slice(0, 12)} (${done.stored} stored now)\n`,
+        )
+        return 0
+      })
+    })
+  items
+    .command('show <id>')
+    .description("print an Item's current YAML (from the store for a migrated repository, else its file at the tip)")
+    .option('--repo <path>', 'a git repository of the project', '.')
+    .action((id: string, options: { repo: string }) => {
+      select(async () => {
+        const shown = await host.call('items.show', { repository: repo(options.repo), item: id })
+        if (shown.artifact) io.err(`artifact ${shown.artifact}\n`)
+        io.out(shown.yaml)
+        return 0
+      })
+    })
+  items
+    .command('history <id>')
+    .description('the versions of an Item of a migrated repository, oldest first: Artifact, producer and time; the current one is marked')
+    .option('--repo <path>', 'a git repository of the project', '.')
+    .action((id: string, options: { repo: string }) => {
+      select(async () => {
+        const { versions } = await host.call('items.history', { repository: repo(options.repo), item: id })
+        for (const v of versions) io.out(`${v.artifact} ${v.producer.type}:${v.producer.ref} ${v.at}${v.current ? ' (current)' : ''}\n`)
+        return 0
+      })
+    })
+  items
+    .command('update <id> <file>')
+    .description('replace an Item with the YAML in <file> (item.update: checked like item.new; a new version for a migrated repository, nothing committed)')
+    .option('--repo <path>', 'a git repository of the project', '.')
+    .option('--base <artifact>', 'the Artifact of the version you read (items show prints it): refused when the Item has moved')
+    .action((id: string, file: string, options: { repo: string; base?: string }) => {
+      select(async () => {
+        const item = parseYaml(readFileSync(file, 'utf8')) as { id?: string }
+        if (item.id !== id) throw new Error(`${file} holds Item ${item.id ?? '(no id)'}, not ${id}`)
+        const done = await host.call('item.update', { repository: repo(options.repo), item: item as never, ...(options.base ? { base: options.base } : {}) })
+        for (const warning of done.warnings) io.err(`warning: ${warning}\n`)
+        io.out(`${done.id}${done.artifact ? ` ${done.artifact}` : ''}\n`)
+        return 0
       })
     })
 }

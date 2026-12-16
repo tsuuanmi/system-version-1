@@ -19,7 +19,7 @@ goal: "After citepin (i-217) no bundled Workflow pins citations-v2..v6, and on
 anchors:
   - path: packages/verifiers/src/citations.ts
     excerpt: "const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3',
-      'citations-v4', 'citations-v5', 'citations-v6', 'citations-v7']"
+      'citations-v4', 'citations-v5', 'citations-v6', 'citations-v7', 'citations-v8']"
   - path: packages/verifiers/src/citations.ts
     excerpt: "      // A version this verifier no longer knows (citations-v1 was
       removed) is never judged by another version's rule."

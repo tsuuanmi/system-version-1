@@ -321,13 +321,13 @@ is its scratch directory.
 
 - **Accepts:** `file` (the Worker's `sources` output).
 - **Criteria:** `citation-criteria@1`: at least 1 source, quotes of at least 8 characters, 20 s fetch timeout, 2 MiB per
-  page, and `minConfirmedRatio` (0 to 1, default 0.5), plus `minWordMatch` (0.8) for `citations-v2` to `citations-v8`.
-  **`citations-v1` (exact match) was removed on 2026-11-16:** asking for it refuses the Work at admission, naming the
-  known criteria; criteria already pinned to it (or to any name but v2 to v8, or without `minWordMatch`) give an
-  `error` verdict, never a pass, so a Work pinned to v1 cannot be retried. `work replay` reads events only and keeps
+  page, and `minConfirmedRatio` (0 to 1, default 0.5), plus `minWordMatch` (0.8) for `citations-v7`, `citations-v8` and `citations-v9`.
+  **`citations-v1` (exact match) was removed on 2026-11-16, and `citations-v2` to `citations-v6` on 2026-12-15 (operator):** asking for one refuses the Work at admission, naming the
+  known criteria; criteria already pinned to one (or to any name but v7, v8 and v9, or without `minWordMatch`) give an
+  `error` verdict, never a pass, so a Work pinned to one cannot be retried. Their old verdicts stay stored and readable. The entries below for v2 to v6 describe rules v7 keeps. `work replay` reads events only and keeps
   working.
 - **Format:** `{"answered": "full"|"partial"|"none", "sources": [{"id", "url", "quote", "claims": [..]}]}` (`answered`
-  is required from `citations-v4` onward); the Research Workflow's step instructions tell the Worker this shape.
+  is required); the Research Workflow's step instructions tell the Worker this shape.
 - **Verify:** fetch each URL and search its text for the quote, ignoring markup, scripts, entities, Markdown
   code/emphasis
   marks (`` ` ``, `*`, `_`), Markdown link syntax (`[text](url)` reads as `text`), `|` (a table cell separator), case,
@@ -343,7 +343,7 @@ is its scratch directory.
   - `inconclusive`: fewer are.
   - **A pass can include unconfirmed quotes.** The verdict reason names each one and why ("HTTP 200, quote not found",
     "fetch failed: ECONNREFUSED": the code of the error's cause, or `TimeoutError`, else its message), and the evidence lists every result, so nothing is hidden.
-- **`citations-v2`** (the criteria name picks it).
+- **`citations-v2`** (retired; its rules below are v7's).
   - **Criteria:** `minWordMatch` (default 0.8); `minConfirmedRatio` 0.5.
   - **Loose match** (`looseMatch`): page and quote are normalised as above, then split into words (letters and digits,
     so punctuation never matters). A quote is confirmed when at least `minWordMatch` of its words appear in the same
@@ -365,22 +365,23 @@ is its scratch directory.
     counted. The `verifiers` row's Config `citationInternalHosts` (host names or addresses, empty by default, never set
     in the Operator's profile) lists hosts that may be fetched anyway;
     [`packages/testing/smoke/verify.test.ts`](../testing/smoke/verify.test.ts) sets it for its 127.0.0.1 site.
-- **`citations-v3`** (verifier version 5; v2 is unchanged): v2, except that completeness
+- **`citations-v3`** (retired; verifier version 5): v2, except that completeness
   ignores text inside inline code and fenced code blocks when it collects the report's `[id]`s (`?.[1]` in backticks is
   not a citation). `[s1]` in prose still counts, and an id not in `sources` still fails. Quote matching is unchanged.
-- **`citations-v4`** (verifier version 6; v2 and v3 are unchanged): v3, except that the
+- **`citations-v4`** (retired; verifier version 6): v3, except that the
   `sources` Artifact must declare `"answered": "full"` (one of `"full"`, `"partial"`, `"none"`). Missing `"answered"` or
   any value other than `"full"` fails the check, naming the cause.
-- **`citations-v5`** (verifier version 7; v4 is unchanged): v4, except that a readable
+- **`citations-v5`** (retired; verifier version 7): v4, except that a readable
   source whose quote has a word share of 0 (none of its words found in order nearby) gives `fail`, naming the source,
   whatever the ratio. An unreadable source counts neither way; a partial match below `minWordMatch` stays unconfirmed.
-- **`citations-v6`** (verifier version 9; v2 to v5 are unchanged; no bundled Workflow pins it yet): v5, except that a
+- **`citations-v6`** (retired; verifier version 9): v5, except that a
   source is unreadable (`readable: false`, status kept, `error` names the media type or `HTTP 302 without Location`)
   when its response media type is present, parsed and not text-like (`text/*`, `application/xhtml+xml`,
   `application/json`, `application/xml`, any `+xml` or `+json`; a PDF is not read), or when its status is 300 to 399
   and it has no `Location`. A missing or unparseable Content-Type stays readable. A body longer than `maxBytes` is cut there, and a source whose quote is not confirmed in the part read is unreadable (`error`: `page cut at <maxBytes> bytes`); a quote confirmed in the part read stays confirmed. The page text is decoded with the charset the response names (a byte order mark, else the `charset` of Content-Type, else for HTML a `<meta>` charset in the first 1024 bytes, else UTF-8; an unknown label reads as UTF-8), and `contentHash` stays the hash of the raw bytes. Entities decode in one pass (numeric ones and the common named ones), and a quote is normalised as text, never as markup: its `<...>` is kept, for the minimum length and for matching.
-- **`citations-v7`** (verifier version 10; v2 to v6 are unchanged; `research.yaml` and so `canary.yaml` pin it): v6, except that with at least one readable source and a confirmed ratio below `minConfirmedRatio` the verdict is `fail` (cause `below-ratio`, same reason) instead of `inconclusive`, so the Workflow's retry reopens the Worker. With no readable source it stays `inconclusive` (`unreadable`).
-- **`citations-v8`** (verifier version 11; v2 to v7 are unchanged; no bundled Workflow pins it yet, by the Q0 rule: citepdf-pin): v7, except that a source whose response media type is `application/pdf` has its text extracted by a PDF-to-text tool and its quote matched on that text by v7's rule. The tool is the verifiers Config `pdfToText` (default `pdftotext`, found on PATH; poppler-utils) run with no shell on the bytes already fetched (so within `maxBytes`), under the Config backstop `pdfToTextTimeoutSeconds` (default 600). A missing tool, a non-zero exit, a timeout or no text makes the source unreadable with an `error` (`pdf: pdftotext not found`, `pdf: pdftotext exited 1`), never a fail. The result's `extractor` records the first line `<tool> -v` printed.
+- **`citations-v7`** (verifier version 10; `research.yaml` and so `canary.yaml` pin it): v6, except that with at least one readable source and a confirmed ratio below `minConfirmedRatio` the verdict is `fail` (cause `below-ratio`, same reason) instead of `inconclusive`, so the Workflow's retry reopens the Worker. With no readable source it stays `inconclusive` (`unreadable`).
+- **`citations-v8`** (verifier version 11; no bundled Workflow pins it yet, by the Q0 rule: citepdf-pin): v7, except that a source whose response media type is `application/pdf` has its text extracted by a PDF-to-text tool and its quote matched on that text by v7's rule. The tool is the verifiers Config `pdfToText` (default `pdftotext`, found on PATH; poppler-utils) run with no shell on the bytes already fetched (so within `maxBytes`), under the Config backstop `pdfToTextTimeoutSeconds` (default 600). A missing tool, a non-zero exit, a timeout or no text makes the source unreadable with an `error` (`pdf: pdftotext not found`, `pdf: pdftotext exited 1`), never a fail. The result's `extractor` records the first line `<tool> -v` printed.
+- **`citations-v9`** (verifier version 12; no bundled Workflow pins it yet, by the Q0 rule: partialhold-pin): v8, except that `"answered": "partial"` is not a problem of the sources file, so the quotes are read and checked by v8's rule and every result is recorded. The checks keep v8's order and outcome; only where v8 would pass, v9 is `inconclusive` with failure cause `partial-answer` (the reason says how many quotes were confirmed), so the Work is held for the operator and not retried. `none`, a missing `answered` and every other problem stay `fail` (`sources-file`).
   - HTTP 4xx/5xx or a fetch error makes a source unreadable: neither confirmed nor wrong. The ratio is over the readable
     sources; with none readable the verdict is `inconclusive`.
   - **Verdicts:** `fail` for a malformed file or an incomplete report; `pass` when the confirmed ratio of the readable
@@ -389,10 +390,10 @@ is its scratch directory.
 ### `plan.items-check` (version 2)
 
 - **Accepts:** `file` (the Worker's `items` output of `plan.yaml`).
-- **Criteria:** `plan-items-v1`, pinned as `plan-items-criteria@1` at admission as `item-files` from the Task's base commit,
-  and the first 12 hex digits of any `intent@1` Artifact in the Task's context. Admission refuses, in one message that
-  names `.system/items/`, a missing Task, a Task with no base, or a base that does not track that directory (a tracked
-  `.gitkeep` is enough). Version 1 also pinned `status-lines`; those stored criteria and evidence keep their enum value.
+- **Criteria:** `plan-items-v1`, pinned as `plan-items-criteria@1` at admission as `item-files`,
+  and the first 12 hex digits of any `intent@1` Artifact in the Task's context. Admission refuses a missing Task or a Task
+  with no base; the base needs no `.system/items/` (ADR-0049: Items are in the Host's store, and the Task's context holds
+  the repository's current Items). Version 1 also pinned `status-lines`; those stored criteria and evidence keep their enum value.
 - **Verify:** parses the `items` file as a YAML stream of `itemSchema` documents (`item-files`; stored
   `status-lines` criteria give an `error` verdict naming the format and version 1; the controller refuses their pin first); refusing syntax errors, schema errors, duplicate IDs, dependency cycles, empty output, or a missing
   or mismatched `intent` when one was pinned. Evidence is `plan-items-check@1`.

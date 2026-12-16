@@ -14,6 +14,7 @@ Status: superseded in part. Decisions not listed here still stand.
 | Decision | Replaced or amended by |
 |---|---|
 | subscribable Item resources | replaced by [ADR-0035](ADR-0035-system-mcp-replaces-itself-and-serves-no-resource-subscriptions.md): Item resources are readable, not subscribable |
+| 1. one file per Item in its repository; Considered: Item records in the Artifact store only | replaced by [ADR-0049](ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md): each version of an Item is an `item@1` Artifact in the Host's store, one row per Item names the current one; nothing is committed |
 
 Settled by the operator on 2026-12-09 (Intent `5bd55ddadb12`).
 

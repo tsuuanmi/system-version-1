@@ -16,6 +16,10 @@ anchors:
     excerpt: export function releaseWorkflow(release, name) {
   - path: AGENTS.md
     excerpt: "  - Compatibility is kept with the previous release only (N-1); each"
+  - path: packages/work/tests/effects.test.ts
+    excerpt: "const yaml = SE.replace('uses: integrate.yaml', 'uses: checks.yaml')"
+  - path: packages/testing/support/publish.ts
+    excerpt: "copyFileSync(join(repo, 'packages', 'workflows', 'checks.yaml'), join(home, 'checks.yaml'))"
 files:
   - path: packages/workflows/checks.yaml
     why: deleted
@@ -26,6 +30,39 @@ files:
       naming verify
   - path: packages/workflows/README.md
     why: the note that checks.yaml is kept goes
+  - path: packages/work/tests/host.test.ts
+    why: "`f.admission('checks.yaml')` reads the bundled file; use verify.yaml"
+  - path: packages/work/tests/slots.test.ts
+    why: "`f.admission('checks.yaml')` reads the bundled file; use verify.yaml"
+  - path: packages/work/tests/upgrade.test.ts
+    why: "`f.admission('checks.yaml')` reads the bundled file; use verify.yaml"
+  - path: packages/work/tests/effects.test.ts
+    why: "`uses: checks.yaml` resolves to the bundled file; use verify.yaml"
+  - path: packages/host/tests/workflow-file.test.ts
+    why: reads the bundled checks.yaml as its example; use verify.yaml
+  - path: packages/install/tests/update.test.ts
+    why: the assertion that a release still keeps checks.yaml goes; the one
+      that update never runs it stays
+  - path: packages/testing/support/publish.ts
+    why: copies the bundled checks.yaml into the test home; copy verify.yaml
+      as home/checks.yaml, as smoke/work.test.ts does
+  - path: packages/testing/smoke/verify.test.ts
+    why: "`uses: checks.yaml` with no copy beside it, and the fallback and
+      on-its-own tests built on the bundled file; use verify.yaml"
+  - path: packages/testing/smoke/attempt-redaction.test.ts
+    why: "`uses: checks.yaml` falls back to the bundled file; use verify.yaml"
+  - path: packages/testing/smoke/attempt-restart.test.ts
+    why: "`uses: checks.yaml` falls back to the bundled file; use verify.yaml"
+  - path: packages/testing/smoke/attempt-setup.test.ts
+    why: "`uses: checks.yaml` falls back to the bundled file; use verify.yaml"
+  - path: packages/testing/smoke/failure-kinds.test.ts
+    why: "`uses: checks.yaml` falls back to the bundled file; use verify.yaml"
+  - path: packages/testing/smoke/trace.test.ts
+    why: "`uses: checks.yaml` falls back to the bundled file; use verify.yaml"
+  - path: packages/testing/smoke/verify-environment.test.ts
+    why: "`uses: checks.yaml` falls back to the bundled file; use verify.yaml"
+  - path: packages/verifiers/tests/required-checks-selection.test.ts
+    why: its example path packages/workflows/checks.yaml becomes verify.yaml
 tests:
   - path: packages/testing/smoke/workflow-names.test.ts
     name: "i-10: no bundled file checks.yaml remains, and `--workflow checks` is
@@ -41,12 +78,20 @@ doneWhen:
         still refused naming verify"
   - text: "The repository check `upgrade` passes: an install on the previous
       release, which has verify.yaml, updates to this one"
+  - text: No file under packages/ reads the bundled
+      packages/workflows/checks.yaml, by `uses:` without a copy beside it, by
+      path, or through the test fixture's `admission`
+    test:
+      path: packages/testing/smoke/workflow-names.test.ts
+      name: "i-10: no bundled file checks.yaml remains, and `--workflow checks` is
+        still refused naming verify"
+  - text: The `unit` and `smoke` checks pass on the change
 after:
   - i-8
 released:
   - i-8
 intent: 79907bcfe599
-tier: economy
+tier: standard
 invariants:
   - "`.system/checks.yaml` and the CLI command `system checks` are untouched"
   - An install on the previous release updates to this release

@@ -74,7 +74,7 @@ capabilities: a step needing one is refused at admission.
 ### The bundled Workflows
 
 The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `canary.yaml`, `plan.yaml`,
-`research-lanes.yaml`, `review.yaml`, `brainstorm.yaml`, `investigate.yaml`, `synthesise.yaml`, `merge.yaml` and the Sub-workflows `integrate.yaml` (also run on its own: Land), `verify.yaml`, and `checks.yaml` (see below).
+`research-lanes.yaml`, `review.yaml`, `brainstorm.yaml`, `investigate.yaml`, `synthesise.yaml`, `merge.yaml` and the Sub-workflows `integrate.yaml` (also run on its own: Land) and `verify.yaml`.
 
 - [prompts/investigate.md](prompts/investigate.md) — the instructions of `research.yaml`'s, `canary.yaml`'s and `investigate.yaml`'s `investigate`.
 - [prompts/implement.md](prompts/implement.md) — the instructions of `develop.yaml`'s `implement` (`instructions: { file }`).
@@ -115,8 +115,6 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
 - [verify.yaml](verify.yaml) — `checks` (`code.required-checks` on the input change, criteria pinned from its base).
   On its own, on a task with a base, it checks that commit as it is. `system work retry <work> --step integrate.checks`
   verifies the same change again in Work that uses `integrate.yaml`.
-- [checks.yaml](checks.yaml) — `verify.yaml` under its old name, kept one release: `system update` of an install on the previous release
-  reads it by path from the release it installs. The release after this one removes it (Item i-10); the bare name `checks` is refused.
   - **Q0 rule:** a new criteria version is pinned in a Workflow only in a release after the one that added it,
     because `system update` checks a release with the running Host's verifiers.
   - A check that fails on the change and on its base, and again on both after one re-run (sc-13), is `inconclusive`
@@ -125,13 +123,13 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
 - [research.yaml](research.yaml) — `investigate` (`web.search`, `tier.standard`, one `retry` after
   its own failure and one after a failing `citations`;
   outputs `report`, `sources`) → `citations` (`research.citation-check` on `sources`, with the `report` as an input;
-  criteria `citations-v7`: a below-ratio check is a `fail` that reopens `investigate` once, with the verdict as `failure`) → `accept`. `investigate` needs `web.search`, which a Claude Code Account and a `web` Account have: a Host with neither refuses a `research` Work at admission, naming `web.search`; with `runtime-web` off a Claude Code Account takes it.
+  criteria `citations-v9`: a below-ratio check is a `fail` that reopens `investigate` once, with the verdict as `failure`; a `partial` answer whose quotes hold is held for the operator) → `accept`. `investigate` needs `web.search`, which a Claude Code Account and a `web` Account have: a Host with neither refuses a `research` Work at admission, naming `web.search`; with `runtime-web` off a Claude Code Account takes it.
 - [canary.yaml](canary.yaml) — `research.yaml` (a step `research` that `uses` it, so `research.investigate` and `research.citations`) with its own `accept` that has `inconclusive: fail`: the web canary's Workflow, whose
   inconclusive citation check fails the Work instead of holding it (an accept without the field holds).
 - [research-lanes.yaml](research-lanes.yaml) — research in two lanes (Scientific Research): `lane-a` and `lane-b`
   (`research.lane`, `web.search`, `tier.standard`; each prefers another Provider than the other's; the instructions of
   `investigate`; `retry` once after its own failure and once after its own failing check) each answer the question
-  alone → `citations-a` and `citations-b` (`research.citation-check`, `citations-v7`) → `synthesis`
+  alone → `citations-a` and `citations-b` (`research.citation-check`, `citations-v8`) → `synthesis`
   (`research.synthesis`, `tier.frontier`; no browsing, each source's `url` and `quote` copied, ends with the section
   "Where the lanes differ"; `retry` once) → `citations` on the merged sources → `accept` requiring the three checks.
   `research.yaml` stays the one-lane form.
@@ -153,7 +151,7 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
 - [synthesise.yaml](synthesise.yaml) — `synthesise` (`research.synthesis`, `tier.frontier`, no `web.search`; the instructions of
   [prompts/synthesise.md](prompts/synthesise.md), those of `research-lanes.yaml`'s `synthesis` for any number of reports; `retry` once
   after its own failure and once after its failing check) merges the `report` and `sources` Artifacts of the Task's context into one
-  `report` and its `sources`, then `citations` (`research.citation-check`, criteria `citations-v7`) → `accept`. The last Item of a
+  `report` and its `sources`, then `citations` (`research.citation-check`, criteria `citations-v8`) → `accept`. The last Item of a
   research of many `investigate` Items; a Task with no report in its context is answered `"answered": "none"`, which fails the check.
 - [plan.yaml](plan.yaml) — `propose` (`repo.read`, never `repo.write`, `tier.standard`) reads the Intent in the
   Task's context, `PLAN.md`, and the repository's Items (`.system/items/*.yaml`), and writes the output `items`: a YAML
@@ -188,8 +186,9 @@ No other package knows the directory of the files; they reach them through `bund
 ### Compatibility policy
 
 Criteria versions and Artifact kinds are not deleted (old records must replay), except `citations-v1`, removed on
-2026-11-16 by the operator, and `classification@1`, removed on 2026-12-01 by the operator with the Classifier (rm-1);
-a Work pinned to either cannot be retried, and `work replay` reads events only. A change across a release boundary is
+2026-11-16 by the operator, `citations-v2` to `citations-v6`, removed on 2026-12-15 by the operator (no Workflow pinned
+them any more, none was found outside the repository), and `classification@1`, removed on 2026-12-01 by the operator
+with the Classifier (rm-1); a Work pinned to any of them cannot be retried, and `work replay` reads events only. A change across a release boundary is
 expand then contract, with a registered removal Item (the Q0 rule above: a new criteria version is pinned only in a
 later release). Nothing else keeps fallbacks or aliases.
 
@@ -231,5 +230,5 @@ Direct consumer: a Worker reads its step's instructions from the pinned Workflow
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- **Removed criteria** — a Work pinned to `citations-v1` or `classification@1` cannot be retried.
+- **Removed criteria** — a Work pinned to `citations-v1` to `citations-v6` or `classification@1` cannot be retried.
 - **New criteria versions wait one release** — see the Q0 rule above.

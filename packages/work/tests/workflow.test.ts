@@ -124,7 +124,8 @@ test('plan.yaml compiles to a read-only Worker step writing items, verified by p
   assert.ok(!step.capabilities.includes('repo.write'))
   assert.deepEqual(step.inputs, { task: '$work.input' })
   assert.deepEqual(step.outputs, ['items'])
-  assert.match(step.instructions ?? '', /\.system\/items\//)
+  assert.match(step.instructions ?? '', /existing\s+Items are in the Task's context/)
+  assert.doesNotMatch(step.instructions ?? '', /\.system\/items\/\*/)
   assert.match(step.instructions ?? '', /itemSchema/)
   assert.doesNotMatch(step.instructions ?? '', /- \[ \] <id>|STATUS\.md/)
   assert.match(step.instructions ?? '', /PLAN\.md/)
@@ -144,7 +145,6 @@ test("the bundled Workflows directory holds exactly the canonical Workflow files
     [
       'brainstorm.yaml',
       'canary.yaml',
-      'checks.yaml',
       'develop.yaml',
       'integrate.yaml',
       'investigate.yaml',
@@ -199,7 +199,7 @@ test('i-14: synthesise.yaml compiles to a Worker step on research.synthesis and 
   assert.deepEqual(check.verify, {
     capability: 'research.citation-check',
     subject: '$steps.synthesise.sources',
-    criteria: 'citations-v7',
+    criteria: 'citations-v8',
     inputs: { report: '$steps.synthesise.report' },
   })
   assert.ok(isAcceptStep(spec.steps[2]!))
@@ -608,7 +608,7 @@ test("i-4: canary.yaml resolves to research.yaml's steps under `research` and an
   const investigate = steps.find((s) => s.id === 'research.investigate')
   assert.deepEqual(investigate?.capabilities, research.find((s) => s.id === 'investigate')?.capabilities)
   assert.deepEqual(investigate?.retry, { onFail: ['research.investigate', 'research.citations'], max: 1 })
-  assert.equal(steps.find((s) => s.id === 'research.citations')?.verify.criteria, 'citations-v7')
+  assert.equal(steps.find((s) => s.id === 'research.citations')?.verify.criteria, 'citations-v9')
   assert.deepEqual(steps.find((s) => s.id === 'accept')?.accept, { requires: ['research.citations'], inconclusive: 'fail' })
 })
 
@@ -726,8 +726,8 @@ test("a using step's `when` or `unless` applies to every step of its Sub-workflo
   assert.deepEqual([implement.outputs, implement.optionalOutputs], [['change'], ['satisfied']])
 })
 
-test('checks.yaml pins repo-checks-v2, which the running release (639d336) and later know', () => {
-  assert.match(fixture('checks.yaml'), /criteria: repo-checks-v2\s*$/m)
+test('verify.yaml pins repo-checks-v2, which the running release (639d336) and later know', () => {
+  assert.match(fixture('verify.yaml'), /criteria: repo-checks-v2\s*$/m)
 })
 
 test('develop.yaml implement instructions carry the review, bug-fix, risk, refactor and compatibility rules within 8 KiB', () => {

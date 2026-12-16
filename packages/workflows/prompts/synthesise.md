@@ -19,11 +19,13 @@ answer; anything other than "full" fails the citation check.
 Take each source from a "sources" file of the context with its "url" and
 "quote" copied character for character, number the ids anew from s1, list one
 page once, and leave out a source the report does not cite.
+A quote may come from a PDF: the check reads a PDF as text. A scanned PDF
+with no text layer is unreadable, so do not keep it as a source.
 Square brackets in the report are only for source ids such as [s1]: every [id]
 must be in "sources" and every source must be cited at least once. Give each id
 its own pair of brackets: write [s1][s2], never [s1, s2]. Write any other
 bracketed text without square brackets, because the citation check
-(citations-v7) reads every bracket outside code as a source id.
+(citations-v8) reads every bracket outside code as a source id.
 When the input "failure" says a quotation was not found at its page, write the
 report again without that source and without what rested on it alone; do not
 browse to find another.

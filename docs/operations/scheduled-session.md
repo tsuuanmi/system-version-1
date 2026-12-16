@@ -26,11 +26,12 @@ retries a verify step, releases, or writes Items.
 A pass applies fixed rules:
 
 1. Read the Items of each repository in the order given (`status.items`, each Item's state as data, never the text of
-   `status`) and take Ready Items in the order `status.items` lists them: by file name in `.system/items/`
-   (`readItemFiles`, `packages/work/src/gate.ts`).
+   `status`) and take Ready Items in the order `status.items` lists them: by Item ID, and only an Item whose current version
+   has a confirmation (`artifact.confirm`; ADR-0049 decision 6c): `status.items` marks one that waits with `awaitsConfirmation`,
+   and a Pass skips it, naming the wait. An `item.update` makes a new version that needs a new confirmation.
 2. Pick the Workflow (`develop.yaml`, or `<name>.yaml` when the line carries `(workflow: <name>)`; from
    `<repo>/workflows/` when present, else the bundled Workflow of that name, `packages/workflows/`), store the Task
-   `Carry out Item <id> of .system/items/: <line>` (plus a line `Keep <doc> in step` for each doc that
+   `Carry out Item <id>: <line>` (plus a line `Keep <doc> in step` for each doc that
    `scripts/docs.py trace` says covers a tracked path the line names, when the repository has that tool; a path the
    tool does not know, its exit code 3, adds nothing for that path), then claim the Item.
    A failure in any of these is that Item's result (`failed` with the cause, in the report and the notifier line); the
@@ -41,7 +42,7 @@ A pass applies fixed rules:
    When a merged Item unblocks another Ready Item, the pass takes it too. A Ready Item whose line names a tracked
    path (a word of the line that `git ls-files` lists) that the line of an Item with a running Work also names waits
    until that Work has ended, and the same pass then takes it.
-4. When a Work fails, submit one more Work with the failed Work's verdict Artifact in its context. A retry the Host refuses, or a follow that rejects for another reason than a Host that is down, is that Item's `failed` result with the cause (the Works it had submitted stay listed); the pass goes on with the other Items. An Item that already
+4. When a Work fails, submit one more Work with the failed Work's verdict Artifact in its context, unless the Item's current version now waits for a confirmation (an `item.update` while the first Work ran): then the result says it was not retried. A retry the Host refuses, or a follow that rejects for another reason than a Host that is down, is that Item's `failed` result with the cause (the Works it had submitted stay listed); the pass goes on with the other Items. An Item that already
    has two failed Works, is blocked, has a running or held Work, or whose line breaks the Anchor rule (`task_new` refuses it; the reason is `needs Anchors: <problems>`, ADR-0029), or whose ID a merged Work already finished (`task_new` refuses it), or whose Work a newer release wrote (`<workId> needs a newer release`; the Pass does not read it) is skipped with the reason recorded. A read of one Item's Works or tracked files that fails (a Host that is down aside) is that Item's `failed` result, and the Pass goes on. Only a
    Work admitted in the last 7 days that failed for a cause of the change itself counts: one whose failures are all
    Outside failures (`packages/work/src/outside.ts`) does not, and a Pass does not spend its retry on it (the Item

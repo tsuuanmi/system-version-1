@@ -28,6 +28,8 @@ this note authorizes no Work.
 
 - Only a human verifies again, approves or denies; operator touches go down through bounded, declared automatic
   re-runs, never by giving an agent that authority (RO, operator, 2026-11-11). A load gate on the checks waits for a measure.
+  Amended since: ADR-0036 lets the Operator approve through `system mcp` (ADR-0039's form elicitation is accepted, not built), and ADR-0045 lets the Operator
+  delegate the decision to the calling session while `approval.confirm: false` (the Charter's Authority criterion).
 - A Claim never expires and `force` is the only takeover; stall means no timeout that aborts; Item dependencies are
   `(after: ...)`, a DAG within one repository; three Outside failures in a row on a step hold the Work; a changed
   verifier or an inconclusive verdict on the merge commit needs an Approval of that commit; the human/agent boundary is

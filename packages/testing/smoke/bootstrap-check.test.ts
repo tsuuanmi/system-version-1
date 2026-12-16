@@ -45,12 +45,12 @@ test('bootstrap check prints one line per item, exits 0 when all pass and non-ze
   const missing = cli.run(['bootstrap', 'check', '--repo', dir])
   assert.equal(missing.status, 1, missing.stderr)
   assert.match(missing.stdout, /fail: .*origin/)
-  assert.equal(missing.stdout.trimEnd().split('\n').length, 6)
+  assert.equal(missing.stdout.trimEnd().split('\n').length, 5)
 
   git('remote', 'add', 'origin', 'https://github.com/o/r.git')
   const ran = cli.run(['bootstrap', 'check', '--repo', dir])
   assert.equal(ran.status, 0, ran.stdout + ran.stderr)
-  assert.equal(ran.stdout.trimEnd().split('\n').length, 6)
+  assert.equal(ran.stdout.trimEnd().split('\n').length, 5)
   assert.ok(
     ran.stdout
       .trimEnd()
@@ -61,7 +61,7 @@ test('bootstrap check prints one line per item, exits 0 when all pass and non-ze
   assert.equal(git('status', '--porcelain') + git('for-each-ref') + git('worktree', 'list'), before)
 })
 
-test('bootstrap CLI refuses an absent Item directory once and accepts tracked .gitkeep with the real Host running', async () => {
+test('bootstrap CLI needs no Item directory (ADR-0049): an absent one and a tracked .gitkeep both pass with the real Host running', async () => {
   const other = mkdtempSync(join(tmpdir(), 'bootstrap-absent-'))
   const at = (...args: string[]) => gitIn(other, args)
   assert.equal(cli.run(['init']).status, 0)
@@ -77,16 +77,8 @@ test('bootstrap CLI refuses an absent Item directory once and accepts tracked .g
     at('add', '-A')
     at('commit', '-q', '-m', 'x')
     const absent = cli.run(['bootstrap', 'check', '--repo', other])
-    assert.equal(absent.status, 1, absent.stdout)
-    assert.equal(absent.stdout.match(/no \.system\/items\//g)?.length, 1, absent.stdout)
-    assert.equal(
-      absent.stdout
-        .trimEnd()
-        .split('\n')
-        .filter((line) => line.includes('fail:')).length,
-      1,
-      absent.stdout,
-    )
+    assert.equal(absent.status, 0, absent.stdout + absent.stderr)
+    assert.doesNotMatch(absent.stdout, /\.system\/items/)
     writeFileSync(join(other, '.system', 'items', '.gitkeep'), '')
     at('add', '-A')
     at('commit', '-q', '-m', 'keep')

@@ -100,6 +100,9 @@ test('Workflows pin only criteria versions the last release knows (Q0 rule)', (t
   // N-1 compatibility (removed in the release after citev5-1): the Item citev5-1 adds `citations-v5` and moves the bundled
   // research Workflows to it in one change; delete this line once the release that adds it is the last release.
   known.add('citations-v5')
+  // N-1 compatibility (removed in the release after partialhold-pin): partialhold-pin moves research.yaml to `citations-v9`, which
+  // partialhold adds; delete this line once the release that adds it is the last release.
+  known.add('citations-v9')
   assert.deepEqual(unknownPins(pins, known), [], `criteria unknown to ${ref}`)
 })
 

@@ -181,12 +181,12 @@ const SE = join(home, 'software-engineering-checks.yaml')
 writeFileSync(
   SE,
   readFileSync(join(repo, 'packages', 'workflows', 'develop.yaml'), 'utf8')
-    .replace('uses: integrate.yaml', 'uses: checks.yaml')
+    .replace('uses: integrate.yaml', 'uses: verify.yaml')
     .replace('    with: { event: pull_request }\n', '')
     .replace('integrate.checks, integrate.publish', 'integrate.checks'),
 )
 const RESEARCH = join(repo, 'packages', 'workflows', 'research.yaml')
-/** A copy of research.yaml whose citations step is pinned to `criteria`, in its own directory (the bundled file is left alone; the later citations-v6 Items reuse this). */
+/** A copy of research.yaml whose citations step is pinned to `criteria`, in its own directory (the bundled file is left alone; later citations Items reuse this). */
 function researchPinned(criteria: string): string {
   const dir = mkdtempSync(join(home, 'research-'))
   const file = join(dir, 'research.yaml')
@@ -375,12 +375,15 @@ describe('verify', { concurrency: true }, () => {
 
   test("a hung check's output tails are check-output blobs named by its check-run@2, and work trace shows them", async () => {
     // A wrapper runs `node --test` with spawnSync over a hung first file and much later output: the interrupt kills the wrapper at once.
+    // On the base (no NOTE.md) the wrapper passes at once: the 12,000 tests took about 7 s on one CPU, so under the smoke's parallel
+    // load the base's two runs also passed the 8 s timeout and the Work was held as inconclusive (exit 3), not failed.
     const files: Record<string, string> = {
       'wrap.mjs':
-        "import { spawnSync } from 'node:child_process'\nimport { readdirSync } from 'node:fs'\n" +
+        "import { spawnSync } from 'node:child_process'\nimport { existsSync, readdirSync } from 'node:fs'\n" +
+        "if (!existsSync('NOTE.md')) process.exit(0)\n" +
         "const files = readdirSync('t').sort().map((f) => `t/${f}`)\n" +
         "process.exit(spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit' }).status ?? 1)\n",
-      // Only the change (it adds NOTE.md) hangs: the base passes, so the timeout is the change's.
+      // Only the change (it adds NOTE.md) hangs, so the timeout is the change's.
       't/a-hang.test.mjs':
         "import { test } from 'node:test'\nimport { existsSync } from 'node:fs'\n" +
         "test('hangs', () => existsSync('NOTE.md') ? new Promise(() => setInterval(() => {}, 1000)) : undefined)\n",
@@ -459,25 +462,25 @@ describe('verify', { concurrency: true }, () => {
     assert.match(line!, /^\[x\] p-1 Already true - done, satisfied; last work:/)
   })
 
-  test('a Workflow file using checks.yaml, not beside it, gets it from workflows/ at the base commit of its input task', async () => {
+  test('a Workflow file using verify.yaml, not beside it, gets it from workflows/ at the base commit of its input task', async () => {
     const dir = mkdtempSync(join(home, 'alone-'))
     const file = join(dir, 'maintain.yaml')
-    writeFileSync(file, 'schema: system.workflow/v1\nid: maintain\nversion: 1\nsteps:\n  - id: c\n    uses: checks.yaml\n')
-    const bundled = readFileSync(join(repo, 'packages', 'workflows', 'checks.yaml'), 'utf8')
-    const repository = gitRepo('checks:\n  - name: readme-exists\n    run: test -f README.md\n', { 'workflows/checks.yaml': bundled })
+    writeFileSync(file, 'schema: system.workflow/v1\nid: maintain\nversion: 1\nsteps:\n  - id: c\n    uses: verify.yaml\n')
+    const bundled = readFileSync(join(repo, 'packages', 'workflows', 'verify.yaml'), 'utf8')
+    const repository = gitRepo('checks:\n  - name: readme-exists\n    run: test -f README.md\n', { 'workflows/verify.yaml': bundled })
     const ran = await system(['work', 'submit', '--workflow', file, '--input', await task('check it', repository)])
     assert.equal(ran.status, 0, ran.stderr)
     const record = await show(ran.stdout.trim())
     assert.equal(record.events.find((e) => e.type === 'verified')!.verdict, 'pass')
   })
 
-  test('checks.yaml on its own checks the base commit of its input task, as it is', async () => {
+  test('verify.yaml on its own checks the base commit of its input task, as it is', async () => {
     const repository = gitRepo('checks:\n  - name: readme-exists\n    run: test -f README.md\n')
     const ran = await system([
       'work',
       'submit',
       '--workflow',
-      join(repo, 'packages', 'workflows', 'checks.yaml'),
+      join(repo, 'packages', 'workflows', 'verify.yaml'),
       '--input',
       await task('check it', repository),
     ])
@@ -599,7 +602,7 @@ describe('verify', { concurrency: true }, () => {
     for (const id of works) assert.match(done.stdout, new RegExp(`${id}: verifying citations again`))
   })
 
-  test("citev5-1: through a real Host, the research Workflow's citation step pinned to citations-v5 fails a report one of whose two readable sources holds none of its quote's words", async () => {
+  test("citev5-1: through a real Host, the research Workflow's citation step pinned to citations-v7 fails a report one of whose two readable sources holds none of its quote's words", async () => {
     const ran = await system([
       'work',
       'submit',
@@ -611,7 +614,7 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(ran.status, 1, ran.stderr)
     const record = await show(ran.stdout.trim())
     assert.equal(record.state.status, 'failed', JSON.stringify(record))
-    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v7')
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v9')
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations')
     assert.equal(verified.at(-1)!.verdict, 'fail')
     const verdict = await artifact(verified.at(-1)!.verdictId!)
@@ -669,7 +672,7 @@ describe('verify', { concurrency: true }, () => {
     assert.equal((reopened[0] as { failure?: string }).failure, verified[0]!.verdictId)
   })
 
-  test('cite7-3: through a real Host, the bundled research Workflow records citations-v7 and reopens investigate once after a below-ratio fail', async () => {
+  test('cite7-3: through a real Host, the bundled research Workflow records citations-v9 and reopens investigate once after a below-ratio fail', async () => {
     const ran = await system([
       'work',
       'submit',
@@ -681,7 +684,7 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(ran.status, 1, ran.stderr)
     const record = await show(ran.stdout.trim())
     assert.equal(record.state.status, 'failed', JSON.stringify(record))
-    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v7')
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v9')
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations')
     assert.equal(verified.length, 2, JSON.stringify(record))
     for (const v of verified) assert.equal(v.verdict, 'fail')
@@ -706,22 +709,72 @@ describe('verify', { concurrency: true }, () => {
     assert.deepEqual(verdict.envelope.content.failure, { kind: 'check', check: 'citations', cause: 'unreadable' })
   })
 
-  test('cite6-1: through a real Host, a research citation step pinned to citations-v6 passes one good source beside a PDF and a 300 without Location, which are listed as unreadable', async () => {
+  test('partialhold-pin: through a real Host, the bundled research Workflow records citations-v9 and holds a partial answer whose quotes hold', async () => {
+    const ran = await system(['work', 'submit', '--workflow', RESEARCH, '--input', await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:answered=partial`)])
+    assert.equal(ran.status, 3, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    assert.equal(record.state.status, 'held', JSON.stringify(record))
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v9')
+  })
+
+  test('partialhold: through a real Host, a research Work pinned to citations-v9 whose sources say partial is held on citations with one inconclusive verdict and no automatic reopen; approve accepts it, deny fails it', async () => {
+    const held = async () => {
+      const ran = await system([
+        'work',
+        'submit',
+        '--workflow',
+        researchPinned('citations-v9'),
+        '--input',
+        await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:answered=partial`),
+      ])
+      assert.equal(ran.status, 3, ran.stderr)
+      const id = ran.stdout.trim()
+      const record = await show(id)
+      assert.equal(record.state.status, 'held', JSON.stringify(record))
+      const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations')
+      assert.equal(verified.length, 1, JSON.stringify(record))
+      assert.equal(verified[0]!.verdict, 'inconclusive')
+      assert.equal(record.events.filter((e) => e.type === 'reopened').length, 0, JSON.stringify(record))
+      const verdict = await artifact(verified[0]!.verdictId!)
+      assert.deepEqual(verdict.envelope.content.failure, { kind: 'check', check: 'citations', cause: 'partial-answer' })
+      return id
+    }
+    const decide = (verb: string, id: string, typed: string) =>
+      cli.run([verb, id, '--reason', 'reviewed'], { terminal: true, input: `${typed}\n${id.slice(5, 13)}\n`, env: { SYSTEM_CALLER: '' } })
+    const first = await held()
+    const approved = decide('approve', first, 'approved')
+    assert.equal(approved.status, 0, approved.stdout)
+    assert.equal((await show(first)).state.status, 'succeeded')
+    const second = await held()
+    const denied = decide('deny', second, '')
+    assert.equal(denied.status, 1, denied.stdout)
+    assert.equal((await show(second)).state.status, 'failed')
+  })
+
+  test('citeretire: through a real Host, a research Workflow pinned to citations-v2, v3, v4, v5 or v6 is refused at admission, naming the known criteria', async () => {
+    for (const name of ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5', 'citations-v6']) {
+      const ran = await system(['work', 'submit', '--workflow', researchPinned(name), '--input', await task(`FAKE:outputs FAKE:cite=${site}/article`)])
+      assert.equal(ran.status, 1, `${name}: ${ran.stderr}`)
+      assert.match(ran.stderr, /unknown criteria .* known: citations-v7, citations-v8, citations-v9/, name)
+    }
+  })
+
+  test('cite6-1: through a real Host, a research citation step pinned to citations-v7 passes one good source beside a PDF and a 300 without Location, which are listed as unreadable', async () => {
     const ran = await system([
       'work',
       'submit',
       '--workflow',
-      researchPinned('citations-v6'),
+      researchPinned('citations-v7'),
       '--input',
       await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:cite2=${site}/pdf FAKE:cite3=${site}/multiple`),
     ])
     assert.equal(ran.status, 0, ran.stderr)
     const record = await show(ran.stdout.trim())
-    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v6')
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v7')
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
     assert.equal(verified.verdict, 'pass', JSON.stringify(record))
     const verdict = await artifact(verified.verdictId!)
-    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '11')
+    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '12')
     assert.match(String(verdict.envelope.content.reason), /unreadable, not counted: s2 .*s3 /)
     const evidence = await artifact(verified.evidence![0]!)
     assert.deepEqual(
@@ -745,7 +798,7 @@ describe('verify', { concurrency: true }, () => {
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
     assert.equal(verified.verdict, 'pass', JSON.stringify(record))
     const verdict = await artifact(verified.verdictId!)
-    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '11')
+    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '12')
     const evidence = await artifact(verified.evidence![0]!)
     const results = evidence.envelope.content.results as { found: boolean; extractor?: string }[]
     assert.deepEqual(
@@ -755,12 +808,28 @@ describe('verify', { concurrency: true }, () => {
     assert.match(results[0]!.extractor ?? '', /^pdftotext version /)
   })
 
-  test('cite6-2: through a real Host, a research citation step pinned to citations-v6 passes one good source beside a 3 MB page whose quote is after the cut, listed as unreadable', async () => {
+  test('citepdf-pin: through a real Host, the bundled research Workflow records citations-v9 and confirms a quote from a PDF source', async () => {
     const ran = await system([
       'work',
       'submit',
       '--workflow',
-      researchPinned('citations-v6'),
+      RESEARCH,
+      '--input',
+      await task(`FAKE:outputs FAKE:cite=${site}/pdf-quote FAKE:quote=Paris_is_the_capital_and_largest_city_of_France.`),
+    ])
+    assert.equal(ran.status, 0, ran.stderr)
+    const record = await show(ran.stdout.trim())
+    assert.equal((await artifact(record.state.criteria.citations!)).envelope.content.name, 'citations-v9')
+    const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
+    assert.equal(verified.verdict, 'pass', JSON.stringify(record))
+  })
+
+  test('cite6-2: through a real Host, a research citation step pinned to citations-v7 passes one good source beside a 3 MB page whose quote is after the cut, listed as unreadable', async () => {
+    const ran = await system([
+      'work',
+      'submit',
+      '--workflow',
+      researchPinned('citations-v7'),
       '--input',
       await task(`FAKE:outputs FAKE:cite=${site}/article FAKE:cite2=${site}/big`),
     ])
@@ -777,12 +846,12 @@ describe('verify', { concurrency: true }, () => {
     )
   })
 
-  test('cite6-3: through a real Host, a research citation step pinned to citations-v6 passes a quote with a non-ASCII letter on an iso-8859-1 page', async () => {
+  test('cite6-3: through a real Host, a research citation step pinned to citations-v7 passes a quote with a non-ASCII letter on an iso-8859-1 page', async () => {
     const ran = await system([
       'work',
       'submit',
       '--workflow',
-      researchPinned('citations-v6'),
+      researchPinned('citations-v7'),
       '--input',
       await task(`FAKE:outputs FAKE:cite=${site}/latin1 FAKE:quote=café_society_quote_text_here`),
     ])
@@ -797,7 +866,7 @@ describe('verify', { concurrency: true }, () => {
     )
   })
 
-  test('cite6-4: through a real Host, a research citation step pinned to citations-v6 passes a quote with a curly apostrophe and dash on a page that writes them as entities, and one holding < and >', async () => {
+  test('cite6-4: through a real Host, a research citation step pinned to citations-v7 passes a quote with a curly apostrophe and dash on a page that writes them as entities, and one holding < and >', async () => {
     for (const [page, quote] of [
       ['ent', 'We_don\u2019t_guess_the_value_\u2014_we_measure_it.'],
       ['lt', 'the_check_is_x_<_y_and_z_>_w_in_general'],
@@ -806,7 +875,7 @@ describe('verify', { concurrency: true }, () => {
         'work',
         'submit',
         '--workflow',
-        researchPinned('citations-v6'),
+        researchPinned('citations-v7'),
         '--input',
         await task(`FAKE:outputs FAKE:cite=${site}/${page} FAKE:quote=${quote}`),
       ])
@@ -829,7 +898,7 @@ describe('verify', { concurrency: true }, () => {
     const verified = record.events.filter((e) => e.type === 'verified' && e.stepId === 'citations').at(-1)!
     assert.equal(verified.verdict, 'pass', JSON.stringify(record))
     const verdict = await artifact(verified.verdictId!)
-    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '11')
+    assert.equal((verdict.envelope.content.verifier as { version: string }).version, '12')
   })
 
   test('citestall-1: through a real Host, a citation whose page is a megabyte of unclosed tags reaches its verdict and the Host keeps answering', async () => {
@@ -842,7 +911,7 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(verified.verdict, 'fail', JSON.stringify(record))
   })
 
-  test('citestall-2: through a real Host, a citation check that matches a 300-word quote against a long common-word page keeps the Host answering and ends fail under citations-v5', async () => {
+  test('citestall-2: through a real Host, a citation check that matches a 300-word quote against a long common-word page keeps the Host answering and ends fail under citations-v7', async () => {
     const running = cli.runAsync([
       'work',
       'submit',
@@ -865,11 +934,8 @@ describe('verify', { concurrency: true }, () => {
     assert.match((await show(ran.stdout.trim())).events.find((e) => e.type === 'verified')!.verdict!, /^fail$/)
   })
 
-  test('Research: a report that says it answered in part, or does not say, fails its citation check', async () => {
-    for (const [flag, pattern] of [
-      ['FAKE:answered=partial', /answered.*partial/],
-      ['FAKE:answered=omit', /answered/],
-    ] as const) {
+  test('Research: a report that does not say whether it answered fails its citation check (a partial answer is held: partialhold-pin)', async () => {
+    for (const [flag, pattern] of [['FAKE:answered=omit', /answered/]] as const) {
       const ran = await system(['work', 'submit', '--workflow', RESEARCH, '--input', await task(`FAKE:outputs FAKE:cite=${site}/article ${flag}`)])
       assert.equal(ran.status, 1, flag)
       const record = await show(ran.stdout.trim())
@@ -981,7 +1047,7 @@ describe('verify: stored legacy base', () => {
     writeFileSync(
       checksOnly,
       readFileSync(g.SE_MERGE, 'utf8')
-        .replace('uses: integrate.yaml', 'uses: checks.yaml')
+        .replace('uses: integrate.yaml', 'uses: verify.yaml')
         .replace('    with: { event: pull_request }\n', '')
         .replace('integrate.checks, integrate.publish', 'integrate.checks'),
     )

@@ -600,7 +600,7 @@ test('a lost check (verifier) attempt confirmed gone at start is not dispatched 
   const f = fixture({ checks: 1 })
   const home = newHome()
   const first = await f.startHost(home)
-  const { id } = await first.submit(f.admission('checks.yaml'))
+  const { id } = await first.submit(f.admission('verify.yaml'))
   f.hold('checks')
   const running = first.run(id)
   await f.arrived('checks')
@@ -630,7 +630,7 @@ for (const other of ['unconfirmed Worker', 'settled verifier'] as const) {
     const home = newHome()
     const first = await f.startHost(home)
     const admission = f.admission('brainstorm.yaml')
-    admission.spec.steps = [admission.spec.steps[0]!, other === 'unconfirmed Worker' ? admission.spec.steps[1]! : f.admission('checks.yaml').spec.steps[0]!]
+    admission.spec.steps = [admission.spec.steps[0]!, other === 'unconfirmed Worker' ? admission.spec.steps[1]! : f.admission('verify.yaml').spec.steps[0]!]
     const otherStep = other === 'unconfirmed Worker' ? 'idea-b' : 'checks'
     const { id } = await first.submit(admission)
     f.hold('idea-a')
@@ -928,7 +928,7 @@ test('a Work held on an inconclusive verdict is verified again once when the Hos
   const home = newHome()
   f.verdicts.push('inconclusive')
   const first = await f.startHost(home)
-  const { id } = await first.submit(f.admission('checks.yaml'))
+  const { id } = await first.submit(f.admission('verify.yaml'))
   const held = await first.run(id)
   assert.equal(held.state.status, 'held')
   assert.equal(held.events.findLast((e) => e.type === 'terminal')?.hold, 'inconclusive')
@@ -970,7 +970,7 @@ test('a verifier that gives no check environment records none, so no key unknown
   f.environment.value = undefined
   f.verdicts.push('inconclusive')
   const host = await f.startHost(newHome())
-  const { id } = await host.submit(f.admission('checks.yaml'))
+  const { id } = await host.submit(f.admission('verify.yaml'))
   const held = await host.run(id)
   const verdict = held.events.findLast((e) => e.type === 'verified')
   assert.ok(verdict)

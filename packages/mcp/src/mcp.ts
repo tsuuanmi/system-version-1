@@ -23,7 +23,19 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { ProtocolError, ProtocolErrorCode, Server, type JSONRPCMessage, type SubscriptionFilter, type Transport } from '@modelcontextprotocol/server'
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  CLIENT_INFO_META_KEY,
+  MissingRequiredClientCapabilityError,
+  PROTOCOL_VERSION_META_KEY,
+  ProtocolError,
+  ProtocolErrorCode,
+  Server,
+  SUBSCRIPTION_ID_META_KEY,
+  type JSONRPCMessage,
+  type SubscriptionFilter,
+  type Transport,
+} from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import type { Caller } from '@system/work'
 import { CLOCKS } from '@system/work/contract'
@@ -116,6 +128,8 @@ Steps (the tools may be shown as status, item_claim, task_new, work_submit, with
    files the Worker reads first); Tests to add or update; Invariants not to
    change; Out of scope; Done when (what shows it is finished).
    \`item_new\` gives an Item without \`id\` the next \`i-<n>\`: leave \`id\` out.
+   In a repository migrated to the Host's store (\`system items migrate\`) \`item_new\` and \`item_update\`
+   take effect at once and commit nothing; \`item_update\` takes the \`base\` Artifact you read (\`items_show\`).
    Read the skill \`item-line\` before writing or rewriting an Item line
    (system init and system update
    install it): a claim about the code rests on an
@@ -159,7 +173,7 @@ Bootstrap of a new repository (you do this, there is no script)
 2. Ask the operator before creating the integration branch (\`dev\`) from the release branch (\`main\`).
 3. The first \`.system/checks.yaml\` is a direct commit on \`dev\` that the operator reviews: admission
    refuses a Work without one.
-4. Write the Items as files, \`.system/items/<id>.yaml\` (the tool \`item_new\`), and commit them on \`dev\` before the push.
+4. Create the Items with the tool \`item_new\`: the Host stores each at once and nothing is committed (push \`dev\` first: its Anchors are checked at the pushed tip).
 5. Run \`system bootstrap check\` until it passes. If AGENTS.md is missing, write it from
    section 9, "Repository profile and agent
    contract", of ~/.system/current/docs/governance/documentation-architecture.md.
@@ -283,9 +297,6 @@ const withoutPrompt = <T extends object>(tool: T): T => {
   const { _meta: _dropped, ...rest } = tool as T & { _meta?: unknown }
   return rest as T
 }
-
-/** The client a request names (`clientInfo` in its envelope, MCP 2026-07-28), else the one the SDK holds from the session. */
-const CLIENT_INFO = 'io.modelcontextprotocol/clientInfo'
 
 /** The tool `approval.decide` (ADR-0036 decision 1): one or several held Works, one decision, one reason. */
 const decideTool = {
@@ -435,7 +446,7 @@ export interface McpSession {
   /** The connection ended: close the Host connection. */
   close(): Promise<void>
   /** The Tasks adapter (ADR-0037): the answer to a request it serves, or undefined for a request the SDK's server serves. */
-  tasks(message: Request): Promise<Answer | undefined>
+  tasks(message: Request, cancelled?: AbortSignal): Promise<Answer | undefined>
 }
 
 /** A JSON-RPC request as the adapter reads it. */
@@ -445,7 +456,7 @@ interface Request {
   params?: any
 }
 /** What the adapter answers: a result or an error. */
-type Answer = { result: Record<string, unknown> } | { error: { code: number; message: string } }
+type Answer = { result: Record<string, unknown> } | { error: { code: number; message: string; data?: unknown } }
 
 /** A refusal the Host answered (not UPGRADING, which is a Host that did not answer): this process's RpcError, or one of another release's class (same name, as `client.ts` matches it). */
 const answeredRefusal = (error: unknown): boolean =>
@@ -454,11 +465,19 @@ const answeredRefusal = (error: unknown): boolean =>
 
 /** The MCP Tasks extension of 2026-07-28, in `capabilities.extensions` and in a request's `clientCapabilities`. */
 const TASKS = 'io.modelcontextprotocol/tasks'
-const CLIENT_CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities'
 /** Whether a request offers the Tasks extension. */
 const offersTasks = (message: Request): boolean => {
-  const capabilities = message.params?._meta?.[CLIENT_CAPABILITIES] as { extensions?: Record<string, unknown> } | undefined
+  const capabilities = message.params?._meta?.[CLIENT_CAPABILITIES_META_KEY] as { extensions?: Record<string, unknown> } | undefined
   return !!capabilities?.extensions && typeof capabilities.extensions === 'object' && TASKS in capabilities.extensions
+}
+
+/** -32021 MissingRequiredClientCapability (basic/index) for a request that needs Tasks, with the `data.requiredCapabilities` it MUST carry, built by the SDK. */
+const tasksNotOffered = (method: string): { code: number; message: string; data?: unknown } => {
+  const missing = new MissingRequiredClientCapabilityError(
+    { requiredCapabilities: { extensions: { [TASKS]: {} } } },
+    `${method}: the client did not offer the ${TASKS} extension on this request`,
+  )
+  return { code: missing.code, message: missing.message, data: missing.data }
 }
 
 /** The MCP server of one connection: a client of the Host opened on its first call (`open`, as `home`'s caller). */
@@ -520,7 +539,7 @@ export function createMcpServer(
   const allowed = async (
     meta: unknown,
   ): Promise<{ name: string; version: string; on: Record<Kind, boolean>; confirm: boolean } | { why: string; down?: true }> => {
-    const asked = (meta as Record<string, { name?: unknown; version?: unknown } | undefined> | undefined)?.[CLIENT_INFO]
+    const asked = (meta as Record<string, { name?: unknown; version?: unknown } | undefined> | undefined)?.[CLIENT_INFO_META_KEY]
     const held = server.getClientVersion()
     const named = typeof asked?.name === 'string' ? { name: asked.name, version: typeof asked.version === 'string' ? asked.version : '' } : held
     if (!named?.name) return { why: 'the client did not name itself (clientInfo)' }
@@ -763,7 +782,7 @@ export function createMcpServer(
    * `work.submit` offered Tasks and `tasks/*` are answered here, before it. Nothing is kept: a task is the Work, and its ID is the Work ID.
    * Delete this adapter when typescript-sdk issue #2189 ships a server runtime for the extension.
    */
-  const tasks = async (message: Request): Promise<Answer | undefined> => {
+  const tasks = async (message: Request, cancelled?: AbortSignal): Promise<Answer | undefined> => {
     const refuse = (code: number, text: string): Answer => ({ error: { code, message: text } })
     if (message.method === 'tools/call') {
       if (message.params?.name !== 'work.submit' || !offersTasks(message)) return undefined
@@ -776,13 +795,13 @@ export function createMcpServer(
       return { result: { resultType: 'task', ...taskOf(id, record, now, now) } }
     }
     if (!message.method.startsWith('tasks/')) return undefined
-    if (!offersTasks(message)) return refuse(-32021, `${message.method}: the client did not offer the ${TASKS} extension on this request`)
+    if (!offersTasks(message)) return { error: tasksNotOffered(message.method) }
     if (message.method !== 'tasks/get' && message.method !== 'tasks/cancel') return undefined
     const taskId = message.params?.taskId
     if (typeof taskId !== 'string' || !taskId) return refuse(-32602, `${message.method}: taskId must be a Work ID`)
     if (message.method === 'tasks/cancel') {
       try {
-        const status = ((await forwarded('work.show', { workId: taskId })) as { state?: { status?: string } }).state?.status
+        const status = ((await forwarded('work.show', { workId: taskId }, cancelled)) as { state?: { status?: string } }).state?.status
         // A Work already ended is left as it is; the next tasks/get reports its real end.
         if (status === 'running' || status === 'held') await forwarded('work.cancel', { workId: taskId, reason: 'cancelled through MCP tasks/cancel' })
       } catch (error) {
@@ -793,7 +812,7 @@ export function createMcpServer(
     }
     let record: unknown
     try {
-      record = await forwarded('work.show', { workId: taskId })
+      record = await forwarded('work.show', { workId: taskId }, cancelled)
     } catch (error) {
       // The Host answered and refused (it knows no such Work): the ID names no task. Anything else is a Host that does not answer.
       if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${(error as Error).message}`)
@@ -863,7 +882,7 @@ export function createMcpServer(
 }
 
 /** A Work's status as the fields of a task (ADR-0037 decision 2): a running or held Work is `working`; a succeeded or failed Work is `completed`, a failed one with `isError` on its result; a cancelled Work is `cancelled`, with its reason as the `statusMessage` (changed 2026-12-10, Item mcptask-3). */
-function taskOf(taskId: string, record: { state?: { status?: string; awaiting?: string; reason?: string } }, createdAt: string, lastUpdatedAt: string) {
+export function taskOf(taskId: string, record: { state?: { status?: string; awaiting?: string; reason?: string } }, createdAt: string, lastUpdatedAt: string) {
   const status = record.state?.status
   const ended = status !== undefined && status !== 'running' && status !== 'held'
   return {
@@ -881,8 +900,6 @@ function taskOf(taskId: string, record: { state?: { status?: string; awaiting?: 
 const isRequest = (message: JSONRPCMessage): message is JSONRPCMessage & { id: string | number; method: string; params?: any } =>
   'method' in message && 'id' in message
 
-const PROTOCOL_VERSION = 'io.modelcontextprotocol/protocolVersion'
-
 /** The answer to a request that names no protocol version (-32602) or a 2025 `initialize`: the session predates MCP 2026-07-28 and reconnects. */
 const RECONNECT =
   'This session opened before `system mcp` moved to MCP 2026-07-28, or speaks an older MCP: it names no protocol version. Reconnect the server (`/mcp` in Claude Code).'
@@ -897,7 +914,6 @@ interface Listen {
   filter: SubscriptionFilter
 }
 
-const SUBSCRIPTION_ID = 'io.modelcontextprotocol/subscriptionId'
 /** The listens an exec hands to the next process: a JSON array of `Listen`. */
 const LISTENS_ENV = 'SYSTEM_MCP_LISTENS'
 
@@ -918,7 +934,7 @@ export interface Follow {
 function stdioTransport(
   onClosed: () => void,
   follow: Follow | undefined,
-  tasks: (message: Request) => Promise<Answer | undefined>,
+  tasks: (message: Request, cancelled?: AbortSignal) => Promise<Answer | undefined>,
 ): Transport & { announceHanded(): void } {
   const { stdin, stdout } = process
   const wrapper: Transport & { announceHanded(): void } = {
@@ -955,7 +971,9 @@ function stdioTransport(
     announceHanded: () => {
       for (const listen of handed)
         if (listens.has(keyOf(listen.id)) && listen.filter.toolsListChanged === true)
-          void wrapper.send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed', params: { _meta: { [SUBSCRIPTION_ID]: listen.id } } }).catch(() => {})
+          void wrapper
+            .send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed', params: { _meta: { [SUBSCRIPTION_ID_META_KEY]: listen.id } } })
+            .catch(() => {})
     },
   }
   const keyOf = (id: unknown) => `${typeof id}:${String(id)}`
@@ -973,6 +991,8 @@ function stdioTransport(
   /** The requests received and not answered, and the open listens (a listen is a request that stays open). */
   const open = new Set<string>()
   const listens = new Map<string, Listen>(handed.map((listen) => [keyOf(listen.id), listen]))
+  /** The Tasks-adapter requests not yet answered, by id: a `notifications/cancelled` aborts one. */
+  const cancels = new Map<string, AbortController>()
   /** The bytes of a line not yet ended. */
   let partial: Buffer = Buffer.alloc(0)
   /** The lines the entry has not finished with. */
@@ -988,9 +1008,9 @@ function stdioTransport(
   }
 
   /** Delivers a message; resolves once the chain may go on, to the rest of a Tasks request (boxed: an async function would await a bare promise) that is still waiting for the Host. */
-  const deliver = async (message: JSONRPCMessage): Promise<{ detached: Promise<void> } | undefined> => {
+  const deliver = async (message: JSONRPCMessage, cancel = new AbortController()): Promise<{ detached: Promise<void> } | undefined> => {
     if (isRequest(message)) {
-      if (message.params?._meta?.[PROTOCOL_VERSION] === undefined) {
+      if (message.params?._meta?.[PROTOCOL_VERSION_META_KEY] === undefined) {
         // basic/index `_meta`: a request missing a required field MUST get -32602 (an unsupported version is -32022, served by the SDK).
         // A 2025 `initialize` is a version no server of this era supports: -32022 with what is supported.
         const error =
@@ -1002,13 +1022,29 @@ function stdioTransport(
         await wrapper.send({ jsonrpc: '2.0', id: message.id, error: { code: -32602, message: NO_RESOURCE_SUBSCRIPTIONS } })
         return undefined
       }
+      // Tasks "Task Status Notifications": a listen naming `taskIds` from a client that did not offer Tasks MUST get -32021 (the SDK drops the key).
+      if (
+        message.method === 'subscriptions/listen' &&
+        (message.params?.notifications as { taskIds?: unknown } | undefined)?.taskIds !== undefined &&
+        !offersTasks(message)
+      ) {
+        await wrapper.send({ jsonrpc: '2.0', id: message.id, error: tasksNotOffered(message.method) })
+        return undefined
+      }
     }
     if (isRequest(message) && (message.method === 'tools/call' || message.method.startsWith('tasks/'))) {
-      const answered = tasks(message)
+      // Core cancellation: a `notifications/cancelled` for it aborts its reads (a write already sent is finished by the Host, never
+      // undone) and it is not answered.
+      const key = keyOf(message.id)
+      const answered = tasks(message, cancel.signal)
         .catch((error): Answer => ({ error: { code: -32603, message: (error as Error).message } }))
         .then(async (answer) => {
-          if (answer) await wrapper.send({ jsonrpc: '2.0', id: message.id, ...answer } as JSONRPCMessage)
-          else wrapper.onmessage?.(message)
+          // Only this request's own entry: a later request that (against JSON-RPC) reuses the id keeps its own.
+          if (cancels.get(key) === cancel) cancels.delete(key)
+          // An adapter answer to a cancelled request is not sent; a request the adapter does not answer goes to the SDK as before.
+          if (answer) {
+            if (!cancel.signal.aborted) await wrapper.send({ jsonrpc: '2.0', id: message.id, ...answer } as JSONRPCMessage)
+          } else wrapper.onmessage?.(message)
         })
       // A Tasks request waits for the Host in its own time: only it is taken off the chain, and still counted until its answer is sent.
       if (message.method.startsWith('tasks/') || (message.params?.name === 'work.submit' && offersTasks(message))) return { detached: answered }
@@ -1018,6 +1054,7 @@ function stdioTransport(
     wrapper.onmessage?.(message)
   }
   const receive = (line: string) => {
+    let cancel: AbortController | undefined
     let message: JSONRPCMessage
     try {
       message = JSON.parse(line) as JSONRPCMessage
@@ -1029,10 +1066,13 @@ function stdioTransport(
     if (isRequest(message)) {
       if (message.method === 'subscriptions/listen') listens.set(keyOf(message.id), { id: message.id, filter: message.params?.notifications ?? {} })
       else open.add(keyOf(message.id))
+      // Made on arrival and handed to its delivery, so a cancel that comes while the request waits its turn is not lost.
+      if (message.method === 'tools/call' || message.method.startsWith('tasks/')) cancels.set(keyOf(message.id), (cancel = new AbortController()))
     } else if ('method' in message && message.method === 'notifications/cancelled') {
       const id = (message.params as { requestId?: unknown } | undefined)?.requestId
       open.delete(keyOf(id))
       listens.delete(keyOf(id))
+      cancels.get(keyOf(id))?.abort()
     }
     unprocessed++
     // In order, so that the answers keep the order of the requests.
@@ -1041,7 +1081,7 @@ function stdioTransport(
       attempt()
     }
     queue = queue
-      .then(() => deliver(message))
+      .then(() => deliver(message, cancel))
       .then((rest) => {
         if (!rest) return finish()
         void rest.detached.catch((error) => wrapper.onerror?.(error)).finally(finish)
@@ -1139,10 +1179,10 @@ export async function runMcp(
     ended = resolve
   })
   /** The Tasks adapter answers through the newest session (one per connection); with none yet, a session of its own, closed with the others. */
-  const tasks = (message: Request) => {
+  const tasks = (message: Request, cancelled?: AbortSignal) => {
     let session = sessions.at(-1)
     if (!session) sessions.push((session = createMcpServer(home, open, () => transport.announceHanded())))
-    return session.tasks(message)
+    return session.tasks(message, cancelled)
   }
   const transport = stdioTransport(ended, follow, tasks)
   serveStdio(

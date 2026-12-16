@@ -14,6 +14,8 @@
  * removed (2026-11-16): a Work pinned to it cannot be retried, and verifying
  * against it gives an `error` verdict, never a pass; `work replay` reads events only.
  *
+ * `citations-v2` to `citations-v6` were retired (2026-12-15, as v1 was): their rules below are v7's, and a name among them is refused as unknown.
+ *
  * `citations-v2` (verifier version 4; the criteria name selects it): the quote need only be
  * loosely there (`looseMatch`), the report's `[id]`s and the sources must
  * agree (`completeness`), and a page that cannot be read (HTTP 4xx/5xx, a
@@ -54,6 +56,12 @@
  * the bytes already fetched, and its quote is matched on that text by v7's rule. A missing tool, a non-zero exit or
  * no text makes the source unreadable with an `error` (`pdf: pdftotext not found`), never a fail. The result records
  * the extractor and its version (the first line of `<tool> -v`, as printed).
+ *
+ * `citations-v9` (verifier version 12): as v8, except that `"answered": "partial"` is not a problem of the sources
+ * file, so the quotes are read and checked by v8's rule and every result is recorded. The outcomes keep v8's order
+ * (`no-quote-words` and `below-ratio` fail, no readable source is `inconclusive` `unreadable`); only where v8 would
+ * pass, v9 gives `inconclusive` with cause `partial-answer`, never a pass. `"none"`, a missing `"answered"` and every
+ * other problem stay `fail` (`sources-file`).
  */
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -275,7 +283,7 @@ function decodeCommon(text: string): string {
     .replace(/&#39;|&apos;/g, "'")
 }
 
-const KNOWN_CRITERIA: string[] = ['citations-v2', 'citations-v3', 'citations-v4', 'citations-v5', 'citations-v6', 'citations-v7', 'citations-v8']
+const KNOWN_CRITERIA: string[] = ['citations-v7', 'citations-v8', 'citations-v9']
 const USER_AGENT_V2 = 'System-citation-check/1.0 (+https://github.com/tsuuanmi/System)'
 const MAX_PASSAGE = 300
 
@@ -544,7 +552,6 @@ async function fetchText(
   start: string,
   criteria: CitationCriteria,
   options: CitationOptions,
-  decodeCharset = false,
 ): Promise<{ status: number; bytes: Buffer; text: string; contentHash: string; html: boolean; nonText?: string; noLocation: boolean; truncated: boolean }> {
   const signal = AbortSignal.timeout(criteria.fetchTimeoutMs)
   let url = new URL(start)
@@ -574,7 +581,7 @@ async function fetchText(
   return {
     status: response.status,
     bytes,
-    text: decodeCharset ? decodeText(bytes, response.headers.get('content-type'), isHtml(response.headers.get('content-type'))) : bytes.toString('utf8'),
+    text: decodeText(bytes, response.headers.get('content-type'), isHtml(response.headers.get('content-type'))),
     html: isHtml(response.headers.get('content-type')),
     ...(nonText === undefined ? {} : { nonText }),
     truncated: size > criteria.maxBytes,
@@ -587,7 +594,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
   const producer = { type: 'verifier' as const, ref: 'research.citation-check' }
   return {
     ref: 'research.citation-check',
-    version: '11',
+    version: '12',
     capabilities: ['research.citation-check'],
     accepts: ['file'],
     async criteria({ name }) {
@@ -600,7 +607,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
       if (!criteria)
         return { verdict: 'error', reason: 'the pinned criteria are not stored', subject: request.subject, criteria: request.criteria, evidence: [] }
       const loose = criteria.minWordMatch
-      // A version this verifier no longer knows (citations-v1 was removed) is never judged by another version's rule.
+      // A version this verifier no longer knows (citations-v1 to v6 were retired) is never judged by another version's rule.
       if (!KNOWN_CRITERIA.includes(criteria.name) || loose === undefined)
         return {
           verdict: 'error',
@@ -611,28 +618,26 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
         }
       const problems: string[] = []
       const results: CheckResult[] = []
-      const isV8 = criteria.name === 'citations-v8'
-      const isV7 = criteria.name === 'citations-v7' || isV8
-      const isV6 = criteria.name === 'citations-v6' || isV7
-      const isV5 = criteria.name === 'citations-v5' || isV6
-      const isV4 = criteria.name === 'citations-v4' || isV5
+      const isV9 = criteria.name === 'citations-v9'
+      // v8 and v9 read a PDF source as the text its extractor gives.
+      const isV8 = criteria.name === 'citations-v8' || isV9
       let parsed: z.infer<typeof sourcesSchemaV4> | undefined
       try {
         const raw = JSON.parse(Buffer.from(await artifacts.readBytes(request.subject)).toString('utf8')) as unknown
-        const checked = (isV4 ? sourcesSchemaV4 : sourcesSchema).safeParse(raw)
+        const checked = sourcesSchemaV4.safeParse(raw)
         if (checked.success) parsed = checked.data
         else problems.push(describeIssues(checked.error, ''))
       } catch (error) {
         problems.push(`not JSON: ${(error as Error).message}`)
       }
-      if (parsed && isV4) {
+      if (parsed) {
         if (parsed.answered === undefined) problems.push('missing "answered" (must be "full")')
-        else if (parsed.answered !== 'full') problems.push(`"answered" is "${parsed.answered}", not "full"`)
+        else if (parsed.answered !== 'full' && !(isV9 && parsed.answered === 'partial')) problems.push(`"answered" is "${parsed.answered}", not "full"`)
       }
       if (parsed) {
         if (parsed.sources.length < criteria.minSources) problems.push(`${parsed.sources.length} source(s); at least ${criteria.minSources} required`)
         for (const source of parsed.sources)
-          if (normalize(source.quote, !isV6, isV6).length < criteria.minQuoteChars)
+          if (normalize(source.quote, false, true).length < criteria.minQuoteChars)
             problems.push(`source ${source.id}: the quote is shorter than ${criteria.minQuoteChars} characters`)
       }
       const reportId = request.inputs?.report
@@ -644,25 +649,23 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
             return undefined
           },
         )
-        if (read !== undefined) problems.push(...completeness(read, parsed.sources, criteria.name === 'citations-v3' || isV4))
+        if (read !== undefined) problems.push(...completeness(read, parsed.sources, true))
       }
       if (parsed && !problems.length) {
         for (const source of parsed.sources) {
           try {
-            const page = await fetchText(source.url, criteria, options, isV6)
-            // v6: a non-text body or a 3xx without Location is unreadable, not a page with no words.
+            const page = await fetchText(source.url, criteria, options)
+            // A non-text body or a 3xx without Location is unreadable, not a page with no words.
             // v8: a PDF is read as the text its extractor gives.
             const pdf = isV8 && page.status < 400 && page.nonText === 'application/pdf' ? await pdfText(page.bytes, options) : undefined
-            const unreadableV6 = pdf ? pdf.error : isV6 ? (page.nonText ?? (page.noLocation ? `HTTP ${page.status} without Location` : undefined)) : undefined
+            const unreadableV6 = pdf ? pdf.error : (page.nonText ?? (page.noLocation ? `HTTP ${page.status} without Location` : undefined))
             let readable = page.status < 400 && unreadableV6 === undefined
             const text = pdf?.text ?? page.text
             const html = pdf ? false : page.html
-            let near = readable
-              ? await looseMatch(normalize(text, html, isV6), isV6 ? normalize(source.quote, false, true) : normalize(source.quote, page.html), loose)
-              : { ratio: 0, passage: '' }
-            // v6: an unconfirmed quote on a page cut at maxBytes may stand after the cut, so the source is unreadable.
+            let near = readable ? await looseMatch(normalize(text, html, true), normalize(source.quote, false, true), loose) : { ratio: 0, passage: '' }
+            // An unconfirmed quote on a page cut at maxBytes may stand after the cut, so the source is unreadable.
             let cut: string | undefined
-            if (isV6 && readable && page.truncated && near.ratio < loose) {
+            if (readable && page.truncated && near.ratio < loose) {
               cut = `page cut at ${criteria.maxBytes} bytes`
               readable = false
               near = { ratio: 0, passage: '' }
@@ -714,17 +717,21 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
         .filter(Boolean)
         .join('; ')
       const tally = `${confirmed} of ${counted.length} readable confirmed (needs ${minConfirmedRatio})`
-      if (isV5) {
-        const empty = counted.filter((r) => (r.wordRatio ?? 0) === 0)
-        if (empty.length)
-          return result(
-            'fail',
-            `a readable source holds none of its quote's words: ${empty.map((r) => `${r.id} (HTTP ${r.status}, 0%)`).join(', ')}; ${tally}`,
-            'no-quote-words',
-          )
-      }
+      const empty = counted.filter((r) => (r.wordRatio ?? 0) === 0)
+      if (empty.length)
+        return result(
+          'fail',
+          `a readable source holds none of its quote's words: ${empty.map((r) => `${r.id} (HTTP ${r.status}, 0%)`).join(', ')}; ${tally}`,
+          'no-quote-words',
+        )
       if (confirmedRatio === undefined) return result('inconclusive', `no source could be read: ${unreadable.join(', ')}`, 'unreadable')
-      if (confirmedRatio < minConfirmedRatio) return result(isV7 ? 'fail' : 'inconclusive', `${tally}; ${note}`, 'below-ratio')
+      if (confirmedRatio < minConfirmedRatio) return result('fail', `${tally}; ${note}`, 'below-ratio')
+      if (isV9 && parsed?.answered === 'partial')
+        return result(
+          'inconclusive',
+          `the report answers part of the question; ${confirmed} of ${counted.length} readable quote(s) confirmed${note ? `; ${note}` : ''}`,
+          'partial-answer',
+        )
       return result('pass', note ? `${tally}; ${note}` : `all ${counted.length} quote(s) found at their URLs`)
     },
   }

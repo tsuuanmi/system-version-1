@@ -13,15 +13,15 @@ after(() => rmSync(root, { recursive: true, force: true }))
 
 test("a used Workflow file is read at the input Task's base commit, else beside the Host's code", async () => {
   const { artifacts } = memoryArtifacts({ ...TASK_KIND, content: taskSchema }, { ...GIT_TREE_KIND, content: gitTreeSchema })
-  const repo = makeRepo({ tmp: root, files: { 'workflows/checks.yaml': 'at the base commit\n' } }).dir
+  const repo = makeRepo({ tmp: root, files: { 'workflows/verify.yaml': 'at the base commit\n' } }).dir
   const producer = { type: 'operator' as const, ref: 't' }
   const base = (await artifacts.put({ ...GIT_TREE_KIND, content: await snapshot(repo), classification: 'local-private', producer })).id
   const task = (await artifacts.put({ ...TASK_KIND, content: { instructions: 'x', base }, inputs: [base], classification: 'local-private', producer })).id
   // Edited after the commit: the Work reads the file of the commit it changes.
-  writeFileSync(join(repo, 'workflows', 'checks.yaml'), 'edited since\n')
-  assert.equal(workflowFile(artifacts, 'checks.yaml', task), 'at the base commit\n')
-  const bundled = readFileSync(new URL('../../workflows/checks.yaml', import.meta.url), 'utf8')
-  assert.equal(workflowFile(artifacts, 'checks.yaml', undefined), bundled)
+  writeFileSync(join(repo, 'workflows', 'verify.yaml'), 'edited since\n')
+  assert.equal(workflowFile(artifacts, 'verify.yaml', task), 'at the base commit\n')
+  const bundled = readFileSync(new URL('../../workflows/verify.yaml', import.meta.url), 'utf8')
+  assert.equal(workflowFile(artifacts, 'verify.yaml', undefined), bundled)
   assert.equal(
     workflowFile(artifacts, 'research.yaml', task),
     readFileSync(new URL('../../workflows/research.yaml', import.meta.url), 'utf8'),

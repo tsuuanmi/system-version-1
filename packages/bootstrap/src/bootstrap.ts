@@ -8,9 +8,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Command } from 'commander'
-import { parse as parseYaml } from 'yaml'
-import { addWorktree, git, listTree, readAt, removeWorktree, resolve, toplevel } from '@system/git'
-import { branchRef, CHECKS_FILE, CLOCKS, itemSchema, parseChecksFile, repositoryConfig } from '@system/work/contract'
+import { addWorktree, git, readAt, removeWorktree, resolve, toplevel } from '@system/git'
+import { branchRef, CHECKS_FILE, CLOCKS, parseChecksFile, repositoryConfig } from '@system/work/contract'
 
 interface BootstrapResult {
   name: string
@@ -20,8 +19,6 @@ interface BootstrapResult {
 
 /** A glob that reaches only documentation: `*.md` (any depth) and `docs/**`. */
 const DOCS_ONLY = /^(?:docs\/.*|(?:\*\*\/)?[^/]*\.md)$/
-
-const ITEMS_DIR = '.system/items/'
 
 const message = (error: unknown): string => (error as Error).message
 
@@ -70,21 +67,6 @@ export async function bootstrapCheck(path: string, options: { docsBackstopMs?: n
     return checks.some((c) => !c.paths || c.paths.some((glob) => !DOCS_ONLY.test(glob)))
       ? undefined
       : 'every check is limited to documentation paths: a code change would pass with no check run'
-  })
-
-  await item('status', async () => {
-    // `.system/items/` is there when it holds any file: once every Item is done and pruned it keeps only `.gitkeep`, an empty Item list.
-    const inItems = ref ? (await listTree(top, ref)).filter((f) => f.path.startsWith(ITEMS_DIR)) : []
-    const itemFiles = inItems.filter((f) => f.path.endsWith('.yaml'))
-    if (inItems.length) {
-      for (const file of itemFiles) {
-        const parsed = itemSchema.safeParse(parseYaml((await show(file.path)) ?? ''))
-        if (!parsed.success) return `${file.path}: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'item'}: ${i.message}`).join('; ')}`
-        if (file.path !== `${ITEMS_DIR}${parsed.data.id}.yaml`) return `${file.path}: file name does not match id ${parsed.data.id}`
-      }
-      return undefined
-    }
-    return missing(ITEMS_DIR)
   })
 
   // N-1: DNA still keeps its docs checker at tools/docs.py (the layout before a4b63077 moved System's own to scripts/). Remove this fallback in the first System release made after DNA's tools/ has moved to scripts/ (DNA has no Item for that move yet; look for it in DNA's STATUS.md before each release).

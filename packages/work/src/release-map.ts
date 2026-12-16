@@ -2,6 +2,7 @@
  * Which merged Works' commits are in the running release (`releaseHolds`, asked by the Host), for the Gate and for ProjectStatus:
  * asked only for this repository's Works of the Items some Item names in `released:`, and remembered per process.
  */
+import { repositoryKey, sameRepository } from './repo-identity.ts'
 import type { WorkRecord } from './record.ts'
 import type { Item } from './item.ts'
 import { factsOf } from './facts.ts'
@@ -44,7 +45,7 @@ export async function releaseMap(
   const commits = new Set(
     records
       .map(factsOf)
-      .filter(({ item }) => item && item.repository === status.repository && wanted.has(item.id))
+      .filter(({ item }) => item && sameRepository(item.repository, status.repository) && wanted.has(item.id))
       .flatMap((f) => f.mergeCommit ?? []),
   )
   if (!commits.size) return undefined

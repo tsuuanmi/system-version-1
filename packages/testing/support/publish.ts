@@ -101,7 +101,7 @@ export function createPublishEnv(prefix: string) {
     assert.ok(ship.includes('      params: { merge: true }\n'))
     writeFileSync(join(home, 'ship-draft.yaml'), ship.replace('      params: { merge: true }\n', ''))
     writeFileSync(SE, readFileSync(SE_MERGE, 'utf8').replace('uses: integrate.yaml', 'uses: ship-draft.yaml'))
-    copyFileSync(join(repo, 'packages', 'workflows', 'checks.yaml'), join(home, 'checks.yaml'))
+    copyFileSync(join(repo, 'packages', 'workflows', 'verify.yaml'), join(home, 'checks.yaml'))
     for (const [name, value] of [
       ['CLAUDE_CODE_OAUTH_TOKEN', 'fake'],
       ['GITHUB_TOKEN', 'ghs_test'],

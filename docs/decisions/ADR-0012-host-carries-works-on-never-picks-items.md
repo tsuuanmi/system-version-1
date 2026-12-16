@@ -1,13 +1,21 @@
 ---
 id: ADR-0012
 type: decision
-status: accepted
+status: superseded-in-part
 date: 2026-11-14
-summary: The Host carries admitted Works on and never picks an Item or creates a Work; picking, writing the Task and submitting is a caller's act (scheduled sessions included); Items stay in each repository's STATUS.md with derived state, and a database is reconsidered only on three stated triggers.
+summary: The Host carries admitted Works on and never picks an Item or creates a Work; picking, writing the Task and submitting is a caller's act (scheduled sessions included); Items stay in each repository (STATUS.md, one file per Item since ADR-0033) with derived state, and a database is reconsidered only on three stated triggers.
 related: [architecture/host]
 ---
 
 # The Host carries Works on and never picks an Item
+
+Status: superseded in part. Decisions not listed here still stand; decisions 1
+and 2 (the Host never picks, picking is a caller's act) are unchanged.
+
+| Decision | Replaced or amended by |
+|---|---|
+| 3. Items stay in STATUS.md | where Items live: [ADR-0033](ADR-0033-items-are-schema-files.md), one `.system/items/<id>.yaml` per Item; Items are still written by reviewed changes and their state is still derived |
+| 3. Items written by reviewed changes in each repository | replaced by [ADR-0049](ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md): Items are `item@1` Artifacts in the Host's store, written by `item.new` and `item.update`; their state is still derived |
 
 ## Context
 

@@ -1,5 +1,5 @@
 /**
- * Carrying one Item of `.system/items/` as a deterministic caller (ADR-0020 decisions 1-3): no model call; fixed rules for
+ * Carrying one Item as a deterministic caller (ADR-0020 decisions 1-3): no model call; fixed rules for
  * skipping, claiming, storing the Task, picking the Workflow, submitting, waiting, and retrying once with the failed
  * Work's verdict.
  */
@@ -54,7 +54,7 @@ export async function prepareWork(
   priorVerdict: string | undefined,
 ): Promise<() => Promise<string>> {
   const workflow = readWorkflowFile(workflowPathFor(repository, itemLine))
-  const instructions = [`Carry out Item ${id} of .system/items/: ${itemLine}`, ...(await docsToKeepInStep(repository, itemLine))].join('\n')
+  const instructions = [`Carry out Item ${id}: ${itemLine}`, ...(await docsToKeepInStep(repository, itemLine))].join('\n')
   const created = await host.call('task.new', {
     instructions,
     repository,
@@ -99,6 +99,8 @@ export async function runAndMaybeRetry(
   includeRepository: boolean,
   /** Filled with every Work ID as it is submitted, so a caller whose follow rejects still knows them. */
   works: string[] = [],
+  /** ADR-0049 decision 6c, for a Pass: the retry is submitted only while the Item's current version is confirmed (an update while the first Work ran is not). */
+  confirmedOnly = false,
 ): Promise<ItemCarryResult> {
   works.push(firstWorkId)
   const ran: WorkRecord[] = []
@@ -107,6 +109,7 @@ export async function runAndMaybeRetry(
   let failedCount = priorFailedCount
 
   let currentId = firstWorkId
+  let reason: string | undefined
   for (;;) {
     const followed = await host.wait(currentId)
     if (typeof followed === 'string') {
@@ -124,6 +127,10 @@ export async function runAndMaybeRetry(
     failedCount += 1
     if (failedCount >= 2) break
     priorVerdict = factsOf(followed).failedVerdict
+    if (confirmedOnly && (await host.call('status.items', { repository, item: id })).items.find((i) => i.id === id)?.awaitsConfirmation) {
+      reason = `not retried: Item ${id} waits for a confirmation of its current version (artifact.confirm); a Pass takes only a confirmed version`
+      break
+    }
     currentId = await submitWork(host, repository, id, itemLine, priorVerdict)
     works.push(currentId)
   }
@@ -134,6 +141,7 @@ export async function runAndMaybeRetry(
     item: id,
     works,
     outcome,
+    ...(reason ? { reason } : {}),
     account,
     tokens,
     cacheReadShare,
@@ -142,7 +150,7 @@ export async function runAndMaybeRetry(
 }
 
 /**
- * Carry one Item of `.system/items/` as a deterministic caller.
+ * Carry one Item as a deterministic caller.
  * Prints one JSON record (`item`, `works`, `outcome`, `account`, `tokens`, `cost`) on stdout and
  * returns 0 only when the Item ended merged or held.
  */

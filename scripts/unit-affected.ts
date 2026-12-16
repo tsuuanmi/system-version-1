@@ -24,8 +24,14 @@ console.log(`unit-affected: ${dirs.length ? dirs.join(', ') : 'no package'}${sel
 // The `unit` set's files of these packages: the upgrade rehearsal (two release builds, the `upgrade` check's) never runs here.
 const files = unit(dirs)
 if (files.length === 0) process.exit(0)
-const r = spawnSync(process.execPath, ['--import', './packages/testing/support/clean-git-env.mjs', '--test', ...reporterArgs(), ...files], {
-  stdio: 'inherit',
-  env: { ...process.env, SYSTEM_NO_BROWSER: '1' },
-})
+// --test-force-exit: a test that fails before it closes what it opened (a Host, a timer) would keep its file's process, and so this run, alive
+// until the check's timeout, which then hides the failure (E2E-1, 2026-12-15); the run ends once every test has finished.
+const r = spawnSync(
+  process.execPath,
+  ['--import', './packages/testing/support/clean-git-env.mjs', '--test', '--test-force-exit', ...reporterArgs(), ...files],
+  {
+    stdio: 'inherit',
+    env: { ...process.env, SYSTEM_NO_BROWSER: '1' },
+  },
+)
 process.exit(r.status ?? 1)

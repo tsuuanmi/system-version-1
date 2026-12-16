@@ -427,3 +427,67 @@ test('i-13: the Task of an Item after two investigate Items holds their report a
   assert.doesNotMatch(alone.instructions, /Results of the Items this one comes after:/)
   assert.equal(alone.context?.length, 1)
 })
+
+test('itemstore-use: a Pass skips a Ready Item whose current version has no confirmation, and takes it after artifact.confirm; an update needs a new one', async () => {
+  const dir = mkdtempSync(join(home, 'confirm-repo-'))
+  const git = (...args: string[]) => gitIn(dir, args)
+  git('init', '--quiet', '-b', 'dev')
+  writeFileSync(join(dir, 'README.md'), 'smoke test\n')
+  mkdirSync(join(dir, '.system', 'items'), { recursive: true })
+  writeFileSync(join(dir, '.system', 'items', '.gitkeep'), '')
+  git('add', '.')
+  git('commit', '--quiet', '-m', 'init')
+  const migrated = cli.run(['items', 'migrate', '--repo', dir], { terminal: true })
+  assert.equal(migrated.status, 0, migrated.stdout + migrated.stderr)
+  const host = hostClient({ open: (who, opts) => openCurrent(home, who, opts), err: () => undefined })
+  const file = (title: string) => ({
+    title,
+    goal: `Carry out ${title}`,
+    anchors: [{ path: 'README.md', excerpt: 'smoke test' }],
+    files: [{ path: 'README.md', why: 'smoke test' }],
+    tests: [],
+    entryNone: 'smoke test',
+    doneWhen: [{ text: 'it passes' }],
+  })
+  const made = async (title: string) =>
+    (await host.call('item.new', { repository: dir, item: file(title) as never })) as unknown as { id: string; artifact: string }
+  const pass = () => {
+    rmSync(log, { force: true })
+    return system(['items', 'carry', '--repo', dir])
+  }
+  const a = await made('Confirmed later')
+  const b = await made('Updated after confirming')
+
+  // Nothing is confirmed: status names the wait, the Pass takes nothing.
+  assert.match(system(['status', '--repo', dir]).stdout, new RegExp(`${a.id} .*confirmation`))
+  const first = pass()
+  assert.match(first.stderr, new RegExp(`skipping ${a.id}: .*confirmation`))
+  assert.match(first.stderr, new RegExp(`skipping ${b.id}: .*confirmation`))
+  assert.deepEqual(calls(), [])
+
+  // A confirmation of the current version of one Item lets a Pass take that Item only.
+  await host.call('artifact.confirm', { subject: a.artifact, note: 'the operator agreed' })
+  const second = pass()
+  assert.doesNotMatch(second.stderr, new RegExp(`skipping ${a.id}:`))
+  assert.match(second.stderr, new RegExp(`skipping ${b.id}: .*confirmation`))
+  assert.deepEqual(
+    calls().map((l) => l.split(' ')[1]),
+    ['implement'],
+  )
+
+  // An update is a new Artifact, which no confirmation covers; a confirmation of the new one lets the Pass take it.
+  await host.call('artifact.confirm', { subject: b.artifact, note: 'the operator agreed' })
+  const updated = (await host.call('item.update', {
+    repository: dir,
+    item: { ...file('Updated after confirming'), id: b.id, goal: 'Changed goal' } as never,
+    base: b.artifact,
+  })) as unknown as { artifact: string }
+  assert.notEqual(updated.artifact, b.artifact)
+  const third = pass()
+  assert.match(third.stderr, new RegExp(`skipping ${b.id}: .*confirmation`))
+  await host.call('artifact.confirm', { subject: updated.artifact, note: 'the operator agreed again' })
+  const fourth = pass()
+  assert.doesNotMatch(fourth.stderr, new RegExp(`skipping ${b.id}:`))
+  assert.match(fourth.stdout, /^sha256:[0-9a-f]{64}$/m)
+  assert.ok(calls().length >= 1, 'the confirmed version is carried')
+})

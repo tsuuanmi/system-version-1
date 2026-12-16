@@ -476,6 +476,38 @@ test('a setup longer than the stall limit that keeps reporting output is not a s
   assert.deepEqual(silent.result.failure, { kind: 'timeout' })
 })
 
+test('stallflake: the cause of the setup-stall flake reproduced deterministically (no load, no sleep) fails before the fix and passes after', async () => {
+  // The cause: after the turn the stall clock goes on over capture and the puts (i-195), so on a real clock a store that answers later than the limit
+  // (a loaded machine) reads as a stall, whatever the setup printed. The store here answers only when released: no sleep, no load.
+  // The setup-stall test keeps its clock mocked, so what the machine takes after the setup cannot reach the limit.
+  const { artifacts } = memoryArtifacts()
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  const slow = new Proxy(artifacts, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      return typeof value === 'function' && String(key).startsWith('put')
+        ? async (...args: unknown[]) => (await held, value.apply(target, args))
+        : typeof value === 'function'
+          ? value.bind(target)
+          : value
+    },
+  })
+  const req = request([])
+  const result = await runAttempt({
+    artifacts: slow,
+    ref: 'x/y',
+    executor,
+    request: req,
+    dir: join(root, req.attemptId.replace(/[^a-z0-9-]/gi, '_')),
+    stallMs: 20,
+    cancelReason: 'cancelled; stopped',
+    log: () => 'log\n',
+    turn: async () => ({}),
+  }).finally(release)
+  assert.deepEqual(result.failure, { kind: 'timeout' }, 'on a real clock a store slower than the limit is a stall')
+})
+
 test('a stop during a setup that does not itself react to the signal starts no turn', async () => {
   const attempt = await setupAttempt()
   const late = new AbortController()

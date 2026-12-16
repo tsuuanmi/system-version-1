@@ -1219,3 +1219,17 @@ test('the two-failed-Works rule is one rule: a Work with a failure of the change
   assert.equal(countedFailedWorks(mixed, Date.now()).length, 2)
   assert.equal(readyCount(status, dir, [doneWork('df-1', dir), ...mixed]), 1, 'df-4 only: both Works failed for the change at least once')
 })
+
+test('itemrepo: a Work recorded under a path that no longer exists matches only that path and stays readable', () => {
+  const dir = repository()
+  const worktree = join(realpathSync(mkdtempSync(join(tmpdir(), 'itemrepo-'))), 'wt')
+  git(dir, 'worktree', 'add', '--quiet', '-b', 'wt', worktree, 'dev')
+  const stateOf = (repo: string, works: WorkRecord[]) => itemStates({ items: ITEMS }, repo, works).find((i) => i.id === 'df-1')!.state
+  assert.equal(stateOf(dir, [doneWork('df-1', worktree)]), 'done')
+  assert.equal(stateOf(worktree, [doneWork('df-1', dir)]), 'done')
+  const gone = join(dir, 'gone-checkout')
+  assert.equal(stateOf(gone, [doneWork('df-1', gone)]), 'done')
+  assert.equal(stateOf(dir, [doneWork('df-1', gone)]), 'todo')
+  assert.equal(stateOf(gone, [doneWork('df-1', dir)]), 'todo')
+  assert.equal(stateOf(repository(), [doneWork('df-1', dir)]), 'todo')
+})

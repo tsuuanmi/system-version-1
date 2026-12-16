@@ -1,0 +1,106 @@
+title: "itemstore-use: plan, bootstrap and the entry-test rule read Items from
+  the store (ADR-0049)"
+goal: "ADR-0049, the consumers of Items outside the Host's own reads, once
+  itemstore stores Items as item@1 Artifacts. (1) unchangedEntryTests
+  (packages/work/src/index.ts) reads the Item from the item@1 Artifact in the
+  Task's context instead of `.system/items/<id>.yaml` at the Task's base; a Task
+  stored before the move with no such Artifact names no tests, as a base without
+  the file does today. (2) plan.items-check
+  (packages/verifiers/src/plan-items.ts) no longer requires the base to track
+  `.system/items/`; a plan Task gets the repository's current Items as one
+  context Artifact (a YAML stream of item@1), and plan.yaml's prompt tells the
+  Worker to read existing Items there, not in its worktree, and to change no
+  file. (3) bootstrap no longer requires `.system/items/` and its plan prints
+  `item_new` calls instead of `git add .system/items/`. (4) The Schedule's carry
+  text, the System MCP instructions (step 4: nothing is committed) and the CLI
+  help stop naming `.system/items/`. (5) The docs that describe where Items live
+  (control-plane.md Item row, GLOSSARY Item, using-system.md,
+  scheduled-session.md, the skill item-line) say the Host's store and item_new.
+  (6) ADR-0049 decision 6c (operator, 2026-12-16): a Pass of the Scheduled
+  session takes an Item only when its current item@1 Artifact has a
+  confirmation@1 (artifact.confirm); an item.update needs a new confirmation;
+  status shows an Item that waits for one; task.new and interactive callers are
+  unchanged."
+anchors:
+  - path: packages/work/src/index.ts
+    excerpt: "      const file = await readAt(repository, base,
+      `.system/items/${task.item}.yaml`)"
+  - path: packages/verifiers/src/plan-items.ts
+    excerpt: "async function hasItemsDirectory(repository: string, commit: string):
+      Promise<boolean> {"
+  - path: packages/bootstrap/src/bootstrap.ts
+    excerpt: const ITEMS_DIR = '.system/items/'
+  - path: packages/schedule/src/carry.ts
+    excerpt: "Carry out Item ${id} of .system/items/: ${itemLine}"
+  - path: packages/schedule/src/candidates.ts
+    excerpt: "      if (!i.blocked) found.push({ ...base, kind: 'ready' })"
+files:
+  - path: packages/work/src/index.ts
+    why: unchangedEntryTests reads the Task's item@1 Artifact; the plan Task's Items
+      context Artifact
+  - path: packages/verifiers/src/plan-items.ts
+    why: admission no longer needs the directory
+  - path: packages/workflows/plan.yaml
+    why: the prompt reads existing Items from context; version up
+  - path: packages/bootstrap/src/bootstrap.ts
+    why: the Items rule goes
+  - path: packages/bootstrap/src/bootstrap-plan.ts
+    why: item_new instead of git add
+  - path: packages/schedule/src/carry.ts
+    why: text
+  - path: packages/mcp/src/mcp.ts
+    why: caller instructions
+  - path: packages/cli/src/items-command.ts
+    why: help text
+  - path: packages/testing/smoke/plan-items.test.ts
+    why: a plan Work on a repository with no .system/items/ directory
+  - path: packages/work/tests/entry-tests-artifact.test.ts
+    why: unit test of unchangedEntryTests from the Artifact
+    new: true
+  - path: packages/schedule/src/candidates.ts
+    why: a Pass takes only a confirmed Item version (ADR-0049 6c)
+tests:
+  - path: packages/testing/smoke/plan-items.test.ts
+    name: "itemstore-use: through a real Host, a plan Work is admitted on a
+      repository with no .system/items/ and its Worker gets the repository's
+      Items in its Task context"
+    redFirst: true
+  - path: packages/work/tests/entry-tests-artifact.test.ts
+    name: "itemstore-use: unchangedEntryTests reads the Item from the Task's item@1
+      Artifact when the base has no Item file"
+    redFirst: true
+  - path: packages/testing/smoke/items-carry.test.ts
+    name: "itemstore-use: a Pass skips a Ready Item whose current version has no
+      confirmation, and takes it after artifact.confirm; an update needs a new
+      one"
+    redFirst: true
+entry: packages/testing/smoke/plan-items.test.ts
+doneWhen:
+  - text: plan works on a repository with no .system/items/ and sees the existing
+      Items
+    test:
+      path: packages/testing/smoke/plan-items.test.ts
+      name: "itemstore-use: through a real Host, a plan Work is admitted on a
+        repository with no .system/items/ and its Worker gets the repository's
+        Items in its Task context"
+  - text: The entry-test rule reads the Item from the Task
+    test:
+      path: packages/work/tests/entry-tests-artifact.test.ts
+      name: "itemstore-use: unchangedEntryTests reads the Item from the Task's item@1
+        Artifact when the base has no Item file"
+  - text: A Pass runs only confirmed Item versions
+    test:
+      path: packages/testing/smoke/items-carry.test.ts
+      name: "itemstore-use: a Pass skips a Ready Item whose current version has no
+        confirmation, and takes it after artifact.confirm; an update needs a new
+        one"
+after:
+  - i-223
+tier: frontier
+invariants:
+  - a Task or Work stored before the move stays readable and behaves as before
+  - plan-items-v1 criteria keep their meaning; a new criteria version only if
+    the check itself changes
+outOfScope:
+  - deleting .system/items/ (the itemstore-drop Item)
+id: i-224

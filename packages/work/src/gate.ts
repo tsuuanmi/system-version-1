@@ -5,6 +5,9 @@
  * table, and words every refusal. Reading is async and happens before the commit lane; deciding is synchronous
  * and runs in the lane, so "busy" cannot race.
  */
+import { isDeepStrictEqual } from 'node:util'
+import { identityOf, sameRepository } from './repo-identity.ts'
+import type { ItemSource } from './item-store.ts'
 import { parse as parseYaml } from 'yaml'
 import { CLOCKS } from './clocks.ts'
 import { ItemFinishedError, WorkError } from './errors.ts'
@@ -35,8 +38,16 @@ export interface ClaimTable {
 export interface StatusFile extends ParsedStatus {
   /** True when the tip has no `.system/items/` (then `items` is empty and `problems` holds the one root problem). */
   missing?: true
-  /** Parsed `item@1` files by ID when the tip has `.system/items/`. */
+  /** Parsed `item@1` files by ID when the tip has `.system/items/`, or the current versions of the Host's store for a migrated repository. */
   itemFiles?: ReadonlyMap<string, ItemFile>
+  /** Where the Items were read from: `store` for a migrated repository (ADR-0049 decision 6b); absent when they were read at the tip. */
+  source?: 'store'
+  /** For a repository read from the store: the current `item@1` Artifact of each Item, by ID. */
+  itemArtifacts?: ReadonlyMap<string, string>
+  /** Notes between `note` and `problems`: for a repository read from the store, the source and each file at the tip that differs from it. */
+  notes?: string[]
+  /** For a repository read at the tip: the problems of single files (unreadable, misnamed, repeated), which `problems` also holds. */
+  fileProblems?: string[]
   /** The repository's top level, as a Work's Task records it. */
   repository: string
   /** The tip it was read at. */
@@ -67,9 +78,26 @@ const inFlight = new Map<string, Promise<Awaited<ReturnType<typeof fetchOrigin>>
 interface ReadStatusOptions {
   /** Fetch again when the last fetch is older than this (default `CLOCKS.statusFetchMaxAgeMs`); 0 always fetches. */
   fetchAfterMs?: number
+  /** The Host's Item store: a repository that has its marker is read from it (ADR-0049); without it every repository is read at the tip. */
+  items?: ItemSource
 }
 
-async function readItemFiles(repository: string, commit: string, batchPrefix: string): Promise<ParsedStatus & { itemFiles: ReadonlyMap<string, ItemFile> }> {
+/** An Item as the status lists it: neutral of the file schema. */
+function lineOf(data: ItemFile): Item {
+  return {
+    id: data.id,
+    title: data.title,
+    done: false,
+    ...(data.after?.length ? { after: data.after } : {}),
+    ...(data.released?.length ? { released: data.released } : {}),
+    ...(data.intent ? { intent: data.intent } : {}),
+    ...(data.workflow ? { workflow: data.workflow } : {}),
+    ...(data.branch ? { branch: data.branch } : {}),
+  }
+}
+
+/** The `.system/items/*.yaml` blobs at `commit`, by name, with their text. */
+async function tipItemTexts(repository: string, commit: string): Promise<{ name: string; text: string | undefined }[]> {
   const out = await git(repository, ['ls-tree', '-z', `${commit}:.system/items`])
   const names = out
     .split('\0')
@@ -82,57 +110,87 @@ async function readItemFiles(repository: string, commit: string, batchPrefix: st
     .filter((e) => e.type === 'blob' && e.name.endsWith('.yaml'))
     .map((e) => e.name)
     .sort()
-  const batch = batchPattern(batchPrefix)
-  const items: Item[] = []
-  const problems: string[] = []
-  const itemFiles = new Map<string, ItemFile>()
   const texts = await readManyAt(
     repository,
     commit,
     names.map((name) => `.system/items/${name}`),
   )
-  for (const [index, name] of names.entries()) {
+  return names.map((name, index) => ({ name, text: texts[index] }))
+}
+
+/** For a repository read from the store: each file of `.system/items/` at the tip that differs from the Item's current version (or has none). It is ignored. */
+async function driftNotes(repository: string, commit: string, files: ReadonlyMap<string, ItemFile>): Promise<string[]> {
+  const notes: string[] = []
+  for (const { name, text } of await tipItemTexts(repository, commit)) {
+    let raw: unknown
+    try {
+      raw = parseYaml(text ?? '')
+    } catch {
+      notes.push(`.system/items/${name}: differs from the store (not readable as YAML; ignored)`)
+      continue
+    }
+    const id = name.slice(0, -'.yaml'.length)
+    if (!files.has(id)) notes.push(`.system/items/${name}: differs from the store (Item ${id} has no version there; ignored)`)
+    else if (!isDeepStrictEqual(raw, files.get(id))) notes.push(`.system/items/${name}: differs from the current version of Item ${id} in the store (ignored)`)
+  }
+  return notes
+}
+
+async function readItemFiles(
+  repository: string,
+  commit: string,
+  batchPrefix: string,
+): Promise<ParsedStatus & { itemFiles: ReadonlyMap<string, ItemFile>; fileProblems: string[] }> {
+  const batch = batchPattern(batchPrefix)
+  const items: Item[] = []
+  const problems: string[] = []
+  const fileProblems: string[] = []
+  // `problems` keeps every problem in file order, as it always has; `fileProblems` is the part that means a file holds no Item
+  const bad = (problem: string) => {
+    problems.push(problem)
+    fileProblems.push(problem)
+  }
+  const itemFiles = new Map<string, ItemFile>()
+  for (const { name, text } of await tipItemTexts(repository, commit)) {
     const path = `.system/items/${name}`
-    const text = texts[index]
     let raw: unknown
     try {
       raw = parseYaml(text ?? '')
     } catch (error) {
-      problems.push(`${path}: ${(error as Error).message}`)
+      bad(`${path}: ${(error as Error).message}`)
       continue
     }
     const parsed = itemSchema.safeParse(raw)
     if (!parsed.success) {
       const why = parsed.error.issues.map((i) => `${i.path.join('.') || 'item'}: ${i.message}`).join('; ')
-      problems.push(`${path}: ${why}`)
+      bad(`${path}: ${why}`)
       continue
     }
     const data = parsed.data
     if (name !== `${data.id}.yaml`) {
-      problems.push(`${path}: file name does not match id ${data.id}`)
+      bad(`${path}: file name does not match id ${data.id}`)
       continue
     }
     if (itemFiles.has(data.id)) {
-      problems.push(`${path}: Item ${data.id} is listed already`)
+      bad(`${path}: Item ${data.id} is listed already`)
       continue
     }
     if (data.branch !== undefined && !batch.test(data.branch)) {
       problems.push(`${path}: Item ${data.id} has branch ${data.branch}: expected ${batchPrefix}<name>`)
     }
     itemFiles.set(data.id, data)
-    items.push({
-      id: data.id,
-      title: data.title,
-      done: false,
-      ...(data.after?.length ? { after: data.after } : {}),
-      ...(data.released?.length ? { released: data.released } : {}),
-      ...(data.intent ? { intent: data.intent } : {}),
-      ...(data.workflow ? { workflow: data.workflow } : {}),
-      ...(data.branch ? { branch: data.branch } : {}),
-    })
+    items.push(lineOf(data))
   }
   problems.push(...dependencyProblems(items, (id) => `.system/items/${id}.yaml`))
-  return { aim: [], items, problems, itemFiles }
+  return { aim: [], items, problems, itemFiles, fileProblems }
+}
+
+async function hasItemsDirAt(repository: string, commit: string): Promise<boolean> {
+  const out = await git(repository, ['ls-tree', '-z', commit, '--', '.system/items'])
+  return out
+    .split('\0')
+    .filter(Boolean)
+    .some((entry) => entry.slice(0, entry.indexOf('\t')).split(' ')[1] === 'tree')
 }
 
 /**
@@ -176,11 +234,36 @@ export async function readStatus(path: string, options: ReadStatusOptions = {}):
   const age = remote && !fetched ? await refAge(repository, ref) : undefined
   const how = fetched ?? (failed ? `fetch failed (${failed}), not fetched: ${age ?? 'age unknown'}` : `not fetched: ${age ?? 'age unknown'}`)
   const note = `read ${ref} (${commit.slice(0, 12)})${remote ? `, ${how}` : `, no ${origin}/${integrationBranch} here`}`
-  const itemsDir = await git(repository, ['ls-tree', '-z', commit, '--', '.system/items'])
-  const hasItemsDir = itemsDir
-    .split('\0')
-    .filter(Boolean)
-    .some((entry) => entry.slice(0, entry.indexOf('\t')).split(' ')[1] === 'tree')
+  const identity = options.items ? identityOf(repository, origin) : undefined
+  const marker = identity === undefined ? undefined : options.items!.marker(identity)
+  if (marker) {
+    // ADR-0049 decision 6b: a repository with its marker is read from the Host's store, and never from `.system/items/` again.
+    const stored = options.items!.read(identity!)
+    const batch = batchPattern(batchPrefix)
+    const items = [...stored.files.values()].map(lineOf)
+    const problems = [...stored.problems]
+    for (const data of stored.files.values())
+      if (data.branch !== undefined && !batch.test(data.branch)) problems.push(`item ${data.id}: has branch ${data.branch}: expected ${batchPrefix}<name>`)
+    problems.push(...dependencyProblems(items, (id) => `item ${id}`))
+    const hasDir = await hasItemsDirAt(repository, commit)
+    return {
+      repository,
+      commit,
+      ref,
+      note,
+      source: 'store' as const,
+      notes: [
+        `Items are read from the Host's store, not from ${ITEMS_DIR}: migrated at ${marker.commit.slice(0, 12)}, ${marker.items} Items (marker ${marker.at})`,
+        ...(hasDir ? await driftNotes(repository, commit, stored.files) : []),
+      ],
+      aim: [],
+      items,
+      problems,
+      itemFiles: stored.files,
+      itemArtifacts: stored.artifacts,
+    }
+  }
+  const hasItemsDir = await hasItemsDirAt(repository, commit)
   if (hasItemsDir) {
     const parsed = await readItemFiles(repository, commit, batchPrefix)
     return { repository, commit, ref, note, ...parsed }
@@ -288,7 +371,7 @@ export class ItemGate {
 
   /** A Work a newer release wrote that names `item` (read leniently from its `admitted` event): the Item is doing, never free. */
   private frozenFor(item: ItemRef): NewerWork | undefined {
-    return this.options.newer?.().find((w) => w.item?.id === item.id && w.item.repository === item.repository)
+    return this.options.newer?.().find((w) => w.item?.id === item.id && sameRepository(w.item.repository, item.repository))
   }
 
   private busy(item: ItemRef): WorkRecord | undefined {
@@ -317,7 +400,7 @@ export class ItemGate {
       return {
         note: itemNote(named, this.options.records(), this.options.commitOf, reading.status, reading.released),
         taken: async () => {
-          if (named.repository) await this.claimed.delete(claimKey(named.repository, named.id))
+          if (named.repository) await this.claimed.delete(this.keyOf(named.repository, named.id))
         },
       }
     }
@@ -332,7 +415,7 @@ export class ItemGate {
     const named = reading.status!.repository
     const finished = this.options.records().find((r) => {
       const facts = factsOf(r)
-      return r.state.status === 'succeeded' && (facts.merged || facts.finishedItem) && facts.item?.id === item && facts.item.repository === named
+      return r.state.status === 'succeeded' && (facts.merged || facts.finishedItem) && facts.item?.id === item && sameRepository(facts.item.repository, named)
     })
     if (finished) throw new ItemFinishedError(item, finished.id)
   }
@@ -354,12 +437,25 @@ export class ItemGate {
   async release(repository: string, item: string, caller: Caller, force = false, who?: string): Promise<Claim> {
     const holder = who ?? caller.operatorId
     this.refuseUnreadable(repository, item)
-    const held = this.claimed.get(claimKey(repository, item))
+    const held = this.claimed.get(this.keyOf(repository, item))
     if (!held) throw new WorkError(`Item ${item} has no Claim to release`)
     if (held.who !== holder && !force)
       throw new WorkError(`Item ${item} is claimed by ${held.who}, not ${holder}; to release it on purpose, give force (--force)`)
-    await this.claimed.delete(claimKey(repository, item))
+    await this.claimed.delete(this.keyOf(repository, item))
     return held
+  }
+
+  /** The key of the Claim on an Item: the stored row of the same repository (itemrepo: any checkout of it), else the key of this path. */
+  private keyOf(repository: string, item: string): string {
+    const rows = [...this.claimed.keys(), ...(this.claimed.unreadableKeys?.() ?? [])]
+    const wanted = claimKey(repository, item)
+    if (rows.includes(wanted)) return wanted
+    return (
+      rows.find((key) => {
+        const at = key.lastIndexOf('\n')
+        return key.slice(at + 1) === item && sameRepository(key.slice(0, at), repository)
+      }) ?? wanted
+    )
   }
 
   /** The claims on Items, by session. */
@@ -373,7 +469,7 @@ export class ItemGate {
 
   /** i-132: a claim row this release cannot read counts as held, with or without force. */
   private refuseUnreadable(repository: string, item: string): void {
-    if (this.claimed.unreadable?.(claimKey(repository, item)))
+    if (this.claimed.unreadable?.(this.keyOf(repository, item)))
       throw new WorkError(`Item ${item} is claimed by a newer release (needs a newer release); its claim is not changed`)
   }
 
@@ -389,11 +485,11 @@ export class ItemGate {
     if (frozen) throw new WorkError(`Item ${item} already has Work ${frozen.id} (needs a newer release); to claim it on purpose, give force (--force)`)
     const busy = this.busy({ id: item, repository })
     if (busy) throw new WorkError(`Item ${item} already has Work ${busy.id} (${busy.state.status}, ${factsOf(busy).account ?? 'no Worker yet'})`)
-    const held = this.claimed.get(claimKey(repository, item))
+    const held = this.claimed.get(this.keyOf(repository, item))
     if (held && held.who !== holder && !force)
       throw new WorkError(`Item ${item} is claimed by ${held.who} since ${held.at}; to take it over on purpose, give force (--force)`)
     const claim: Claim = { repository, item, who: holder, at: new Date().toISOString() }
-    await this.claimed.put(claimKey(repository, item), claim)
+    await this.claimed.put(this.keyOf(repository, item), claim)
     return claim
   }
 }

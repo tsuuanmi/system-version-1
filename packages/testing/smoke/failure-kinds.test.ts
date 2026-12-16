@@ -158,7 +158,7 @@ test("i-38: through a real Host, a Work whose check fails the same way on its ba
     writeFileSync(
       workflow,
       readFileSync(join(repo, 'packages', 'workflows', 'develop.yaml'), 'utf8')
-        .replace('uses: integrate.yaml', 'uses: checks.yaml')
+        .replace('uses: integrate.yaml', 'uses: verify.yaml')
         .replace('    with: { event: pull_request }\n', '')
         .replace('integrate.checks, integrate.publish', 'integrate.checks'),
     )
@@ -234,7 +234,7 @@ test('i-40: through a real Host with loadPressureMax set, a failure with pressur
     writeFileSync(
       workflow,
       readFileSync(join(repo, 'packages', 'workflows', 'develop.yaml'), 'utf8')
-        .replace('uses: integrate.yaml', 'uses: checks.yaml')
+        .replace('uses: integrate.yaml', 'uses: verify.yaml')
         .replace('    with: { event: pull_request }\n', '')
         .replace('integrate.checks, integrate.publish', 'integrate.checks'),
     )

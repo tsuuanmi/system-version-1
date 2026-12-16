@@ -3,6 +3,7 @@
  * REST/GraphQL API recording every call.
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -445,6 +446,27 @@ test('merge: two changes on the same tip; the second is merged only after its ch
   assert.equal(parents(bare, after.detail.mergeCommit!)[0], ahead.detail.mergeCommit)
   assert.equal(remoteRef('main'), after.detail.mergeCommit)
   assert.equal(after.detail.checkedOn, ahead.detail.mergeCommit)
+})
+
+test("ADR-0050: the merge commit System writes repeats the change's subject and names its Work and branch in trailers", async () => {
+  fresh()
+  const artifacts = store()
+  const { work, run, bare } = setup()
+  const first = await subjectOf(artifacts, work)
+  run('checkout', '--quiet', '--detach', 'HEAD~1')
+  writeFileSync(join(work, 'OTHER.md'), 'other\n')
+  run('add', '.')
+  run('commit', '--quiet', '-m', 'web-5: Show the title in the commit', '-m', 'Item: web-5\nWork: work:2222-bbbb')
+  const second = await subjectOf(artifacts, work)
+  const { publisher } = queue(artifacts)
+  const a = await publisher.apply(intent(first, merging, 'work:1111-aaaa'))
+  assert.equal(a.state, 'applied', a.reason)
+  const b = await publisher.apply(intent(second, merging, 'work:2222-bbbb'))
+  assert.equal(b.state, 'applied', b.reason)
+  const message = `${git(bare, 'log', '-1', '--format=%B', b.detail.mergeCommit!)}\n`
+  assert.equal(message.split('\n')[0], 'Merge "web-5: Show the title in the commit" into main')
+  const trailers = execFileSync('git', ['interpret-trailers', '--parse'], { input: message, encoding: 'utf8' }).trim()
+  assert.equal(trailers, 'Work: work:2222-bbbb\nBranch: system/2222-bbbb')
 })
 
 test('merge: a conflict with the tip fails naming the files; a failed check on the merge fails; main does not move', async (t) => {

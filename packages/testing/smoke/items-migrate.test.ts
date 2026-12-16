@@ -1,6 +1,7 @@
 /**
- * `system items migrate` is retired (Item i-28; ADR-0033 decision 7): through a real Host CLI, `items --help` no longer lists it,
- * invoking it exits nonzero, and no Item file is written, not even for a STATUS.md whose lines are all checked (the shape of DNA's).
+ * `system items migrate` (ADR-0049, Item i-223) replaces the retired STATUS.md migration (Item i-28; ADR-0033 decision 7). Through a real Host CLI:
+ * `items --help` lists it, STATUS.md is never read, and a repository with no `.system/items/` is refused with nothing written, not even for a STATUS.md
+ * whose lines are all checked (the shape of DNA's). The migration of a repository that has Items is `items-store.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -28,13 +29,13 @@ after(async () => {
   rmSync(home, { recursive: true, force: true })
 })
 
-test('items migrate is absent from help and refuses without writing files through a real Host CLI', () => {
+test('items migrate is listed in help and, for a STATUS.md-only repository, refuses and writes nothing through a real Host CLI', () => {
   const help = cli.run(['items', '--help'])
   assert.equal(help.status, 0, help.stderr)
   assert.match(help.stdout, /carry/)
-  assert.doesNotMatch(help.stdout, /migrate/)
-  const migrated = cli.run(['items', 'migrate', '--repo', project])
+  assert.match(help.stdout, /migrate/)
+  const migrated = cli.run(['items', 'migrate', '--repo', project], { terminal: true })
   assert.notEqual(migrated.status, 0)
-  assert.match(migrated.stderr, /unknown command 'migrate'/)
-  assert.equal(existsSync(join(project, '.system')), false, 'no Item file or directory is written')
+  assert.match(migrated.stdout + migrated.stderr, /no \.system\/items\//)
+  assert.equal(existsSync(join(project, '.system')), false, 'no Item file or directory is written, and STATUS.md is not read')
 })

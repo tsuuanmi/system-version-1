@@ -26,6 +26,8 @@ jobs:
         run: pnpm typecheck
       - name: Lint
         run: pnpm lint
+      - name: Format (the `format` check of .system/checks.yaml, which `pnpm check` does not run)
+        run: pnpm format:check
 
   unit:
     # pinned like node-version; 26.04 changes how a timed-out check's kill is reported (exit 137), see PLAN section 4
@@ -44,7 +46,12 @@ jobs:
           command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Install pdftotext (citations-v8 reads PDF sources with it; packages/verifiers/README.md)
-        run: command -v pdftotext >/dev/null || { sudo apt-get update -q && sudo apt-get install -y poppler-utils; }
+        # The runner image's packages.microsoft.com source answers 403 ("no longer signed") and fails `apt-get update`; this job
+        # needs only the Ubuntu archive, so that source is dropped first (2026-12-15).
+        run: |
+          command -v pdftotext >/dev/null && exit 0
+          grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | xargs -0r sudo rm -f
+          sudo apt-get update -q && sudo apt-get install -y poppler-utils
       - name: Build
         run: pnpm build
       - name: Run pnpm test
@@ -92,7 +99,12 @@ jobs:
           command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Install pdftotext (citations-v8 reads PDF sources with it; packages/verifiers/README.md)
-        run: command -v pdftotext >/dev/null || { sudo apt-get update -q && sudo apt-get install -y poppler-utils; }
+        # The runner image's packages.microsoft.com source answers 403 ("no longer signed") and fails `apt-get update`; this job
+        # needs only the Ubuntu archive, so that source is dropped first (2026-12-15).
+        run: |
+          command -v pdftotext >/dev/null && exit 0
+          grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | xargs -0r sudo rm -f
+          sudo apt-get update -q && sudo apt-get install -y poppler-utils
       - name: Build
         run: pnpm build
       - name: Run pnpm smoke

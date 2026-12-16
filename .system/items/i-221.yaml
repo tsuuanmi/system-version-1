@@ -1,0 +1,98 @@
+title: "itemrepo: an Item's state is the same from every checkout of one
+  repository, not per checkout path"
+goal: "A Work records the Item it carries out as `{ id, repository }`, where
+  `repository` is the checkout's toplevel path (`snapshot`: `const repository =
+  await toplevel(path)`), and status, items-query, the Gate and the release map
+  match a Work to an Item by comparing that path with the path the caller asks
+  about (e.g. packages/work/src/status.ts and items-query.ts below). Two
+  checkouts of one repository therefore see different states. Seen on 2026-12-15
+  (operator decision to fix, 2026-12-15): Work work:99916e10 merged i-217 from
+  /home/tan/workspaces/System while the Works of i-215, i-216 and i-218 ran from
+  a git worktree of the same repository; from the worktree `system status`
+  showed i-217 todo, from the main checkout i-216 and i-218 todo, and the
+  dependent i-219 and i-220 were refused as blocked until their Tasks were
+  stored with `--force`. The Host already has an identity shared by all
+  checkouts for the Item ID count: `repositoryIdentity` in
+  packages/work/src/index.ts (the remote's URL, else the git common directory).
+  Wanted: wherever a Work's Item is matched to an Item of a repository (done,
+  active, claimed, blocked by `after`, `released`, frozen, the release map,
+  measures), two repositories match when they have the same identity by that one
+  function, so a Work submitted from any worktree or clone path of the
+  repository counts for it. Stored Work records keep the path they recorded
+  (they are not rewritten); the identity of a recorded path is computed when it
+  is read, and a path that no longer exists or is not a repository matches only
+  itself (it stays readable, AGENTS.md). Claims are matched the same way."
+anchors:
+  - path: packages/work/src/status.ts
+    excerpt: "  return oldestFirst(records.filter((r) => factsOf(r).item?.id ===
+      item.id && factsOf(r).item?.repository === item.repository))"
+  - path: packages/work/src/items-query.ts
+    excerpt: "    if (item?.repository !== status.repository) continue"
+  - path: packages/work/src/index.ts
+    excerpt: "      if (item && (item.repository === undefined || item.repository
+      === status.repository)) ids.push(item.id)"
+  - path: packages/work/src/index.ts
+    excerpt: "/** The identity a repository's count is kept under, shared by its
+      checkouts: the URL of its remote, else its git common directory. */"
+  - path: packages/work/src/gate.ts
+    excerpt: "    return this.options.newer?.().find((w) => w.item?.id === item.id
+      && w.item.repository === item.repository)"
+  - path: packages/work/src/release-map.ts
+    excerpt: "      .filter(({ item }) => item && item.repository ===
+      status.repository && wanted.has(item.id))"
+  - path: packages/work/src/git.ts
+    excerpt: "  const repository = await toplevel(path)"
+files:
+  - path: packages/work/src/index.ts
+    why: repositoryIdentity becomes the one matcher; the Item ID lists use it
+  - path: packages/work/src/status.ts
+    why: done, active, frozen and claimed Items matched by identity
+  - path: packages/work/src/items-query.ts
+    why: matched by identity
+  - path: packages/work/src/gate.ts
+    why: after/released checks matched by identity
+  - path: packages/work/src/release-map.ts
+    why: matched by identity
+  - path: packages/work/src/measures.ts
+    why: Items merged counted once per repository, not per path
+  - path: packages/work/tests/status.test.ts
+    why: unit tests of the matching
+  - path: packages/testing/smoke/item-repo-identity.test.ts
+    why: the entry test through a real Host with a repository and a git worktree of
+      it
+    new: true
+tests:
+  - path: packages/testing/smoke/item-repo-identity.test.ts
+    name: "itemrepo: through a real Host, an Item merged by a Work submitted from a
+      git worktree is done in `system status` of the main checkout, and an Item
+      after it is not blocked there"
+    redFirst: true
+  - path: packages/work/tests/status.test.ts
+    name: "itemrepo: a Work recorded under a path that no longer exists matches only
+      that path and stays readable"
+    redFirst: false
+entry: packages/testing/smoke/item-repo-identity.test.ts
+doneWhen:
+  - text: An Item done from a worktree is done from the main checkout, and its
+      dependants are not blocked
+    test:
+      path: packages/testing/smoke/item-repo-identity.test.ts
+      name: "itemrepo: through a real Host, an Item merged by a Work submitted from a
+        git worktree is done in `system status` of the main checkout, and an
+        Item after it is not blocked there"
+  - text: A recorded path that is gone matches only itself
+    test:
+      path: packages/work/tests/status.test.ts
+      name: "itemrepo: a Work recorded under a path that no longer exists matches only
+        that path and stays readable"
+tier: frontier
+invariants:
+  - no stored record changes shape or is rewritten; old Work records keep their
+    path
+  - two different repositories (different remote URL and common directory) never
+    match
+  - every git call goes through @system/git
+outOfScope:
+  - changing what `item.repository` records for new Works
+  - merging Item ID counts (already shared)
+id: i-221

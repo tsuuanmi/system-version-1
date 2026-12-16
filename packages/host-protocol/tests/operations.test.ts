@@ -69,6 +69,15 @@ function services(f: Fixture, artifacts: Artifacts): Services & { seen: Record<s
     async writeItem(repository, file, mode) {
       return { path: `.system/items/${file.id}.yaml`, yaml: `${mode}:${repository}:${file.id}\n`, id: file.id ?? 'i-1', warnings: [] }
     },
+    async migrateItems(repository) {
+      return { repository, commit: 'c', items: 0, stored: 0, already: false }
+    },
+    async showItem(_repository, id) {
+      return { id, source: 'tip' as const, yaml: '' }
+    },
+    async itemHistory(_repository, id) {
+      return { id, versions: [] }
+    },
     async milestoneTask(repository, branch) {
       return { task: input(f), items: [`item-of:${repository}:${branch}`] }
     },
@@ -347,6 +356,11 @@ test('every method of the table round-trips over the socket', async () => {
     id: 'p-7',
     warnings: [],
   })
+  // items.migrate (operator), items.show and items.history go to the Services (ADR-0049); item.update takes the `base` Artifact.
+  assert.deepEqual(await call('items.migrate', { repository: project }), { repository: project, commit: 'c', items: 0, stored: 0, already: false })
+  assert.deepEqual(await call('items.show', { repository: project, item: 'p-7' }), { id: 'p-7', source: 'tip', yaml: '' })
+  assert.deepEqual(await call('items.history', { repository: project, item: 'p-7' }), { id: 'p-7', versions: [] })
+  await assert.rejects(call('item.update', { repository: project, item: file, base: 'not-an-id' }), /-32602|base|invalid/i)
   await assert.rejects(call('item.new', { repository: project, item: { ...file, goal: '' } }), /-32602|goal/)
   await assert.rejects(call('status', { repository: project, item: 'Bad' }), /-32602|invalid|item/i)
   await assert.rejects(call('task.new', { instructions: 'x', item: 'Bad' }), /-32602|invalid|item/i)
@@ -573,6 +587,23 @@ test('the same work.submit with the same commandId gives one Work, and another b
   assert.equal(again.id, a!.id)
   assert.equal(((await client.call('work.list')) as unknown[]).length, 1)
   await assert.rejects(client.call('work.submit', { ...params, capabilities: undefined, workflow: `${workflow}\n# another body` }), /different arguments/)
+})
+
+test('R9 B1: an item.update repeated with its commandId after a newer update is answered from its receipt and does not replace the newer one', async () => {
+  const { svc, open } = await started()
+  const client = await open()
+  // The stub keeps the last write, as an update without `base` does in the store.
+  let current = ''
+  svc.writeItem = async (_repository, file) => {
+    current = file.goal
+    return { path: `.system/items/${file.id}.yaml`, yaml: `${file.goal}\n`, id: file.id ?? 'i-1', warnings: [] }
+  }
+  const item = (goal: string) => ({ id: 'p-8', title: 't', goal, anchors: [], files: [], tests: [], entryNone: 'x', doneWhen: [] })
+  const first = await client.call('item.update', { repository: '/r', item: item('B'), commandId: 'lost-answer' })
+  await client.call('item.update', { repository: '/r', item: item('C'), commandId: 'next' })
+  assert.deepEqual(await client.call('item.update', { repository: '/r', item: item('B'), commandId: 'lost-answer' }), first)
+  assert.equal(current, 'C')
+  await assert.rejects(client.call('item.update', { repository: '/r', item: item('D'), commandId: 'lost-answer' }), /different arguments/)
 })
 
 test('work.events with a cursor returns only newer events, and the current status', async () => {

@@ -39,7 +39,7 @@ const SE = join(home, 'software-engineering-checks.yaml')
 writeFileSync(
   SE,
   readFileSync(join(repo, 'packages', 'workflows', 'develop.yaml'), 'utf8')
-    .replace('uses: integrate.yaml', 'uses: checks.yaml')
+    .replace('uses: integrate.yaml', 'uses: verify.yaml')
     .replace('    with: { event: pull_request }\n', '')
     .replace('integrate.checks, integrate.publish', 'integrate.checks'),
 )
@@ -143,7 +143,7 @@ test('cliweb-1: research is admitted, dispatched to Claude Code and citation-che
   for (const slot of ['report', 'sources']) assert.equal(artifact(record.state.steps.investigate!.outputs[slot]!).envelope.kind, 'file', slot)
   const verified = record.events.filter((e) => e.type === 'verified').at(-1)!
   assert.equal(verified.verdict, 'pass')
-  assert.equal(artifact(record.state.criteria.citations!).envelope.content.name, 'citations-v7')
+  assert.equal(artifact(record.state.criteria.citations!).envelope.content.name, 'citations-v9')
   assert.equal(artifact(verified.verdictId!).envelope.content.subject, record.state.steps.investigate!.outputs.sources)
   assert.equal(system(['work', 'replay', workId]).status, 0)
 })

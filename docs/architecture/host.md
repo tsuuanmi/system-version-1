@@ -110,7 +110,8 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   command says once on stderr that it waits for the upgrade. A Host that is not
   running keeps the bound, and a caller without `onUpgrading` (the update's
   probe, `system mcp`) gets the refusal when the bound passes.
-- **Caller.** Every call records its caller: human at a terminal or agent.
+- **Caller.** Every call records its caller: human (at a terminal, or
+  through `system mcp`, recorded with channel `mcp`) or agent.
 - **Receipts.** `submit`, `run`, `retry`, `cancel` and `approve` carry a
   client `commandId`. A repeated `commandId` returns the stored result. The
   same `commandId` with different arguments is refused. A submitted Work's
@@ -122,13 +123,23 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   cause has gone no longer blocks it; a failure after the command began driving its Work is remembered while the Host runs.
   A `submit` that failed after its Work record was written (i-152) is not remembered either, but its resend never writes the record again: it
   answers with the stored Work as it is, or is refused when its arguments differ.
-- **Commands outside a Work (i-52):** `item.new`, `defect.add`, `defect.withdraw`, `artifact.confirm` and `release.approve` honour
+- **Commands outside a Work (i-52):** `item.new`, `item.update` (R9 B1: a base-less repeat after a newer version would replace it), `defect.add`, `defect.withdraw`, `artifact.confirm` and `release.approve` honour
   `commandId` through `Host.command`: same check, same refusal and same joining as above, and the first successful result is
   also kept in the `commands` table of the `system_work` domain, so a repeat after a restart gives the same `i-<n>` (one file)
   or Artifact ID. A `commandId` whose row a newer release wrote (unreadable here) is refused with `needs a newer release`
   before the act runs, and the row is left as it is (i-148). `item.claim` and `item.release` stay in memory only.
+- **Items in the store (ADR-0049, i-223):** the `items` table of `system_work` holds one row per Item (`{ artifact, versions }`: its
+  current `item@1` Artifact and every version, newest last) and one marker row per repository, written last by `items.migrate`.
+  `status`, the Item gate, `items.query` and the Task of an Item read a repository with its marker from the rows and any other
+  at the tip's `.system/items/`; `status` names the store and each repository file that differs from it. `item.new` and
+  `item.update` of a migrated repository store the Artifact and then the row inside the commit lane (`Host.exclusive`); `item.update`'s
+  `base` is refused when the row has moved. An unmigrated repository still gets the file in its checkout.
+  Readers of an Item outside the Host's own reads (i-224): the entry-test rule reads the Item from the `item@1` Artifact in the
+  Task's context (a Task with none names no tests); a plan Task (a repository and an Intent, no Item) carries the repository's
+  Items as one YAML stream in its context, so `plan.items-check` needs no `.system/items/`; and `status.items` marks an Item of
+  the store with no Work whose current Artifact has no `confirmation@1` as `awaitsConfirmation` (decision 6c), which a Pass skips and does not retry (R9 B3: an update while its first Work ran).
 - **Repeat after a lost connection (i-53):** each table row says how a repeat is handled: `read`; `once` (the Host honours its
-  `commandId`, in memory or in the table); `idempotent` (a repeat gives the same result by content, `intent.new`, `item.update`,
+  `commandId`, in memory or in the table); `idempotent` (a repeat gives the same result by content, `intent.new`,
   `artifact.put`, `credentials.set`; MCP `idempotentHint`). After `NotAnswering` the client and `system mcp` send again only such a
   row (a `once` row with its `commandId`); any other write (`item.claim`, `item.release`, `task.new`, `milestone.merge`, the Worker
   sign-in rows) is sent once and the caller sees the error. The test `every write says how a repeat is handled` lists the exceptions.
@@ -174,9 +185,9 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
     the rows from the Loader. `host` runs the `hostProcess` service of the `system-host` row (`@system/host`);
     its `credentials.*` operations are served only while the `credentials` row is mounted.
 - **Reads.** `work show` and every other read go through the Host.
-- **Approval.** Approval stays human-only. `system approve` shows the exact
+- **Approval.** An Approval is the Operator's. `system approve` shows the exact
   subject at a terminal, and the Host checks that subject again before it
-  records the decision. An MCP-channel `approval.decide`, `work.verifyAgain`, `release.approve` (ADR-0036), `workers.recheck` or `workers.loginRemote` (ADR-0038) (the first three listed without the client's prompt when the profile's `approval.confirm` is false, ADR-0045) is also a human's, sent on the operator socket by `system mcp`;
+  records the decision. An MCP-channel `approval.decide`, `work.verifyAgain`, `release.approve` (ADR-0036), `workers.recheck` or `workers.loginRemote` (ADR-0038) is sent on the operator socket by `system mcp` and recorded as a human caller with channel `mcp`. With the client's prompt (ADR-0036) a person confirmed it; when the profile's `approval.confirm` is false the first three are listed without the prompt and the calling session decides under the Operator's delegation (ADR-0045), recorded the same way, so the record cannot tell the two apart. ADR-0039's form elicitation is accepted, not built;
   the Host refuses it when the `work` row's `approval` policy has that kind's switch off or does not list the client, whatever `system mcp` listed.
 
 ### Attempts and slots
@@ -252,7 +263,7 @@ attempt runs in its own worktree with no external effect, so running it again re
 attempt stays recorded and the new one is a new attempt. Every other interrupted Work waits for the operator, or an
 agent session, to run it: one with a verifier run lost, an effect left `intended`, `absent` or `unknown`, or a lost
 attempt whose process is not confirmed gone. At start the Host also carries on a Work that was only waiting (a slot, a
-quota, a step pending: no lost attempt, no unresolved effect), and one whose held publish the operator approved but whose effect is
+quota, a step pending: no lost attempt, no unresolved effect; this includes one submitted with `run` false that `work.run` never started), and one whose held publish the operator approved but whose effect is
 still `absent` (resumeok-1; an `unknown` or `intended` one that does not reconcile to absent is not). A held Work stays held. The third Outside failure in a
 row on a step (`attempt-lost`, `limited`, an attach or an adapter failure, counted from the Work's events, reset when an attempt of the step finishes)
 holds the Work instead of dispatching again (cm-2); only a human's Approval or retry goes on.
