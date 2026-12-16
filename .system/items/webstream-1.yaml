@@ -55,8 +55,8 @@ tests:
     name: "webstream-1: a stream section without fields.answer, or with an unknown
       framing or encoding, does not load and names the section"
     redFirst: true
-entry: "none — no entry reaches the section until webstream-2 reads it; the
-  shipped maps stay as they are and the map tests load them"
+entryNone: "no entry reaches the section until webstream-2 reads it; the shipped
+  maps stay as they are and the map tests load them"
 doneWhen:
   - text: A ui-map@1.15 map with a valid stream section loads; a malformed one is
       refused with the section named

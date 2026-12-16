@@ -50,7 +50,8 @@ files:
   - path: packages/runtime-web/src/ask.ts
     why: the passive stream listener around the turn; the decoded answer kept
       beside the page read
-  - path: new packages/runtime-web/src/stream.ts
+  - path: packages/runtime-web/src/stream.ts
+    new: true
     why: framing, payload and base64 protobuf decoding by field path, no Site
       named
   - path: packages/runtime-web/src/worker.ts
@@ -79,7 +80,10 @@ tests:
     name: "webstream-2: length-prefixed frames of base64 protobuf give the value at
       a field path; a keep-alive and a truncated frame give none"
     redFirst: true
-entry: packages/runtime-web/tests/attempt-gemini.test.ts
+entryNone: "shadow mode changes nothing a Host shows: the attempt's answer,
+  outputs and failures stay the page read's; the evidence key is asserted by
+  attempt-gemini.test.ts through the web Worker's own run on the fake page, and a
+  Host smoke on Gemini follows with the Item that lets the stream decide"
 doneWhen:
   - text: An attempt on the Gemini map against the fake page records stream.matched
       true and returns exactly what it returned before
