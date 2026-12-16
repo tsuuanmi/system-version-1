@@ -1,0 +1,105 @@
+title: "itemstore: Items are item@1 Artifacts in the Host's store, written at
+  once with no commit (ADR-0049)"
+goal: "ADR-0049 (accepted 2026-12-16), decisions 2 to 7, the Host side. Today an
+  Item is `.system/items/<id>.yaml` read at the fetched tip of the integration
+  branch (gate.ts readItemFiles), and item.new / item.update write the file into
+  the checkout, so an Item exists only after a commit and a push. Wanted: (1) a
+  new table `items` in the `system_work` domain, read through readStored like
+  the others, keyed by repositoryKey and Item ID, holding `{ artifact,
+  versions[] }` (the current item@1 Artifact ID and the earlier ones, newest
+  last); (2) item.new and item.update check the schema and the Anchors at the
+  fetched tip as today, then store the Item as an item@1 Artifact (producer: the
+  caller) and put the row; they write nothing into the checkout; (3) readStatus
+  / the Item gate, highestItemNumber, the overlap warnings, items.query, the MCP
+  Item resources and the Task of an Item read the rows of a migrated repository
+  (one that has at least one row) and `.system/items/` at the tip only for a
+  repository with none, and `status` says which source it read; for a migrated
+  repository `status` names each `.system/items/` file at the tip that differs
+  from the current version, which is ignored; (4) `system items migrate` (CLI
+  and host operation, operator socket, with commandId) stores each Item file at
+  the tip as an item@1 Artifact and a row, is idempotent, and refuses an ID
+  whose row holds different content; (5) `system items show <id>` prints the
+  current YAML and `system items history <id>` the versions with producer and
+  time; `system items update <id> <file>` calls item.update. The Task of an Item
+  keeps carrying the item@1 Artifact the row points at; its base stays the
+  integration tip. Before anything else, a test shows the previous release opens
+  a store that has the new table (a revert), or the Item stops and says so."
+anchors:
+  - path: packages/work/src/index.ts
+    excerpt: "    item_ids: domainTable(readStored(itemIdsSchema)),"
+  - path: packages/work/src/index.ts
+    excerpt: "    const path = `.system/items/${id}.yaml`"
+  - path: packages/work/src/gate.ts
+    excerpt: "async function readItemFiles(repository: string, commit: string,
+      batchPrefix: string)"
+files:
+  - path: packages/work/src/index.ts
+    why: the items table, item.new / item.update write to it, highestItemNumber and
+      warnings read it, migrate
+  - path: packages/work/src/gate.ts
+    why: readStatus reads rows for a migrated repository, the tip otherwise; drift
+      notes
+  - path: packages/work/src/items-query.ts
+    why: reads through status as before; source named
+  - path: packages/host-protocol/src/operations.ts
+    why: item.new / item.update descriptions, items.migrate, items.show,
+      items.history
+  - path: packages/cli/src/items-command.ts
+    why: migrate, show, history, update subcommands
+  - path: packages/mcp/src/mcp.ts
+    why: Item resources read the rows; item_new text says nothing is committed
+  - path: packages/testing/smoke/items-store.test.ts
+    why: the entry test through a real Host
+    new: true
+  - path: packages/work/tests/items-store.test.ts
+    why: unit tests of the table, versions and fallback
+    new: true
+tests:
+  - path: packages/testing/smoke/items-store.test.ts
+    name: "itemstore: through a real Host, item.new makes an Item Ready in system
+      status with no commit in the repository, and a Task for it carries the
+      item@1 Artifact of its current version"
+    redFirst: true
+  - path: packages/testing/smoke/items-store.test.ts
+    name: "itemstore: system items migrate stores the tip's Item files once, a
+      second run changes nothing, and status then ignores and names a changed
+      repository file"
+    redFirst: true
+  - path: packages/work/tests/items-store.test.ts
+    name: "itemstore: item.update appends a version and keeps the earlier Artifact
+      readable"
+    redFirst: true
+entry: packages/testing/smoke/items-store.test.ts
+doneWhen:
+  - text: An Item written by item.new is Ready at once, with no commit, and its Task
+      carries its Artifact
+    test:
+      path: packages/testing/smoke/items-store.test.ts
+      name: "itemstore: through a real Host, item.new makes an Item Ready in system
+        status with no commit in the repository, and a Task for it carries the
+        item@1 Artifact of its current version"
+  - text: Migration is idempotent and a migrated repository's files are ignored and
+      named
+    test:
+      path: packages/testing/smoke/items-store.test.ts
+      name: "itemstore: system items migrate stores the tip's Item files once, a
+        second run changes nothing, and status then ignores and names a changed
+        repository file"
+  - text: History is kept as Artifacts
+    test:
+      path: packages/work/tests/items-store.test.ts
+      name: "itemstore: item.update appends a version and keeps the earlier Artifact
+        readable"
+tier: frontier
+invariants:
+  - item@1 schema, Item IDs (ADR-0041) and state computed from Works do not
+    change
+  - no Work record, Task or stored Artifact changes shape; old ones stay readable
+  - an unmigrated repository behaves exactly as today
+  - every git call goes through @system/git
+outOfScope:
+  - deleting .system/items/ from any repository (the itemstore-drop Item)
+  - plan, bootstrap, Schedule text and unchangedEntryTests (the itemstore-use
+    Item)
+  - moving the store out of ~/.dsh
+id: i-223
