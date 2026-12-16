@@ -878,6 +878,9 @@ test('a cancelled Tasks work.submit gets no late answer; by design its write, al
     // The write has reached the Host when it is cancelled.
     await raw.reached
     raw.cancel(submit)
+    // The Host runs in this process: an answered request sent after the cancel on the same stream shows the server read the cancel before the
+    // Host is released (else the Host may answer first, and a cancel after the answer is rightly too late; see the test below with 20 requests).
+    await raw.answer(raw.send('tools/list', {}, false))
     raw.release()
     let works: { id: string }[] = []
     for (let i = 0; i < 100 && works.length === 0; i += 1) {
@@ -928,6 +931,9 @@ test('two requests that reuse one id each keep their own cancel: a cancel ends o
     await raw.reached
     // The id names the newest request; the earlier one is not touched.
     raw.cancel(id)
+    // The Host runs in this process: an answered request sent after the cancel on the same stream shows the server read the cancel before the
+    // Host is released (else the Host may answer first, and a cancel after the answer is rightly too late; see the test below with 20 requests).
+    await raw.answer(raw.send('tools/list', {}, false))
     raw.release()
     await raw.answer(raw.send('tools/list', {}, false))
     await new Promise((resolve) => setTimeout(resolve, 200))
