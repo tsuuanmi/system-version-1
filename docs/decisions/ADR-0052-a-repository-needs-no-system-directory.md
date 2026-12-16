@@ -1,7 +1,7 @@
 ---
 id: ADR-0052
 type: decision
-status: proposed
+status: accepted
 date: 2026-12-16
 summary: "A repository System works on needs no `.system/` directory: its checks, gate paths and branch settings move into the Host's store as one versioned `repo-config@1` Artifact per repository (one row names the current version, as ADR-0049 keeps Items); admission pins the checks from that Artifact instead of a file at the base commit; a change of the checks is an operator command with an operator Approval, not a gated commit; the Worker reads its pinned checks from its Task; the move takes two releases and the repository files are imported once, then ignored."
 related: [ADR-0049, ADR-0014, ADR-0016, ADR-0027, ADR-0029, ADR-0033, ADR-0043, RES-0057]
@@ -9,7 +9,7 @@ related: [ADR-0049, ADR-0014, ADR-0016, ADR-0027, ADR-0029, ADR-0033, ADR-0043, 
 
 # A repository needs no `.system` directory
 
-**Proposed 2026-12-16; not accepted, nothing is built.** The operator asked on 2026-12-16 to remove entirely the logic
+**Accepted 2026-12-16 by the operator, with Q1 (a) and Q2 as proposed; nothing is built yet.** The operator asked on 2026-12-16 to remove entirely the logic
 that requires a repository to have `.system/`. Items already left it ([ADR-0049](ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md);
 System and DNA migrated on 2026-12-16; Item i-227 deletes `.system/items/`). The first real repository without one is
 `mtdna_raw` on Bitbucket ([ADR-0043](ADR-0043-publishing-needs-no-forge.md)). This record lists what still reads
@@ -84,15 +84,14 @@ So the one hard requirement left is `.system/checks.yaml`. Three things about it
      (AGENTS.md "Required verification", `mcp.ts` onboarding, operations docs).
    - Stored Work records, `checks@1` and `item@1` Artifacts stay readable.
 
-## Open questions for the operator
+## Settled by the operator (2026-12-16)
 
 - **Q1. System's own release checks.** `install/bin/update.mjs` and `upgrade-rehearsal.mjs` read `.system/checks.yaml`
-  from the release commit to run `afterInstall` and the event `release`, also on a first install with no store.
-  (a) They ask the running Host for System's `repo-config@1` and, on a first install, run only `pnpm check`
-  (recommended: one home per fact); (b) System's release checks become part of its product at
-  `packages/install/release-checks.yaml` (not `.system/`), which duplicates part of the list.
-- **Q2. Approval of a checks change.** Decision 5 asks for `system approve` on a version that changes `checks`,
-  `gates` or `afterInstall`. Is a `confirmation@1` through MCP (as ADR-0049 decision 6c) enough instead?
+  from the release commit to run `afterInstall` and the event `release`. They ask the running Host for System's
+  `repo-config@1`; a first install, with no store, runs only `pnpm check`. Rejected: a product file
+  `packages/install/release-checks.yaml`, which would duplicate part of the list.
+- **Q2. Approval of a checks change.** A version that changes `checks`, `gates` or `afterInstall` takes effect after
+  the operator's `system approve` at a terminal (decision 5); a `confirmation@1` through MCP is not enough.
 
 ## Considered
 
