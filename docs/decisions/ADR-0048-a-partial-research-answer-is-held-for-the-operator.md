@@ -9,9 +9,9 @@ related: [ADR-0003, ADR-0004, ADR-0013, ADR-0028, RES-0057, RES-0059]
 
 # A partial research answer is held for the operator
 
-**Accepted by the operator 2026-12-16; not implemented yet** (Items i-223, then i-224). It answers D-01 of
+**Accepted by the operator 2026-12-16; not implemented yet** (Items i-225, then i-226). It answers D-01 of
 [RES-0059](../research/RES-0059-user-needs-and-external-tools.md#verified-outcomes-reading-end-to-end-runs-against-the-needs-r6):
-no Verdict changes until i-223 ships.
+no Verdict changes until i-225 ships.
 
 ## Context
 
