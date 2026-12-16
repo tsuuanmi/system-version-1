@@ -4,7 +4,7 @@ type: decision
 status: accepted
 date: 2026-12-16
 summary: "A new criteria version citations-v9 checks the quotes of a research answer that declares itself partial and, when they hold, gives an inconclusive Verdict (cause partial-answer) that holds the Work for the operator's approve or deny, never a pass; v7 and v8 keep failing a partial answer, and a Work keeps the criteria it was pinned with."
-related: [ADR-0003, ADR-0004, ADR-0013, ADR-0028, RES-0057, RES-0059]
+related: [ADR-0003, ADR-0004, ADR-0013, ADR-0028, ADR-0036, ADR-0045, RES-0057, RES-0059]
 ---
 
 # A partial research answer is held for the operator
@@ -55,6 +55,19 @@ no Verdict changes until i-225 ships.
   - recording whether the client showed a prompt.
 
   Turning the per-call prompt back on is ADR-0045 decision 4.
+- **This is an exception to ADR-0013 decision 1, and it is stated here as one.** ADR-0013 says that a model "never
+  accepts". With `approval.confirm: false`, the session that approves the hold is a model acting as a caller. It runs under
+  the operator's standing delegation (ADR-0045), with no per-call human action. So the operator's choice above is an
+  **operator-authorized caller delegation exception**:
+  - It covers the approval of a held Work by a caller session over `system mcp`. ADR-0045 already allows that for every
+    held Work, so this record does not widen it.
+  - It is not a proof that a person confirmed the particular decision.
+  - It does not let a model *verifier* return `pass`. `citations-v9` never passes a partial answer, and ADR-0013 still
+    holds for every verifier and check.
+  - It keeps every existing limit: the Operator socket, the `approval.clients` allowlist, and the other `approval`
+    switches. The Host still refuses an agent caller.
+  - It ends with ADR-0045's switch: with `approval.confirm` back to `true`, each such approval again has a per-call
+    prompt.
 
 ## Decision
 
