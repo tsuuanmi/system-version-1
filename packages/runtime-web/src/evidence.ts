@@ -38,7 +38,7 @@ interface EvidenceData {
   promptSendAttempted: boolean
   /** True only once the page shows a user turn for the prompt: the site has it. False with `promptSendAttempted` is unknown, not "not sent". */
   promptSubmitted: boolean
-  /** ADR-0051, the answer stream read beside the page: written by nothing yet. */
+  /** ADR-0051, the answer stream read beside the page: written by `ask` (seen, decoded, answerChars, error) and the worker (matched) when the map has a `stream` section; the answer text is never in it. */
   stream?: { seen: boolean; decoded: boolean; matched?: boolean; answerChars?: number; error?: string }
   /** What the page showed after a send whose outcome was unknown. */
   send?: {

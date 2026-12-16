@@ -78,3 +78,38 @@ test('with the done marker broken the same attempt fails', { skip, timeout: 120_
   }
   await assert.rejects(async () => holds(await attempt({}, map)), { message: /answer\.finished/ })
 })
+
+test('webstream-2: an attempt on the Gemini map records a matched stream answer and returns the page read', { skip, timeout: 120_000 }, async () => {
+  const run = await attempt()
+  await holds(run)
+  const { stream } = await evidenceOf(run.artifacts, run.result)
+  assert.deepEqual(stream, { seen: true, decoded: true, matched: true, answerChars: ANSWER.length })
+  assert.equal(run.fake.polls, 1)
+  // Evidence holds counts and booleans, never the answer.
+  assert.ok(!JSON.stringify(await evidenceOf(run.artifacts, run.result)).includes('Paris'))
+})
+
+test('webstream-2: a stream that differs, fails to decode or never comes leaves the attempt as it was and is recorded, with one send', {
+  skip,
+  timeout: 240_000,
+}, async () => {
+  const differs = await attempt({ stream: 'differs' })
+  await holds(differs)
+  const seen = (await evidenceOf(differs.artifacts, differs.result)).stream
+  assert.equal(seen.seen, true)
+  assert.equal(seen.decoded, true)
+  assert.equal(seen.matched, false)
+
+  const garbled = await attempt({ stream: 'garbled' })
+  await holds(garbled)
+  const broken = (await evidenceOf(garbled.artifacts, garbled.result)).stream
+  assert.equal(broken.seen, true)
+  assert.equal(broken.decoded, false)
+  assert.equal(broken.matched, undefined)
+  assert.match(broken.error, /protobuf/)
+
+  const none = await attempt({ stream: 'none' })
+  await holds(none)
+  assert.deepEqual((await evidenceOf(none.artifacts, none.result)).stream, { seen: false, decoded: false })
+  assert.equal(none.fake.polls, 0)
+})

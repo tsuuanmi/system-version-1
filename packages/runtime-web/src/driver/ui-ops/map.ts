@@ -62,7 +62,7 @@ export interface NetworkPattern {
   header?: { name: string; equals?: string }
 }
 
-/** `ui-map@1.15` (ADR-0051): where the answer is in the stream the page receives; nothing reads it yet. */
+/** `ui-map@1.15` (ADR-0051): where the answer is in the stream the page receives; `ask` reads it beside the page read and decides nothing by it. */
 export interface StreamSection {
   response: { url: string; method?: string }
   framing: 'length-prefixed-json'
