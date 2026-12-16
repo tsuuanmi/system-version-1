@@ -94,8 +94,14 @@ idea ──(grilling, brainstorm/research Works)──> settled Intent (intent@1
    - **Security-sensitive, not freely automatable:** signing an Account in, rechecking it and storing a credential.
      ADR-0045 decision 2 keeps the prompt on `workers.recheck` and `workers.loginRemote`, and ADR-0038 keeps secrets at
      a terminal. The cause is technical (a locked Account); the act is about identity.
-   - **Technical only:** fixing a stale Anchor's excerpt when the scope is unchanged ([H] `8bcc358`, "i-220's
-     KNOWN_CRITERIA anchor names citations-v8"), and the mechanics of committing an Item file the operator agreed to.
+   - **Technical or operational:** generating a proposed Item (`plan`), detecting stale Anchors (`items.query`),
+     computing durations from stored timestamps, showing a proposed change for review, collecting Work evidence, and
+     formatting a change already authorized. None of them may grant the authority above: a helper that commits
+     `item.new` output must carry an explicit agreement and go through reviewed mutation and push (10d), and the
+     Scheduled session carries Ready Items but is never a planner or an approval authority (ADR-0020). Fixing a stale
+     Anchor's excerpt is technical when the scope is unchanged ([H] `8bcc358`, "i-220's
+     KNOWN_CRITERIA anchor names citations-v8"), and so are the mechanics of committing an Item file the operator agreed
+     to, through reviewed push.
      Moving an Item to another Workflow ([H] `3c37373`) is in between: it changes how the Item is checked.
 10. **Repeated manual operations that could go without changing an accepted ADR.** See the "Improvement" column
     below. In short:
@@ -120,16 +126,17 @@ idea ──(grilling, brainstorm/research Works)──> settled Intent (intent@1
 
 ## Gap matrix
 
-Kind: **A** architecture gap (needs a new decision before any code), **I** missing implementation under accepted
-decisions, **E** missing evidence (behaviour exists, its effect on the operator is unmeasured), **-** no gap.
+Kind: **A** architecture decision required (a new ADR before any code); **I** missing implementation under an
+accepted decision; **E** missing evidence (the behaviour exists, its effect on the operator is unmeasured); **P** a
+policy or Workflow rule that needs the operator's authorization to change; **-** no actual gap.
 
 | Stage | Current behaviour | Evidence | Operator intervention | Necessary? | Improvement | Kind |
 |---|---|---|---|---|---|---|
 | Explore the idea | Conversation in a caller session; optional `brainstorm`, `research`, `investigate` Works | [D] `.agents/README.md`, `mcp.ts:141-152` | answers questions | yes: the Intent is the operator's | none in the core; record the Works that informed the Intent as its context | E |
 | Settle the Intent | `intent.new` stores `intent@1`, `settledByOperator` counts as an operator act; optional for an Item | [S] `operations.ts:454-470`; `mcp.ts:157-166`; [H] 228 of 249 Item files carry `intent:` | "chốt" / "yes" | yes (ADR-0044 level 1) | none | - |
 | Research to proposal | Reports are Artifacts; a PROP, RES or ADR is a caller's pull request | [S] `plan.yaml`, Workflow files; [H] RES-0056 | reads and asks for the doc | partly: the content is the operator's decision, the transcription is not | a `synthesise` result already links its sources; turning it into a doc stays manual | E |
-| Intent to Items | `plan` proposes `item@1` YAML checked for schema and Intent hex; the caller shows it and writes after agreement | [S] `plan.yaml`; `item.new` `operations.ts:652` | agrees to each batch of Items | yes: a consent boundary (`plan.yaml:1-5`), not an ADR | record agreed-then-rewritten Items; decide 10c with that evidence | E, then policy decision |
-| Item becomes eligible | No "authorized" state: pushing the file to `origin/dev` is what authorizes it in practice; Ready derived; Anchors checked at `task.new`; `.system/items/` is not a Gate path | [S] `operations.ts:412, 551, 652`; [D] ADR-0012 decisions 2-3, `.system/checks.yaml`; [H] `4adb65c` | agrees; the caller commits | yes: the push confers execution authority | a commit helper only under explicit authorization and reviewed push semantics (10d) | I, conditional on authorization |
+| Intent to Items | `plan` proposes `item@1` YAML checked for schema and Intent hex; the caller shows it and writes after agreement | [S] `plan.yaml`; `item.new` `operations.ts:652` | agrees to each batch of Items | yes: a consent boundary (`plan.yaml:1-5`), not an ADR | record agreed-then-rewritten Items; decide 10c with that evidence | P, E |
+| Item becomes eligible | No "authorized" state: pushing the file to `origin/dev` is what authorizes it in practice; Ready derived; Anchors checked at `task.new`; `.system/items/` is not a Gate path | [S] `operations.ts:412, 551, 652`; [D] ADR-0012 decisions 2-3, `.system/checks.yaml`; [H] `4adb65c` | agrees; the caller commits | yes: the push confers execution authority | a commit helper only under explicit authorization and reviewed push semantics (10d) | P, then I |
 | Pick the Item | Interactive caller, or Scheduled session over every Ready `todo` Item; Claim | [D] ADR-0012, ADR-0020; PLAN "No Item caps" | none when scheduled | no | - | - |
 | Build the Task | `task.new` from the Item: YAML, `item@1`, `intent@1` (refused unless exactly one stored), fresh base, `after` results | [S] `operations.ts:409-412` | none for an Item | no | - | - |
 | Admit and dispatch | `work.submit` validates, pins, runs; Headroom routing; Quota wait | [S] `operations.ts:201-206`; [D] ADR-0012, ADR-0018 | none | no | - | - |
@@ -140,13 +147,15 @@ decisions, **E** missing evidence (behaviour exists, its effect on the operator 
 | Item done | Derived from a merged Work, Satisfied, or an effect-less Work's result | [D] ADR-0042; GLOSSARY Item | none | no | - | - |
 | Release | `dev` into `main` by the operator, or by a caller under an approved commit | [D] ADR-0008, ADR-0019 | approves the release | yes (authority) | - | - |
 | Intent outcome | Not recorded or accepted; `items.query --intent` shows its Items and their Works | [S] `operations.ts:582`; GLOSSARY Outcome | judges by reading | yes | an Intent-level acceptance record needs its own ADR | A |
-| Measure the journey | Headline measure per operator act; no Intent-to-first-Work or Intent-to-last-done time | [S] `work.report`, `items.query`, `operator-records.ts:30-42, 161`; Charter headline | none | - | a small reporting feature, not built, with its inputs specified first (10b) | I and E |
+| Measure the journey | Headline measure per operator act; no Intent-to-first-Work or Intent-to-last-done time | [S] `work.report`, `items.query`, `operator-records.ts:30-42, 161`; Charter headline | none | - | a small reporting feature, not built, with its inputs specified first (10b) | E, I |
 
 ## What this means
 
-- **There is one architecture gap, and it is already named:** Intent-level acceptance (Outcome). Autonomous Item
-  admission is a second possible gap, but per-Item agreement is a Workflow rule and a practice, not an ADR. Changing
-  it is the operator's decision, and only after evidence (10c).
+- **There is one architecture gap (A), and it is already named:** Intent-level acceptance (Outcome). Autonomous Item
+  admission is not proposed.
+- **Two policy rules (P) guard the operator's consent:** per-batch agreement to Items, and pushing Item files to
+  `dev`. Changing either is a product and policy decision for the operator, not code cleanup, and comes only after
+  evidence (10c, 10d).
 - **Missing implementation is small, but not all of it is free of authority.** Proposing a stale-excerpt fix and a
   duration report (10a, 10b) change nothing about who may do what. A helper that commits `item.new` output (10d) does,
   because pushing an Item authorizes it. It is conditional on the operator's explicit authorization and reviewed push
