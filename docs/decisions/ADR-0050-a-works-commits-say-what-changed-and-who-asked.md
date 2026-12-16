@@ -9,7 +9,7 @@ related: [ADR-0003, ADR-0016, ADR-0019, ADR-0033, ADR-0049]
 
 # A Work's commits say what changed and who asked
 
-**Accepted 2026-12-16 by the operator; not built yet** (slice 1 first). The operator asked on 2026-12-16, with Items leaving the repository
+**Accepted 2026-12-16 by the operator.** Slice 1 (decisions 1 and 2) is built; slices 2 and 3 are not. The operator asked on 2026-12-16, with Items leaving the repository
 ([ADR-0049](ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md)), that the commits System makes carry the
 identity of the operator's git setup instead of "System", and a message that says what the commit does. On the
 first draft they chose (2026-12-16) a body taken from a field of the Item, and no `Co-authored-by:` trailer. Review R8

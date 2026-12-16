@@ -249,6 +249,15 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
     return { tree, url, slug, forge, token, env, branch: branchOf(intent.workId), base: baseOf(intent.params) }
   }
 
+  /**
+   * ADR-0050 decision 2: the merge commit says what it merges, the change's own subject, and keeps the Work and the
+   * branch findable as trailers (git's structured field), not in the subject.
+   */
+  async function mergeMessage(t: Awaited<ReturnType<typeof target>>, change: string, workId: string): Promise<string> {
+    const subject = (await git(t.tree.repository, ['log', '-1', '--format=%s', change])).trim()
+    return `Merge "${subject}" into ${t.base}\n\nWork: ${workId}\nBranch: ${t.branch}`
+  }
+
   /** fl-8: the build or cache files the change adds to its base (its parent, else the merge base with the remote-tracking base branch). */
   async function buildOutput(t: Awaited<ReturnType<typeof target>>): Promise<string[]> {
     const repository = t.tree.repository
@@ -503,7 +512,9 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         } else {
           const merged = await mergeTree(t.tree.repository, tip, change)
           if ('conflicts' in merged) return rejected('conflict', tip, `merge conflict with ${t.base} at ${tip.slice(0, 12)}: ${merged.conflicts.join(', ')}`)
-          commit = (await git(t.tree.repository, ['commit-tree', merged.tree, '-p', tip, '-p', change, '-m', `Merge ${t.branch} into ${t.base}`])).trim()
+          commit = (
+            await git(t.tree.repository, ['commit-tree', merged.tree, '-p', tip, '-p', change, '-m', await mergeMessage(t, change, intent.workId)])
+          ).trim()
           await pin(t.tree.repository, commit)
           const subject = (mergeSubject = (
             await artifacts.put({
