@@ -20,7 +20,8 @@ accepts it, and no code is written before that.
 - **What the browser costs.** Study 0 ([RES-0065 §2.1](../research/RES-0065-api-versus-browser-research.md)) read 912
   stored research attempts: on a successful web attempt the stages other than `wait` take 16.2 s at p50 on Gemini and
   25.6 s on ChatGPT, 54% and 62% of the attempt on average; `wait` is about 12 s on both. The largest web failure class
-  (28 of 63) is an answer without its output block, which no transport removes.
+  (28 of 63, "no output block") was mostly the page joining or hiding fence lines, and 26 of the 28 are fixed on
+  `main`.
 - **How gemini-app2api reaches Gemini** (commit `5839aea8`, read only, [RES-0064 §6](../research/RES-0064-hybrid-research-runtime-r0.md)):
   an OAuth sign-in with a desktop client identity the project embeds (`src/gateway/oauth-client-defaults.mjs`), asking
   for 18 scopes among them Drive, Calendar and `cloud-platform`; refresh tokens kept in its own files; gRPC over HTTP/2
@@ -80,8 +81,8 @@ would hold a second copy of them (RES-0064 verdict: no new package).
 
 - A quick Gemini attempt could drop from about 30 s to about 18-20 s: the stages the request replaces (`mode`,
   `observe`, `model`, `insert`, `send`, `read`) take about 11.8 s at p50, while `launch`, `open` and `auth` (about
-  3.8 s) still run (read-only analysis on the Host, 2026-12-16). The output-block failures stay until they are fixed on
-  their own.
+  3.8 s) still run (read-only analysis on the Host, 2026-12-16). Reading the answer as text also
+  removes the page's fence rendering, the cause of most past "no output block" failures.
 - The request format is private and undocumented. It can change without notice, like the page itself, and it is read
   by position rather than by name.
 - Automated use of the web app is already how W works, so P1 adds no new class of use. A provider may still treat

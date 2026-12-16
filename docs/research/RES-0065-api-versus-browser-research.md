@@ -24,8 +24,9 @@ advantages in machine-readable search records and citation offsets, and one hard
 forbid caching or analysing grounded results, which is what an immutable Artifact checked by a verifier does. The
 recommended next step is a zero-cost retrospective measurement of the web Sites from Artifacts the Host already holds,
 not an API experiment. **Study 0 has since run (§2.1):** browser work is more than half of a successful web
-attempt, so a transport without a browser could roughly halve quick-lookup latency, while the largest failure class
-(answers without an output block) would remain on any transport.
+attempt, so a transport without a browser could roughly halve quick-lookup latency. The largest failure class,
+"no output block" (28 of 63), turned out on reading each answer to be mostly the page joining or hiding fence lines
+and Site error text, and 26 of the 28 are already fixed on `main`.
 
 Evidence levels: **Documented** (a document or provider page says so), **Implemented** (code at `16f5e108`),
 **Tested** (an automated test asserts it), **Verified on a real Host** (a recorded System Work shows it), **Measured**
@@ -83,25 +84,46 @@ Gemini 6 of 232. `claude-code` by step: investigate p50 78.8 s, p95 186.7 s; syn
 
 | Failure class | ChatGPT (44) | Gemini (19) | Transport-specific? |
 |---|---|---|---|
-| answer has no output block (output contract), every stage ok | 17 | 11 | no: the model's output; any transport keeps it |
+| "no output block", every stage ok (classified from each `response.md` below) | 17 | 11 | mostly the page: see below |
 | UI map (16 of ChatGPT's from one `ui-map@1.0` schema defect, 2026-11-07 to 11-15) | 19 | 2 | yes: browser only |
 | Site (send outcome unknown, page error) | 3 | 5 | partly: a bridge has its own unknown outcomes |
 | signed out, profile lock, cancelled | 5 | 1 | mixed |
 
 `claude-code` had one failure, a partial answer (held by design, ADR-0048).
 
+**The 28 "no output block" failures, read one by one.** Every prompt asked for both slots in `~~~~<name>` fences.
+
+| What the answer held | ChatGPT | Gemini | On `main` now |
+|---|---|---|---|
+| the page joined or hid fence lines (`~~~~~~~~sources`; Gemini showed a "Code snippet" block without the slot name) | 15 (2026-11-07 to 12-06) | 4 (2026-12-06) | fixed 2026-12-06/07: joined fences are read apart (`packages/runtime-web/src/outputs.ts:202-213`), Gemini blocks by order (`packages/runtime-web/ui/gemini.ui.yaml:78`) |
+| the Site's own error sentence in place of an answer | 1 | 6 | read as a Site error (`packages/runtime-web/ui/chatgpt.ui.yaml:237`, `packages/runtime-web/ui/gemini.ui.yaml:175-177`) |
+| the model declined ("I don't seem to have access to that content") | 0 | 1 | still `adapter`/`no-output`, which is what it is |
+| both slots filled, but 769 characters outside them tripped `maxOutsideChars` (2026-12-15) | 1 | 0 | can recur (`packages/runtime-web/src/worker.ts:251-257`); cause under investigation |
+| model wrote no fence, wrong label, or a cut answer | 0 | 0 | — |
+
+So 26 of the 28 are fixed. The class was mostly the browser's: the page's rendering of the answer, not the model's
+output. The 27 records without failure fields predate them: `{kind: 'adapter', cause: 'no-output'}` is written since
+2026-12-13 (`packages/attempt/src/lifecycle.ts:257-276`), and no producer on `main` leaves it out.
+
+Stage medians over successful attempts (ms, p50): ChatGPT `launch` 664, `open` 1,913, `auth` 5,171, `mode` 4,815,
+`observe` 3,135, `model` 2,234, `power` 2,621, `insert` 1,788, `send` 4,224, `read` 1,581; Gemini `launch` 1,081,
+`open` 908, `auth` 1,844, `mode` 1,351, `observe` 1,663, `model` 3,660, `insert` 1,791, `send` 1,708, `read` 1,915.
+`keepChromeSeconds` is 600 on the Host; Chrome was already up (launch under 250 ms) for 24.5% of ChatGPT and 37.8%
+of Gemini attempts.
+
 What it shows:
 
 - **H1 holds for quick work on W.** More than half of a successful web attempt is browser work, about 16 s
   (Gemini) and 26 s (ChatGPT) at p50. A transport without a browser would bring a Gemini attempt near its `wait`,
   about 12-15 s. The Work also spends time in checks, which no transport changes.
-- **The largest failure class is not the browser.** 28 of 63 web failures are answers without an output block;
-  they would follow the model to any transport. Fixing them helps W, C, A and U alike.
+- **The largest failure class was the page, and it is fixed.** 19 of the 28 "no output block" failures were the
+  page joining or hiding fence lines and 7 were the Site's error text; a path that reads the answer as text, not as a
+  rendered page, would not have the first kind at all.
 - **C is the most reliable and the slowest** (99.1% succeeded, p50 56 s, p95 165 s).
 
 Limits: 35 early ChatGPT attempts have no evidence; two evidence schemas (`chatgpt-web-evidence@1` for 207 attempts,
-`web-evidence@1` for 554) were merged by stage name; the failure `kind` field is recorded on 2 of 63 failures, so the
-classes above come from the failure reason; no token usage exists for W; C's p95 rests on few slow attempts; the mix
+`web-evidence@1` for 554) were merged by stage name; the failure `kind` field is recorded on 2 of 63 failures (the
+rest predate the fields), so the classes above come from the failure reason and the stored answers; no token usage exists for W; C's p95 rests on few slow attempts; the mix
 of questions is whatever the Host ran (mostly soak and smoke questions), not a sampled workload, so this is not a
 comparison between paths.
 
@@ -211,8 +233,8 @@ Study 0 adds one measured opportunity: quick lookups spend more than half their 
 
 1. **Complete the minimal fixes and measure D** (option 2 of the directive): review and merge #1431; Study 0 is done
    (§2.1); run E2E-2 after the release.
-2. **Fix the output-contract failures first** (28 of 63 web failures, §2.1): they belong to no transport, so every
-   path, a future U or A included, keeps them until they are fixed. Record the failure `kind` on every failure.
+2. **The output-contract failures need no new fix** (§2.1): 26 of 28 are fixed on `main` and every producer now
+   writes the failure fields. One case remains open: a whole answer refused by `maxOutsideChars`.
 3. **Then decide the transport without a browser.** Study 0 shows the condition this step waited for (browser work is
    more than half of a quick attempt). For Gemini the operator's direction is U alongside W (§10); for ChatGPT the
    candidate is an isolated official API experiment (Study 1, OpenAI only).
@@ -233,7 +255,8 @@ The operator's direction (2026-12-16): call Gemini through gemini-app2api like a
 session rather than an API key, **alongside** the browser, not instead of it. Nothing below is decided or built.
 
 **Expected gain** (from §2.1): a Gemini attempt near 12-15 s instead of 29.5 s at p50; the 2 UI-map failures and the
-browser's share of the 5 Site failures go away; the 11 output-contract failures stay; the bridge may report token
+browser's share of the 5 Site failures go away, and so does the fence rendering behind most "no output block"
+failures (already fixed for W); the bridge may report token
 usage, which W cannot.
 
 **Shape that needs no new router** (the brief forbids a new router, gateway or orchestration):
