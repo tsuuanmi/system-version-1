@@ -107,6 +107,7 @@ test('a cancel and the attempt time limit each end Chrome with its tab closed, a
   const timedOut = await run({ thinkMs: 10_000 }, ['report'], { extra: { attemptTimeoutMinutes: 0.05 } })
   assert.equal(timedOut.result.status, 'failed')
   assert.match(timedOut.result.reason!, /time limit/)
+  assert.equal(timedOut.result.executor?.servedModels, undefined, 'a timed-out answer records no served model')
   for (const { artifacts, result, config } of [cancelled, timedOut]) {
     const close = (await evidenceOf(artifacts, result)).stages.find((stage: { stage: string }) => stage.stage === 'close')
     assert.equal(close.status, 'ok')

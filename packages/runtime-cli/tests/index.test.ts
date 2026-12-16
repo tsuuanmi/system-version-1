@@ -412,10 +412,11 @@ test('a profile cannot grant an Ability its Runtime lacks (RES-0064 F3): a Codex
   assert.deepEqual(registered, ['claude-code/c1'])
 })
 
-test('a runtime named like an Object property (toString, constructor) is refused as unknown, not thrown, and never offers an Ability', async () => {
+test('a runtime named like an Object property (toString, constructor, __proto__) is refused as unknown, not thrown, and never offers an Ability', async () => {
   const { accounts, registered } = await cliMount([
     { ref: 'x/1', runtime: 'toString', capabilities: ['research'] },
     { ref: 'x/2', runtime: 'constructor', capabilities: ['web.search'] },
+    { ref: 'x/3', runtime: '__proto__', capabilities: ['web.search'] },
     { ref: 'web/chatgpt/1', runtime: 'web', site: 'chatgpt', capabilities: ['research'] },
   ])
   assert.deepEqual(
@@ -423,6 +424,7 @@ test('a runtime named like an Object property (toString, constructor) is refused
     [
       [false, 'unknown runtime toString'],
       [false, 'unknown runtime constructor'],
+      [false, 'unknown runtime __proto__'],
       [false, 'unknown runtime web'],
     ],
   )
