@@ -30,6 +30,9 @@ run.
   and no Site is named in code (decisions 1-3). Each Account has one Chrome on its own profile, kept up for
   `keepChromeSeconds` between attempts (decision 6). ADR-0026 did not build an HTTP server in front of `ask`, because it
   would be "a second way into an Account beside the Host's slots and health".
+- **A rule this changes on purpose.** The engine's network observation is passive: it "watches what the page itself
+  requests and never sends requests of its own" (`packages/runtime-web/src/driver/ui-ops/network.ts:2-4`, ported from
+  System 1; the design document it cites is not in this repository).
 - **What the brief forbids:** extracting browser cookies, bypassing a provider's restrictions, and rotating accounts to
   evade quotas. Decision 2 of [RES-0064](../research/RES-0064-hybrid-research-runtime-r0.md) keeps credentials where
   current Accounts keep them. The operator settled on 2026-12-15 that System does not run another tool's daemon beside
@@ -54,7 +57,8 @@ would hold a second copy of them (RES-0064 verdict: no new package).
 
 1. **Inside `ask`, beside the UI turn.** A Site's map may describe a request path in a new optional section (its
    endpoint, request template and the positions it reads the answer, sources and model from). No Site is named in code.
-   An Account opts in per Account; without it nothing changes.
+   An Account opts in per Account; without it nothing changes. The rule that the engine never sends requests of its
+   own (`network.ts:2-4`) is changed for this path only, in the same change.
 2. **Same Account, same browser.** The request is made by the page the Account's Chrome already has open, so the
    session never leaves the browser and no credential is copied or stored. The compose lock, slots, health and
    `maxConcurrentAttempts` hold as for a UI turn.
@@ -73,8 +77,10 @@ would hold a second copy of them (RES-0064 verdict: no new package).
 
 ## Consequences
 
-- A quick Gemini attempt could drop from about 30 s to near its `wait` (about 12-15 s). The output-block failures stay
-  until they are fixed on their own.
+- A quick Gemini attempt could drop from about 30 s to about 18-20 s: the stages the request replaces (`mode`,
+  `observe`, `model`, `insert`, `send`, `read`) take about 11.8 s at p50, while `launch`, `open` and `auth` (about
+  3.8 s) still run (read-only analysis on the Host, 2026-12-16). The output-block failures stay until they are fixed on
+  their own.
 - The request format is private and undocumented. It can change without notice, like the page itself, and it is read
   by position rather than by name.
 - Automated use of the web app is already how W works, so P1 adds no new class of use. A provider may still treat
@@ -86,4 +92,4 @@ would hold a second copy of them (RES-0064 verdict: no new package).
 
 - That the Gemini web app's request can be made from its own page and streamed back in the form described above.
   Nothing was sent.
-- How much of the 16.2 s is `launch`, `open` and `auth`, which P0 alone could remove.
+- How often `launch` already finds Chrome running (`keepChromeSeconds`), which bounds what P0 adds.
