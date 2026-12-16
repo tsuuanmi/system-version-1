@@ -1,20 +1,20 @@
 ---
 id: ADR-0049
 type: decision
-status: proposed
+status: accepted
 date: 2026-12-16
-summary: "Proposed, not accepted: Items move out of each repository's `.system/items/` into the Host's existing store (`$DSH_HOME/system`, `~/.dsh` by default) the way Artifacts are kept: each version of an Item is an immutable `item@1` Artifact and one row per Item names its current version; `item.new` and `item.update` take effect at once with no project commit; the schema, the IDs, computed state and the Anchor rule at the integration tip stay; the store stays where it is; the move takes two releases."
+summary: "Items move out of each repository's `.system/items/` into the Host's existing store (`$DSH_HOME/system`, `~/.dsh` by default) the way Artifacts are kept: each version of an Item is an immutable `item@1` Artifact and one row per Item names its current version; `item.new` and `item.update` take effect at once with no project commit; the schema, the IDs, computed state and the Anchor rule at the integration tip stay; the store stays where it is; the move takes two releases."
 related: [ADR-0003, ADR-0012, ADR-0016, ADR-0029, ADR-0033, ADR-0041, ADR-0042, RES-0015]
 ---
 
 # Items are kept as Artifacts in the Host's store
 
-**Proposed 2026-12-16; not accepted, not implemented.** The operator asked on 2026-12-16 that adding or changing an
+**Accepted 2026-12-16 by the operator; not built yet.** The operator asked on 2026-12-16 that adding or changing an
 Item no longer cost a commit and no longer be tracked in the project's git, and that Items go to `.system` in the home
 directory. On the drafts of this record the operator chose (2026-12-16) to keep Items the way Artifacts are kept, not
 in a git repository of their own, and then to keep everything in `~/.dsh` for now rather than move the store into
 `~/.system`; they asked to compare how Orca and T3 Code keep their tasks. This record lists what assumes Items are in git today, what moving them loses and how
-each loss is made up, and the order of the change, so the operator can accept, change or reject it.
+each loss is made up, and the order of the change, as the operator settled it.
 
 ## Context
 
@@ -64,7 +64,7 @@ event log is added (T3 Code's is its ledger; System's Work records are already t
 | `packages/work/src/index.ts` `highestItemNumber`, overlap warnings | read the tip, the checkout's directory, Works and the `item_ids` counter | read the Item rows, Works and the counter (ADR-0041 unchanged) |
 | `packages/work/src/index.ts` task of an Item | stores the file as `item@1` (ADR-0033 decision 6) at the commit it was read at | names the Artifact the Item's row points at; the base stays the integration tip |
 | `packages/work/src/index.ts` `unchangedEntryTests` | reads the Item again at the Task's base commit | reads the `item@1` Artifact in the Task's context |
-| `packages/work/bin/check-items.ts`, check `items` in `.system/checks.yaml` | the repository check of hand edits (schema, cycles, Anchors) | the Host checks every write; the repository check refuses a change under `.system/items/` during the move, then is deleted |
+| `packages/work/bin/check-items.ts`, check `items` in `.system/checks.yaml` | the repository check of hand edits (schema, cycles, Anchors) | the Host checks every write; the repository check stays until release N+1 deletes it with the directory |
 | `packages/verifiers/src/plan-items.ts`, `packages/workflows/plan.yaml` | admission requires the base to track `.system/items/`; the Worker reads existing Items in its worktree | admission drops that rule; the Task gets the repository's Items as one context Artifact, since the Worker cannot see the store |
 | `packages/schedule/src/carry.ts`, `candidates.ts`, `pass.ts` | text "Item … of .system/items/", the Pass reads `status.items` | text only; the Pass already reads through `status` |
 | `packages/bootstrap/src/bootstrap.ts`, `bootstrap-plan.ts` | a repository is ready when it tracks `.system/items/`; the plan prints `git add .system/items/` | the Items rule goes; the plan calls `item_new` |
@@ -77,7 +77,7 @@ stays for editors), Item IDs and the counter (ADR-0041), state computed from Wor
 ADR-0042), the Anchor rule (ADR-0029: it reads code at the tip), the `Item:` trailer of a Work's commit, and stored
 Work records, which name an Item by ID and repository.
 
-## Decision (proposed)
+## Decision
 
 ### Items are kept the way Artifacts are kept
 
@@ -106,7 +106,10 @@ Work records, which name an Item by ID and repository.
    - Release N: decisions 1 to 6; `system items migrate <repository>` stores each Item file at the tip as an
      `item@1` Artifact and a row, and refuses an ID whose row already holds different content. The Host reads the
      rows of a migrated repository and `.system/items/` at the tip of one that is not, and says which in `status`.
-     Once a repository is migrated, its repository check refuses a change under `.system/items/`.
+     Once a repository is migrated, the Host never reads its `.system/items/` again, and `status` names each file
+     there that differs from the Item's current version (it is ignored, never imported). A repository check cannot
+     tell whether the Host has migrated a repository, so it does not refuse the change itself. System and DNA are
+     migrated in release N, as soon as it is installed (operator, 2026-12-16).
    - Release N+1: deletes `.system/items/` from each migrated repository in one commit, the repository fallback, the
      `items` check and `check-items.ts`, and fixes the docs.
    - A Work record, Task or `item@1` Artifact stored before the move stays readable.
@@ -145,16 +148,15 @@ Work records, which name an Item by ID and repository.
 - A thread with no Host can no longer read open work from a clone; it needs System MCP.
 - A revert from N to N-1 sees Items as `.system/items/` held them when the repository was migrated; Items written in
   N come back with N.
-- ADR-0033 decision 1 and its Considered entry, ADR-0012 decision 3 as amended, and the store path of the operations
-  docs are superseded in part when this is accepted; the ADR tables gain one row each.
+- ADR-0033 decision 1 and its Considered entry, and ADR-0012 decision 3 as amended, are superseded in part; their
+  tables name this record. The docs that name `.system/items/` change with the code that moves Items.
 - Open in the implementation: whether DSH lets a domain gain a table without a domain version change, and whether a
   revert to N-1 opens a domain with a table it does not declare. The first Item tests both before anything else.
 - **Items in flight.** Items i-223 and i-224 of pull request #1406 are written in the repository under the current
   rule; if #1406 merges before release N, `system items migrate` carries them like every other Item. If the move lands
   first, they are written with `item_new` instead. Nothing in them depends on where Items live.
 
-## Open questions for the operator
+## Settled by the operator (2026-12-16)
 
-1. During release N, refuse edits under `.system/items/` at once, or only after `system items migrate` has run for
-   that repository (proposed: after)?
-2. DNA has Items too: migrate it in the same release, or after System's own migration has run for a week?
+1. An edit under `.system/items/` is turned away only once that repository is migrated (decision 7).
+2. DNA is migrated in the same release as System, as soon as it is installed.
