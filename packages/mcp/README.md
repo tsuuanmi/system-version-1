@@ -133,6 +133,10 @@ before the SDK's server (SDK 2.5.0 has no runtime for the extension) and goes wh
 | `system://items/<repo>` | `items.query` | resource template |
 | `system://item/<repo>/<id>` | that Item with its state and Works | resource template |
 
+The advertised URI templates use RFC 6570 simple expansion: `work:example` becomes `work%3Aexample`, and a repository
+path such as `/work/my repo` becomes `%2Fwork%2Fmy%20repo`. The server decodes each variable once. A directly supplied
+repository path with literal slashes is used as written. Both results and errors retain the requested URI.
+
 A resource read returns a complete JSON document. If it exceeds the [result bound](#result-bounds) even after
 trimming old Work events, the server returns -32603 with `data.uri` and a narrower read or CLI command instead
 of a partial JSON document.

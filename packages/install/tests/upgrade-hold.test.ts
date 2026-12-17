@@ -97,7 +97,8 @@ test('an unreadable hold is logged once, not taken for an absent one, and holds 
     alive: () => true,
     now: Date.now,
   })
-  for (const record of [{ commit: 7 }, { commit: NEW, pid: 4242 }, { commit: NEW, pid: 4242, since: 'not a date' }]) {
+  const invalidPids = [0, -1, 1.5].map((pid) => ({ commit: NEW, pid, since: '2026-12-02T09:59:00.000Z' }))
+  for (const record of [{ commit: 7 }, { commit: NEW, pid: 4242 }, { commit: NEW, pid: 4242, since: 'not a date' }, ...invalidPids]) {
     log.length = 0
     writeFileSync(join(base, UPGRADE_HOLD), JSON.stringify(record))
     step()

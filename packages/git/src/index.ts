@@ -166,6 +166,10 @@ export async function captureTree(repository: string, worktree: string, base: st
     const inside = (args: string[]) => git(worktree, args, index)
     // Seed tracked paths from the attempt's commits: a later ignore rule must not hide a newly committed file.
     await inside(['read-tree', 'HEAD'])
+    // An uncommitted merge or cherry-pick can track additional ignored files. Pass Git's quoted paths
+    // through to the scratch index; add --all then captures the working copies, not the staged bytes.
+    const ignored = await git(worktree, ['-c', 'core.quotePath=true', 'ls-files', '--stage', '--cached', '--ignored', '--exclude-standard'])
+    if (ignored) await git(worktree, ['update-index', '--index-info'], index, { input: ignored })
     await inside(['add', '--all', '--', '.'])
     const tree = (await inside(['write-tree'])).trim()
     const baseTree = (await git(repository, ['rev-parse', `${base}^{tree}`])).trim()

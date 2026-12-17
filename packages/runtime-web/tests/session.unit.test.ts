@@ -461,6 +461,19 @@ test('composing is one tab at a time, in the order asked, in the front tab; a wa
   await Promise.all([a.release(), b.release(), c.release()])
 })
 
+test('cancelling while bringing a tab to the front skips its compose and frees the lock for the next tab', async () => {
+  const { session: s } = session(new FakeContext())
+  const [a, b] = await Promise.all([s.tab(), s.tab()])
+  const stop = new AbortController()
+  const reason = new Error('cancelled during focus')
+  a.page.bringToFront = async () => stop.abort(reason)
+  const first = a.compose(stop.signal, async () => assert.fail('cancelled tab composed'))
+  const next = b.compose(undefined, async () => 'next')
+  await assert.rejects(first, (error) => error === reason)
+  assert.equal(await next, 'next')
+  await Promise.all([a.release(), b.release()])
+})
+
 test('a tab that cannot be brought to the front fails at the close clock and frees the compose lock', async () => {
   const { session: s, state } = session(new FakeContext())
   state.closeSeconds = 0.05

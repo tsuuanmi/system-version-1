@@ -20,10 +20,12 @@ test('repo-checks-v2: no check ran because every one is limited by paths the cha
   const verify = (subject: string, criteria: string) =>
     verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'checks', capability: 'code.required-checks', subject, criteria })
   const untouched = await change(artifacts, repository, tree.commit, { 'README.md': 'x\n' })
-  const v2 = await verify(untouched, await pin('repo-checks-v2'))
-  assert.equal(v2.verdict, 'inconclusive', v2.reason)
-  assert.equal(v2.reason, 'no check ran: every check in the config is limited by paths the change does not touch')
-  assert.equal(v2.evidence.length, 0)
+  for (const name of ['repo-checks-v2', 'repo-checks-release-v1']) {
+    const result = await verify(untouched, await pin(name))
+    assert.equal(result.verdict, 'inconclusive', result.reason)
+    assert.equal(result.reason, 'no check ran: every check in the config is limited by paths the change does not touch')
+    assert.equal(result.evidence.length, 0)
+  }
   const v1 = await verify(untouched, await pin('repo-checks-v1'))
   assert.equal(v1.verdict, 'pass', v1.reason)
   const touched = await verify(await change(artifacts, repository, tree.commit, { 'docs/a.md': 'x\n' }), await pin('repo-checks-v2'))
@@ -318,11 +320,17 @@ test('on: combines with paths, and a check that failed earlier in the Work runs 
 })
 
 test('on: a run where no check is chosen for the event stays inconclusive', async () => {
-  const w = await eventWorld('checks:\n  - name: rel\n    run: "true"\n    on: [release]\n')
+  const w = await eventWorld('checks:\n  - name: pr\n    run: "true"\n    on: [pull_request]\n')
   const subject = await change(w.artifacts, w.repository, w.tree.commit, { 'docs/a.md': 'x\n' })
-  const result = await w.verify(subject, await w.pin('repo-checks-v2'), { event: 'merge_group' })
-  assert.equal(result.verdict, 'inconclusive', result.reason)
-  assert.equal(result.evidence.length, 0)
+  const merge = await w.verify(subject, await w.pin('repo-checks-v2'), { event: 'merge_group' })
+  const release = await w.verify(subject, await w.pin('repo-checks-release-v1'))
+  for (const result of [merge, release]) {
+    assert.equal(result.verdict, 'inconclusive', result.reason)
+    assert.equal(result.evidence.length, 0)
+    assert.deepEqual(result.skipped, ['pr'])
+  }
+  assert.equal(merge.reason, 'no check ran: no check was selected for merge_group')
+  assert.equal(release.reason, 'no check ran: no check was selected for release')
 })
 
 test('on: setup checks (install, build) run whenever a later chosen check needs them', async () => {

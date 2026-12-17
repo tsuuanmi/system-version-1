@@ -89,7 +89,9 @@ export const updateAlive = (record, alive = isAlive) => typeof record.updatePid 
 /** The hold: `{}` (none), `{ hold }` or `{ invalid }`. */
 export function readHold(io, install) {
   const loaded = load(io.read, join(install, HOLD), HOLD, (hold) => {
-    if (!isObject(hold) || typeof hold.commit !== 'string' || typeof hold.pid !== 'number') return 'has no `commit` and `pid`'
+    if (!isObject(hold) || typeof hold.commit !== 'string') return 'has no `commit`'
+    // Zero and negative values can probe a process group instead of the updater.
+    if (!Number.isInteger(hold.pid) || hold.pid <= 0) return 'has no valid `pid`'
     // The Host uses this timestamp to remember that it must lift the hold when the update ends.
     if (typeof hold.since !== 'string' || !Number.isFinite(Date.parse(hold.since))) return 'has no valid `since` timestamp'
   })

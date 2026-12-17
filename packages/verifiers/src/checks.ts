@@ -548,6 +548,14 @@ export function requiredChecks({
           failedNames.push(check.name)
         }
       }
+      // Release criteria use the v2 rule: a run or a reused pass is required, not just a merge Artifact.
+      if ((checks.name === REPO_CHECKS_V2 || checks.name === REPO_CHECKS_RELEASE) && !ran.length) {
+        const events = toMerge && event !== 'merge_group' ? `${event} or merge_group` : event
+        const reason = checks.checks.every((check) => check.paths && !check.on && !isSetup(check))
+          ? 'every check in the config is limited by paths the change does not touch'
+          : `no check was selected for ${events}`
+        return { ...verdict('inconclusive', `no check ran: ${reason}`, evidence), skipped }
+      }
       // The base is the tip the merge was built on when checking a merge (basetip-1), else the commit the checks were pinned from,
       // not `from`: a further attempt on a failed change has that change as its parent, and it fails the check too.
       const base = merged.kind === 'merged' ? merged.tip : checks.source.commit
@@ -628,9 +636,6 @@ export function requiredChecks({
       }
     } finally {
       await out.done()
-    }
-    if (checks.name === REPO_CHECKS_V2 && !ran.length) {
-      return { ...verdict('inconclusive', `no check ran: every check in the config is limited by paths the change does not touch`, evidence), skipped }
     }
     if (strays.length) failed.push(`left running by checks run at once, no check named: ${strays.join(', ')}`)
     const mergeNote = merged.kind === 'merged' ? `the merge of ${subjectTree.commit} with ${merged.branch} at ${merged.tip}: ` : ''

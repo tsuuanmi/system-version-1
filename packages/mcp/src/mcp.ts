@@ -430,12 +430,19 @@ const ITEM_URI = /^system:\/\/item\/(.+)\/([^/]+)$/
 type Resource = { kind: 'work'; workId: string } | { kind: 'items'; repository: string } | { kind: 'item'; repository: string; item: string }
 
 const resourceOf = (uri: string): Resource => {
-  const work = WORK_URI.exec(uri)?.[1]
-  if (work) return { kind: 'work', workId: work }
-  const item = ITEM_URI.exec(uri)
-  if (item) return { kind: 'item', repository: item[1]!, item: item[2]! }
-  const items = ITEMS_URI.exec(uri)?.[1]
-  if (items) return { kind: 'items', repository: items }
+  // RFC 6570 simple expansion encodes even ':' and '/'. Match separators first, then decode each value once.
+  // A repository containing literal slashes is a directly supplied path, not a template expansion.
+  const repository = (path: string) => (path.includes('/') ? path : decodeURIComponent(path))
+  try {
+    const work = WORK_URI.exec(uri)?.[1]
+    if (work) return { kind: 'work', workId: decodeURIComponent(work) }
+    const item = ITEM_URI.exec(uri)
+    if (item) return { kind: 'item', repository: repository(item[1]!), item: decodeURIComponent(item[2]!) }
+    const items = ITEMS_URI.exec(uri)?.[1]
+    if (items) return { kind: 'items', repository: repository(items) }
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error
+  }
   // server/resources, Error Handling (2026-07-28): a resource that does not exist is -32602 with `data.uri`.
   throw new ProtocolError(
     ProtocolErrorCode.InvalidParams,
@@ -858,7 +865,8 @@ export function createMcpServer(
     })),
   }))
   /** The data of a resource: a Work's record, the `items.query` of a repository, or one Item of it. */
-  const readResource = async (resource: Resource, cancelled?: AbortSignal): Promise<{ data: unknown; tool: string }> => {
+  const readResource = async (uri: string, cancelled?: AbortSignal): Promise<{ data: unknown; tool: string }> => {
+    const resource = resourceOf(uri)
     if (resource.kind === 'work') {
       const { workId } = resource
       try {
@@ -866,21 +874,18 @@ export function createMcpServer(
       } catch (error) {
         // A refused handshake is not a missing resource.
         if (answeredRefusal(error) && error.code === REFUSED && isDeepStrictEqual(error.data, { missingWork: workId }))
-          throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message, { uri: `system://work/${workId}` })
+          throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message, { uri })
         throw error
       }
     }
     const query = (await forwarded('items.query', { repository: resource.repository }, cancelled)) as { items: { id: string }[] }
     if (resource.kind === 'items') return { data: query, tool: 'items.query' }
     const item = query.items.find((i) => i.id === resource.item)
-    if (!item)
-      throw new ProtocolError(ProtocolErrorCode.InvalidParams, `resource not found: no Item ${resource.item} in ${resource.repository}`, {
-        uri: `system://item/${resource.repository}/${resource.item}`,
-      })
+    if (!item) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `resource not found: no Item ${resource.item} in ${resource.repository}`, { uri })
     return { data: { repository: resource.repository, item }, tool: 'items.query' }
   }
   server.setRequestHandler('resources/read', async ({ params }, ctx) => {
-    const { data, tool } = await readResource(resourceOf(params.uri), ctx.mcpReq.signal)
+    const { data, tool } = await readResource(params.uri, ctx.mcpReq.signal)
     // The tool's text cut marker is not JSON. Resource clients need either a whole document or a read error.
     const text = JSON.stringify(data)
     if (Buffer.byteLength(text) > RESULT_BOUND) {

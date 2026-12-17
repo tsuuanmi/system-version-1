@@ -270,9 +270,9 @@ when a later check still runs. `satisfied-tests-v1` always runs in full. Finding
 at admission, naming it.
 
 - `repo-checks-v1`: the rule above.
-- `repo-checks-v2`: v1, except that a run where no check ran, every one limited by `paths` the change
-  does not touch, is `inconclusive`: "no check ran: every check in the config is limited by paths the change
-  does not touch". Earlier pins keep v1.
+- `repo-checks-v2`: v1, except that with no check run or reused the verdict is `inconclusive`.
+  The reason names the event(s) considered or, for checks limited only by `paths`, the unmatched paths filter.
+  Earlier pins keep v1.
 - `repo-checks-release-v1`: v2 on the event `release` (ct-1), written by `system update`.
 - `satisfied-tests-v1` (ro-15, `develop.yaml`'s `satisfied-check`): the same pinned file, but only the setup checks,
   then

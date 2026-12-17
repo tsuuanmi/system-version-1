@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { InMemoryTransport, type JSONRPCMessage } from '@modelcontextprotocol/server'
+import { InMemoryTransport, type JSONRPCMessage, UriTemplate } from '@modelcontextprotocol/server'
 import { createMcpServer } from '../src/mcp.ts'
 
 async function request(t: TestContext, method: string, params: Record<string, unknown>, open: Parameters<typeof createMcpServer>[1]) {
@@ -23,6 +23,45 @@ async function request(t: TestContext, method: string, params: Record<string, un
   await peer.send({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta } })
   return reply
 }
+
+test('resources/read round-trips SDK template variables exactly once and echoes the requested URI', async (t) => {
+  const repository = '/work/Hà Nội/C++/%20'
+  const workId = 'work:example'
+  const id = 'i-1'
+  const calls: unknown[] = []
+  const open: Parameters<typeof createMcpServer>[1] = async () => ({
+    async call(method, params) {
+      calls.push([method, params])
+      return method === 'work.show' ? { id: workId } : { repository, items: [{ id }] }
+    },
+    close() {},
+  })
+  const listed = await request(t, 'resources/templates/list', {}, open)
+  assert.ok('result' in listed)
+  for (const { name, uriTemplate } of listed.result.resourceTemplates as { name: string; uriTemplate: string }[]) {
+    const uri = new UriTemplate(uriTemplate).expand({ repository, id: name === 'work' ? workId : id })
+    const response = await request(t, 'resources/read', { uri }, open)
+    assert.ok('result' in response)
+    assert.equal((response.result.contents as { uri: string }[])[0]!.uri, uri)
+    assert.deepEqual(calls.pop(), name === 'work' ? ['work.show', { workId }] : ['items.query', { repository }])
+  }
+  const direct = await request(t, 'resources/read', { uri: `system://items/${repository}` }, open)
+  assert.ok('result' in direct)
+  assert.deepEqual(calls.pop(), ['items.query', { repository }])
+  const uri = new UriTemplate('system://item/{repository}/{id}').expand({ repository, id: 'i-2' })
+  const missing = await request(t, 'resources/read', { uri }, open)
+  assert.ok('error' in missing)
+  assert.equal(missing.error.code, -32602)
+  assert.deepEqual(missing.error.data, { uri })
+})
+
+test('resources/read rejects malformed percent encoding before calling the Host', async (t) => {
+  const uri = 'system://work/work%3'
+  const response = await request(t, 'resources/read', { uri }, async () => assert.fail('unexpected Host connection'))
+  assert.ok('error' in response)
+  assert.equal(response.error.code, -32602)
+  assert.deepEqual(response.error.data, { uri })
+})
 
 test('resources/read never labels an oversized Item list fragment as JSON', async (t) => {
   const uri = 'system://items/project'

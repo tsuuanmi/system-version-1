@@ -48,22 +48,27 @@ export function failureClass(f: Pick<Failure, 'kind' | 'failure' | 'outside' | '
   return f.failure?.check === undefined ? `change-${f.kind}` : `change:${f.failure.check}:${f.failure.test ?? ''}`
 }
 
-const rerunPasses = new WeakMap<readonly WorkEvent[], Set<string>>()
+const rerunPasses = new WeakMap<readonly WorkEvent[], Set<number>>()
 /**
  * The verdicts that failed and then passed on the controller's one re-run of the same change: the `flaky.firstRun` of a pass.
  * N-1 compatibility: a record written before `flaky` carries the first run only as `rerunOf`, read here too; REMOVE the `rerunOf`
  * read in the release after this one (records of that age no longer replay). Reason text is never read, old or new.
  */
-function rerunFirstRuns(events: readonly WorkEvent[]): Set<string> {
-  let set = rerunPasses.get(events)
-  if (!set)
-    rerunPasses.set(
-      events,
-      (set = new Set(
-        events.flatMap((e) => (e.type === 'verified' && e.verdict === 'pass' ? [e.flaky?.firstRun ?? e.rerunOf].filter((id): id is string => !!id) : [])),
-      )),
-    )
-  return set
+function rerunFirstRuns(events: readonly WorkEvent[]): Set<number> {
+  const cached = rerunPasses.get(events)
+  if (cached) return cached
+  // Verdict IDs name content, not attempts. Match only the preceding verdict of this step, as firstRunOf does.
+  const lastFailure = new Map<string, { id: string; index: number }>()
+  const matched = new Set<number>()
+  for (const [index, event] of events.entries()) {
+    if (event.type !== 'verified') continue
+    const first = lastFailure.get(event.stepId)
+    if (event.verdict === 'pass' && first && first.id === (event.flaky?.firstRun ?? event.rerunOf)) matched.add(first.index)
+    if (event.verdict === 'fail' && event.verdictId) lastFailure.set(event.stepId, { id: event.verdictId, index })
+    else lastFailure.delete(event.stepId)
+  }
+  rerunPasses.set(events, matched)
+  return matched
 }
 
 /**
@@ -75,7 +80,7 @@ export function flaky(record: WorkRecord, index: number, later?: LaterPass): 're
   const event = record.events[index]
   if (event?.type !== 'verified') return undefined
   if (event.verdict === 'pass' && event.flaky) return 'rerun'
-  if (event.verdictId && rerunFirstRuns(record.events).has(event.verdictId)) return 'rerun'
+  if (event.verdict === 'fail' && rerunFirstRuns(record.events).has(index)) return 'rerun'
   return event.verdict === 'fail' && later?.(event.subject, event.stepId, record, index) ? 'other-pass' : undefined
 }
 

@@ -289,7 +289,9 @@ export class BrowserSession {
         },
         compose: (signal, run) =>
           this.compose(signal, async () => {
+            signal?.throwIfAborted()
             await within(clockMs(this.options.web, 'close'), page.bringToFront())
+            signal?.throwIfAborted()
             return run()
           }),
         release: () =>
