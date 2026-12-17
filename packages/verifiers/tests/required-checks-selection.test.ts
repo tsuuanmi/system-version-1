@@ -233,7 +233,7 @@ test("System's own checks: a change to docs alone runs docs, its setup checks an
   assert.deepEqual(run(['packages/bundle/src/index.ts']), ordered([...main, 'references', 'install-guide']))
   for (const file of ['docs/operations/install-and-update.md', 'scripts/install.sh']) assert.deepEqual(run([file]), ['docs', 'tools', 'install-guide'], file)
   // The format and typecheck checks (Biome, tsconfig.json) also cover the scripts' TypeScript, so a scripts test runs them beside `tools` (Item i-35); a change to biome.json runs it.
-  assert.deepEqual(run(['scripts/tests/docs.test.ts', 'docs/research/review-evalset/st-1.json']), ['docs', 'typecheck', 'format', 'tools'])
+  assert.deepEqual(run(['scripts/tests/docs.test.ts', 'docs/research/example-evalset.json']), ['docs', 'typecheck', 'format', 'tools'])
   assert.ok(run(['biome.json']).includes('format') && run(['scripts/lint-affected.ts']).includes('format') && !run(['scripts/install.sh']).includes('format'))
   // Item speed-3: `upgrade` selects the install, Host and update-path files only (the Host and its protocol, the install, the bundle's profile), no longer all of work, verifiers, cli and workflows.
   assert.deepEqual(run(['packages/host-protocol/src/host.ts']), withUpgrade([...main, 'references', 'install-guide']))
