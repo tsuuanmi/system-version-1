@@ -56,6 +56,8 @@ function namedArtifacts(record: WorkRecord): { id: string; role: string }[] {
         break
       case 'verified':
         add(`${at} subject`, event.subject)
+        // Older records may name the criteria rather than pinning an Artifact ID.
+        if (CONTENT_ID_RE.test(event.criteria)) add(`${at} criteria`, event.criteria)
         add(`${at} base`, event.base)
         add(`${at} verdict`, event.verdictId)
         addAll(`${at} evidence`, event.evidence)
@@ -83,6 +85,7 @@ function namedArtifacts(record: WorkRecord): { id: string; role: string }[] {
       default:
         break
     }
+    if ('caller' in event && event.caller?.type === 'orchestrator') add(`${at} caller goal`, event.caller.goal)
   }
   const state = record.state
   add('pinned spec', state.specId)

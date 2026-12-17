@@ -38,9 +38,10 @@ system doctor --store
 ```
 
 It walks every Work and Artifact read-only (beside a running Host too): each
-record folds, each Artifact a Work names is stored, each blob reads in full and
-matches its digest. It prints the counts and one line per problem, and exits 0
-only when there is none. It repairs nothing.
+record folds, every Artifact named by a Work or in another Artifact's `inputs`
+or `lineage.supersedes` is stored, and each blob reads in full and matches its
+digest. It prints the counts and one line per problem, and exits 0 only when
+there is none. It repairs nothing.
 
 ## Logs
 

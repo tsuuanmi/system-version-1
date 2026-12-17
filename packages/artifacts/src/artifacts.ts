@@ -230,6 +230,10 @@ export class Artifacts {
     if (isUnreadable(record)) return { problem: needsNewer(id, record.paths) }
     const { envelope } = record
     if (!matchesId(envelope, id)) return { problem: 'its ID is not the hash of its content' }
+    // The walk checks each row separately: an unreadable reference is still stored.
+    for (const ref of [...envelope.inputs, ...(envelope.lineage.supersedes ?? [])]) {
+      if (!this.records.get(ref)) return { problem: `referenced Artifact ${ref} is not stored` }
+    }
     if (!envelope.blob) return { bytes: 0, blob: false }
     try {
       const data = await this.blobs.read(envelope.blob)

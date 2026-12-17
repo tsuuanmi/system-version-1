@@ -515,6 +515,6 @@ export async function traceWork(record: WorkRecord, store: TraceStore): Promise<
     ...(admitted?.item ? { item: admitted.item } : {}),
     admittedAt: first.at,
     timeline,
-    ...(outcome ? { outcome } : {}),
+    ...(outcome?.outcome === record.state.status ? { outcome } : {}),
   }
 }

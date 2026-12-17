@@ -427,7 +427,8 @@ guarantees and their tests are in the table below.
    the Work cancelled (i-153) before it throws the failure.
 8. **Operator:** a Work status, actual effect outcome and reason remain explainable after recovery.
    `work.trace` pairs each intent with its first observation. Later reconciliations appear in order, even when a
-   retry reuses the same operation ID.
+   retry reuses the same operation ID. When a Work resumes, its earlier terminal events stay in the
+   timeline but the top-level `outcome` is absent until the Work stops again.
 
 The implementation is a **trusted, single-operator prototype**. These invariants address correctness and durability,
 **not** the deferred container/egress security program ([Brainstorm contract](brainstorm-composition.md)).

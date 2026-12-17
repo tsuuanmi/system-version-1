@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { failureClass } from '../src/failures.ts'
 import { rangeReport } from '../src/measures.ts'
+import { summarize } from '../src/summary.ts'
 import { CALLER_RELEASE_MERGES as LEGACY_MERGES, releasesByMaker } from '../src/releases.ts'
 import type { EscapedDefect } from '../src/operator-records.ts'
 import type { WorkEvent, WorkRecord } from '../src/record.ts'
@@ -109,6 +110,13 @@ test('the five measures over a range, with their counts', () => {
   assert.deepEqual(r.costPerVerifiedWork, { usd: 1, knownCostUsd: 2, accepted: 2, acceptedWithKnownCost: 2, worksWithUnknownCost: 1 })
   assert.deepEqual(r.timeToVerifiedResolution, { medianMs: (3 * 3600_000 + 3600_000) / 2, p90Ms: 3 * 3600_000, accepted: 2 })
   assert.deepEqual(r.toolSecondsPerSecond, { mean: 0.30000000000000004, attempts: 2 })
+})
+
+test('a clock correction cannot make Work duration or verified resolution negative', () => {
+  const w = record('clock', 'succeeded', [admitted(T('15', '00:00:01')), terminal(T('15'), 'succeeded')])
+  const report = rangeReport([w], { since: '2026-11-15' })
+  assert.equal(report.duration.medianMinutes, 0)
+  assert.deepEqual({ durationMs: summarize(w).durationMs, ...report.timeToVerifiedResolution }, { durationMs: 0, medianMs: 0, p90Ms: 0, accepted: 1 })
 })
 
 test('the range bounds are by admission: since inclusive, until exclusive', () => {
@@ -594,8 +602,7 @@ const reopen = (at: string, automatic = true): Unnumbered =>
     ...(automatic ? { automatic: true } : { caller: { type: 'human', operatorId: 'tan' } }),
   }) as unknown as Unnumbered
 
-test('reopen rounds (rounds-1): per Work, in total, median and p90 to pass, and Works failed after the cap', async () => {
-  const { summarize } = await import('../src/summary.ts')
+test('reopen rounds (rounds-1): per Work, in total, median and p90 to pass, and Works failed after the cap', () => {
   const P0 = record('p0', 'succeeded', [admitted(T('20')), terminal(T('20', '01:00:00'), 'succeeded')])
   const P1 = record('p1', 'succeeded', [admitted(T('21')), reopen(T('21', '00:10:00')), terminal(T('21', '01:00:00'), 'succeeded')])
   const P3 = record('p3', 'succeeded', [

@@ -453,7 +453,11 @@ test('traceWork keeps reconciliation observations in order when recovery reuses 
     { ...intent, ...at(6) },
     { type: 'effect-observed', ...op, ...at(7), state: 'applied', reason: 'published' },
   ])
+  const held = await traceWork(recordOf(record.events.slice(0, 4)), storeOf({}))
+  assert.equal(held.outcome?.outcome, 'held')
   const trace = await traceWork(record, storeOf({}))
+  assert.equal(trace.status, 'running')
+  assert.equal(trace.outcome, undefined)
   assert.deepEqual(
     trace.timeline.map((e) => (e.kind === 'effect' ? [e.state, e.intendedAt, e.observedAt] : e.kind)),
     [['unknown', at(2).at, at(3).at], 'terminal', ['absent', undefined, at(5).at], ['applied', at(6).at, at(7).at]],

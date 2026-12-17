@@ -95,7 +95,7 @@ export function summarize(record: WorkRecord, later?: LaterPass): WorkSummary {
   return {
     id: record.id,
     status: record.state.status,
-    durationMs: Date.parse(facts.lastEventAt) - Date.parse(facts.admittedAt),
+    durationMs: Math.max(0, Date.parse(facts.lastEventAt) - Date.parse(facts.admittedAt)),
     attempts,
     reopenRounds: record.events.filter((e) => e.type === 'reopened').length,
     waitedForSlotMs,

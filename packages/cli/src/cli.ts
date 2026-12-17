@@ -246,9 +246,10 @@ export function buildProgram(
     .action((id: string, options: { offset: string; maxBytes?: string }) => {
       select(async () => {
         let offset = Number(options.offset)
-        if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('--offset is a byte count from 0')
+        if (!/^\d+$/.test(options.offset) || !Number.isSafeInteger(offset)) throw new Error('--offset is a byte count from 0')
         const maxBytes = options.maxBytes === undefined ? Infinity : Number(options.maxBytes)
-        if (options.maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 1)) throw new Error('--max-bytes is a positive byte count')
+        if (options.maxBytes !== undefined && (!/^\d+$/.test(options.maxBytes) || !Number.isSafeInteger(maxBytes) || maxBytes < 1))
+          throw new Error('--max-bytes is a positive byte count')
         const end = offset + maxBytes
         // One reply carries at most a frame (MAX_FRAME, in base64): a part of CAT_PART bytes fits it with room for the rest of the reply.
         for (;;) {

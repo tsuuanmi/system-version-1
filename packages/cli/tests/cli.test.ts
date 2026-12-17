@@ -70,8 +70,10 @@ test('cat-1: artifact cat reads in parts to the end, and --offset and --max-byte
   assert.ok((await cat(['--offset', '1000', '--max-bytes', '900000'])).bytes.equals(all.subarray(1000, 901_000)))
   assert.ok((await cat(['--offset', String(all.length - 5)])).bytes.equals(all.subarray(all.length - 5)))
   assert.equal((await cat(['--offset', String(all.length + 5)])).bytes.length, 0)
-  await assert.rejects(cat(['--max-bytes', '0']), /--max-bytes/)
-  await assert.rejects(cat(['--offset', '-1']), /--offset/)
+  const beforeInvalid = calls
+  for (const offset of ['-1', '', '  ', '0x10', '1e-400', '9007199254740992']) await assert.rejects(cat(['--offset', offset]), /--offset/)
+  for (const count of ['0', '1e2', '1.0000000000000001', '9007199254740992']) await assert.rejects(cat(['--max-bytes', count]), /--max-bytes/)
+  assert.equal(calls, beforeInvalid)
 })
 
 test('task new refuses repository refs without --repo instead of storing an unpinned Task', async () => {

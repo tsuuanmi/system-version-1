@@ -52,6 +52,7 @@ test('parseBlocks reads the labelled blocks by CommonMark: a longer fence or a t
     ['a four-backtick fence holding a block', `\`\`\`\`review\n${review}\n\`\`\`\``, ['review'], { blocks: { review }, missing: [] }],
     ['closed by a longer fence', `intro\n\`\`\`\`\`review\n${review}\n\`\`\`\`\`\`\n`, ['review'], { blocks: { review }, missing: [] }],
     ['a bare long fence fills no slot', `\`\`\`\`\n${review}\n\`\`\`\``, ['review'], { blocks: {}, missing: ['review'] }],
+    ['CRLF fences', '~~~~review\r\nx\r\ny\r\n~~~~', ['review'], { blocks: { review: 'x\ny' }, missing: [] }],
     ['a shorter closing line is content: never closed', '````review\nx\n```', ['review'], { blocks: {}, missing: ['review'] }],
     ['tilde fence holding backticks', `intro\n~~~~review\n${review}\n~~~~\n`, ['review'], { blocks: { review }, missing: [] }],
     ['a tilde fence closed by its equal', '~~~~~review\nx\n~~~~\ny\n~~~~~', ['review'], { blocks: { review: 'x\n~~~~\ny' }, missing: [] }],
@@ -318,7 +319,7 @@ test('fillOutputs: fences the page joined to the line next to them fill their ou
   const report = '\nHTTP/3 runs on QUIC. [s1]\n'
   const joined = `~~~~report\n${report}\n~~~~~~~~sources\n{\n"sources": []\n}\n~~~~`
   const glued = `~~~~report\n${report}\n~~~~~~~~sources{\n"sources": []\n}~~~~`
-  for (const text of [joined, glued]) {
+  for (const text of [joined, glued, glued.replaceAll('\n', '\r\n')]) {
     const found = fillOutputs({ text, blocks: [] }, ['report', 'sources'], [])
     assert.deepEqual(
       [found.contents, found.missing, found.filled, found.outside],
@@ -465,6 +466,10 @@ test('fillOutputs: an output shown as fenced text fills a missing slot even when
   assert.deepEqual(counted.contents, { report: 'The report\nlines.', sources: '[1, 2]' })
   assert.equal(counted.outside, 'Hi.Byenow.'.length)
 
+  const report = 'The report\r\nlines.'
+  const crlf = fillOutputs({ text: `report\r\n${report}\r\n~~~~sources\r\n[]\r\n~~~~`, blocks: [blk('report', report)] }, ['report', 'sources'], [])
+  assert.deepEqual([crlf.contents, crlf.outside], [{ report, sources: '[]' }, 0])
+
   // Two rendered blocks of one name stay ambiguous even when fenced text is present.
   const twice = fillOutputs({ text: '~~~~sources\n[]\n~~~~', blocks: [blk('report', 'A'), blk('report', 'B')] }, ['report', 'sources'], [])
   assert.deepEqual(twice.ambiguous, { slot: 'report', blocks: 2 })
@@ -477,6 +482,7 @@ test('fillOutputs: a fence inside a rendered block’s content is content, not a
   const inside = fillOutputs({ text: `report\n${example}`, blocks: [blk('report', example)] }, ['report'], [])
   assert.equal(inside.ambiguous, undefined)
   assert.deepEqual([inside.contents, inside.filled], [{ report: example }, { report: 'block' }])
+  assert.deepEqual(fillOutputs({ text: `report\r\n${example.replaceAll('\n', '\r\n')}`, blocks: [blk('report', example)] }, ['report'], []), inside)
   // The page may trim the last block's trailing space. Its example still belongs to that block.
   const trimmed = fillOutputs({ text: `report\n${example}`, blocks: [blk('report', example + ' ')] }, ['report'], [])
   assert.equal(trimmed.ambiguous, undefined)
@@ -586,6 +592,7 @@ test('stream Markdown counts each fence once and retains unclaimed blocks and pr
   const result = fillMarkdownOutputs(text, ['report'], [])
   assert.equal(result.ambiguous, undefined)
   assert.deepEqual(result.contents, { report: 'Alpha' })
+  assert.deepEqual(fillMarkdownOutputs(text.replaceAll('\n', '\r\n'), ['report'], []), result)
   assert.equal(result.outside, 'intro```otherBeta```'.length)
   assert.deepEqual(fillMarkdownOutputs(text + '\n~~~~report\nGamma\n~~~~', ['report'], []).ambiguous, { slot: 'report', blocks: 2 })
   assert.deepEqual(fillMarkdownOutputs('~~~~report\nAlpha', ['report'], []).missing, ['report'])

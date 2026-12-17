@@ -191,18 +191,18 @@ export function rangeReport(
       if (record.state.status === 'running' || record.state.status === 'held') entry.open = true
       itemWorks.set(key, entry)
     }
+    const summary = summarize(record, later)
     const status = record.state.status
     if (status !== 'running' && status !== 'held') ended += 1
     if (status === 'succeeded') {
       accepted += 1
-      resolution.push(ms(facts.lastEventAt) - ms(facts.admittedAt))
+      resolution.push(summary.durationMs)
     }
     if (facts.merged) {
       merged.add(item ? itemKey(item.repository, item.id) : record.id)
       if (item) mergedItems.add(item.id)
       if (facts.mergeCommit) mergedCommits.push(facts.mergeCommit)
     }
-    const summary = summarize(record, later)
     rounds.push({ work: record.id, rounds: summary.reopenRounds, status })
     if (status === 'succeeded') toPass.push(summary.reopenRounds)
     if (status === 'failed' && record.events.some((e) => e.type === 'reopened' && e.automatic)) failedAfterCap.push(record.id)

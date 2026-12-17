@@ -41,13 +41,15 @@ test('an event naming an Artifact that is not stored is reported with its Work I
   assert.match(formatStoreReport(report), /problem: Work work:two: .*not stored/)
 })
 
-test('the store walk checks a prompt and a merge base even when no later event uses them', async () => {
+test('the store walk checks Artifact IDs named only by a caller, a prompt or a verifier', async () => {
   const { artifacts } = memoryArtifacts(NOTE)
   const { id } = await artifacts.put({ kind: 'note', schemaVersion: 1, content: { text: 'stored' }, classification: 'public', producer: operator })
   const base = `sha256:${'1'.repeat(64)}`
+  const goal = `sha256:${'2'.repeat(64)}`
+  const criteria = `sha256:${'3'.repeat(64)}`
   const works = memoryWorkTable()
   const events: WorkRecord['events'] = [
-    { type: 'admitted', seq: 0, at: 'now', caller: { type: 'human', operatorId: 'tester' }, specId: id, source: { kind: 'direct-task' } },
+    { type: 'admitted', seq: 0, at: 'now', caller: { type: 'orchestrator', operatorId: 'tester', goal }, specId: id, source: { kind: 'direct-task' } },
     {
       type: 'observed',
       seq: 1,
@@ -59,12 +61,15 @@ test('the store walk checks a prompt and a merge base even when no later event u
       usage: { state: 'unknown' },
       prompt: GONE,
     },
-    { type: 'verified', seq: 2, at: 'now', stepId: 'verify', attemptId: 'b', subject: id, criteria: id, verdict: 'fail', reason: 'conflict', base },
+    { type: 'verified', seq: 2, at: 'now', stepId: 'verify', attemptId: 'b', subject: id, criteria, verdict: 'fail', reason: 'conflict', base },
+    { type: 'verified', seq: 3, at: 'now', stepId: 'verify', attemptId: 'c', subject: id, criteria: 'named', verdict: 'pass', reason: 'ok' },
   ]
   works.rows.set('work:audit', { id: 'work:audit', events, state: fold(['write', 'verify'], events) })
   const report = await checkStore({ works, artifacts })
   assert.deepEqual(report.problems, [
+    `Work work:audit: Artifact ${goal} (event 0 (admitted) caller goal) is not stored`,
     `Work work:audit: Artifact ${GONE} (event 1 (observed) prompt) is not stored`,
+    `Work work:audit: Artifact ${criteria} (event 2 (verified) criteria) is not stored`,
     `Work work:audit: Artifact ${base} (event 2 (verified) base) is not stored`,
   ])
   assert.equal(report.ok, false)

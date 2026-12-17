@@ -288,8 +288,9 @@ in a turn (`reloaded` in the evidence): a load does not always finish.
   binary files are named but omitted. The Site may keep a long paste as text or turn it into an attachment chip;
   the Procedures accept either and fail anything else in `attach`. Inputs under the map's `attachMinChars` stay in one part.
 - **Outputs.** Each slot is a block labelled with its name, filled from the rendered code block that carries the name,
-  else from a labelled fence outside the named blocks (CommonMark fences; the first of a name wins). An example
-  inside another fenced block cannot fill a slot, even if the outer fence has a multiword header.
+  else from a labelled fence outside the named blocks (CommonMark fences; the first of a name wins). Fenced text
+  uses LF for line endings; rendered code keeps its line endings. An example inside another fenced block cannot fill a slot,
+  even if the outer fence has a multiword header.
   When that leaves an output missing, a fence line the page joined
   to the line next to it is taken apart and the text read once more
   (`joined` in the evidence). Two rendered blocks of one name are ambiguous and fail, as does more than `maxOutsideChars` outside the

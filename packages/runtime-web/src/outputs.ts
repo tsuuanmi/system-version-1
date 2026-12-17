@@ -1,6 +1,10 @@
 /**
  * The outputs of an answer: each output slot is a labelled fenced block of it. Pure text functions, no page and no Site.
  */
+
+// CommonMark treats CRLF, CR and LF as line endings. Compare the page and its blocks on the same lines, not the raw bytes.
+const normalizeLineEndings = (text: string): string => text.replace(/\r\n?/g, '\n')
+
 /**
  * The fenced blocks of Markdown by CommonMark's rule: a backtick or a tilde fence, closed by a line of the same character at
  * least as long (so a longer fence, or the other character, holds shorter ones). The blocks that fill `slots` (the first of a
@@ -45,7 +49,7 @@ function fencedBlocks(lines: readonly string[]): Array<{ label: string; code: st
 
 /** The labelled fenced blocks of Markdown that fill `slots`; the first block with a name wins. */
 export function parseBlocks(markdown: string, slots: readonly string[]): { blocks: Record<string, string>; missing: string[] } {
-  const { blocks } = readBlocks(markdown, slots)
+  const { blocks } = readBlocks(normalizeLineEndings(markdown), slots)
   return { blocks, missing: slots.filter((slot) => !(slot in blocks)) }
 }
 
@@ -209,12 +213,13 @@ export function fillOutputs(
     if (named.length) [contents[slot], filled[slot]] = [named[0]!.code, 'block']
     else missing.push(slot)
   }
-  let text = answer.text
+  let text = normalizeLineEndings(answer.text)
+  const displayed = answer.blocks.map(({ label, code }) => ({ label, code: normalizeLineEndings(code) }))
   // A fenced text that names an output a rendered block already gave is a second claim on it: neither is chosen. The rendered
   // blocks' own code is taken out first, so a fence inside an output's content is not one.
   const given = slots.filter((slot) => filled[slot] === 'block')
   if (given.length && !escapedMarkdown(text)) {
-    const bare = answer.blocks.reduce((rest, { code }) => {
+    const bare = displayed.reduce((rest, { code }) => {
       if (rest.includes(code)) return rest.replace(code, '')
       // The page trims its last block's trailing whitespace. Do not remove a shorter match elsewhere in the answer.
       const end = code.trimEnd()
@@ -226,7 +231,7 @@ export function fillOutputs(
   }
   // A fence inside a named block is an example, not a missing output. Only take out multiline blocks with fences
   // before parsing: a short block (even a bare fence line) could also occur inside an actual output.
-  let rendered = answer.blocks.filter((block) => filled[block.label] === 'block')
+  let rendered = displayed.filter((block) => filled[block.label] === 'block')
   if (missing.length) {
     const nested = rendered.filter(({ code }) => code.trim().includes('\n') && /^ {0,3}(?:~~~|```)/m.test(code))
     text = withoutBlocks(text, nested)
@@ -252,7 +257,7 @@ export function fillOutputs(
   }
   // Take out the fenced outputs and the remaining rendered blocks: what stays is outside.
   const fencedSlots = slots.filter((slot) => filled[slot] === 'rendered' || filled[slot] === 'joined')
-  const outside = inOrder ? unblocked(answer.text, answer.blocks) : unblocked(fencedSlots.length ? readBlocks(text, fencedSlots).outside : text, rendered)
+  const outside = inOrder ? unblocked(text, displayed) : unblocked(fencedSlots.length ? readBlocks(text, fencedSlots).outside : text, rendered)
   const stripped: Record<string, string[]> = {}
   for (const [slot, content] of Object.entries(contents)) {
     const clean = stripLeaked(content, leakedTokens)
@@ -272,7 +277,7 @@ export function fillMarkdownOutputs(
   leakedTokens: readonly string[],
   options: { inOrder?: boolean } = {},
 ): FilledOutputs {
-  const lines = markdown.split('\n')
+  const lines = normalizeLineEndings(markdown).split('\n')
   const blocks = fencedBlocks(lines)
   const result = fillOutputs({ text: '', blocks }, slots, leakedTokens, options)
   if (result.ambiguous) return result

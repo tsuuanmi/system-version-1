@@ -169,6 +169,21 @@ test('an unknown or mismatched input or superseded ID is refused, with no orphan
   assert.equal(blobs.objects.size, 0)
 })
 
+test('verification reports a missing input or superseded Artifact, not a stored but unreadable one', async () => {
+  const { artifacts, records } = store()
+  const source = await artifacts.put(note('source'))
+  const derived = await artifacts.put(note('derived', { inputs: [source.id] }))
+  const revision = await artifacts.put(note('revision', { supersedes: [source.id] }))
+  const unreadable = readStored(recordSchema).parse({ envelope: source }) as ArtifactRecord
+  records.rows.set(source.id, unreadable)
+  assert.deepEqual(await artifacts.verify(derived.id), { bytes: 0, blob: false })
+
+  records.rows.delete(source.id)
+  for (const { id } of [derived, revision]) {
+    assert.deepEqual(await artifacts.verify(id), { problem: `referenced Artifact ${source.id} is not stored` })
+  }
+})
+
 test('a derived Artifact is at least as strict as its strictest input', async () => {
   const { artifacts } = store()
   const secret = await artifacts.put(note('secret', { classification: 'local-private' }))
