@@ -17,6 +17,14 @@ each in the Role it fits.
 
 **Tagline:** Work persists. Workers change. Humans govern.
 
+**What sets System apart:** the evidence and authority for a result belong to
+the Work, not to the agent session that produced it. Changing a caller,
+Worker, model or execution machine should not change what was authorized,
+which Artifact was checked or what remains unresolved. The test is whether a
+replacement can continue or read back the same Work under the same evidence
+and policy. This is the product promise, not a claim that every combination
+has been qualified.
+
 System works for one **operator** (GLOSSARY Operator) across several
 repositories and possibly several machines. Other people or a team are a
 non-goal until a second operator exists. Installing System on a new machine

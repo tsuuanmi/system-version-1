@@ -168,7 +168,6 @@ reply to it, even an old Host's "unknown method", is a sign of life. `call` reje
 | [`src/work-report.ts`](src/work-report.ts), [`src/workers-view.ts`](src/workers-view.ts), [`src/lookup.ts`](src/lookup.ts) | The handlers of `work.report` and `workers.list`, and the Work lookup, that the table calls |
 | [`src/trace.ts`](src/trace.ts), [`src/hand-merges.ts`](src/hand-merges.ts), [`src/late-checks.ts`](src/late-checks.ts) | The report's inputs: a Work's trace rebuilt from its events and Artifacts with no model, merges no Work made, and checks a Work's checks step skips |
 | [`src/socket.ts`](src/socket.ts) | `@system/host-protocol/socket`, where a home's Host listens (`socketPath`, `operatorSocketPath`: the operator's socket is in a directory of mode 0700 that no sandbox binds) |
-| [`src/process.ts`](src/process.ts) | Re-exports `socket.ts` for the previous release's updater (N-1, removed in the release after this one) |
 
 The server side, `serveHost`, is in [`@system/host`](../host/src/README.md).
 
@@ -205,5 +204,4 @@ Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- **N-1 re-export** — `process.ts` re-exports the socket paths for the previous release's updater; the release after
-  this one removes it.
+- **Release probes** load `lib/index.js` and `lib/socket.js` from the target release.

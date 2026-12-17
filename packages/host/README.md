@@ -72,12 +72,6 @@ In `src/index.ts` (`runHost`) and `src/serve.ts` (`serveHost`); the architecture
   from `workflows/<name>` at the input Task's base commit, else from [`packages/workflows`](../workflows).
   `workersView` reads the registrations of `capabilities`; no Runtime's own service.
 
-### N-1 re-exports
-
-For one release (N-1), `index.ts` (`VERSION`, `connectHello`, `tableOf`), `socket.ts` and `operations.ts` re-export
-`@system/host-protocol`: the previous release's `system update` and clients import them from `packages/host/lib/` by
-path.
-
 -----
 
 <a id="understand-the-implementation"></a>
@@ -90,10 +84,9 @@ path.
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | The row (`name`, `Config`, `apply`), `run` (`runHost`), the service tracking (`track`), `workflowFile`, `workersView`, `releaseHolds`, and the N-1 re-exports |
+| [`src/index.ts`](src/index.ts) | The row (`name`, `Config`, `apply`), `run` (`runHost`), the service tracking (`track`), `workflowFile`, `workersView` and `releaseHolds` |
 | [`src/contract.ts`](src/contract.ts) | The `hostProcess` service type (`HostProcessService`), exported as `@system/host/contract` |
 | [`src/serve.ts`](src/serve.ts) | `serveHost` (the table on the sockets of `@system/host-protocol/socket`, the timer that notices new code, the upgrade and its `upgrade.json` handoff), `exitWithin`, `UPGRADE_EXIT` |
-| [`src/socket.ts`](src/socket.ts), [`src/operations.ts`](src/operations.ts) | N-1 re-exports of `@system/host-protocol/socket` and `/operations` |
 
 ### Tests
 
@@ -126,5 +119,4 @@ Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- **N-1 re-exports** — the re-exports of `@system/host-protocol` in `index.ts`, `socket.ts` and `operations.ts` stay for
-  one release; the release after the one that renamed host-server to host removes them.
+Upgrade and rollback use the client in the target release's `@system/host-protocol`.

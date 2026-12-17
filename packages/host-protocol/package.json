@@ -9,7 +9,6 @@
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
     "./operations": "./lib/operations.js",
-    "./process": "./lib/process.js",
     "./socket": "./lib/socket.js",
     "./package.json": "./package.json"
   },

@@ -8,7 +8,7 @@ covers: [packages/install/bin/update.mjs]
 
 # Releases
 
-Part of the [runbook](runbook.md).
+Part of the [runbook](README.md).
 
 This page is the mechanism of a release. Whether a release may be called
 a *stable release* is a product question, answered by the
