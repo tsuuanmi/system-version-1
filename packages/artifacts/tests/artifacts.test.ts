@@ -123,24 +123,32 @@ test('invalid content, unknown kinds and the wrong body form are refused, storin
   assert.equal(blobs.objects.size, 0)
 })
 
-test('an unknown input or superseded ID is refused, with no orphan blob', async () => {
+test('an unknown or mismatched input or superseded ID is refused, with no orphan blob', async () => {
   const { artifacts, records, blobs } = store()
+  const source = await artifacts.put(note('original'))
+  const row = records.rows.get(source.id)!
+  await records.put(source.id, { ...row, envelope: { ...source, content: { text: 'different' } } })
   const ghost = `sha256:${'a'.repeat(64)}`
-  await refusedWith('unknown-input', () => artifacts.put(note('x', { inputs: [ghost] })))
-  await refusedWith('unknown-input', () => artifacts.put(note('x', { supersedes: [ghost] })))
   await refusedWith('unknown-input', () => artifacts.put(note('x', { inputs: ['not-an-id'] })))
-  await refusedWith('unknown-input', () =>
-    artifacts.putBytes({
-      kind: 'file',
-      schemaVersion: 1,
-      data: new Uint8Array([1]),
-      mediaType: 'text/plain',
-      inputs: [ghost],
-      classification: 'public',
-      producer: worker,
-    }),
-  )
-  assert.equal(records.rows.size, 0)
+  for (const [ref, code] of [
+    [ghost, 'unknown-input'],
+    [source.id, 'invalid-content'],
+  ] as const) {
+    await refusedWith(code, () => artifacts.put(note('x', { inputs: [ref] })))
+    await refusedWith(code, () => artifacts.put(note('x', { supersedes: [ref] })))
+    await refusedWith(code, () =>
+      artifacts.putBytes({
+        kind: 'file',
+        schemaVersion: 1,
+        data: new Uint8Array([1]),
+        mediaType: 'text/plain',
+        inputs: [ref],
+        classification: 'public',
+        producer: worker,
+      }),
+    )
+  }
+  assert.equal(records.rows.size, 1)
   assert.equal(blobs.objects.size, 0)
 })
 

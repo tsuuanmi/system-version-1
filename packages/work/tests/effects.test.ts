@@ -179,6 +179,12 @@ test('nothing is published unless the required verdict passed on that exact subj
   assert.equal((notPublished.events.findLast((e) => e.type === 'terminal') as { hold?: string }).hold, 'inconclusive')
   assert.equal(notPublished.events.find((e) => e.type === 'verified' && e.cause === 'load') !== undefined, false)
   assert.ok(!types(notPublished).includes('effect-intended'))
+  const resumed = controller(unsure)
+  const cancelled = await resumed.cancel(notPublished.id, { caller: human, reason: 'drop this change' })
+  assert.ok(typeof cancelled !== 'string')
+  assert.equal(cancelled.state.status, 'cancelled')
+  assert.equal(cancelled.state.awaiting, undefined, 'a cancelled Work no longer awaits a decision')
+  assert.equal(resumed.replay(cancelled.id).matches, true)
   assert.equal(unsure.remote.applies + failing.remote.applies, 0)
 })
 

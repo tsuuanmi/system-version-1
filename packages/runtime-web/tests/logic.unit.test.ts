@@ -191,6 +191,19 @@ test('webPrompt splits a prompt into its header and its fenced body, keeps a sho
   assert.equal(webPrompt({ ...ws, context: [] }, req, 0).body, undefined)
 })
 
+test('webPrompt inlines valid UTF-8 even with a replacement character, not invalid bytes or NULs', () => {
+  const dir = join(root, 'prompt-bytes')
+  mkdirSync(dir)
+  const listed = ['note', 'invalid', 'binary'].map((name) => ({ name, where: join(dir, name) }))
+  writeFileSync(join(dir, 'note'), 'marked \uFFFD here')
+  writeFileSync(join(dir, 'invalid'), Buffer.from([0xff]))
+  writeFileSync(join(dir, 'binary'), Buffer.from([65, 0, 66]))
+  const ws = { root: dir, home: dir, inputs: dir, outputs: dir, work: dir, listed, context: [] }
+  const { text } = webPrompt(ws, request({}, ['report']), 4000)
+  assert.deepEqual(text.match(/^- .*: \(binary, not inlined\)$/gm), ['- invalid: (binary, not inlined)', '- binary: (binary, not inlined)'])
+  assert.ok(text.includes('marked \uFFFD here'))
+})
+
 // WW1 defect 1: a profile that held 14 tabs (5.5 GB) stalled Chrome's launch for the 60 s limit, so restore is prevented before launch.
 
 test('before launch the profile is told to open a new tab and its last exit is marked clean; sessions go, the signed-in state stays', async () => {

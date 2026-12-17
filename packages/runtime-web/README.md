@@ -284,9 +284,9 @@ entered in `mode`, or whose model menu does not open in `observe`, is opened onc
 in a turn (`reloaded` in the evidence): a load does not always finish.
 
 - **The prompt** has a header (role line, step, instructions, the output-format request), typed in the composer, and a
-  body (the inputs and context, fenced and named), pasted after it. The Site may keep a long paste as text or turn it into
-  an attachment chip; the Procedures accept either and fail anything else in `attach`. Inputs under the map's
-  `attachMinChars` stay in one part.
+  body (the inputs and context, fenced and named), pasted after it. Only valid UTF-8 without NUL bytes is inlined;
+  binary files are named but omitted. The Site may keep a long paste as text or turn it into an attachment chip;
+  the Procedures accept either and fail anything else in `attach`. Inputs under the map's `attachMinChars` stay in one part.
 - **Outputs.** Each slot is a block labelled with its name, filled from the rendered code block that carries the name,
   else from a labelled fence outside the named blocks (CommonMark fences; the first of a name wins). An example
   inside another fenced block cannot fill a slot, even if the outer fence has a multiword header.

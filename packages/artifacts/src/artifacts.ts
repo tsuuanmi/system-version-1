@@ -267,6 +267,7 @@ export class Artifacts {
       const record = CONTENT_ID_RE.test(ref) ? this.records.get(ref) : undefined
       if (!record) throw new ArtifactError('unknown-input', `input ${ref} is not a stored Artifact`)
       if (isUnreadable(record)) throw new ArtifactError('newer-release', needsNewer(ref, record.paths))
+      if (!matchesId(record.envelope, ref)) throw new ArtifactError('invalid-content', `stored Artifact does not match its ID: ${ref}`)
       floor = stricter(floor, record.envelope.classification)
     }
     return floor

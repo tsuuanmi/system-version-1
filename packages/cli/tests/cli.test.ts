@@ -311,7 +311,7 @@ test('work report rejects blank or imprecise --escaped counts before overriding 
   assert.deepEqual(seen, [{ since: '2026-11-18', escaped: 0 }])
 })
 
-test('work report --since with a date that has no zone says the UTC instant it uses, in the JSON and on stderr', async () => {
+test('work report sends the UTC instants it announces for zoneless timestamps, leaving explicit offsets alone', async () => {
   const seen: unknown[] = []
   const host = fakeHost({
     'work.report': (params) => {
@@ -323,9 +323,12 @@ test('work report --since with a date that has no zone says the UTC instant it u
   assert.equal(JSON.parse(day.out).sinceUtc, '2026-11-18T00:00:00.000Z')
   assert.match(day.err, /2026-11-18T00:00:00\.000Z/)
   assert.match(day.err, /UTC/)
-  const time = await system(['work', 'report', '--since', '2026-11-18T10:30'], host)
+  const time = await system(['work', 'report', '--since', '2026-11-18T10:30', '--until', '2026-11-18 11:30'], host)
+  assert.deepEqual(seen[1], { since: '2026-11-18T10:30:00.000Z', until: '2026-11-18T11:30:00.000Z' })
+  assert.match(time.err, /--until .*UTC: 2026-11-18T11:30:00\.000Z/)
   assert.equal(JSON.parse(time.out).sinceUtc, '2026-11-18T10:30:00.000Z')
   const zoned = await system(['work', 'report', '--since', '2026-11-18T10:30:00+02:00'], host)
+  assert.deepEqual(seen[2], { since: '2026-11-18T10:30:00+02:00' })
   assert.equal(JSON.parse(zoned.out).sinceUtc, undefined)
   assert.equal(zoned.err, '')
   assert.deepEqual(seen[0], { since: '2026-11-18' })

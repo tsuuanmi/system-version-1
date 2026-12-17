@@ -164,12 +164,14 @@ export interface SelectOptions {
   waits?: boolean
 }
 
-/** The UTC instant a date or timestamp without a zone stands for (the Host compares ISO UTC strings), or undefined when it names a zone. */
-function zonelessUtc(text: string): string | undefined {
+/** Date.parse reads a date as UTC, but a timestamp without a zone in the Host's local time. Send the instant we announce. */
+function reportBound(text: string): { value: string; utc?: string } {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(text)
-  if (!date && !/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text)) return undefined
+  if (!date && !/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text)) return { value: text }
   const at = new Date(date ? text : `${text.replace(' ', 'T')}Z`)
-  return Number.isNaN(at.getTime()) ? undefined : at.toISOString()
+  if (Number.isNaN(at.getTime())) return { value: text }
+  const utc = at.toISOString()
+  return { value: date ? text : utc, utc }
 }
 
 /** What a package that depends on this one gets to add commands with (`@system/schedule` adds `items`); no cycle, since this package imports none of them. */
@@ -864,10 +866,11 @@ export function buildProgram(
         const escaped = options.escaped === undefined ? undefined : Number(options.escaped)
         // An empty option (for example an unset shell variable) must not silently replace recorded defects with zero.
         if (options.escaped !== undefined && (!/^\d+$/.test(options.escaped) || !Number.isSafeInteger(escaped))) throw new Error('--escaped is a count')
-        const report = await host.call('work.report', given({ since: options.since!, until: options.until, escaped }))
-        // A date with no zone is read as UTC, not as the caller's local time: say which instant that is.
-        const sinceUtc = zonelessUtc(options.since!)
+        const { value: since, utc: sinceUtc } = reportBound(options.since!)
+        const until = options.until === undefined ? undefined : reportBound(options.until)
+        const report = await host.call('work.report', given({ since, until: until?.value, escaped }))
         if (sinceUtc) io.err(`system: --since ${options.since} has no zone and is read as UTC: ${sinceUtc}\n`)
+        if (until?.utc) io.err(`system: --until ${options.until} has no zone and is read as UTC: ${until.utc}\n`)
         for (const n of (report as { needsOperator?: { cause: string; count: number; example: string; last: string }[] }).needsOperator ?? [])
           io.err(`system: needs operator: ${n.cause} × ${n.count}, latest ${n.example} at ${n.last}\n`)
         for (const v of (report as { releaseViolations?: { merge: string; paths: string[] }[] }).releaseViolations ?? [])

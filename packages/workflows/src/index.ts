@@ -32,21 +32,14 @@ const RENAMED: Record<string, string> = {
 
 /** The path of the bundled Workflow `name` (`develop` is `develop.yaml`); refused naming the bundled names when there is none, or the new name of an old one. */
 export function bundledWorkflowPath(name: string): string {
-  const dir = bundledWorkflowsDir()
-  const file = `${name}.yaml`
-  const names = (): string[] => {
-    try {
-      return readdirSync(dir)
-        .filter((f) => f.endsWith('.yaml'))
-        .map((f) => f.slice(0, -5))
-        .sort()
-    } catch {
-      return []
-    }
-  }
   // An old name is refused even though no file bears it any more.
   const now = Object.hasOwn(RENAMED, name) ? RENAMED[name] : undefined
   if (now) throw new Error(`workflow "${name}" is now "${now}"; name ${now} instead`)
-  if (isWorkflowName(name) && names().includes(name)) return join(dir, file)
-  throw new Error(`unknown workflow "${name}": the bundled Workflows are ${names().join(', ')}; or give the path of a Workflow .yaml file`)
+  const dir = bundledWorkflowsDir()
+  const names = readdirSync(dir)
+    .filter((f) => f.endsWith('.yaml'))
+    .map((f) => f.slice(0, -5))
+    .sort()
+  if (isWorkflowName(name) && names.includes(name)) return join(dir, `${name}.yaml`)
+  throw new Error(`unknown workflow "${name}": the bundled Workflows are ${names.join(', ')}; or give the path of a Workflow .yaml file`)
 }

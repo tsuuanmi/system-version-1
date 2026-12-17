@@ -308,13 +308,14 @@ test('reading many paths at a revision takes one git process and tells text, a m
     writeFileSync(join(dir, 'empty.txt'), '')
     writeFileSync(join(dir, 'nonl.txt'), 'no newline')
     writeFileSync(join(dir, 'odd\nname.txt'), 'odd')
+    writeFileSync(join(dir, 'a.txt\r'), 'distinct')
     writeFileSync(join(dir, 'uni.txt'), 'é→✓\n')
     sh(dir, 'add', '.')
     sh(dir, 'commit', '-qm', 'files')
-    const paths = ['a.txt', 'empty.txt', 'nonl.txt', 'nope.txt', 'sub', 'sub/b.txt', 'odd\nname.txt', 'uni.txt']
+    const paths = ['a.txt', 'empty.txt', 'nonl.txt', 'nope.txt', 'sub', 'sub/b.txt', 'odd\nname.txt', 'a.txt\r', 'empty.txt\r', 'uni.txt']
     const got = await readManyAt(dir, 'HEAD', paths)
     assert.deepEqual(got, await Promise.all(paths.map((p) => readAt(dir, 'HEAD', p))))
-    assert.deepEqual(got, ['one\n', '', 'no newline', undefined, undefined, 'two\n', 'odd', 'é→✓\n'])
+    assert.deepEqual(got, ['one\n', '', 'no newline', undefined, undefined, 'two\n', 'odd', 'distinct', undefined, 'é→✓\n'])
     assert.deepEqual(
       await readManyAt(dir, 'no-such-rev', paths),
       paths.map(() => undefined),

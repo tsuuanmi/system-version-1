@@ -21,6 +21,16 @@ test('an unknown name lists the bundled ones', () => {
   assert.throws(() => bundledWorkflowPath('nope'), /the bundled Workflows are .*develop/)
 })
 
+test('a broken install reports the directory error, not an unknown Workflow', (t) => {
+  const previous = process.env.SYSTEM_CODE
+  t.after(() => {
+    if (previous === undefined) delete process.env.SYSTEM_CODE
+    else process.env.SYSTEM_CODE = previous
+  })
+  process.env.SYSTEM_CODE = import.meta.filename // A file, not a release directory.
+  assert.throws(() => bundledWorkflowPath('develop'), { code: 'ENOTDIR', path: bundledWorkflowsDir() })
+})
+
 test('retired research-source is refused with the list of bundled names', () => {
   assert.throws(
     () => bundledWorkflowPath('research-source'),

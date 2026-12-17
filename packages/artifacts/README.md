@@ -60,7 +60,8 @@ schemas, types and `Context.artifacts`. The row is mounted by the [System bundle
 - The ID is `artifact-id/v1` ([`artifactId`](src/envelope.ts); the rule is in the
   [architecture](../../docs/architecture/artifact-verification.md)). Producer, time, classification and byte count are
   not part of it.
-- Every input and superseded ID must be stored; a derived Artifact is at least as strict as its strictest input.
+- Every input and superseded ID must be stored with an envelope that hashes to that ID. A derived Artifact is
+  at least as strict as its strictest input.
   Deduplication never relabels stored content: a stricter request is refused.
 - Write order: bytes, then record. A crash between them leaves only an unreferenced, content-addressed blob that a
   retry reuses. A record whose bytes are later deleted reads as `unavailable`.
