@@ -38,8 +38,8 @@ interface RangeOptions {
   handMerges?: readonly { repository: string; item: string; commit: string; at: string }[]
   /** The active core's lines at the range's start and end (`activeCoreLines`, from git); a trend, never a gate (ADR-0015). */
   activeCoreLines?: CoreLines
-  /** ct-2 (ADR-0014): the names of the checks whose `on:` lacks `pull_request` (a Work's checks step skips them); a failed `release` verdict on one is a late-caught defect. Without it none is counted. */
-  lateChecks?: ReadonlySet<string>
+  /** ct-2 (ADR-0014): whether this exact criteria Artifact pins a release check skipped on pull requests. */
+  isLateCheck?: (criteria: string, check: string, repository?: string) => boolean
 }
 
 export interface RangeReport {
@@ -134,7 +134,7 @@ export function rangeReport(
     callerReleases,
     violations,
     activeCoreLines,
-    lateChecks,
+    isLateCheck,
     handMerges,
   }: RangeOptions,
 ): RangeReport {
@@ -240,9 +240,9 @@ export function rangeReport(
       tally.set(c, { count: (t?.count ?? 0) + 1, example: record.id, last: at, first: Math.min(t?.first ?? at, at), parts })
     }
     for (const event of record.events) {
-      if (event.type === 'verified' && event.verdict === 'fail' && event.criteria === 'repo-checks-release-v1') {
+      if (event.type === 'verified' && event.verdict === 'fail') {
         const check = event.failure?.check
-        if (check !== undefined && lateChecks?.has(check)) late.push(check)
+        if (check !== undefined && isLateCheck?.(event.criteria, check, item?.repository)) late.push(check)
       }
       if (event.type !== 'observed') continue
       if (event.summary && typeof event.summary.toolShare === 'number') shares.push(event.summary.toolShare)

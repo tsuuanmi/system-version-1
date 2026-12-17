@@ -641,7 +641,7 @@ export function requiredChecks({
               `failed: ${failed.join('; ')}${baseNote}${skipped.length ? ` (skipped: ${skipped.join(', ')})` : ''}`,
               evidence,
               undefined,
-              failedNames[0],
+              failedNames.find((name) => fieldsByCheck.has(name)),
             ),
             // reopentip-1: a failing merge reopens the Worker step on the tip it was checked on.
             ...(merged.kind === 'merged' ? { base: merged.base } : {}),

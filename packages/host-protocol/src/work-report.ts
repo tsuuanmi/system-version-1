@@ -1,6 +1,6 @@
 import { activeCoreLines, factsOf, rangeReport, releasesBy, summarize } from '@system/work/contract'
 import { handMerges } from './hand-merges.ts'
-import { lateChecks } from './late-checks.ts'
+import { isLateCheck } from './late-checks.ts'
 import { citationSupport, type TraceStore } from './trace.ts'
 import type { Host } from '@system/work'
 import { known } from './lookup.ts'
@@ -51,7 +51,7 @@ export async function workReport(host: Host, services: Pick<Services, 'artifact'
     callerReleases,
     violations,
     activeCoreLines: coreLines,
-    lateChecks: await lateChecks([...repositories]),
+    isLateCheck: (criteria, check, repository) => isLateCheck(services, criteria, check, repository),
     handMerges: await handMerges([...repositories], p.since!, p.until, new Set(records.flatMap((r) => factsOf(r).mergeCommit ?? []))),
     since: p.since!,
     ...(p.until === undefined ? {} : { until: p.until }),

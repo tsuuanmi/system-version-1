@@ -183,7 +183,7 @@ test("a red: key of DNA's checks.yaml still parses and changes nothing, in a pas
   assert.doesNotMatch(failing.result.reason, /red:/)
 })
 
-test('i-43: a check that fails once on the change and passes on the base and on a re-run passes with flaky, three runs in the evidence; failing again it fails', async () => {
+test('i-43: a recovered change passes with flaky; on partial recovery only the check still failing is blamed', async () => {
   const { result, runs, commits, base } = await verifyChange(flakyChecks(1), { 'NOTES.md': 'x\n' })
   assert.equal(result.verdict, 'pass', result.reason)
   assert.match(result.reason, /re-run/)
@@ -193,15 +193,16 @@ test('i-43: a check that fails once on the change and passes on the base and on 
     runs.map((run) => run.exitCode),
     [1, 0, 0],
   )
-  const again = await verifyChange('checks:\n  - name: value-is-good\n    run: grep -qx good value.txt\n', { 'value.txt': 'bad\n' })
+  const again = await verifyChange(`${flakyChecks(1)}  - name: value-is-good\n    run: grep -qx good value.txt\n`, { 'value.txt': 'bad\n' })
   assert.equal(again.result.verdict, 'fail')
   assert.match(again.result.reason, /value-is-good \(exit 1\)/)
-  assert.equal(again.result.evidence.length, 3, 'change, base, and the one re-run of the change')
+  assert.deepEqual(again.result.failure, { kind: 'check', check: 'value-is-good' }, again.result.reason)
+  assert.doesNotMatch(again.result.reason, /transient: the change broke it/)
   assert.equal(again.result.flaky, undefined)
   assert.deepEqual(
     again.runs.map((run) => run.exitCode),
-    [1, 0, 1],
-    'change, base, change: no third run of the change',
+    [1, 1, 0, 0, 0, 1],
+    'change, base, change: only the second check still fails on the re-run',
   )
 })
 

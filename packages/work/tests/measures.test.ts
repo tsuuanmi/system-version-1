@@ -557,17 +557,17 @@ test('ir-6: a flaky failure is keyed by its check and test; two Works failing th
 })
 
 test('ct-2: a failed release verdict on a check the Works skip is a late-caught defect', () => {
-  const rel = (name: string, check: string, criteria = 'repo-checks-release-v1') =>
+  const rel = (name: string, check: string, criteria = id('a')) =>
     record(name, 'failed', [
       admitted(T('18')),
       { ...verdictFail(T('18', '00:00:03'), `failed: ${check} (exit 1)`, { kind: 'check', check }), criteria } as Unnumbered,
       terminal(T('18', '00:10:00'), 'failed'),
     ])
-  const lateChecks = new Set(['upgrade', 'install-guide'])
-  const count = (...rs: WorkRecord[]) => rangeReport(rs, { since: '2026-11-15', lateChecks }).lateCaughtDefects
+  const isLateCheck = (criteria: string, check: string) => criteria === id('a') && ['upgrade', 'install-guide'].includes(check)
+  const count = (...rs: WorkRecord[]) => rangeReport(rs, { since: '2026-11-15', isLateCheck }).lateCaughtDefects
   assert.deepEqual(count(rel('u', 'upgrade')), { count: 1, checks: ['upgrade'] })
   assert.deepEqual(count(rel('n', 'unit')), { count: 0, checks: [] })
-  assert.deepEqual(count(rel('p', 'upgrade', 'repo-checks-v2')), { count: 0, checks: [] })
+  assert.deepEqual(count(rel('p', 'upgrade', id('b'))), { count: 0, checks: [] })
   assert.deepEqual(count(rel('a', 'upgrade'), rel('b', 'install-guide'), rel('c', 'upgrade')), { count: 3, checks: ['install-guide', 'upgrade'] })
   assert.deepEqual(rangeReport([rel('x', 'upgrade')], { since: '2026-11-15' }).lateCaughtDefects, { count: 0, checks: [] })
 })

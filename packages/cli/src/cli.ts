@@ -741,7 +741,7 @@ export function buildProgram(
   work
     .command('wait <workId...>')
     .description(
-      'return when every Work, or with --any the first, has ended, is held or awaits approval; one line per Work (or one JSON object per Work with --json). Exit: with --any the code of the first Work to end; otherwise the worst among the Works (failed, cancelled, held, succeeded; 0 succeeded, 1 failed, 3 held or awaiting the Operator, 5 cancelled), 4 on timeout, 130 when Ctrl-C detached (the Works go on in the Host), 69 when the Host stayed unreachable (the code a follower such as submit also has when the Host does not answer)',
+      'return when every Work, or with --any the first, has ended, is held or awaits approval; one line per Work (or one JSON object per Work with --json). Exit: with --any the code of the first Work to end; otherwise the worst among the Works (failed, cancelled, held, running, succeeded; 0 succeeded, 1 failed, 3 held or awaiting the Operator, 4 running again, 5 cancelled), 4 on timeout, 130 when Ctrl-C detached (the Works go on in the Host), 69 when the Host stayed unreachable (the code a follower such as submit also has when the Host does not answer)',
     )
     .option('--any', 'return at the first Work that ended, not when all have')
     .option(
@@ -1026,9 +1026,9 @@ function formatTrace(trace: WorkTrace): string {
 /** The exit code of a followed Work; a detach (Ctrl-C) leaves it running in the Host: `EXIT_INTERRUPTED`, so `&& deploy` does not run. */
 const exitOf = (followed: Followed): number => (typeof followed === 'string' ? EXIT_INTERRUPTED : exitCode(followed.state.status))
 
-/** The worst of ended statuses: failed, then cancelled (an operator stopped it), then held, then succeeded; others are ignored. */
+/** A held Work can resume before waitFor reads the final records. Only all successes should exit 0. */
 const worst = (statuses: string[]): string => {
-  const rank = ['failed', 'cancelled', 'held', 'succeeded']
+  const rank = ['failed', 'cancelled', 'held', 'running', 'succeeded']
   return rank.find((status) => statuses.includes(status)) ?? 'succeeded'
 }
 

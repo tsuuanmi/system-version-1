@@ -80,6 +80,9 @@ for (const [a, b, code] of [
   ['failed', 'held', 1],
   ['held', 'cancelled', 5],
   ['failed', 'cancelled', 1],
+  // A held Work may resume before waitFor reads the final records.
+  ['running', 'succeeded', 4],
+  ['running', 'failed', 1],
 ] as const) {
   test(`work wait without --any on ${a} and ${b} exits ${code}`, async () => {
     const result = await wait(['work:a', 'work:b'], { records: [record('work:a', a), record('work:b', b)], decided: 'work:b', timedOut: false })

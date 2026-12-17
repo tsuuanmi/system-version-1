@@ -460,7 +460,17 @@ test('fillOutputs: a fence inside a rendered block’s content is content, not a
   const inside = fillOutputs({ text: `report\n${example}`, blocks: [blk('report', example)] }, ['report'], [])
   assert.equal(inside.ambiguous, undefined)
   assert.deepEqual([inside.contents, inside.filled], [{ report: example }, { report: 'block' }])
-  // (2) a block whose code is one bare fence line that opens a fenced text for the same output is ambiguous.
+  // (2) An example of another slot cannot supply it or take precedence over an actual output after the block.
+  const report = 'Example:\n~~~~sources\n[]\n~~~~\nDone.'
+  const mixed = (tail: string) => fillOutputs({ text: `report\n${report}${tail}`, blocks: [blk('report', report)] }, ['report', 'sources'], [])
+  const absent = mixed('')
+  assert.deepEqual([absent.contents, absent.missing, absent.outside], [{ report }, ['sources'], 0])
+  const present = mixed('\n~~~~sources\n[1]\n~~~~')
+  assert.deepEqual([present.contents, present.missing, present.outside], [{ report, sources: '[1]' }, [], 0])
+  // A bare fence line from a later block is not taken out of an earlier output.
+  const before = fillOutputs({ text: '~~~~sources\n[1]\n~~~~\nreport\n~~~~sources', blocks: [blk('report', '~~~~sources')] }, ['report', 'sources'], [])
+  assert.deepEqual([before.contents, before.outside], [{ report: '~~~~sources', sources: '[1]' }, 0])
+  // (3) a block whose code is one bare fence line that opens a fenced text for the same output is ambiguous.
   const bare = fillOutputs({ text: 'report\n~~~~report\n~~~~report\nbody\n~~~~', blocks: [blk('report', '~~~~report')] }, ['report'], [])
   assert.deepEqual(bare.ambiguous, { slot: 'report', blocks: 2 })
 })

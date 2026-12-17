@@ -254,6 +254,11 @@ report (`citations`) and `system work trace` give the sources confirmed, not
 confirmed and unreadable and the confirmed ratio against the criteria's
 minimum, read from the stored `citation-check` Artifact.
 
+For a range, `lateCaughtDefects` counts failed release verdicts whose failing check
+runs on `release` but not `pull_request` (ADR-0014). The Host reads the verdict's
+pinned `checks@1` or `checks@2` Artifact, not the current repository config. A
+missing or unreadable pin contributes no count.
+
 Brainstorm's two proposals use different Accounts, so they run at the same
 time. Steps after them in the same Work wait, as their `dependsOn` already
 says.
@@ -417,6 +422,8 @@ guarantees and their tests are in the table below.
    and a later `decide` or `run` does not apply it. A drive that exits with a failure while a cancel is pending records
    the Work cancelled (i-153) before it throws the failure.
 8. **Operator:** a Work status, actual effect outcome and reason remain explainable after recovery.
+   `work.trace` pairs each intent with its first observation. Later reconciliations appear in order, even when a
+   retry reuses the same operation ID.
 
 The implementation is a **trusted, single-operator prototype**. These invariants address correctness and durability,
 **not** the deferred container/egress security program ([Brainstorm contract](brainstorm-composition.md)).

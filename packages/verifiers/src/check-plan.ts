@@ -111,19 +111,16 @@ export async function decide({ failedOnChange, base, runBase, rerunChange, facts
   let flaky: { checks: string[]; note: string } | undefined
   const baseFailed = await runBase(failedNames)
   if (baseFailed && !failedNames.every((name) => baseFailed.has(name))) {
-    // The base passes some or all of them.
-    baseNote = ` (${failedNames.map((name) => (baseFailed.has(name) ? `${name}: the base fails it too` : `${name}: the change broke it, the base passes`)).join('; ')})`
-  }
-  if (baseFailed && failedNames.every((name) => !baseFailed.has(name))) {
-    // i-43: the base passes every failed check: run them once more on the change (change, base, change), never a third time.
-    const firstFailed = failed.join('; ')
-    const again = await rerunChange(failedNames)
-    const still = failedNames.filter((name) => again.get(name))
-    if (!still.length) {
-      flaky = { checks: failedNames, note: verifierRerunReason(failedNames, firstFailed) }
-      failed = []
-      baseNote = ''
-    } else failed = still.map((name) => again.get(name)!)
+    let still = failedNames
+    if (failedNames.every((name) => !baseFailed.has(name))) {
+      // i-43: the base passes every failed check: run them once more on the change (change, base, change), never a third time.
+      const again = await rerunChange(failedNames)
+      still = failedNames.filter((name) => again.get(name))
+      if (!still.length) flaky = { checks: failedNames, note: verifierRerunReason(failedNames, failed.join('; ')) }
+      failed = still.map((name) => again.get(name)!)
+    }
+    if (still.length)
+      baseNote = ` (${still.map((name) => (baseFailed.has(name) ? `${name}: the base fails it too` : `${name}: the change broke it, the base passes`)).join('; ')})`
   }
   if (baseFailed && failedNames.every((name) => baseFailed.has(name))) {
     // Inconclusive: run the failing checks once more, on the change and then on the base, before the verdict holds the Work (sc-13).

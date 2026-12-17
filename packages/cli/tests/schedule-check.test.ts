@@ -134,6 +134,20 @@ test('sch-5: Ready Items and no free Account exits 1', async () => {
   assert.match(r.notified, /2 Ready Items/)
 })
 
+test('--check fails when no Account can run any Ready Item even though a slot is free', async () => {
+  const accounts = [account('claude/a', { capabilities: ['repo.read'] })]
+  const r = await check(
+    fakeHost({
+      'workers.list': view({ accounts, ready: [{ repository: '/w/A', count: 1 }] }),
+      status: () => ['[ ] i-1 An Item - todo: nobody'],
+      'work.list': () => [],
+    }),
+  )
+  assert.equal(r.code, 1)
+  assert.match(r.err, /no Account can run/)
+  assert.match(r.notified, /check failed: .*no Account can run/)
+})
+
 test('sch-5: a signed-out Account exits 1 when Items are Ready, and names it', async () => {
   const r = await check(hostOf(view({ accounts: [account('claude/a'), account('claude/b', { available: false, reason: 'signed out' })] })))
   assert.equal(r.code, 1)

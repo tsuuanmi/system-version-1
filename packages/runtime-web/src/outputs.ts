@@ -156,6 +156,10 @@ export function unlinkUrls(content: string): string {
 
 /** How many characters of the page's rendered text, whitespace ignored, are not the label or the code of `blocks` (the generic turn's WW5c). */
 export function unblocked(rendered: string, blocks: ReadonlyArray<{ label: string; code: string }>): number {
+  return withoutBlocks(rendered, blocks).replace(/\s/g, '').length
+}
+
+function withoutBlocks(rendered: string, blocks: ReadonlyArray<{ label: string; code: string }>): string {
   let text = rendered
   for (const { label, code: block } of blocks) {
     // The page's text may trim whitespace the block's code keeps (a last block ending in a space): whitespace is not counted, so match without it.
@@ -166,7 +170,7 @@ export function unblocked(rendered: string, blocks: ReadonlyArray<{ label: strin
     text =
       named >= 0 ? text.slice(0, named) + text.slice(named + label.length, at) + text.slice(at + code.length) : text.slice(0, at) + text.slice(at + code.length)
   }
-  return text.replace(/\s/g, '').length
+  return text
 }
 
 /** Whether the text is Markdown with its characters escaped (a line of escaped tildes or backticks, or "\\:"), which never gives an output exactly (WW5d). */
@@ -223,6 +227,14 @@ export function fillOutputs(
     const slot = given.find((name) => name in claims)
     if (slot) return { contents: {}, missing: [], empty: [], filled: {}, outside: 0, stripped: {}, ambiguous: { slot, blocks: 2 } }
   }
+  // A fence inside a named block is an example, not a missing output. Only take out multiline blocks with fences
+  // before parsing: a short block (even a bare fence line) could also occur inside an actual output.
+  let rendered = answer.blocks.filter((block) => filled[block.label] === 'block')
+  if (missing.length) {
+    const nested = rendered.filter(({ code }) => code.trim().includes('\n') && /^ {0,3}(?:~~~|```)/m.test(code))
+    text = withoutBlocks(text, nested)
+    rendered = rendered.filter((block) => !nested.includes(block))
+  }
   if (missing.length && !escapedMarkdown(text)) {
     let shown = parseBlocks(text, missing)
     // An output is missing: the page may have joined its fence line to the line next to it.
@@ -241,14 +253,9 @@ export function fillOutputs(
     missing = []
     slots.forEach((slot, index) => ([contents[slot], filled[slot]] = [answer.blocks[index]!.code, 'order']))
   }
-  // Each fenced output is taken out of the rendered text first, then each rendered block's label and code: what stays is outside.
+  // Take out the fenced outputs and the remaining rendered blocks: what stays is outside.
   const fencedSlots = slots.filter((slot) => filled[slot] === 'rendered' || filled[slot] === 'joined')
-  const outside = inOrder
-    ? unblocked(answer.text, answer.blocks)
-    : unblocked(
-        fencedSlots.length ? readBlocks(text, fencedSlots).outside : text,
-        answer.blocks.filter((block) => filled[block.label] === 'block'),
-      )
+  const outside = inOrder ? unblocked(answer.text, answer.blocks) : unblocked(fencedSlots.length ? readBlocks(text, fencedSlots).outside : text, rendered)
   const stripped: Record<string, string[]> = {}
   for (const [slot, content] of Object.entries(contents)) {
     const clean = stripLeaked(content, leakedTokens)

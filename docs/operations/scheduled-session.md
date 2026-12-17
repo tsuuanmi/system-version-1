@@ -138,8 +138,9 @@ firing as a Pass fails (stderr, one notifier line, exit 1); a corrupt state file
 
 - the Host does not answer;
 - a repository's status cannot be read;
-- Items are Ready (an Item that waits for a confirmation is not counted, by `workers.list` or here; ADR-0049 decision 6c) and an Account that can do the Worker steps of a Ready Item's Workflow is not available (for
-  example signed out) or no Account is free (under its Ceiling, with a slot);
+- Items are Ready and no Account can run the Worker steps of any of their Workflows, a capable Account is unavailable
+  (for example signed out), or no Account is free (under its Ceiling, with a slot). Items awaiting confirmation do not
+  count as Ready (ADR-0049 decision 6c);
 - an available Account whose sign-in the Runtime says ends within 3 days (`credentialExpiresAt` of the Account, when
   the Host reports it);
 - a Ready stored Item with a missing, stale or invalid selection;

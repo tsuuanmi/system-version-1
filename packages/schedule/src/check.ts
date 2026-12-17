@@ -67,6 +67,7 @@ export async function carryCheck(host: HostClient, repoPaths: string[], options:
       const capable = capableAccounts(workers.accounts, wanted)
       for (const a of capable ?? workers.accounts) if (!a.available) findings.push(`${a.ref} is not available: ${singleLine(a.reason)}`)
       if (room && room.free === 0) findings.push(`${ready} Ready Item${ready === 1 ? '' : 's'} and no free Account (${room.free} of ${room.accounts} free)`)
+      else if (capable?.length === 0) findings.push('no Account can run the Worker steps of any Ready Item')
     }
     for (const w of await heldWorks(host, repos)) {
       const line = heldLine(w)
