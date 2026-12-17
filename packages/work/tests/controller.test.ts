@@ -1193,7 +1193,18 @@ test('a no-change implement that no check reopened keeps failing with "no change
 })
 
 test('a manual reopen of implement given a previous change that the Attempt leaves as it is runs the checks on that change (sysfix-9)', async () => {
-  const h: Harness = harness({ verdict: 'inconclusive', worker: nthUnchanged(() => h, 2) })
+  const worker = nthUnchanged(() => h, 2)
+  const h: Harness = harness({
+    verdict: 'inconclusive',
+    worker: {
+      async run(request) {
+        const result = await worker.run!(request)
+        const evidence = id('side evidence')
+        h.specs.stored.add(evidence)
+        return { ...result, partial: { evidence } }
+      },
+    },
+  })
   const held = await runRerunUnchanged(h)
   assert.equal(held.state.status, 'held')
   const first = held.state.steps.implement!.outputs.change

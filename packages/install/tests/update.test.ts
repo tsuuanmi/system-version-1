@@ -535,6 +535,20 @@ test('after a switch, only the current release and the one before stay', async (
   assert.ok(m.ran.some((line) => line.startsWith(`git -C /i/source worktree remove --force /i/releases/${'c'.repeat(40)}`)))
 })
 
+test('release cleanup keeps a release whose worktree metadata cannot be read and continues after the switch', async () => {
+  const unreadable = 'c'.repeat(40)
+  const m = machine({ current: OLD, releases: [OLD, unreadable, 'd'.repeat(40)] })
+  const read = m.deps.read
+  m.deps.read = (path) => {
+    if (path === `/i/releases/${unreadable}/.git`) throw new Error('EIO')
+    return read(path)
+  }
+  assert.equal(await update(m.deps), 0)
+  assert.equal(m.links.get('/i/current'), `releases/${SHA}`)
+  assert.deepEqual(m.deps.releases().sort(), [OLD, SHA, unreadable].sort())
+  assert.ok(m.log.some((line) => line.includes(unreadable) && line.includes('EIO')))
+})
+
 test('a release the repository no longer registers as a worktree is removed as a directory, without a fatal line', async () => {
   const gone = 'c'.repeat(40)
   const m = machine({ current: OLD, releases: [OLD, gone], unregistered: [gone] })

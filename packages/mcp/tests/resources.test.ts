@@ -1,14 +1,10 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { InMemoryTransport, type JSONRPCMessage } from '@modelcontextprotocol/server'
 import { createMcpServer } from '../src/mcp.ts'
 
-test('resources/read never labels an oversized Item list fragment as JSON', async (t) => {
-  const uri = 'system://items/project'
-  const session = createMcpServer('/nonexistent', async () => ({
-    call: async () => ({ repository: 'project', items: [{ id: 'i-1', title: 'x'.repeat(40_000) }] }),
-    close() {},
-  }))
+async function request(t: TestContext, method: string, params: Record<string, unknown>, open: Parameters<typeof createMcpServer>[1]) {
+  const session = createMcpServer('/nonexistent', open)
   const [peer, server] = InMemoryTransport.createLinkedPair()
   await session.server.connect(server)
   t.after(async () => {
@@ -24,10 +20,52 @@ test('resources/read never labels an oversized Item list fragment as JSON', asyn
     'io.modelcontextprotocol/clientInfo': { name: 'stub', version: '0' },
     'io.modelcontextprotocol/clientCapabilities': {},
   }
-  await peer.send({ jsonrpc: '2.0', id: 1, method: 'resources/read', params: { uri, _meta } })
-  const response = await reply
+  await peer.send({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta } })
+  return reply
+}
+
+test('resources/read never labels an oversized Item list fragment as JSON', async (t) => {
+  const uri = 'system://items/project'
+  const response = await request(t, 'resources/read', { uri }, async () => ({
+    call: async () => ({ repository: 'project', items: [{ id: 'i-1', title: 'x'.repeat(40_000) }] }),
+    close() {},
+  }))
   assert.ok('error' in response, 'an incomplete JSON document cannot be a successful resource read')
   assert.equal(response.error.code, -32603)
   assert.deepEqual(response.error.data, { uri })
   assert.match(response.error.message, /items\.query/)
+})
+
+async function verifyAgain(t: TestContext, record: { id: string; state: object; events: object[] }) {
+  const params = { name: 'work.verifyAgain', arguments: { workId: record.id, step: 'verify' } }
+  const response = await request(t, 'tools/call', params, async (_who, _onCode, operator) => ({
+    async call(method) {
+      if (method === 'approval.policy') return { clients: ['stub'], verifyAgain: true }
+      assert.equal(operator, true)
+      assert.equal(method, params.name)
+      return record
+    },
+    close() {},
+  }))
+  assert.ok('result' in response)
+  const { content, structuredContent, isError } = response.result
+  return { text: (content as { text: string }[])[0]!.text, structuredContent, isError }
+}
+
+test('work.verifyAgain trims the oldest events in the operator result without changing the Work', async (t) => {
+  const record = { id: 'work:retry', state: { status: 'running' }, events: [{ seq: 1, detail: 'x'.repeat(40_000) }, { seq: 2 }] }
+  const { text, structuredContent, isError } = await verifyAgain(t, record)
+  assert.equal(isError, undefined)
+  assert.ok(Buffer.byteLength(text) <= 32 * 1024)
+  assert.deepEqual(JSON.parse(text), structuredContent)
+  assert.deepEqual((structuredContent as typeof record).events, [{ seq: 2 }])
+  assert.equal((structuredContent as { omittedEvents: number }).omittedEvents, 1)
+  assert.equal(record.events.length, 2)
+})
+
+test('work.verifyAgain with oversized state points to a read, not another attempt', async (t) => {
+  const { text, structuredContent, isError } = await verifyAgain(t, { id: 'work:retry', state: { status: 'running', detail: 'x'.repeat(40_000) }, events: [] })
+  assert.equal(isError, true)
+  assert.equal(structuredContent, undefined)
+  assert.ok(text.includes('system work show'))
 })

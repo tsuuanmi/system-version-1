@@ -806,7 +806,7 @@ test('a uses step passes `with` values that the Sub-workflow reads as $with.<nam
   assert.deepEqual(publish.effect.params, { merge: true, note: 'x' })
 })
 
-test('an unknown $with name, an unused `with` key and a bad event are refused naming both', () => {
+test('unknown or unused parameters and invalid verify fields after substitution are refused naming both steps', () => {
   const run = (using: string, text = tail) => {
     try {
       resolve(parseWorkflow(withTail(using)), available, files({ 'tail.yaml': text }))
@@ -821,6 +821,15 @@ test('an unknown $with name, an unused `with` key and a bad event are refused na
   for (const event of ['nope', 'false', 'true', '0', '1', '""']) {
     assert.match(run(`    with: { event: ${event}, merge: true }\n`), /integrate uses tail\.yaml: step checks verify\.event/, event)
   }
+  const parameterized = tail.replace('checks on $with.event', '$with.criteria')
+  for (const criteria of ['false', '0', '""']) {
+    assert.match(
+      run(`    with: { event: merge_group, merge: true, criteria: ${criteria} }\n`, parameterized),
+      /integrate uses tail\.yaml: step checks verify\.criteria/,
+      criteria,
+    )
+  }
+  assert.equal(run('    with: { event: merge_group, merge: true, criteria: "0" }\n', parameterized), '')
   assert.match(run('    with: { event: merge_group, merge: true }\n', tail.replace('$with.merge', '$with.other')), /\$with\.other/)
 })
 

@@ -273,8 +273,8 @@ function cutText(text: string, tool: string): { text: string; cut: boolean } {
   const rest =
     tool === 'artifact.cat'
       ? 'call `artifact.cat` with `offset` and a smaller `maxBytes` to read the rest'
-      : tool === 'work.show'
-        ? 'call `work.events` for the events'
+      : tool === 'work.show' || tool === VERIFY_AGAIN
+        ? 'call `work.events` for the events or run `system work show <id>` for the full record'
         : tool === 'work.events'
           ? 'call `work.events` again with `after` set to the last `seq` you read'
           : tool === 'work.trace'
@@ -760,6 +760,7 @@ export function createMcpServer(
       }
       if (Object.hasOwn(FORWARDED, name)) {
         const result = await forwardApproval(name, given, meta)
+        if (name === VERIFY_AGAIN) return shownResult(name, result)
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: (result ?? {}) as Record<string, unknown> }
       }
       return shownResult(name, await callerTool(name, given, cancelled))

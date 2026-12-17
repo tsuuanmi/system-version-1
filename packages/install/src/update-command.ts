@@ -3,12 +3,12 @@
  * processes and clock. `bin.ts` of `@system/cli` parses the arguments, finds the code root and calls these.
  */
 import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { isAlive } from '../bin/records.mjs'
+import { fileIo, isAlive } from '../bin/records.mjs'
 import { switchLink, unitPath } from '../bin/service.mjs'
 import { finishPending, update } from '../bin/update.mjs'
 import { UPGRADING } from '@system/host-protocol'
@@ -16,20 +16,10 @@ import type { InstallContext } from './init.ts'
 
 /** The deps of `update` and of `finishPending` that read and write the install's files. */
 const files = {
+  ...fileIo,
   write: (path: string, text: string, mode?: number): void => {
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, text)
+    fileIo.write(path, text)
     if (mode !== undefined) chmodSync(path, mode)
-  },
-  read: (path: string): string | undefined => {
-    try {
-      return readFileSync(path, 'utf8')
-    } catch {
-      return undefined
-    }
-  },
-  remove: (path: string): void => {
-    rmSync(path, { force: true })
   },
   exists: existsSync,
   switchLink,

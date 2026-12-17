@@ -167,6 +167,7 @@ export class Artifacts {
     if (!spec || !('content' in spec)) throw new ArtifactError('unknown-kind', `unknown kind ${kind}@${schemaVersion}`)
     const parsed = spec.content.safeParse(read.envelope.content)
     if (!parsed.success) throw new ArtifactError('invalid-content', `content of ${id} (${kind}@${schemaVersion}) is invalid: ${describeIssues(parsed.error)}`)
+    if (!matchesId(read.envelope, id)) throw new ArtifactError('invalid-content', `stored Artifact does not match its ID: ${id}`)
     return parsed.data as T
   }
 

@@ -78,7 +78,8 @@ becomes `checks.checks`). `inputs.input` is what the Sub-workflow reads as
 outputs the using Workflow reads as `$steps.<uses step>.<slot>`. `with` passes
 parameters: the Sub-workflow reads `$with.<name>` in a verify step's `event` and
 `criteria` and in an effect's `params`, and the joined spec holds the substituted
-values. After substitution, `verify.event` must still name a supported event.
+values. After substitution, `verify.event` must still name a supported event,
+and `verify.criteria` must be a nonempty string.
 A `$with` name the step does not give, and a `with` key the Sub-workflow
 does not read, are refused at admission naming both. A `dependsOn`
 on the using step means all its steps; `requires` names joined steps by their

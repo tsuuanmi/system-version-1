@@ -698,7 +698,7 @@ export class Procedures {
           // Text that still grows is progress: a map with no running marker shows a stream no other way.
           if (text !== unmarked) moved()
           unmarked = text
-        } else if (text !== candidate) {
+        } else if (turns !== seenTurns || text !== candidate) {
           candidate = text
           since = Date.now()
           phase = 'text changing'

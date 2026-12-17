@@ -59,3 +59,15 @@ test('content throws when the kind of the stored Artifact is not registered or t
     (e: unknown) => e instanceof ArtifactError && e.code === 'unknown-kind',
   )
 })
+
+test('inline reads reject a schema-valid replacement under the original Artifact ID', async () => {
+  const { artifacts, records } = store()
+  const stored = await artifacts.put(note('original'))
+  const record = records.rows.get(stored.id)!
+  await records.put(stored.id, { ...record, envelope: { ...record.envelope, content: { text: 'replacement' } } })
+  for (const read of ['content', 'requireContent'] as const)
+    assert.throws(
+      () => artifacts[read](stored.id, 'note'),
+      (e: unknown) => e instanceof ArtifactError && e.code === 'invalid-content',
+    )
+})

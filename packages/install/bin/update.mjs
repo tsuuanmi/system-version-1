@@ -694,7 +694,14 @@ async function upgrade({
     for (const old of releases()) {
       if (`releases/${old}` === before || old === commit) continue
       const dir = join(install, 'releases', old)
-      const tree = registered(dir)
+      // An unreadable .git is not evidence that the release is an unregistered directory.
+      let tree
+      try {
+        tree = registered(dir)
+      } catch (error) {
+        log(`release ${old} was not removed: ${error.message}`)
+        continue
+      }
       stale ||= !tree
       const done = tree ? await git('worktree', 'remove', '--force', dir) : await run('rm', ['-rf', dir])
       if (done.status !== 0) log(`release ${old} was not removed (status ${done.status}): ${String(done.stdout ?? '').trim()}`)

@@ -298,7 +298,8 @@ in a turn (`reloaded` in the evidence): a load does not always finish.
   failed before the click sent nothing and fails as what stopped it. The Site's own error in the answer fails the
   attempt at once. While an answer is awaited, a session that ended, a challenge or the Site's error page ends the wait
   as `signed_out`, `challenge` or `site_error`; an answer that is running, with or without text yet, or whose text
-  still grows, restarts the `answer` clock. An answer that stands with nothing running and no done marker until that
+  still grows, restarts the `answer` clock. Each new turn must hold its own text for `answerStableMs`, even if it
+  starts with the same text as the previous turn. An answer that stands with nothing running and no done marker until that
   clock ends is `ui_drift`: the map's `answer.done` no longer matching is likelier than a slow Site. A map's error rule
   `on: answer` (the Site answering with its usage limit, say) fails the read as the rule's kind; no shipped map has one
   yet.

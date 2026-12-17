@@ -297,7 +297,7 @@ export async function reopen(core: Core, workId: string, options: RetryOptions):
   if (!(step.dependsOn ?? []).every((d) => settled(record.state, d))) throw new WorkError(`step ${step.id} depends on steps that have not succeeded`)
   // A cancelled or failed attempt leaves its partial output; a step that succeeded (a Work held at publish or for an inconclusive verdict) leaves its change.
   const kept = record.state.steps[step.id]!
-  const partial = Object.values(kept.partial ?? {})[0] ?? (isWorkerStep(step) ? kept.outputs[step.outputs[0]!] : undefined)
+  const previous = kept.state === 'succeeded' && isWorkerStep(step) ? kept.outputs[step.outputs[0]!] : Object.values(kept.partial ?? {})[0]
   const reset = [step.id, ...dependentsOf(spec, step.id)]
   // As an automatic reopen does (next-move.ts): the last failing verdict on a verify step after this one is handed on as `failure`, with a conflict's moved tip as `base`.
   const verdict = isWorkerStep(step)
@@ -310,7 +310,7 @@ export async function reopen(core: Core, workId: string, options: RetryOptions):
     stepId: step.id,
     reason: options.reason,
     worker: options.worker,
-    previous: partial,
+    previous,
     ...(verdict?.type === 'verified' ? { failure: verdict.verdictId, ...(verdict.base ? { base: verdict.base } : {}) } : {}),
     reset,
   })

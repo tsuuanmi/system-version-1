@@ -6,7 +6,8 @@
 - `controller.test.ts` — the controller over the shared in-memory Work table
   (durable before visible, like DSH); includes a second controller taking
   over a Work whose first host died mid-attempt, verdict binding, pinned
-  criteria and verifier versions, and a crash during admission.
+  criteria and verifier versions, retry of a held change with side evidence,
+  and a crash during admission.
 - `seam.test.ts` — the controller's dispatch, execute and observe phases
   with the [fixture](../../testing/support/README.md): Brainstorm and Software
   Engineering event sequences, a cancel request while an attempt is held at a

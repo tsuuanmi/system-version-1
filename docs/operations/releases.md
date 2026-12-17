@@ -97,7 +97,8 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   it switches `current` back to the release before, asks the Host to run it, and
   names the failed check. A `git show` of that file that ends non-zero stops the
   update and `update --to` alike with status 1 and `current` unchanged. Releases other than the current one and the one
-  before are removed;
+  before are removed. If the updater cannot read a release's `.git` file, it reports
+  the error, keeps that release and continues cleaning up the others;
 - `~/.system/pending-install-check.json` is the Install record
   ([GLOSSARY](../../GLOSSARY.md)): from the first step it names the commit and
   each step it passed (`built`; `profile`, a hash of the unit and its overlays;

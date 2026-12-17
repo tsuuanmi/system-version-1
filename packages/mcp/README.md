@@ -225,7 +225,9 @@ that returns the rest; the Host and the CLI keep everything. A cut result is an 
 and no `structuredContent`, which is whole or absent (the SDK client does not check an error result against the `outputSchema`);
 a result within the bound has `structuredContent` and no `isError`. `artifact.cat` through MCP reads 24,000 bytes unless
 `maxBytes` says otherwise, and its `offset` and `maxBytes` read the rest. Any Work record (`work.show`, also as a resource, and the Work writes: `work.submit`, `work.run`, `work.retry`, `work.cancel`, `work.verifyAgain`)
-(`shownResult`) drops its oldest events first and reports `omittedEvents` and a note, and only a record that still does not fit is cut; `work.events` returns them. The marker for
+(`shownResult`) drops its oldest events first and reports `omittedEvents` and a note, and only a record that still does not fit is cut; `work.events` returns them.
+If `work.verifyAgain` still exceeds the bound, read the full record with `system work show <id>` rather than asking
+for another attempt. The marker for
 `work.events` says to call it again with `after` set to the last `seq` read; for `work.trace`, to read the log or
 check-run IDs with `artifact.cat` or run `system work trace`.
 

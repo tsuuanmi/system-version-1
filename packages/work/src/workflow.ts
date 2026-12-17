@@ -509,7 +509,10 @@ function join(workflow: Workflow, files: WorkflowFiles | undefined, chain: strin
     for (const name of filled.unknown) problems.push(`step ${s.id} uses ${s.uses}: $with.${name} is not given by the using step`)
     for (const name of Object.keys(given)) if (!filled.read.has(name)) problems.push(`step ${s.id} passes with.${name}, which ${s.uses} does not read`)
     for (const t of filled.steps) {
-      const event = 'verify' in t ? t.verify.event : undefined
+      if (!('verify' in t)) continue
+      const { event, criteria } = t.verify
+      if (!fileVerifyStep.shape.verify.shape.criteria.safeParse(criteria).success)
+        problems.push(`step ${s.id} uses ${s.uses}: step ${t.id} verify.criteria must be a nonempty string`)
       if (!fileVerifyStep.shape.verify.shape.event.safeParse(event).success)
         problems.push(`step ${s.id} uses ${s.uses}: step ${t.id} verify.event is ${event}; one of ${EVENTS.join(', ')}`)
     }
