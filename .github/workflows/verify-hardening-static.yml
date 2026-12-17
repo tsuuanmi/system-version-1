@@ -1,0 +1,39 @@
+name: Verify hardening static and documentation
+on:
+  push:
+    branches: [review/verify-hardening-static-20261217]
+permissions:
+  contents: read
+jobs:
+  static-and-tools:
+    runs-on: ubuntu-24.04
+    env:
+      SYSTEM_CHECK_BASE: 9592f6d64e885718e57236e6c8a88199818fff68
+      SYSTEM_REQUIRE_SANDBOX: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 669016d6e06655fb124db7abff1b19a6ecf151cd
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - name: Verify exact candidate
+        run: |
+          test "$(git rev-parse HEAD)" = 669016d6e06655fb124db7abff1b19a6ecf151cd
+          test "$(git rev-parse HEAD^{tree})" = 5bb02b94dcdacf6b28236223a27aa55a09f4e3bb
+      - name: Static and tools
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          pnpm build
+          python3 scripts/docs.py check
+          python3 scripts/docs.py sync --check
+          python3 scripts/docs.py impact "$SYSTEM_CHECK_BASE"
+          pnpm typecheck
+          pnpm lint
+          pnpm format:check
+          pnpm test:tools
