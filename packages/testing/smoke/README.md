@@ -33,13 +33,16 @@ A test of the bubblewrap layer must pass or skip where bubblewrap cannot start (
 process with no working `bwrap`; a new layer test file is added to its list.
 `SYSTEM_REQUIRE_SANDBOX=1` (set by the build check) turns a layer test's skip into a failure ([layer-gate.ts](../support/layer-gate.ts)); the Guardrail removes it from its children.
 
-## Environment switches
+## Live provider qualification
 
-- `SYSTEM_REAL_AGENTS=1` enables `real-agents.test.ts`: the operator's real Claude Code and Codex accounts.
-- `SYSTEM_REAL_WEB=1` enables `real-web.test.ts`: the operator's signed-in `web/chatgpt/1` profile.
-- `SYSTEM_SKIP_HEADED=1` skips the headed-Chrome tests, for a host with no Xvfb.
+The two `*.live.ts` files never enter `check` or `smoke:full`, even if the environment contains credentials or opt-in flags.
+Passing the cloud suite says nothing about a live provider. Run only the groups explicitly authorized; they use real accounts and quota:
 
-Without its switch a credential-gated file skips itself, so `smoke` stays offline.
+- `SYSTEM_REAL_AGENTS=1 corepack pnpm test:live` runs [real-agents.live.ts](real-agents.live.ts) with the operator's Claude Code and Codex accounts. The full group also requires `CLAUDE_CODE_OAUTH_TOKEN` for its isolated research test.
+- `SYSTEM_REAL_WEB=1 corepack pnpm test:live` runs [real-web.live.ts](real-web.live.ts) with the operator's signed-in `web/chatgpt/1` profile and opens a real chat.
+
+Setting both flags runs both groups. The runner refuses a missing opt-in or required token before starting the tests.
+`SYSTEM_SKIP_HEADED=1` applies only to offline headed-Chrome tests on a host without Xvfb, not to live qualification.
 
 ## Rules
 

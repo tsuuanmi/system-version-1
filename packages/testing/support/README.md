@@ -28,5 +28,8 @@ Rules:
   and system git config is ignored (`GIT_CONFIG_GLOBAL=/dev/null`), so a user whose config signs commits gets the same results as
   CI. A setup the builder does not cover (a stand-in `ssh`, a bad remote, hooks, a sandbox's own environment) stays in the test, on
   top of `makeRepo`. [repo.test.ts](../tests/repo.test.ts) runs the builder under a hostile config.
+- [cli.ts](cli.ts) gives offline CLI, Host and MCP children the fixture's `HOME` and `DSH_HOME`, the toolchain path and
+  Corepack settings, and the suite's browser and sandbox guards. Pass a test's overrides explicitly, never by spreading
+  `process.env`: an existing install, session or provider token must not change the result.
 - A fake never reads a real secret; a fake account home holds secrets beside the
   file under test so a test can show they are never read.

@@ -96,8 +96,10 @@ before(async () => {
 })
 
 after(async () => {
-  http?.closeAllConnections()
-  await new Promise((resolve) => http?.close(resolve))
+  if (http) {
+    http.closeAllConnections()
+    await new Promise((resolve) => http.close(resolve))
+  }
   await handler?.close()
   await Promise.all(sessions.map((s) => s.close()))
   await cli.stop()
@@ -107,7 +109,10 @@ after(async () => {
 
 test("mcpv2-4: the MCP conformance suite for 2026-07-28 passes every scenario that applies to system's server over HTTP", { timeout: 600_000 }, async () => {
   const bin = join(import.meta.dirname, '..', 'node_modules', '@modelcontextprotocol', 'conformance', 'dist', 'index.js')
-  const child = spawn(process.execPath, [bin, 'server', '--url', url, '--spec-version', '2026-07-28', '-o', out], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(process.execPath, [bin, 'server', '--url', url, '--spec-version', '2026-07-28', '-o', out], {
+    env: cli.env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
   let log = ''
   child.stdout.on('data', (d) => (log += d))
   child.stderr.on('data', (d) => (log += d))

@@ -3,10 +3,12 @@
  *   unit        every packages/<package>/tests/*.test.ts except those of the `web` set (they need a headed Chrome: `test:web`) and the `upgrade` file (the `upgrade` check);
  *   smoke       the core smoke set (tagged `smoke`);
  *   smoke-full  every packages/testing/smoke/*.test.ts not tagged `smoke`, `web` or `install-guide`;
- *   web         the Website Worker's tests (tagged `web`).
- * The tags are the only list: a new smoke file is in `smoke-full` unless a tag moves it (scripts/tests/smoke-sets.test.ts).
- * Usage (repository root): node scripts/test-sets.ts <unit|smoke|smoke-full|web>   (prints the files, one per line)
- *                          node scripts/test-sets.ts run <smoke|smoke-full>         (the `smoke` and `smoke:full` scripts: one `node --test` over the set)
+ *   web         the Website Worker's offline tests (tagged `web`);
+ *   upgrade and install-guide  offline release rehearsals (their own tags);
+ *   live        real provider qualification, tagged `live-agents` or `live-web`; never part of `check`.
+ * The tags are the only list: a new smoke file is in `smoke-full` unless a tag moves it (packages/testing/tests/smoke-sets.test.ts).
+ * Usage (repository root): node scripts/test-sets.ts <unit|smoke|smoke-full|web|upgrade|install-guide|live>   (prints the files, one per line)
+ *                          node scripts/test-sets.ts run <smoke|smoke-full|upgrade|install-guide|live>    (one `node --test`; live requires explicit opt-in)
  * Item i-42: the one home of the reporter arguments a check run by `runCheck` gets when `SYSTEM_CHECK_REPORT` is set (spec text on stdout, JUnit XML
  * in that file). They are arguments, never NODE_OPTIONS: a nested `node --test` (every smoke file starts `system` and Hosts) would inherit it.
  */
@@ -21,7 +23,7 @@ export function reporterArgs(env: NodeJS.ProcessEnv = process.env): string[] {
 
 const DATA = 'scripts/test-sets.json'
 export const SMOKE_DIR = 'packages/testing/smoke'
-export type Tags = Record<'smoke' | 'web' | 'install-guide' | 'upgrade', string[]>
+export type Tags = Record<'smoke' | 'web' | 'install-guide' | 'upgrade' | 'live-agents' | 'live-web', string[]>
 
 export const tags = (): Tags => JSON.parse(readFileSync(DATA, 'utf8')) as Tags
 export const testFiles = (dir: string): string[] =>
@@ -45,22 +47,67 @@ export function smokeFull(): string[] {
 export function set(name: string): string[] {
   const t = tags()
   if (name === 'unit') return unit()
-  if (name === 'smoke') return t.smoke
+  if (name === 'smoke' || name === 'web' || name === 'upgrade' || name === 'install-guide') return t[name]
   if (name === 'smoke-full') return smokeFull()
-  if (name === 'web') return t.web
-  throw new Error(`unknown set ${name} (unit, smoke, smoke-full, web)`)
+  if (name === 'live') return [...t['live-agents'], ...t['live-web']]
+  throw new Error(`unknown set ${name} (unit, smoke, smoke-full, web, upgrade, install-guide, live)`)
 }
 
-if (import.meta.main && process.argv[2] === 'run') {
-  const files = set(process.argv[3] ?? '')
-  const r = spawnSync(process.execPath, ['--import', './packages/testing/support/clean-git-env.mjs', '--test', ...reporterArgs(), ...files], {
-    stdio: 'inherit',
-    env: { ...process.env, SYSTEM_NO_BROWSER: '1' },
-  })
-  process.exit(r.status ?? 1)
-} else if (import.meta.main) {
+/** Never let an empty selection trigger Node's default discovery or a missing token turn into green skipped tests. */
+function liveFiles(): string[] {
+  const t = tags()
+  const agents = process.env.SYSTEM_REAL_AGENTS === '1'
+  const web = process.env.SYSTEM_REAL_WEB === '1'
+  if (!agents && !web) throw new Error('test:live requires SYSTEM_REAL_AGENTS=1 or SYSTEM_REAL_WEB=1')
+  if (agents && !process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim()) throw new Error('live agent qualification requires CLAUDE_CODE_OAUTH_TOKEN')
+  return [...(agents ? t['live-agents'] : []), ...(web ? t['live-web'] : [])]
+}
+
+function runnerEnv(name: string): NodeJS.ProcessEnv {
+  if (name === 'upgrade' || name === 'install-guide') {
+    // Each rehearsal supplies a clean HOME. Keep tool locations and cache settings, not provider or CI credentials.
+    const env: NodeJS.ProcessEnv = { SYSTEM_NO_BROWSER: '1' }
+    for (const key of [
+      'PATH',
+      'HOME',
+      'USER',
+      'LOGNAME',
+      'TMPDIR',
+      'LANG',
+      'LC_ALL',
+      'XDG_CACHE_HOME',
+      'XDG_DATA_HOME',
+      'XDG_RUNTIME_DIR',
+      'COREPACK_HOME',
+      'COREPACK_ENABLE_NETWORK',
+      'PNPM_HOME',
+      'PNPM_CONFIG_STORE_DIR',
+      'PNPM_CONFIG_OFFLINE',
+      'npm_config_store_dir',
+      'SYSTEM_REQUIRE_SANDBOX',
+      'SYSTEM_TEST_RELEASE',
+    ])
+      env[key] = process.env[key]
+    return env
+  }
+  if (name === 'live' && process.env.SYSTEM_REAL_WEB === '1') return process.env
+  return { ...process.env, SYSTEM_NO_BROWSER: '1' }
+}
+
+if (import.meta.main) {
   try {
-    for (const file of set(process.argv[2] ?? '')) console.log(file)
+    const run = process.argv[2] === 'run'
+    const name = process.argv[run ? 3 : 2] ?? ''
+    const files = run && name === 'live' ? liveFiles() : set(name)
+    if (run) {
+      if (files.length === 0) throw new Error(`empty test set: ${name}`)
+      const r = spawnSync(process.execPath, ['--import', './packages/testing/support/clean-git-env.mjs', '--test', ...reporterArgs(), ...files], {
+        stdio: 'inherit',
+        env: runnerEnv(name),
+      })
+      process.exit(r.status ?? 1)
+    }
+    for (const file of files) console.log(file)
   } catch (error) {
     console.error((error as Error).message)
     process.exit(2)

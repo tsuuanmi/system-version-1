@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { entryOf } from '../support/cli.ts'
+import { entryOf, fixtureEnv } from '../support/cli.ts'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 
@@ -16,9 +16,7 @@ for (const command of ['init', 'update']) {
     test(`system ${command} ${flag} prints usage and writes nothing`, () => {
       const home = mkdtempSync(join(tmpdir(), 'system-help-'))
       try {
-        const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, SYSTEM_NO_SERVICE: '1' }
-        delete env.DSH_HOME
-        delete env.SYSTEM_INSTALL
+        const env = fixtureEnv(home, { DSH_HOME: undefined, SYSTEM_NO_SERVICE: '1' })
         const ran = spawnSync(process.execPath, [entryOf(repo), command, flag], { env, encoding: 'utf8', timeout: 30_000 })
         assert.equal(ran.status, 0, ran.stderr)
         assert.match(ran.stdout, new RegExp(`^usage: system ${command}`, 'm'))
@@ -35,9 +33,7 @@ for (const flag of ['--version', '-V']) {
   test(`system ${flag} prints the version on one line with no Host`, () => {
     const home = mkdtempSync(join(tmpdir(), 'system-version-'))
     try {
-      const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, SYSTEM_NO_SERVICE: '1' }
-      delete env.DSH_HOME
-      delete env.SYSTEM_INSTALL
+      const env = fixtureEnv(home, { DSH_HOME: undefined, SYSTEM_NO_SERVICE: '1' })
       const ran = spawnSync(process.execPath, [entryOf(repo), flag], { env, encoding: 'utf8', timeout: 30_000 })
       assert.equal(ran.status, 0, ran.stderr)
       assert.match(ran.stdout, /^\d+\.\d+\.\d+\S*( [0-9a-f]{7,40})?\n$/)
@@ -53,9 +49,7 @@ test('system --help and -h with no profile print the usage of the commands and e
   for (const flag of ['--help', '-h']) {
     const home = mkdtempSync(join(tmpdir(), 'system-help-'))
     try {
-      const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, SYSTEM_NO_SERVICE: '1' }
-      delete env.DSH_HOME
-      delete env.SYSTEM_INSTALL
+      const env = fixtureEnv(home, { DSH_HOME: undefined, SYSTEM_NO_SERVICE: '1' })
       const ran = spawnSync(process.execPath, [entryOf(repo), flag], { env, encoding: 'utf8', timeout: 30_000 })
       assert.equal(ran.status, 0, `${flag}: ${ran.stderr}`)
       assert.match(ran.stdout, /^\s+work\b/m)

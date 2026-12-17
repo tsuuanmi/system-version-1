@@ -4,7 +4,7 @@
  * repository. Skipped unless SYSTEM_REAL_AGENTS=1. Uses subscription quota, at
  * the economy tier only.
  *
- *   SYSTEM_REAL_AGENTS=1 node --test packages/testing/smoke/real-agents.test.ts
+ *   SYSTEM_REAL_AGENTS=1 node --test packages/testing/smoke/real-agents.live.ts
  *
  * The Host is the operator's own when one answers (the service); otherwise the
  * test starts `system host` for the profile and stops it after.
@@ -19,7 +19,11 @@ import { gitRaw, gitIn } from '../support/repo.ts'
 
 const enabled = process.env.SYSTEM_REAL_AGENTS === '1'
 /** The operator's own profile: real accounts and tokens. */
-const cli = systemCli('system-real', { SYSTEM_CALLER: 'human' }, process.env.DSH_HOME || join(homedir(), '.dsh'))
+const cli = systemCli(
+  'system-real',
+  { SYSTEM_CALLER: 'human', HOME: homedir(), SYSTEM_OPERATOR_ID: process.env.SYSTEM_OPERATOR_ID, SYSTEM_INSTALL: process.env.SYSTEM_INSTALL },
+  process.env.DSH_HOME || join(homedir(), '.dsh'),
+)
 const gitRepo = mkdtempSync(join(tmpdir(), 'system-real-'))
 
 const system = (args: string[]) => cli.run(args, { timeoutMs: 900_000 })

@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { fixtureEnv } from '../../testing/support/cli.ts'
 
 test('a current release without a bin field leaves the running server serving and names the release on stderr', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'mcp-follow-'))
@@ -19,7 +20,7 @@ test('a current release without a bin field leaves the running server serving an
     symlinkSync(old, current)
     const lib = pathToFileURL(join(import.meta.dirname, '..', 'lib', 'mcp.js')).href
     const script = `import { runMcp } from ${JSON.stringify(lib)}\nprocess.exit(await runMcp([], '/nowhere', async () => { throw new Error('no host') }, { install: ${JSON.stringify(current)}, pollMs: 50 }))`
-    const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], { env: fixtureEnv(dir), stdio: ['pipe', 'pipe', 'pipe'] })
     let stderr = ''
     child.stderr.on('data', (chunk) => (stderr += chunk))
     const answers = createInterface({ input: child.stdout })[Symbol.asyncIterator]()

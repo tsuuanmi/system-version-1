@@ -15,7 +15,7 @@ const canary = join(repo, 'packages', 'runtime-web', 'bin', 'web-canary')
 const cli = systemCli('system-canary')
 const { home } = cli
 const run = (args: string[], env: Record<string, string> = {}) =>
-  spawnSync(process.execPath, [canary, ...args], { env: { ...process.env, ...cli.env, ...env }, encoding: 'utf8', timeout: 60_000 })
+  spawnSync(process.execPath, [canary, ...args], { env: { ...cli.env, ...env }, encoding: 'utf8', timeout: 60_000 })
 
 before(async () => {
   assert.equal(cli.run(['init']).status, 0)

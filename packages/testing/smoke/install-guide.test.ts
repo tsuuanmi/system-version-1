@@ -5,11 +5,13 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { entryOf, repo, systemCli } from '../support/cli.ts'
 import { withFakes } from '../support/fakes.ts'
+import { GIT_ENV, git } from '../support/repo.ts'
 
 const FAKES_ON = withFakes({ workers: ['repo.write', 'develop.implement', 'tier.standard'], verifiers: ['code.required-checks'], effects: ['git.publish'] })
 
@@ -20,22 +22,26 @@ export function pageCommands(markdown: string): string[] {
 
 /** Run the page's commands in a clone of this commit, from an empty HOME; `edit` may break the page first (the negative case). */
 function runPage(edit: (page: string) => string = (page) => page) {
-  const scratch = mkdtempSync('/tmp/inst-')
+  const scratch = mkdtempSync(join(tmpdir(), 'inst-'))
   const page = edit(readFileSync(join(repo, 'docs', 'operations', 'install-and-update.md'), 'utf8'))
   const commands = pageCommands(page)
   assert.ok(commands.length > 0, 'the runbook page has a `sh install` block')
   const home = join(scratch, 'home')
   const clone = join(scratch, 'System')
-  spawnSync('mkdir', ['-p', home])
-  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).stdout.trim()
-  // A clone of the commit under check; the working tree on top of it, so an uncommitted page or script is checked too (the release itself is built from the commit).
-  for (const args of [
-    ['clone', '-q', '--no-checkout', repo, clone],
-    ['-C', clone, 'checkout', '-q', '--detach', head],
-  ])
-    assert.equal(spawnSync('git', args, { encoding: 'utf8' }).status, 0)
-  spawnSync('rsync', ['-a', '--exclude=.git', '--exclude=node_modules', '--exclude=dist', '--exclude=.build*', `${repo}/`, `${clone}/`])
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, SYSTEM_INSTALL: join(home, '.system'), DSH_HOME: join(home, '.dsh'), SYSTEM_NO_SERVICE: '1' }
+  mkdirSync(home)
+  // Clone locally, then overlay the runbook scripts under review. A missing rsync must not silently test stale scripts.
+  git(repo, 'clone', '-q', '--no-checkout', repo, clone)
+  git(clone, 'checkout', '-q', '--detach', git(repo, 'rev-parse', 'HEAD'))
+  cpSync(join(repo, 'scripts'), join(clone, 'scripts'), { recursive: true })
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...GIT_ENV,
+    HOME: home,
+    SYSTEM_INSTALL: join(home, '.system'),
+    DSH_HOME: join(home, '.dsh'),
+    SYSTEM_NO_SERVICE: '1',
+  }
+  delete env.INSTALL_WEB
   delete env.SYSTEM_CODE
   const ran = spawnSync('bash', ['-ec', commands.join('\n')], { cwd: clone, env, encoding: 'utf8', timeout: 600_000 })
   return { scratch, home, env, ran }
@@ -47,7 +53,7 @@ test('the runbook page installs System on an empty HOME and runs one Work to suc
     assert.equal(ran.status, 0, `${ran.stdout}\n${ran.stderr}`)
     const cli = systemCli(
       'system-install',
-      { SYSTEM_OPERATOR_ID: 'tester', SYSTEM_INSTALL: env.SYSTEM_INSTALL!, HOME: home },
+      { ...GIT_ENV, SYSTEM_OPERATOR_ID: 'tester', SYSTEM_INSTALL: env.SYSTEM_INSTALL!, HOME: home, SYSTEM_NO_SERVICE: '1' },
       env.DSH_HOME!,
       entryOf(join(env.SYSTEM_INSTALL!, 'current')),
     )

@@ -90,6 +90,13 @@ test('a change under a selects a, b and c; a change under c selects only c', () 
   assert.deepEqual(listed({ SYSTEM_CHECK_BASE: 'base' }), ['c'])
 })
 
+test('a cross-package rename selects the old package, its dependents and the new package, even when git would quote the path', () => {
+  git('checkout', '--quiet', '-B', 'work', 'base')
+  git('mv', 'packages/b/tests/x.test.ts', 'packages/d/tests/đổi.test.ts')
+  git('commit', '--quiet', '-m', 'move')
+  assert.deepEqual(listed({ SYSTEM_CHECK_BASE: 'base' }), ['b', 'c', 'd'])
+})
+
 test('a change to pnpm-lock.yaml, or an unset base, selects every package', () => {
   change({ 'pnpm-lock.yaml': 'x' })
   assert.deepEqual(listed({ SYSTEM_CHECK_BASE: 'base' }), EVERY)
