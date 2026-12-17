@@ -185,4 +185,4 @@ Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a
 - **The update fetches `main`** — `system update` does not read the release branch from `.system/repository.yaml`
   (`prepareRelease` does); a repository whose release branch has another name is not updated from it.
 - **Probe of another release** — the updater probes the Host of another release by the path of that release's own
-  `lib`, with an N-1 fallback (`loadHostApi` in `src/update-command.ts`) to `lib/process.js` and the `packages/host` directory for a release laid before the Host reshape; the release after this one removes both.
+  `lib` (`loadHostApi` in `src/update-command.ts`). Pre-reshape release layouts are outside the N-1 support window.

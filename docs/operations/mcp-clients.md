@@ -8,7 +8,7 @@ related: [ADR-0035, ADR-0036, ADR-0037, ADR-0039]
 
 # MCP clients
 
-Part of the [runbook](runbook.md). The one home of what a client does with `system mcp`; the README, the
+Part of the [runbook](README.md). The one home of what a client does with `system mcp`; the README, the
 guides and the instructions point here. Decisions keep their facts at decision time
 ([ADR-0035](../decisions/ADR-0035-system-mcp-replaces-itself-and-serves-no-resource-subscriptions.md),
 [ADR-0036](../decisions/ADR-0036-an-approval-may-come-through-system-mcp.md),

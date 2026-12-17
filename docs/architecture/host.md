@@ -373,7 +373,7 @@ attempt to do it.
 ### Running it
 
 `system init` installs the unit ([what `system` does](../../packages/cli/README.md#what-system-does)); the
-[operations runbook](../operations/runbook.md) covers starting, stopping and diagnosis.
+[operations runbook](../operations/README.md) covers starting, stopping and diagnosis.
 
 ## Deferred, with the trigger that reopens each
 

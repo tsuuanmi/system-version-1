@@ -8,7 +8,7 @@ covers: [packages/bundle/system-web-canary.service, packages/bundle/system-web-c
 
 # Accounts and Workers
 
-Part of the [runbook](runbook.md).
+Part of the [runbook](README.md).
 
 ## Changing the profile's config
 

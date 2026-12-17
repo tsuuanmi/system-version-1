@@ -8,7 +8,7 @@ related: [operations/accounts-and-workers, decisions/ADR-0040-a-step-may-run-on-
 
 # Adding a Machine
 
-Part of the [runbook](runbook.md). A **Machine** is another computer a web Account's Chrome and its display run on, reached
+Part of the [runbook](README.md). A **Machine** is another computer a web Account's Chrome and its display run on, reached
 only over `ssh` ([ADR-0040](../decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md)). The Host stays where it is:
 it drives that Chrome over a pipe carried by one `ssh` command, so nothing on the Machine listens on a port and no System
 code runs there. Only a web Account can use a Machine; checks and CLI attempts cannot yet.

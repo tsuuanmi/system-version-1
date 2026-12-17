@@ -8,7 +8,7 @@ covers: [scripts/install.sh, packages/cli/src/bin.ts, packages/install/bin/servi
 
 # Install and update
 
-Part of the [runbook](runbook.md).
+Part of the [runbook](README.md).
 
 ## Install and start
 

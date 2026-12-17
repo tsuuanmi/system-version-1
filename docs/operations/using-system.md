@@ -8,7 +8,7 @@ covers: [packages/cli/src/row.ts, packages/cli/src/client.ts]
 
 # Using System
 
-Part of the [runbook](runbook.md).
+Part of the [runbook](README.md).
 
 ## Following a Work, and detaching
 
@@ -43,9 +43,8 @@ admission, Pass and `bootstrap check`) take the Items from the Host's store only
 `.system/items/`, `status` says in one note that they are not read until `system items migrate` (`force` goes past a gate
 refusal, never past a broken Anchor). `item.new` on a repository with no `.system/items/` migrates it (0 Items) and stores the
 first Item, and is refused naming `system items migrate` when the directory is there. A stored Task or Work keeps working from its own record and Artifacts, never from
-today's Item file or `STATUS.md`. The text below describes the markers of the Item
-list; a file Item holds them as `after`, `released`, `intent`, `workflow` and `branch` fields. A file that
-does not parse is skipped and reported by `system status` as a `note:`. `after` makes the Item Blocked until each named Item is done;
+today's Item file or `STATUS.md`. Item YAML has `after`, `released`, `intent`, `workflow` and `branch` fields; `status` renders them as
+markers. `after` makes the Item Blocked until each named Item is done;
 `status` then reads `todo (blocked by <ids>)`, and a cycle or an ID with no line
 is a problem (`cycle: a -> b -> a`, `unknown id`). `(released: id, id)` beside
 it makes the Item Blocked (`todo (blocked until released: <ids>)`, refused by
@@ -59,8 +58,7 @@ adds that Intent to the Task's `context` (refused when the prefix is not exactly
 one stored `intent@1`). For an Item that comes after Items done by a Work that merges nothing (an `investigate` Item), `task new --item` also adds the Artifacts of those Works' results to `context` and names them in the instructions (`Item <id> (<title>) results: <step>.<output>: <Artifact ID>`), in `after` order, so one Item can merge their reports. `(branch: m/<name>)` beside them (ADR-0021 decision 4) makes
 the Item's Work take its base from and merge into that Batch branch instead of `dev`:
 `task new --item` creates the branch from `origin/dev` when the origin has none, and
-records it in the Task; `status` shows it; any other branch name is refused. The check
-The Host checks every Item write (`item_new`, `item.update`) against `item@1`; no check reads `STATUS.md` or `.system/items/`.
+records it in the Task; `status` shows it; any other branch name is refused. The Host checks every Item write (`item_new`, `item.update`) against `item@1`; no check reads `STATUS.md` or `.system/items/`.
 
 **A milestone** (ADR-0021 decision 4) is opened by the first Item whose line ends `(branch: m/<name>)`: its `task
 new` cuts `m/<name>` from `origin/dev`, and each Work of such an Item runs its `pull_request` checks and merges
@@ -111,26 +109,30 @@ runs, else `.system/checks.yaml`. It is not a Verdict and nothing is recorded; t
 every check ([ADR-0027](../decisions/ADR-0027-a-work-checks-its-merge-with-the-integration-tip.md)
 decision 4).
 
-## The branches of a repository
+## Repository configuration
 
-A repository may have `.system/repository.yaml` naming its branches. Every key is
-optional and an absent file means the defaults, which are what System used before
-the file existed:
+The Host uses the approved `repo-config@1` when a repository has a stored
+configuration. It records the effective checks and their config source in
+the Task's pinned criteria. A pending change to checks, gates or
+`afterInstall` does not replace the approved version. Inspect the approved
+version without changing it:
 
-```yaml
-integrationBranch: dev   # Works merge here; Item files are read from <remote>/<integrationBranch>
-releaseBranch: main      # the operator releases here
-batchPrefix: m/          # a Batch branch is <batchPrefix><name>; ends in "/"
-remote: origin
+```sh
+system repo config show <path> --approved
 ```
 
-An unknown key or an invalid name refuses the command that read it. The file is read
-from the commit the checkout is at (`HEAD`), not from the integration branch, whose
-name it holds. Where this page and the Host's tool summaries say `dev`, `main`, `m/<name>` and
-`origin`, those are the defaults. The code reads the file in one place
-(`packages/work/src/repository.ts`); the shell and plain `.mjs` parts that run before
-the Host (`scripts/hooks/pre-push`, `scripts/secrets-check.sh`, `system update`) still
-spell the defaults.
+Use `system repo add <path>` for a repository without `.system/`. Review the
+draft from its CI and confirm it at a terminal. For an existing repository
+with valid tracked checks, `system repo import <path>` stores the first
+approved version from the fetched integration tip. That does not import old
+Item files; use `system items migrate --repo <path>` separately when needed.
+
+The stored settings name the integration branch, release branch, Batch
+prefix and remote (defaults: `dev`, `main`, `m/` and `origin`). In release N
+an unconfigured repository still falls back to `.system/checks.yaml` and
+optional `.system/repository.yaml`. Once a row is stored, file edits do not
+change it. Keep the files and fallback until the N+1 cutover in
+[ADR-0052](../decisions/ADR-0052-a-repository-needs-no-system-directory.md#the-order).
 
 ## Using System from an agent
 

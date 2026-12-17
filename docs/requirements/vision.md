@@ -35,6 +35,15 @@ workflows, record actual results, repair demonstrated blockers,
 release a pinned version, then iterate based on evidence.
 Continuous architecture updates without real use are not progress.
 
+A stronger model or new harness should replace an execution detail without
+rewriting the Work, its acceptance criteria or its effect history. Evaluate
+each candidate behind an existing seam: run matched work against the old
+path, measure accepted results, operator time and recovery, and retain the
+old path until the new one has evidence and a reversal plan. Prefer a
+standard or reusable tool only where it reduces maintained code or operator
+work without weakening the recorded proof. See
+[ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md).
+
 ## Desired experience
 
 The user delegates an **outcome**, not a list of shell commands or a
