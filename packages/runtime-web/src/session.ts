@@ -338,6 +338,7 @@ export class BrowserSession {
       await this.before
       await this.starting?.catch(() => undefined)
       if (this.current) await this.end(this.current)
+      if (this.disposed) throw new Error(DISPOSED)
     } catch (error) {
       hold.open = false
       if (this.reserved === hold) this.reserved = undefined
