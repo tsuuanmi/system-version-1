@@ -132,6 +132,9 @@ test('invalid content, unknown kinds and the wrong body form are refused, storin
   await refusedWith('unknown-kind', () => artifacts.put(note('x', { schemaVersion: 7 })))
   await refusedWith('invalid-content', () => artifacts.put({ ...note('x'), kind: 'file', content: 'bytes' }))
   await refusedWith('invalid-content', () => artifacts.putBytes({ ...note('x'), data: new Uint8Array([1]), mediaType: 'text/plain' }))
+  const file = { kind: 'file', schemaVersion: 1, data: new Uint8Array([7]), mediaType: 'text/plain', classification: 'public', producer: worker } as const
+  await refusedWith('invalid-content', () => artifacts.putBytes({ ...file, producer: { ...worker, ref: '' } }))
+  await refusedWith('invalid-content', () => artifacts.putBytes({ ...file, mediaType: '' }))
   await refusedWith('too-large', () => artifacts.put(note('x'.repeat(300 * 1024))))
   assert.equal(records.rows.size, 0)
   assert.equal(blobs.objects.size, 0)

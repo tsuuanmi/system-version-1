@@ -696,8 +696,15 @@ test("unassistedRate: System's own reopens, a Gate approval and a running Item a
     ]),
   )
   const running = record('u5', 'running', [admitted(T('20'), 'u-5')])
-  const r = rangeReport([auto, approved, running], { since: '2026-11-20' })
-  assert.deepEqual(r.unassistedRate, { rate: 1, unassisted: 2, ended: 2, assisted: [] })
+  const reverified = record('u12', 'succeeded', [
+    admitted(T('20'), 'u-12'),
+    { type: 'terminal', at: T('20', '00:20:00'), outcome: 'held', hold: 'inconclusive', reason: 'inconclusive', results: {} },
+    reopenedFor(T('20', '00:30:00'), { type: 'host', operatorId: 'host' }, { stepId: 'checks' }),
+    terminal(T('20', '01:00:00'), 'succeeded'),
+  ])
+  const r = rangeReport([auto, approved, running, reverified], { since: '2026-11-20' })
+  assert.deepEqual(r.unassistedRate, { rate: 1, unassisted: 3, ended: 3, assisted: [] })
+  assert.equal(r.reopenRounds.total, 2)
 })
 
 test('unassistedRate: cancel, forced admission, a pinned Worker, a Land Work and a merge no Work made assist', () => {

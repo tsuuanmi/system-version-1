@@ -14,7 +14,7 @@ export type { Failure } from './failures.ts'
 /**
  * meas-1: the acts of a caller or the Operator that assisted a Work (GLOSSARY: Unassisted Item), from its events: a caller's
  * `reopened`, a caller's cancel, a forced admission, a pinned Worker and a Land Work (a Workflow file `integrate.yaml`, or a stored one `land.yaml`). Approving a Gate path
- * or a release (`decided`) and System's own (`automatic`) reopens are not acts.
+ * or a release (`decided`), Workflow retries (`automatic`) and Host reverification (ADR-0028) are not acts.
  */
 export function assistingActs(record: WorkRecord): string[] {
   const acts: string[] = []
@@ -24,7 +24,7 @@ export function assistingActs(record: WorkRecord): string[] {
       if (event.worker) acts.push(`worker ${event.worker}`)
       if (event.source.path && /(^|[\\/])(land|integrate)\.yaml$/.test(event.source.path)) acts.push('land')
     }
-    if (event.type === 'reopened' && event.caller && !event.automatic) acts.push(`reopened ${event.stepId}`)
+    if (event.type === 'reopened' && event.caller && event.caller.type !== 'host' && !event.automatic) acts.push(`reopened ${event.stepId}`)
     if (event.type === 'terminal' && event.outcome === 'cancelled' && event.caller) acts.push('cancelled')
   }
   return acts

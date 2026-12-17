@@ -7,6 +7,7 @@ import { resolve } from 'node:path'
 import { parse as parseYaml, stringify } from 'yaml'
 import type { HostClient } from '@system/host-protocol/client'
 import type { CliIo, Extension } from './cli.ts'
+import { versionBase } from './program.ts'
 
 /** What the operator types to approve a version: the first 7 hex digits of its Artifact ID. */
 const codeOf = (artifact: string): string => artifact.replace(/^sha256:/, '').slice(0, 7)
@@ -96,7 +97,7 @@ export const repoCommand: Extension = ({ program, host, io, select }) => {
         const done = await host.call('repo.config.set', {
           repository: resolve(path),
           config: parseYaml(readFileSync(file, 'utf8')) as never,
-          ...(options.base ? { base: options.base } : {}),
+          ...versionBase(options.base),
         })
         io.out(`${done.artifact} ${done.approved ? 'approved' : `waits for approval (system approve --config ${done.repository})`}\n`)
         return 0

@@ -55,6 +55,15 @@ const occurrenceSchema = z
   })
   .strict()
 
+/** Validate and copy caller-supplied metadata before saving bytes. The blob itself is not copied. */
+export const blobMetadataSchema = z.object({
+  ...envelopeSchema.pick({ kind: true, schemaVersion: true, classification: true, subject: true }).shape,
+  ...occurrenceSchema.omit({ at: true }).shape,
+  inputs: envelopeSchema.shape.inputs.optional(),
+  supersedes: envelopeSchema.shape.lineage.shape.supersedes,
+  mediaType: blobRefSchema.shape.mediaType,
+})
+
 /** The stored record: one key per Artifact ID. */
 export const recordSchema = z
   .object({

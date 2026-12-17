@@ -7,6 +7,7 @@ import { after, test } from 'node:test'
 import { parse } from 'yaml'
 import { repoConfigSchema, type RepoConfigFile } from '@system/work/contract'
 import { bootstrapCheck as checkWith, formatBootstrap } from '../src/bootstrap.ts'
+import { clearConfigs, storeConfig } from '../../testing/support/repo-config.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
 
 const roots: string[] = []
@@ -118,6 +119,21 @@ test("item 3: a repository with no config in the Host's store (or no Host) fails
 test('item 3: the checks are read from the store, not from the files of the repository', async () => {
   const dir = repository({ files: { '.system/checks.yaml': 'garbage: [\n' } })
   assert.deepEqual(await failures(dir), [])
+})
+
+test('bootstrap uses one config for branches and checks, even when the caller reports no row', async (t) => {
+  const dir = repository({ checks: null })
+  t.after(clearConfigs)
+  storeConfig(dir, CHECKS, { settings: 'integrationBranch: trunk\n' })
+  const direct = await checkWith(dir)
+  assert.deepEqual(
+    direct.filter((r) => r.problem).map((r) => r.name),
+    ['dev'],
+  )
+  assert.deepEqual(
+    (await failures(dir)).map((r) => r.name),
+    ['checks', 'guard'],
+  )
 })
 
 test('item 4: every check limited to documentation paths fails the false-green guard', async () => {

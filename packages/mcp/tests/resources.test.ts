@@ -76,12 +76,11 @@ test('work.verifyAgain with oversized state points to a read, not another attemp
   assert.ok(Buffer.byteLength(prefix) <= 32 * 1024)
 })
 
-test('work.submit with oversized state directs the caller to read the admitted Work, not submit it again', async (t) => {
-  const params = { name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } }
-  const response = await request(t, 'tools/call', params, async () => ({
+async function cutWrite(t: TestContext, name: string, args: Record<string, unknown>, result: object) {
+  const response = await request(t, 'tools/call', { name, arguments: args }, async () => ({
     async call(method) {
-      assert.equal(method, params.name)
-      return { id: 'work:admitted', state: { status: 'running', detail: 'x'.repeat(40_000) }, events: [] }
+      assert.equal(method, name)
+      return result
     },
     close() {},
   }))
@@ -90,6 +89,38 @@ test('work.submit with oversized state directs the caller to read the admitted W
   assert.equal(isError, true)
   assert.equal(structuredContent, undefined)
   const marker = (content as { text: string }[])[0]!.text.split('\n').at(-1)!
+  assert.ok(!marker.includes(name), marker)
+  return marker
+}
+
+test('work.submit with oversized state directs the caller to read the admitted Work, not submit it again', async (t) => {
+  const record = { id: 'work:admitted', state: { status: 'running', detail: 'x'.repeat(40_000) }, events: [] }
+  const marker = await cutWrite(t, 'work.submit', { capabilities: ['repo.write'], run: false }, record)
   assert.ok(marker.includes('system work show'), marker)
-  assert.ok(!marker.includes('work.submit'))
+})
+
+test('oversized Item writes direct the caller to the stored Item, not another write', async (t) => {
+  const id = 'i-42'
+  for (const name of ['item.new', 'item.update']) {
+    const item = {
+      ...(name === 'item.new' ? {} : { id }),
+      title: 'Update docs',
+      goal: 'x'.repeat(40_000),
+      anchors: [],
+      files: [],
+      tests: [],
+      doneWhen: [],
+      entryNone: 'docs',
+    }
+    const stored = { path: `store:${id}`, yaml: JSON.stringify({ ...item, id }), id, warnings: [] }
+    const marker = await cutWrite(t, name, { repository: 'project', item }, stored)
+    assert.ok(marker.includes('system items show'), marker)
+  }
+})
+
+test('oversized milestone.merge keeps the Work ID even when the batch list pushes it past the cut', async (t) => {
+  const work = { id: 'work:integration', state: { status: 'running' }, events: [] }
+  const args = { repository: 'project', branch: 'm/docs', workflow: 'id: integration\nversion: 1' }
+  const marker = await cutWrite(t, 'milestone.merge', args, { items: Array.from({ length: 5000 }, (_, i) => `i-${i}`), work })
+  assert.ok(marker.includes('system work show') && marker.includes(work.id), marker)
 })

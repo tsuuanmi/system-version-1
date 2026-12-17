@@ -3,7 +3,7 @@
  * filled once outside the Sandbox. The install is a counting stand-in that builds a pnpm-shaped tree.
  */
 import assert from 'node:assert/strict'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -12,6 +12,7 @@ import { makeRepo } from '../../testing/support/repo.ts'
 import { GIT_TREE_KIND, TASK_KIND, gitTreeSchema, snapshot, taskSchema, type WorkerRequest } from '@system/work'
 import { sandboxPolicy, attemptPolicy } from '../src/index.ts'
 import { cleanup, prepare } from '../src/index.ts'
+import { linkDependencies } from '../src/dependencies.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'system-deps-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -86,6 +87,24 @@ test('two Attempts on one base install no package the second time; their worktre
     await cleanup(first)
     await cleanup(second)
   }
+})
+
+test('concurrent cold installs in the same millisecond build separately and publish one complete entry', async (t) => {
+  const cache = join(root, 'cache-parallel')
+  const work = [repo('lock: shared\n'), repo('lock: shared\n')]
+  t.mock.method(Date, 'now', () => 12345)
+  const ready = Promise.withResolvers<void>()
+  let started = 0
+  const build = async (dir: string) => {
+    if (++started === 2) ready.resolve()
+    await ready.promise
+    await install(dir)
+  }
+  const [first, second] = await Promise.all(work.map((dir) => linkDependencies(dir, { cache, install: build })))
+  assert.ok(first)
+  assert.equal(first, second)
+  assert.equal(readdirSync(cache).length, 1)
+  for (const dir of work) assert.equal(readFileSync(join(dir, 'node_modules', 'left-pad', 'index.js'), 'utf8'), 'built')
 })
 
 test("an Attempt on a commit that is not on the remote's integration branch installs nothing and links no node_modules", async () => {

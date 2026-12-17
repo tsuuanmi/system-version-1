@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Command } from 'commander'
 import { addWorktree, git, readAt, removeWorktree, resolve, toplevel } from '@system/git'
-import { branchRef, CLOCKS, repositoryConfig, settingsOf, withSetup, type RepoConfigFile } from '@system/work/contract'
+import { branchRef, CLOCKS, settingsOf, storedConfig, withSetup, type RepoConfigFile } from '@system/work/contract'
 
 interface BootstrapResult {
   name: string
@@ -45,8 +45,9 @@ export async function bootstrapCheck(
     return problem
   }
 
-  const stored = await options.stored?.(top)
-  const { integrationBranch, remote } = stored ? settingsOf(stored) : await repositoryConfig(top)
+  // A supplied lookup is authoritative even when it found no row.
+  const stored = options.stored ? await options.stored(top) : (await storedConfig(top))?.config
+  const { integrationBranch, remote } = settingsOf(stored ?? {})
   await item('origin', async () => {
     const url = (await git(top, ['remote', 'get-url', remote]).catch(() => '')).trim()
     // ADR-0043: any git host will do; a remote off GitHub is published over git alone.

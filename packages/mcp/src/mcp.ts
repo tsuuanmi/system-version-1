@@ -262,22 +262,29 @@ function boundShow(record: unknown): unknown {
   return trimmed(low)
 }
 
-/** The text of a tool result: itself when within the bound, else its first bytes and a marker line with the full size and the call that returns the rest. */
-function cutText(text: string, tool: string): { text: string; cut: boolean } {
+/** Only reads can be recommended again: a new write can get a fresh commandId. */
+function cutHint(tool: string, result: unknown, read: boolean): string {
+  if (tool === 'artifact.cat') return 'call `artifact.cat` with `offset` and a smaller `maxBytes` to read the rest'
+  if (tool === 'work.show') return 'call `work.events` for the events or run `system work show <id>` for the full record'
+  if (tool === 'work.events') return 'call `work.events` again with `after` set to the last `seq` you read'
+  if (tool === 'work.trace') return 'call `artifact.cat` on the log or check-run IDs, or run `system work trace` in the CLI'
+  if (tool === 'item.new' || tool === 'item.update') return 'the Item was stored; run `system items show <id>` for its current YAML'
+  if (tool === 'milestone.merge') {
+    // The list of Items can push even the admitted Work's ID past the cut.
+    const id = (result as { work?: { id?: unknown } } | null)?.work?.id
+    if (typeof id === 'string' && /^work:[a-z0-9-]{1,36}$/.test(id)) return `read the integration Work with \`system work show ${id}\``
+  }
+  return read ? `call \`${tool}\` again with narrower arguments for the rest` : 'check the stored result before attempting another write'
+}
+
+/** The text of a tool result: itself when within the bound, else its first bytes and a marker line with the full size and how to follow up. */
+function cutText(result: unknown, tool: string, read: boolean): { text: string; cut: boolean } {
+  const text = JSON.stringify(result) ?? 'null'
   const size = Buffer.byteLength(text)
   if (size <= RESULT_BOUND) return { text, cut: false }
   // Leave only an incomplete final code point buffered. A literal U+FFFD belongs to the result.
   const kept = new TextDecoder('utf-8', { ignoreBOM: true }).decode(Buffer.from(text).subarray(0, RESULT_BOUND), { stream: true })
-  const rest =
-    tool === 'artifact.cat'
-      ? 'call `artifact.cat` with `offset` and a smaller `maxBytes` to read the rest'
-      : tool === 'work.show'
-        ? 'call `work.events` for the events or run `system work show <id>` for the full record'
-        : tool === 'work.events'
-          ? 'call `work.events` again with `after` set to the last `seq` you read'
-          : tool === 'work.trace'
-            ? 'call `artifact.cat` on the log or check-run IDs, or run `system work trace` in the CLI'
-            : `call \`${tool}\` again with narrower arguments for the rest`
+  const rest = cutHint(tool, result, read)
   return { text: `${kept}\n[cut: the result is ${size} bytes, the first ${Buffer.byteLength(kept)} are shown; ${rest}]`, cut: true }
 }
 
@@ -779,8 +786,7 @@ export function createMcpServer(
     const work = name === 'work.show' || isWorkRecord(result)
     const shown = work ? boundShow(result) : result
     const method = methods.get(name)
-    // A new call of a Work write would get a fresh commandId, not the record of the first call.
-    const { text, cut } = cutText(JSON.stringify(shown) ?? 'null', work ? 'work.show' : name)
+    const { text, cut } = cutText(shown, work ? 'work.show' : name, method?.read === true)
     if (cut) return { isError: true, content: [{ type: 'text' as const, text }] }
     return {
       content: [{ type: 'text' as const, text }],

@@ -45,6 +45,29 @@ async function system(args: string[], host: HostClient, home?: string) {
   return { code, out, err }
 }
 
+test('Item and config updates distinguish an invalid --base from an omitted or valid one', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'system-base-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'input.yaml')
+  const version = `sha256:${'a'.repeat(64)}`
+  const seen: (string | undefined)[] = []
+  const record = ({ base }: { base?: string }) => {
+    seen.push(base)
+    return { id: 'a-1', warnings: [], artifact: version, approved: true }
+  }
+  const host = fakeHost({ 'item.update': record, 'repo.config.set': record })
+  for (const args of [
+    ['items', 'update', 'a-1'],
+    ['repo', 'config', 'set', '.'],
+  ]) {
+    writeFileSync(file, args[0] === 'items' ? 'id: a-1\n' : 'claimIdleDays: 3\n')
+    await assert.rejects(system([...args, file, '--base', ''], host), /--base/)
+    await system([...args, file], host)
+    await system([...args, file, '--base', version], host)
+  }
+  assert.deepEqual(seen, [undefined, version, undefined, version])
+})
+
 function makeRepo(workflows: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'system-items-test-'))
   // A repository: the Pass reads its tracked files, and a git failure is no longer taken as "no files".

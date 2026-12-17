@@ -8,6 +8,7 @@ import { CONTENT_ID_RE, canonicalJson } from './canonical.ts'
 import {
   MAX_INLINE_BYTES,
   artifactId,
+  blobMetadataSchema,
   idSet,
   recordSchema,
   stricter,
@@ -138,11 +139,11 @@ export class Artifacts {
     const spec = this.spec(input)
     if (!('blob' in spec)) throw new ArtifactError('invalid-content', `kind ${input.kind}@${input.schemaVersion} stores inline content: use put`)
     this.checkRefs(input)
-    // Snapshot provenance before yielding to the attachment store, without cloning the blob.
-    const { data, ...metadata } = input
-    const snapshot = structuredClone(metadata)
-    const saved = await this.blobs.save(data)
-    return this.store(snapshot, { blob: { ...saved, mediaType: snapshot.mediaType } })
+    // Invalid metadata must not leave an orphan attachment: there is no blob garbage collection.
+    const metadata = blobMetadataSchema.safeParse(input)
+    if (!metadata.success) throw new ArtifactError('invalid-content', describeIssues(metadata.error))
+    const saved = await this.blobs.save(input.data)
+    return this.store(metadata.data, { blob: { ...saved, mediaType: metadata.data.mediaType } })
   }
 
   /** The record for an ID, read by ID only. */

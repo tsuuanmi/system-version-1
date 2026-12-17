@@ -48,7 +48,7 @@ schemas, types and `Context.artifacts`. The row is mounted by the [System bundle
 | Call | Result |
 |---|---|
 | `put(input)` | validate inline content, store, return the envelope (the stored one on deduplication) |
-| `putBytes(input)` | save the bytes, then the record |
+| `putBytes(input)` | validate metadata, then save the bytes before the record |
 | `get(id)` | `{ state: 'stored', envelope, occurrences }` or `{ state: 'missing' }`; a copy |
 | `readBytes(id)` | the exact bytes; `invalid-content` if the blob reference does not match the Artifact ID, `unavailable` if the bytes are missing |
 | `content(id, kind)` / `requireContent(id, kind)` | inline content parsed with the kind's schema; `invalid-content` if the stored envelope does not match the ID; `undefined` (or one error) when missing or of another kind |

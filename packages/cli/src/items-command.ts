@@ -6,6 +6,7 @@ import { itemJsonSchema } from '@system/work/contract'
 import { carryItem, carryPass, carrySchedule } from '@system/schedule'
 import type { Extension } from './cli.ts'
 import { collect } from './io.ts'
+import { versionBase } from './program.ts'
 
 export const itemsCommand: Extension = ({ program, host, io, select, home }) => {
   const items = program.command('items').description("carry out Items, and keep them in the Host's store (ADR-0049)")
@@ -95,7 +96,7 @@ export const itemsCommand: Extension = ({ program, host, io, select, home }) => 
       select(async () => {
         const item = parseYaml(readFileSync(file, 'utf8')) as { id?: string }
         if (item.id !== id) throw new Error(`${file} holds Item ${item.id ?? '(no id)'}, not ${id}`)
-        const done = await host.call('item.update', { repository: repo(options.repo), item: item as never, ...(options.base ? { base: options.base } : {}) })
+        const done = await host.call('item.update', { repository: repo(options.repo), item: item as never, ...versionBase(options.base) })
         for (const warning of done.warnings) io.err(`warning: ${warning}\n`)
         io.out(`${done.id}${done.artifact ? ` ${done.artifact}` : ''}\n`)
         return 0

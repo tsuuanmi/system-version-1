@@ -220,14 +220,15 @@ exits or execs with stdout bytes queued.
 
 ### Result bounds
 
-A tool result over 32 KiB (`RESULT_BOUND`) is cut at the bound with a marker line giving its full size and the call
-that returns the rest; the Host and the CLI keep everything. A cut result is an error result (`isError: true`) with the cut text
+A tool result over 32 KiB (`RESULT_BOUND`) is cut at the bound with a marker line giving its full size and how
+to follow up; the Host and the CLI keep everything. A cut result is an error result (`isError: true`) with the cut text
 and no `structuredContent`, which is whole or absent (the SDK client does not check an error result against the `outputSchema`);
 a result within the bound has `structuredContent` and no `isError`. `artifact.cat` through MCP reads 24,000 bytes unless
 `maxBytes` says otherwise, and its `offset` and `maxBytes` read the rest. Any Work record (`work.show`, also as a resource, and the Work writes: `work.submit`, `work.run`, `work.retry`, `work.cancel`, `work.verifyAgain`)
 (`shownResult`) drops its oldest events first and reports `omittedEvents` and a note, and only a record that still does not fit is cut; `work.events` returns them.
-If a Work write still exceeds the bound, the marker points to `system work show <id>` instead of repeating
-the write: a new call gets a fresh `commandId`. The marker for
+Only a read can be suggested again: a new write may get a fresh `commandId`. A cut Work write points to
+`system work show <id>`; for `milestone.merge` the marker includes the integration Work ID even if the list of
+Items fills the result. A cut `item.new` or `item.update` points to `system items show <id>` for the current YAML. The marker for
 `work.events` says to call it again with `after` set to the last `seq` read; for `work.trace`, to read the log or
 check-run IDs with `artifact.cat` or run `system work trace`.
 
@@ -272,7 +273,7 @@ approval tools and their switches in `authority.test.ts`, and the replacement in
   `system workers login --remote`) only where the tool is not listed or the client denies without asking; `credentials.set`
   and cookie logins stay at a terminal.
 - **Resources.** `system://work/<id>`, one per Work, read as the JSON of `work.show` (`application/json`); `system://items/<repo>` and `system://item/<repo>/<id>` as above, listed as resource templates.
-- **Bounded results.** A tool result over 32 KiB ends in a `[cut: ...]` marker naming the call that returns the rest.
+- **Bounded results.** A tool result over 32 KiB ends in a `[cut: ...]` marker with [follow-up guidance](#result-bounds).
 
 -----
 
