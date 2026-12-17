@@ -106,9 +106,19 @@ test('repoconfig-dropfiles: through a real Host, a repository with a .system/che
 }, async () => {
   const { work, bare } = await project({ 'm/file': 'FILE.md' }, { '.system/checks.yaml': stringify({ checks: [{ name: 'ok', run: 'true' }] }) })
   const gh = await github('--bare', bare)
+  // A Worker for the workflow's implement step, so the refusal is the missing config and not a workflow no Worker can run.
   writeFileSync(
     join(home, 'profiles', 'system', 'cordis.patch.yml'),
-    `- id: effects
+    `- id: runtime-cli
+  config:
+    $patch: replace
+    accounts:
+      - ref: claude-code/1
+        runtime: claude-code
+        capabilities: [repo.write, develop.implement, tier.standard]
+        command: ${fakeAgent}
+        tokenRef: CLAUDE_CODE_OAUTH_TOKEN
+- id: effects
   config:
     remote: origin
     base: dev
