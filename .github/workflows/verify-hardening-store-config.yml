@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 7889a63d34c83d456e036310c855fbf4ea6fbf9c
+          ref: 1ec8614e1e51a38ee5ceb8de818edf866e912d59
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -27,8 +27,8 @@ jobs:
           node-version: '24.21.0'
       - name: Verify exact source tree and predecessor
         run: |
-          test "$(git rev-parse HEAD)" = 7889a63d34c83d456e036310c855fbf4ea6fbf9c
-          test "$(git rev-parse HEAD^{tree})" = 344c478aeede8a4fc8d61917a545e7f3a6d25702
+          test "$(git rev-parse HEAD)" = 1ec8614e1e51a38ee5ceb8de818edf866e912d59
+          test "$(git rev-parse HEAD^{tree})" = 8d2ad66e685fac8b6d78093e08f78b6df4aecf81
           git merge-base --is-ancestor 70db08b6106e71638c5943f0813c1f46a6f0c67f HEAD
           if [ '${{ matrix.check }}' = upgrade ]; then
             test "$(git rev-parse origin/main)" = 10e562c2b1298d074409a0f3f22874b96ffbb00b

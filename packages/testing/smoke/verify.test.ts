@@ -989,7 +989,8 @@ describe('verify: stored legacy base', () => {
   after(() => g.close())
 
   test('unchangedEntryTests reads YAML bases and does not read STATUS for stored legacy bases', async () => {
-    // A stored Task from before Item files: its base holds only a STATUS.md line whose Done when names t/d.test.ts. STATUS.md is never read, so no test is named.
+    // Its legacy base holds only a STATUS.md line naming t/d.test.ts. A new admission still requires the approved config.
+    // With that config supplied, STATUS.md is never read and no entry test is named.
     const made = makeRepo({
       tmp: g.home,
       branch: 'dev',
@@ -998,7 +999,7 @@ describe('verify: stored legacy base', () => {
         'STATUS.md': '- [ ] d-1 Do `README.md`: "base" (Done when: `t/d.test.ts`)\n',
       },
     })
-    storeHostConfig(g.cli, made.dir, 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n\nentryTests: [t/]\n')
+    const approvedConfig = storeHostConfig(g.cli, made.dir, 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n\nentryTests: [t/]\n')
     const checksOnly = join(g.home, 'software-engineering-checks.yaml')
     writeFileSync(
       checksOnly,
@@ -1009,14 +1010,19 @@ describe('verify: stored legacy base', () => {
     )
     g.profile('http://127.0.0.1:1')
     await g.cli.stop()
-    const old = await seedTask(g.home, {
+    const legacy = {
       repository: realpathSync(made.dir),
       commit: made.git('rev-parse', 'HEAD'),
       tree: made.git('rev-parse', 'HEAD^{tree}'),
       instructions: 'FAKE:edit Carry out Item d-1 of STATUS.md',
       item: 'd-1',
-    })
+    }
+    const withoutConfig = await seedTask(g.home, legacy)
+    const old = await seedTask(g.home, { ...legacy, context: [approvedConfig] })
     await g.restart()
+    const refused = await g.systemAsync(['work', 'submit', '--workflow', checksOnly, '--input', withoutConfig, '--force'])
+    assert.equal(refused.status, 1, refused.stdout + refused.stderr)
+    assert.match(refused.stderr, /Task repo-config@1 does not match the approved repository config/)
     const ran = await g.systemAsync(['work', 'submit', '--workflow', checksOnly, '--input', old, '--force'])
     assert.equal(ran.status, 0, ran.stdout + ran.stderr)
   })
