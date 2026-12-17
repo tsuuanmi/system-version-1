@@ -186,15 +186,19 @@ export function exitWithin(status: number, options: { graceMs?: number; log: (li
 }
 
 /** Run the Works the previous Host held for an upgrade, then forget the file: it names what to continue once. */
-function continueHeld(options: ServeHostOptions): void {
+export function continueHeld(options: { host: Pick<Host, 'resume'>; home: string; log(line: string): void }): void {
   const file = upgradePath(options.home)
-  let works: string[]
+  let works: unknown
   try {
-    works = (JSON.parse(readFileSync(file, 'utf8')) as { works: string[] }).works
-  } catch {
-    return
+    works = (JSON.parse(readFileSync(file, 'utf8')) as { works?: unknown } | null)?.works
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) return
   } finally {
     rmSync(file, { force: true })
+  }
+  if (!Array.isArray(works) || !works.every((id) => typeof id === 'string' && id.length > 0)) {
+    options.log('ignoring malformed upgrade.json: expected a list of Work IDs in works')
+    return
   }
   const started = options.host.resume(works)
   options.log(

@@ -161,13 +161,16 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
       results.push(record)
       settled.add(item.key)
     }
+    const reportFailure = (id: string, reason: string) => {
+      io.err(`${id} failed: ${reason}\n`)
+      errors.push(`${id}: ${reason}`)
+    }
     /** A read for one Item failed: a Host that is down ends the Pass; any other error fails this Item alone and the Pass goes on. */
     const failItem = (item: ParsedStatusItem, error: unknown) => {
       if (isHostDown(error)) throw error
       const explained = explain(error, home)
       const reason = singleLine(explained instanceof Error ? explained.message : String(explained))
-      io.err(`${item.id} failed: ${reason}\n`)
-      errors.push(`${item.id}: ${reason}`)
+      reportFailure(item.id, reason)
       results.push({ repository: item.repository, item: item.id, works: [], outcome: 'failed', reason, account: null, tokens: 0, cost: null })
       settled.add(item.key)
     }
@@ -175,7 +178,10 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
       const works: string[] = []
       const carried = runAndMaybeRetry(host, item, workId, failedCount, { works, who: me })
       const derived = carried.then(
-        (result) => ({ key: item.key, result }),
+        (result) => {
+          if (result.outcome === 'failed' && result.reason) reportFailure(item.id, singleLine(result.reason))
+          return { key: item.key, result }
+        },
         (error: unknown) => {
           // A Host that is down ends the Pass; any other refusal fails this Item alone and the Pass goes on.
           if (isHostDown(error)) {
@@ -184,8 +190,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
           }
           const explained = explain(error, home)
           const reason = singleLine(explained instanceof Error ? explained.message : String(explained))
-          io.err(`${item.id} failed: ${reason}\n`)
-          errors.push(`${item.id}: ${reason}`)
+          reportFailure(item.id, reason)
           return {
             key: item.key,
             result: { repository: item.repository, item: item.id, works, outcome: 'failed', reason, account: null, tokens: 0, cost: null },
@@ -364,8 +369,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                     skipItem(item, `Item ${item.id} already finished in Work ${typeof work === 'string' ? work : 'unknown'}`)
                     continue
                   }
-                  io.err(`${item.id} failed: ${reason}\n`)
-                  errors.push(`${item.id}: ${reason}`)
+                  reportFailure(item.id, reason)
                   results.push({ repository: item.repository, item: item.id, works: [], outcome: 'failed', reason, account: null, tokens: 0, cost: null })
                   settled.add(item.key)
                   continue

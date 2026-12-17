@@ -443,13 +443,14 @@ export function buildProgram(
     .action((options: { text?: string; file?: string; repo?: string; ref?: string; context: string[]; item?: string; against?: string; force?: boolean }) => {
       select(async () => {
         if (Boolean(options.text) === Boolean(options.file)) throw new Error('give exactly one of --text and --file')
+        if (!options.repo && (options.ref !== undefined || options.against !== undefined)) throw new Error('--ref and --against require --repo')
         const instructions = options.text ?? readFileSync(options.file!, 'utf8')
         const created = await host.call(
           'task.new',
           given({
             instructions,
             repository: options.repo && resolve(options.repo),
-            ref: options.repo ? options.ref : undefined,
+            ref: options.ref,
             context: options.context,
             item: options.item,
             against: options.against,

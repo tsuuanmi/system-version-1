@@ -60,6 +60,9 @@ once and closes it. A refused required slot fails the attempt as a missing one w
 and without `retryable` (provisional; the retry policy is unsettled); a refused optional slot is omitted; a missing or
 empty slot behaves as before. Other platforms are not verified.
 
+Captured files keep their original bytes. Invalid UTF-8 or a NUL byte gives `application/octet-stream`;
+otherwise the type is `application/json` for parseable JSON and `text/plain` for other text.
+
 `Workspace`, `prepare`, `capture`, `cleanup`, `mediaTypeOf` ([workspace.ts](src/workspace.ts)): the attempt
 directory
 (`home/`, read-only `in/`, `out/`, and `work/`, a detached worktree of the input commit), and the dependency cache

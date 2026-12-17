@@ -207,6 +207,7 @@ const code = (e: unknown) => (e instanceof GitError ? e.exitCode : undefined)
  * unreadable); the blob is then read by its id. A path that is not a file (a directory, `cat-file -t` is `tree`) is undefined, not an error.
  */
 export async function readAt(repo: string, rev: string, path: string): Promise<string | undefined> {
+  if (rev === '') return undefined // :path would read the mutable index instead of a revision.
   const oid = await verify(repo, `${rev}:${path}`)
   if (oid === undefined) return undefined
   return (await git(repo, ['cat-file', '-t', oid])).trim() === 'blob' ? git(repo, ['cat-file', 'blob', oid]) : undefined
@@ -220,6 +221,7 @@ export async function readAt(repo: string, rev: string, path: string): Promise<s
  */
 export async function readManyAt(repo: string, rev: string, paths: string[]): Promise<(string | undefined)[]> {
   const out: (string | undefined)[] = paths.map(() => undefined)
+  if (rev === '') return out
   const batched: { path: string; i: number }[] = []
   for (const [i, path] of paths.entries()) {
     if (path.includes('\n') || rev.includes('\n')) out[i] = await readAt(repo, rev, path)
@@ -255,6 +257,7 @@ export async function readManyAt(repo: string, rev: string, paths: string[]): Pr
 
 /** `readAt`, blocking: for a synchronous interface. Like `readAt`, a path that is not a file (a directory) is undefined, not an error. */
 export function readAtSync(repo: string, rev: string, path: string): string | undefined {
+  if (rev === '') return undefined
   const oid = verifySync(repo, `${rev}:${path}`)
   if (oid === undefined) return undefined
   return gitSync(repo, ['cat-file', '-t', oid]).trim() === 'blob' ? gitSync(repo, ['cat-file', 'blob', oid]) : undefined

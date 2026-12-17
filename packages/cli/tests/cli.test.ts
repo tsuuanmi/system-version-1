@@ -74,6 +74,24 @@ test('cat-1: artifact cat reads in parts to the end, and --offset and --max-byte
   await assert.rejects(cat(['--offset', '-1']), /--offset/)
 })
 
+test('task new refuses repository refs without --repo instead of storing an unpinned Task', async () => {
+  const seen: unknown[] = []
+  const host = fakeHost({
+    'task.new': (params) => {
+      seen.push(params)
+      return { task: 'sha256:task' }
+    },
+  })
+  const args = ['task', 'new', '--text', 'x']
+  for (const flag of ['--ref', '--against']) await assert.rejects(system([...args, flag, 'HEAD'], host), /--repo/)
+  await system(args, host)
+  await system([...args, '--repo', '.', '--ref', 'HEAD', '--against', 'HEAD^'], host)
+  assert.deepEqual(seen, [
+    { instructions: 'x', context: [] },
+    { instructions: 'x', context: [], repository: process.cwd(), ref: 'HEAD', against: 'HEAD^' },
+  ])
+})
+
 test('task new prints the Task ID alone on stdout, and the base commit on stderr', async () => {
   const result = await system(['task', 'new', '--text', 'x', '--repo', '.'], fakeHost({ 'task.new': () => ({ task: 'sha256:task', base: 'sha256:base' }) }))
   assert.equal(result.out, 'sha256:task\n')

@@ -279,6 +279,12 @@ test('readAt tells an absent path or rev from a failure', async () => {
     assert.equal(await readAt(dir, base, 'nope.txt'), undefined)
     assert.equal(readAtSync(dir, base, 'nope.txt'), undefined)
     assert.equal(await readAt(dir, 'no-such-rev', 'a.txt'), undefined)
+    // An empty revision must not turn a pinned read into Git's :path index lookup.
+    writeFileSync(join(dir, 'a.txt'), 'staged\n')
+    sh(dir, 'add', 'a.txt')
+    assert.equal(await readAt(dir, '', 'a.txt'), undefined)
+    assert.equal(readAtSync(dir, '', 'a.txt'), undefined)
+    assert.deepEqual(await readManyAt(dir, '', ['a.txt', 'nope.txt']), [undefined, undefined])
     mkdirSync(join(dir, 'sub'))
     writeFileSync(join(dir, 'sub', 'b.txt'), 'two\n')
     sh(dir, 'add', '.')

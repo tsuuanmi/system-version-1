@@ -123,7 +123,9 @@ effect waits for `system work run` or `retry` (verifying again, a verify step's 
 Operator's at a terminal: `system work retry <work> --step <step>`). (A
 Host that stopped itself for new code waits for its attempts first and leaves
 `$DSH_HOME/system/upgrade.json` (mode 0600, written atomically); see
-[Upgrading](releases.md#upgrading).)
+[Upgrading](releases.md#upgrading).) If startup logs `ignoring malformed upgrade.json`,
+the Host discarded the whole list without resuming any Work from it. Normal
+recovery still runs; check `system status` before asking to run a Work again.
 
 The Host serves the operations of the rows mounted in its profile: with the
 `credentials` row disabled, `credentials.*` answers as an unknown method.

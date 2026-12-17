@@ -17,6 +17,7 @@
  * a conversation as its manifest and part files, any other Artifact as its
  * bytes or its JSON content. Each listing names the file's Artifact ID and kind.
  */
+import { isUtf8 } from 'node:buffer'
 import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Artifacts, Envelope } from '@system/artifacts/contract'
@@ -300,6 +301,7 @@ export async function capture(
 }
 
 export function mediaTypeOf(data: Buffer): string {
+  if (!isUtf8(data) || data.includes(0)) return 'application/octet-stream'
   try {
     JSON.parse(data.toString('utf8'))
     return 'application/json'

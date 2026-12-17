@@ -328,6 +328,33 @@ test('stored Pass pins Task and admission on a resumed Claim and retry; two Item
   assert.equal(code, 0)
 })
 
+test('a Pass records why a failed Work was not retried, with the submitted Work still listed', async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'sched-report-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  let report = ''
+  let stderr = ''
+  const host = {
+    async call(method: string, p: { item?: string; data: string }) {
+      if (method === 'status.items') return { source: 'store', items: [{ ...storedItem, awaitsConfirmation: !!p.item }] }
+      if (method === 'work.list') return []
+      if (method === 'workers.list') return { registered: ['a'], accounts: [] }
+      if (method === 'task.new') return { task: 'task:1' }
+      if (method === 'item.claim') return {}
+      if (method === 'work.submit') return { id: 'work:1' }
+      if (method === 'artifact.put') {
+        report = Buffer.from(p.data, 'base64').toString()
+        return { id: 'sha256:report' }
+      }
+      throw new Error(`unexpected method: ${method}`)
+    },
+    wait: async (id: string) => failedWork(id, { item: { id: 'a-1', repository: repo } }),
+  } as unknown as HostClient
+  assert.equal(await carryPass(host, [repo], { home: repo }, { out: ok, err: (s) => (stderr += s) }), 1)
+  assert.match(report, /work:1 \| failed/)
+  assert.match(report, /not retried: Item a-1 waits for a confirmation/)
+  assert.match(stderr, /not retried: Item a-1 waits for a confirmation/)
+})
+
 test('a Pass does not retry a missing, replaced (even confirmed) or separately claimed stored Item', async () => {
   for (const items of [
     [],

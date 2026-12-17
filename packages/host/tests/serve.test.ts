@@ -5,7 +5,7 @@ import { after, test } from 'node:test'
 import { fixture } from '../../testing/support/fixture.ts'
 import type { Services } from '@system/host-protocol/operations'
 import { operatorSocketPath, socketPath } from '@system/host-protocol/socket'
-import { serveHost } from '../src/serve.ts'
+import { continueHeld, serveHost } from '../src/serve.ts'
 
 // A socket path is limited to about 100 bytes, and tmpdir() may be longer.
 const base = mkdtempSync('/tmp/sh-')
@@ -129,6 +129,29 @@ test('a stop whose Host core fails to close never rejects: the failure is logged
   } finally {
     await real.close()
   }
+})
+
+test('a malformed upgrade handoff cannot interrupt startup or resume a partial list of Works', (t) => {
+  const home = fresh()
+  mkdirSync(join(home, 'system'))
+  const resume = t.mock.fn((works: string[]) => works)
+  const file = join(home, 'system', 'upgrade.json')
+  const lines: string[] = []
+  const options = { host: { resume }, home, log: (line: string) => lines.push(line) }
+  for (const data of ['{}', '{"works":"work:a"}', '{"works":["work:a",null]}', '{"works":[""]}', '{']) {
+    writeFileSync(file, data)
+    continueHeld(options)
+    assert.equal(existsSync(file), false)
+    assert.equal(resume.mock.callCount(), 0)
+    assert.ok(lines.pop()?.includes('upgrade.json'))
+  }
+  writeFileSync(file, JSON.stringify({ works: ['work:a'] }))
+  continueHeld(options)
+  continueHeld(options)
+  assert.deepEqual(
+    resume.mock.calls.map((call) => call.arguments),
+    [[['work:a']]],
+  )
 })
 
 for (const stage of ['held', 'write'] as const) {

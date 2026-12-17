@@ -353,8 +353,9 @@ async function attempt(
         const finalResult = parsed.finalResult ? { finalResult: parsed.finalResult } : {}
         if (done.exitCode !== 0 || !parsed.ok) {
           const why = done.signal ? `signal ${done.signal}` : `exit ${done.exitCode}`
-          // The adapter's fields come from the CLI's machine-readable output; only when it gave none is stderr read, at the vendor-text boundary.
-          const fields = parsed.failure ?? vendorFailure(spawned.stderr())
+          // A clean CLI exit with a blocked task is not a provider failure. A warning on stderr must not take its Account out of routing.
+          const blocked = done.exitCode === 0 && parsed.finalResult?.status === 'blocked'
+          const fields = parsed.failure ?? (blocked ? undefined : vendorFailure(spawned.stderr()))
           return {
             failure: `${account.ref} ${why}: ${(parsed.message || spawned.stderr()).slice(0, 500)}`,
             ...(fields ? { fields } : {}),
