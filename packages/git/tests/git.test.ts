@@ -477,6 +477,9 @@ test('batch-1: a worktree with MERGE_HEAD is captured as a commit whose parents 
     const branch = sh(dir, 'rev-parse', 'HEAD')
     sh(dir, 'switch', '-q', '--detach', base)
     await addWorktree(dir, wt, base)
+    // A branch of the same name is not worktree merge state.
+    sh(dir, 'branch', 'MERGE_HEAD', branch)
+    assert.equal((await captureTree(dir, wt, base, 'unchanged')).commit, base)
     sh(wt, 'merge', '--no-commit', '--no-ff', 'm/x')
     const captured = await captureTree(dir, wt, base, 'integrate\n\nItem: x')
     assert.equal(captured.parent, base)

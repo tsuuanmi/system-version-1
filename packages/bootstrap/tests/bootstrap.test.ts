@@ -132,6 +132,8 @@ test('item 4: every check limited to documentation paths fails the false-green g
   // An exclusion cannot select a file, and the verifier skips setup unless it has a real check to run.
   for (const { checks, passes } of [
     { checks: [{ name: 'docs', paths: ['docs/**', '!src/**'] }], passes: false },
+    { checks: [{ name: 'docs', paths: ['packages/*/README.md', 'src/**/*.md'] }], passes: false },
+    { checks: [{ name: 'unit', paths: ['src/**/*.md', 'src/**/*.ts'] }], passes: true },
     { checks: [{ name: 'install' }], passes: false },
     {
       checks: [

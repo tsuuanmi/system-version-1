@@ -5,7 +5,7 @@
  * its worktree ownership and landing are not used.
  */
 import { execFile, execFileSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -186,7 +186,9 @@ export async function captureTree(repository: string, worktree: string, base: st
     }
     const waivers = found.filter(Boolean)
     // sysfix-1: a waiver alone (same tree) is still a change, so it is recorded rather than lost as "no change".
-    const merged = await verify(worktree, 'MERGE_HEAD^{commit}')
+    // A bare revision lookup can resolve a branch or tag named MERGE_HEAD even when no merge is in progress.
+    const mergeHead = (await git(worktree, ['rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD'])).trimEnd()
+    const merged = existsSync(mergeHead) ? await verify(worktree, 'MERGE_HEAD^{commit}') : undefined
     if (tree === baseTree && !waivers.length && !merged) return { repository, commit: base, tree, parent: base }
     const full = waivers.length ? `${message}\n${[...new Set(waivers)].map((w) => `Docs-Unchanged: ${w}`).join('\n')}` : message
     const commit = (await inside(['commit-tree', tree, '-p', base, ...(merged ? ['-p', merged] : []), '-m', full])).trim()

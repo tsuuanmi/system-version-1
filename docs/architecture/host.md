@@ -366,10 +366,11 @@ attempt to do it.
   It does nothing while the `system update` that wrote the record still lives.
 - **Clients.** The thin client retries the connection, and a hello refused as
   upgrading, for 3 s before it says "not running", and a client following a
-  Work opens a closed connection again once. `system mcp` does the same for a
-  call that finds its connection closed by a Host restart: it reconnects (with
-  that retry) and sends the call once more, a `once` write with the `commandId` it made
-  before the first send, so the Host runs it once, an `idempotent` write as it is; a second failure is reported.
+  Work opens a closed connection again once. If the connection closes during a write,
+  the thin client reports the failure without resending it and opens a fresh connection
+  for the next call. On a Host restart, `system mcp` reconnects and repeats a read,
+  a `once` write with its original `commandId`, or an `idempotent` write as it is;
+  a second failure is reported.
   A session keeps `system mcp` for days, so `system mcp` replaces itself
   ([ADR-0035](../decisions/ADR-0035-system-mcp-replaces-itself-and-serves-no-resource-subscriptions.md)):
   it looks at the install's `current` link on every request and every 30 s while idle, and when the link

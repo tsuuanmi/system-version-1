@@ -18,7 +18,7 @@ interface BootstrapResult {
 }
 
 /** A glob that reaches only documentation: `*.md` (any depth) and `docs/**`. */
-const DOCS_ONLY = /^(?:docs\/.*|(?:\*\*\/)?[^/]*\.md)$/
+const docsOnly = (glob: string): boolean => glob.startsWith('docs/') || glob.endsWith('.md')
 
 const message = (error: unknown): string => (error as Error).message
 
@@ -66,7 +66,7 @@ export async function bootstrapCheck(
 
   await item('guard', async () => {
     if (!checks) return `no config to judge`
-    return withSetup(checks).some((c) => !c.setup && (!c.paths || c.paths.some((glob) => !glob.startsWith('!') && !DOCS_ONLY.test(glob))))
+    return withSetup(checks).some((c) => !c.setup && (!c.paths || c.paths.some((glob) => !glob.startsWith('!') && !docsOnly(glob))))
       ? undefined
       : 'no non-setup check includes a path beyond documentation; exclusions do not select files'
   })

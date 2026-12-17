@@ -133,10 +133,11 @@ export async function decide({ failedOnChange, base, runBase, rerunChange, facts
     } else {
       const baseAgain = await runBase(still)
       if (!baseAgain || still.every((name) => baseAgain.has(name))) {
+        const retry = baseAgain ? ', also on a re-run once' : '; the base could not be checked out for the re-run'
         return {
           kind: 'settled',
           verdict: 'inconclusive',
-          reason: `${still.map((name) => `${name}: the base fails it too (base ${base})`).join('; ')}, also on a re-run once; failed on the change: ${firstFailed}; and again: ${failed.join('; ')}`,
+          reason: `${still.map((name) => `${name}: the base fails it too (base ${base})`).join('; ')}${retry}; failed on the change: ${firstFailed}; and again: ${failed.join('; ')}`,
           cause: factsOf && baseAgain && still.every((name) => failsAlike(factsOf(name))) ? 'base-broken' : (await overBound?.()) ? 'load' : 'unstable',
           check: still[0]!,
         }

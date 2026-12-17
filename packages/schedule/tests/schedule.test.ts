@@ -115,7 +115,8 @@ test('the default checker uses systemd-analyze when it is on the PATH, and passe
   try {
     process.env.PATH = dir
     assert.doesNotThrow(() => parseSchedule('kind: items\nrepositories: [/a]\nat: not a calendar\n'))
-    writeFileSync(join(dir, 'systemd-analyze'), '#!/bin/sh\necho "bad: $2" >&2\nexit 1\n', { mode: 0o755 })
+    // The expression must be a positional argument, independent of the checker's option parser.
+    writeFileSync(join(dir, 'systemd-analyze'), '#!/bin/sh\n[ "$1" = calendar ] && [ "$2" = "--" ] || exit 2\necho "bad: $3" >&2\nexit 1\n', { mode: 0o755 })
     assert.throws(() => parseSchedule('kind: items\nrepositories: [/a]\nat: daily\n'), /at: "daily": bad: daily/)
     chmodSync(join(dir, 'systemd-analyze'), 0o644)
     assert.throws(() => parseSchedule('kind: work\nworkflow: research\nquestions: [q]\nat: daily\n'), /at: "daily": .*EACCES/)

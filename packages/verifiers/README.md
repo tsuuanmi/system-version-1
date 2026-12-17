@@ -147,9 +147,10 @@ checks:
 - **One re-run first** (sc-13): before that verdict, the failing checks run once more, on the change and then on the
   base (the base again with its prerequisites), because load, not the change, often fails a check. The change passing
   now gives `pass` (the result carries `flaky: { checks }`, the one encoding the record's readers use; the reason also
-  names the first failure, for people); the base passing now while the change still fails gives `fail`; only a check
-  still failing on both is `inconclusive` (`also on a re-run once`). The evidence holds every run in order: change,
-  base, change, base. When all four runs of every such check have the same exit code and signal, none timed out, and the same
+  names the first failure, for people); the base passing now while the change still fails gives `fail`. A check
+  still failing on both is `inconclusive` (`also on a re-run once`). If the second base checkout is unavailable,
+  the verdict stays `inconclusive` and says so without claiming a second base failure. Evidence holds each
+  completed run in order: change, base, change, base. When all four runs of every such check have the same exit code and signal, none timed out, and the same
   output signature (i-38: the SHA-256 of the last 20 lines of stdout and of stderr, each on its own, with the run's own directories removed; digits are kept (i-140),
   kept in memory and only compared for equality), the verdict is `base-broken`: `failure: { kind: 'check', check, cause:
   'base-broken' }`; any other case is `load` only when a pressure reading (`some avg10` of `/proc/pressure/{cpu,io,memory}`, taken when the checks start and when `decide` decides) is over the Host's `loadPressureMax` (verifiers Config, unset means off), recorded as a `check-load@1` Artifact in the verdict's evidence (the bound, both readings, the one-minute load average, which never decides) and `{ kind: 'load', check }`, else `unstable`: `{ kind: 'check', check, cause: 'unstable' }` (also on a machine with no `/proc/pressure`). The bound is one re-run per verdict. A subject that is the base itself is not run twice. A check

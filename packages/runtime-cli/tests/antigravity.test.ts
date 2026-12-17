@@ -111,6 +111,8 @@ test('parse: a run that ended with denied actions and no response fails naming t
   assert.equal(parsed.ok, false)
   assert.match(parsed.message, /read_file/)
   assert.match(parsed.message, /headless/)
+  assert.deepEqual([parsed.usage?.inputTokens, parsed.usage?.outputTokens, parsed.usage?.cacheReadTokens], [14012, 822, 0])
+  assert.equal(parsed.usageGap, undefined)
 })
 
 test('parse: denied actions with a structured done response are only noted, the run stays ok', () => {
@@ -128,6 +130,10 @@ test('parse: an ERROR result fails with its text and fields: a quota status or e
   const result = (error: string, status = 'ERROR') => JSON.stringify({ event: 'result', result: { status, error } })
   assert.deepEqual([adapter.parse(result('boom')).ok, adapter.parse(result('boom')).message, adapter.parse(result('boom')).failure], [false, 'boom', undefined])
   // The result's own status code is a field; no vendor text is read for it.
+  const failed = adapter.parse(
+    JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'boom', usage: { input_tokens: 20, cache_read_tokens: 5, output_tokens: 7 } } }),
+  )
+  assert.deepEqual([failed.ok, failed.message, failed.usage?.inputTokens, failed.usage?.outputTokens, failed.usageGap], [false, 'boom', 25, 7, undefined])
   assert.deepEqual(adapter.parse(result('anything', 'RESOURCE_EXHAUSTED')).failure, { kind: 'quota', cause: 'RESOURCE_EXHAUSTED' })
   assert.deepEqual(adapter.parse(result('anything', 'UNAUTHENTICATED')).failure, { kind: 'signed-out', cause: 'UNAUTHENTICATED' })
   // Only where the status says nothing is the message read, at the vendor-text boundary.

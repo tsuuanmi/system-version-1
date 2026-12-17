@@ -318,7 +318,15 @@ export function hostClient(remote: Remote): HostClient {
   /** A call of the table: a read goes over the session or the read-only one, a write over the session only. */
   const call = async (method: string, params?: object, options?: { timeout?: number }): Promise<unknown> => {
     if (rows.get(method)?.operator) return onOperatorSocket(method, params ?? {}, options?.timeout)
-    return rows.get(method)?.read ? read(method, params, options?.timeout) : mutate(await link(), method, params ?? {}, options?.timeout)
+    if (rows.get(method)?.read) return read(method, params, options?.timeout)
+    const current = link()
+    try {
+      return await mutate(await current, method, params ?? {}, options?.timeout)
+    } catch (error) {
+      // The write's outcome is unknown. Drop only its closed session; do not replay the write.
+      if (isNotRunning(error) && session === current) session = undefined
+      throw error
+    }
   }
   /** An operation of the Operator's Authority: its own connection to the operator socket, as the caller the CLI computes (a human at a terminal, else an agent, which the Host refuses). */
   const onOperatorSocket = async (method: string, params: object, timeout?: number, who: Caller = caller()): Promise<unknown> => {

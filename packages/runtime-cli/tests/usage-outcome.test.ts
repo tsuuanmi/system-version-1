@@ -30,7 +30,8 @@ test('codex: the CLI reports no cost, so counted turns are partial; a stream wit
   assert.match(none.reason!, /codex/)
 })
 
-test('antigravity: the result usage without cost is partial; a failed run is unavailable', () => {
+test('antigravity: the result usage without cost is partial; a run without counts is unavailable', () => {
   assert.equal(outcome('antigravity', 'stream-done.jsonl').outcome, 'partial')
+  assert.equal(outcome('antigravity', 'stream-denied-read.jsonl').outcome, 'partial')
   assert.equal(outcome('antigravity', 'stream-no-usage.jsonl').outcome, 'unavailable')
 })

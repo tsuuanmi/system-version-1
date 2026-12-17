@@ -86,6 +86,25 @@ test("a write during a Host's upgrade wait is not sent over a read-only connecti
   assert.deepEqual(sent, [])
 })
 
+test('a disconnect during a write does not replay it or poison the next call', async () => {
+  let opened = 0
+  const sent: string[] = []
+  const open = async () => {
+    const connection = ++opened
+    return client(async (method) => {
+      sent.push(method)
+      if (connection === 1) throw new NotRunning('Host closed the connection')
+      return { intent: 'sha256:i' }
+    })
+  }
+  const host = hostClient({ open, err: () => {} })
+  await assert.rejects(host.call('item.claim', { repository: '/r', item: 'i-1' }), NotRunning)
+  assert.deepEqual(sent, ['item.claim'])
+  assert.deepEqual(await host.call('intent.new', { title: 'T', body: 'B' }), { intent: 'sha256:i' })
+  assert.equal(opened, 2)
+  assert.deepEqual(sent, ['item.claim', 'intent.new'])
+})
+
 test('a write carries a fresh commandId, and a repeat after NotAnswering carries the same one', async () => {
   const ids: string[] = []
   let calls = 0
