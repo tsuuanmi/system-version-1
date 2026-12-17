@@ -40,7 +40,7 @@ export type {
   EffectPort,
 } from './registry.ts'
 export { callerSchema, fold, TERMINAL, type WorkEvent } from './record.ts'
-export { ITEM_ID, ITEM_KIND, itemSchema, newItemSchema, type ItemFile } from './item.ts'
+export { ITEM_ID, ITEM_KIND, itemJsonSchema, itemSchema, newItemSchema, type ItemFile } from './item.ts'
 export { WorkError, AnchorError, ItemFinishedError } from './errors.ts'
 export { WorkflowError } from './workflow.ts'
 export { pin, fetchOrigin } from './git.ts'

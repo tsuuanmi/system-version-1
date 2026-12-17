@@ -3,22 +3,30 @@
  * profile: it reads git and the checks file of the working directory, so a throwaway DSH home with nothing in it is enough.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, test } from 'node:test'
+import { after, before, test } from 'node:test'
+import { hostClient, openCurrent } from '@system/host-protocol/client'
 import { systemCli } from '../support/cli.ts'
 import { gitIn } from '../support/repo.ts'
 
-const cli = systemCli('system-preflight')
+const cli = systemCli('system-preflight', { SYSTEM_OPERATOR_ID: 'tester' })
+const host = hostClient({ open: (who, opts) => openCurrent(cli.home, who, opts), err: () => undefined })
 const dir = mkdtempSync(join(tmpdir(), 'preflight-smoke-'))
-after(() => {
+before(async () => {
+  assert.equal(cli.run(['init']).status, 0)
+  await cli.start()
+})
+after(async () => {
+  await cli.stop()
   rmSync(cli.home, { recursive: true, force: true })
   rmSync(dir, { recursive: true, force: true })
 })
 const git = (...args: string[]) => gitIn(dir, args)
 /** The command runs in the current working directory, so the fixture is the child's cwd. */
 const run = (...args: string[]) => cli.run(['checks', 'preflight', ...args], { cwd: dir })
+const runIn = (cwd: string, env: Record<string, string>, ...args: string[]) => cli.run(['checks', 'preflight', ...args], { cwd, env })
 
 test('checks preflight runs the Preflight checks that the changed files select, in the working directory', () => {
   git('init', '-q', '-b', 'dev')
@@ -74,4 +82,46 @@ test('checks preflight runs the Preflight checks that the changed files select, 
   const committed = run()
   assert.equal(committed.status, 1, committed.stdout + committed.stderr)
   assert.match(committed.stdout, /lintish: fail/)
+})
+
+test("repoconfig-worker: preflight in a checkout with no .system/ runs the Preflight checks of the repository's approved config", async () => {
+  const project = realpathSync(mkdtempSync(join(cli.home, 'nosystem-')))
+  const g = (...args: string[]) => gitIn(project, args)
+  g('init', '-q', '-b', 'dev')
+  mkdirSync(join(project, 'src'))
+  writeFileSync(join(project, 'src', 'a.txt'), 'fine\n')
+  g('add', '-A')
+  g('commit', '-q', '-m', 'base')
+  assert.equal(existsSync(join(project, '.system')), false)
+  const config = {
+    checks: [
+      { name: 'lintish', preflight: true, run: '! grep -q BAD src/a.txt', paths: ['src/**'] },
+      { name: 'heavy', run: 'false' },
+    ],
+  }
+  const set = await host.call('repo.config.set', { repository: project, config: config as never })
+  assert.equal(set.approved, false)
+  const code = set.artifact.slice('sha256:'.length, 'sha256:'.length + 7)
+  const approved = cli.run(['approve', '--config', project], { terminal: true, input: `${code}\n` })
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr)
+  writeFileSync(join(project, 'src', 'a.txt'), 'BAD\n')
+
+  // Asked of the Host: the approved config of the repository, no file in the checkout.
+  const viaHost = runIn(project, {}, '--base', 'dev')
+  assert.equal(viaHost.status, 1, viaHost.stdout + viaHost.stderr)
+  assert.match(viaHost.stdout, /lintish: fail/)
+  assert.doesNotMatch(viaHost.stdout, /heavy/)
+
+  // A Worker's SYSTEM_CHECKS names the file of its Task's pinned config, and wins over the Host (the Host would fail it; the file has no check).
+  const pinned = join(cli.home, 'pinned.json')
+  writeFileSync(pinned, JSON.stringify({ checks: [{ name: 'pinned', preflight: true, run: 'true' }] }))
+  const viaFile = runIn(project, { SYSTEM_CHECKS: pinned }, '--base', 'dev')
+  assert.equal(viaFile.status, 0, viaFile.stdout + viaFile.stderr)
+  assert.match(viaFile.stdout, /pinned: ok/)
+})
+
+test('repoconfig-worker: system items schema prints the generated item@1 schema that packages/work/schema holds', () => {
+  const printed = cli.run(['items', 'schema'])
+  assert.equal(printed.status, 0, printed.stderr)
+  assert.equal(printed.stdout, readFileSync(join(import.meta.dirname, '..', '..', 'work', 'schema', 'item.schema.json'), 'utf8'))
 })

@@ -126,6 +126,17 @@ test("repoconfig-store: through a real Host, repo import stores a repository's c
   assert.equal(after.pending, false)
   const history = after.versions
   assert.equal(history, 5)
+
+  // ADR-0052 decision 6: a Task of the repository pins the approved version (not a waiting one) into its context, for the Worker to read.
+  const waitingSet = await host.call('repo.config.set', {
+    repository: project,
+    config: { ...(after.config as Record<string, unknown>), checks: [{ name: 'later', run: 'true' }] } as never,
+    base: after.artifact,
+  })
+  assert.equal(waitingSet.approved, false)
+  const task = await host.call('task.new', { instructions: 'x', repository: project })
+  const content = JSON.parse(cli.run(['artifact', 'show', task.task]).stdout) as { envelope: { content: { context?: string[] } } }
+  assert.deepEqual(content.envelope.content.context, [after.artifact])
 })
 
 test('repoconfig-store: repo import refuses a repository with no checks file, and repo add drafts from the CI workflows and stores it on a typed confirmation', async () => {

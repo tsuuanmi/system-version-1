@@ -26,7 +26,7 @@ import { repoRef } from './refs.ts'
 import { OperatorRecords, recordKind, registerRecordKinds } from './operator-records.ts'
 import { hasItemsDirAt, readStatus, readTipItemFiles, type ClaimTable, type GateOptions } from './gate.ts'
 import { REPOSITORY_FILE } from './repository.ts'
-import { installRepoConfigSource } from './repo-config-source.ts'
+import { installRepoConfigSource, storedConfig } from './repo-config-source.ts'
 import { CHECKS_FILE } from './checks-file.ts'
 import { draftChecks } from './draft-checks.ts'
 import {
@@ -748,6 +748,9 @@ export class WorkService {
       })
       context = [...context, stored.id]
     }
+    // ADR-0052 decision 6: the repository's approved `repo-config@1` travels with the Task, so the Worker reads its checks beside its worktree, not from the checkout.
+    const approvedConfig = repository ? (await storedConfig(repository))?.approved?.artifact : undefined
+    if (approvedConfig && !context.includes(approvedConfig)) context = [...context, approvedConfig]
     for (const c of carried) for (const [, id] of c.results) if (!context.includes(id)) context = [...context, id]
     if (intent && !context.includes(intent)) context = [...context, intent]
     const task = await this.artifacts.put({

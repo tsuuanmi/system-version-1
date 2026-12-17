@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { Artifacts } from '@system/artifacts/contract'
-import { ITEM_KIND, itemSchema } from '@system/work/contract'
+import { ITEM_KIND, REPO_CONFIG_KIND, itemSchema, repoConfigSchema } from '@system/work/contract'
 import { memoryArtifacts, memoryWorkTable } from '../../testing/support/memory.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git, gitRaw, makeRepo } from '../../testing/support/repo.ts'
@@ -53,7 +53,13 @@ after(() => rmSync(root, { recursive: true, force: true }))
 const CITATION_CHECK_KIND = { kind: 'citation-check', schemaVersion: 1 } as const
 const citationCheckSchema = { safeParse: (data: unknown) => ({ success: true, data }) } as never
 
-const memory = () => memoryArtifacts({ ...TASK_KIND, content: taskSchema }, { ...GIT_TREE_KIND, content: gitTreeSchema }, { ...ITEM_KIND, content: itemSchema })
+const memory = () =>
+  memoryArtifacts(
+    { ...TASK_KIND, content: taskSchema },
+    { ...GIT_TREE_KIND, content: gitTreeSchema },
+    { ...ITEM_KIND, content: itemSchema },
+    { ...REPO_CONFIG_KIND, content: repoConfigSchema },
+  )
 function repo(): string {
   return makeRepo({ tmp: root, files: { 'README.md': 'base\n' } }).dir
 }
@@ -70,14 +76,25 @@ function account(runtime: 'claude-code' | 'codex', extra: Partial<Account> = {})
   }
 }
 
-async function task(artifacts: Artifacts, instructions: string, repository?: string, item?: string, itemFile?: Record<string, unknown>): Promise<string> {
+async function task(
+  artifacts: Artifacts,
+  instructions: string,
+  repository?: string,
+  item?: string,
+  itemFile?: Record<string, unknown>,
+  pinned?: Record<string, unknown>,
+): Promise<string> {
   const producer = { type: 'operator' as const, ref: 'tester' }
   let base: string | undefined
   if (repository) {
     const tree = await snapshot(repository)
     base = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
   }
-  const context = itemFile ? [(await artifacts.put({ ...ITEM_KIND, content: itemFile, classification: 'local-private', producer })).id] : []
+  const context = [
+    ...(itemFile ? [(await artifacts.put({ ...ITEM_KIND, content: itemFile, classification: 'local-private', producer })).id] : []),
+    // ADR-0052 decision 6: the approved `repo-config@1` the Host pinned into the Task
+    ...(pinned ? [(await artifacts.put({ ...REPO_CONFIG_KIND, content: pinned, classification: 'local-private', producer })).id] : []),
+  ]
   return (
     await artifacts.put({
       ...TASK_KIND,
@@ -450,27 +467,31 @@ test('a repo.write attempt may not start background jobs or monitors, and is tol
   }
 })
 
-test('a repo.write attempt in a repository with .system/checks.yaml is told to run the checks for its paths', async () => {
+test('a repo.write attempt whose Task pins checks is told to run them for its paths, whatever the checkout holds, and gets SYSTEM_CHECKS', async () => {
   const { artifacts } = memory()
-  const withChecks = repo()
-  mkdirSync(join(withChecks, '.system'))
-  writeFileSync(join(withChecks, '.system', 'checks.yaml'), 'checks: []\n')
-  git(withChecks, 'add', '.')
-  git(withChecks, 'commit', '--quiet', '-m', 'checks')
-  const told = async (repository: string, capabilities: string[], name: string) => {
-    const req = { ...request({ task: await task(artifacts, 'do it', repository) }, ['change']), capabilities }
+  const withFile = repo()
+  mkdirSync(join(withFile, '.system'))
+  writeFileSync(join(withFile, '.system', 'checks.yaml'), 'checks: []\n')
+  git(withFile, 'add', '.')
+  git(withFile, 'commit', '--quiet', '-m', 'checks')
+  const told = async (repository: string, capabilities: string[], name: string, pinned?: Record<string, unknown>) => {
+    const req = { ...request({ task: await task(artifacts, 'do it', repository, undefined, undefined, pinned) }, ['change']), capabilities }
     const ws = await prepare(artifacts, req, join(root, name), undefined, reopen)
     try {
       const text = prompt(ws, req)
-      if (text.includes('`.system/checks.yaml`')) assert.match(text, /focused tests.*build.*typecheck/s)
-      return text.includes('`.system/checks.yaml`')
+      if (text.includes('the Host pinned')) assert.match(text, /focused tests.*build.*typecheck/s)
+      if (pinned && capabilities.includes('repo.write')) assert.equal(JSON.parse(readFileSync(ws.checks!, 'utf8')).checks[0].name, 'unit')
+      else assert.equal(ws.checks === undefined, !pinned)
+      return text.includes('the Host pinned')
     } finally {
       await cleanup(ws)
     }
   }
-  assert.equal(await told(withChecks, ['repo.write'], 'ws-checks'), true)
+  const pinned = { checks: [{ name: 'unit', run: 'true' }] }
+  assert.equal(await told(repo(), ['repo.write'], 'ws-checks', pinned), true, 'a repository with no .system/')
+  assert.equal(await told(withFile, ['repo.write'], 'ws-file'), false, 'a file in the checkout is not the Task')
   assert.equal(await told(repo(), ['repo.write'], 'ws-none'), false)
-  assert.equal(await told(withChecks, ['research'], 'ws-research'), false)
+  assert.equal(await told(repo(), ['research'], 'ws-research', pinned), false)
 })
 
 test('the prompt of a repo.write attempt names no fixed time cap for a command', async () => {

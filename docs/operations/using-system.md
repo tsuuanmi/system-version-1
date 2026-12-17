@@ -103,10 +103,11 @@ stderr). `task new --item` is refused when the repository has no such Item; it a
 
 ## Preflight
 
-`system checks preflight [--base <ref>]` runs, in the current directory and with
-no Host, the checks marked `preflight: true` in `.system/checks.yaml` that
-their `paths` select for the files changed against the base, and exits 1 if one
-fails. It is not a Verdict and nothing is recorded; the checks step still runs
+`system checks preflight [--base <ref>]` runs, in the current directory, the checks
+marked `preflight: true` that their `paths` select for the files changed against the base, and exits 1 if one
+fails. The checks are the file `SYSTEM_CHECKS` names (an Attempt's Task pins
+them), else the repository's approved config in the Host's store when a Host
+runs, else `.system/checks.yaml`. It is not a Verdict and nothing is recorded; the checks step still runs
 every check ([ADR-0027](../decisions/ADR-0027-a-work-checks-its-merge-with-the-integration-tip.md)
 decision 4).
 

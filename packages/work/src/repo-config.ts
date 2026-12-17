@@ -52,6 +52,8 @@ export interface RepoConfigView {
   pending: boolean
   versions: number
   config: RepoConfigFile
+  /** The config of `approved`: what the pinned checks, gates and `afterInstall` are read from (the Worker's Preflight, ADR-0052 decision 6). */
+  approvedConfig?: RepoConfigFile
 }
 
 type Producer = { type: 'operator'; ref: string }
@@ -96,6 +98,7 @@ export class RepoConfigStore {
       pending: row.approved !== row.artifact,
       versions: row.versions.length,
       config: this.content(row.artifact),
+      ...(row.approved ? { approvedConfig: this.content(row.approved) } : {}),
     }
   }
 

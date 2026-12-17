@@ -27,6 +27,8 @@ function machine(
     unitFailed?: boolean
     /** The status of `git show <commit>:.system/checks.yaml` (a failed read), when not 0. */
     checksShow?: number
+    /** What the running Host's `repo config show --approved` prints (the approved `repo-config@1` as YAML), or a failure (no Host, an older release, no row). */
+    stored?: string | 'unavailable'
     unregistered?: string[]
     /** What `<home>/.claude/skills/item-line` is before the update: a link to this target, or a directory. */
     skillLink?: string
@@ -120,6 +122,8 @@ function machine(
         return { status: 0, stdout: '' }
       }
       if (args[0] === 'task') return { status: 0, stdout: 'sha256:task\n' }
+      if (args[0] === 'repo' && args[1] === 'config')
+        return options.stored === undefined || options.stored === 'unavailable' ? { status: 1, stdout: '' } : { status: 0, stdout: options.stored }
       if (args.includes('show') && args.some((a) => a.endsWith(':checks.yaml') || a.includes('.system/checks.yaml'))) {
         if (options.checksShow) return { status: options.checksShow, stdout: '' }
         return options.afterInstall
@@ -185,6 +189,8 @@ test('a new commit of main is built, checked by a System Work on that commit, th
     '/cli/bin/system task new --text',
     '/cli/bin/system work submit --workflow',
     '/cli/bin/system work show work:checked',
+    // afterInstall is asked of the running Host first (ADR-0052 Q1); this machine's Host has no row, so the file at the commit answers.
+    '/cli/bin/system repo config show',
     'git -C /i/source show',
   ])
   assert.ok(m.ran.some((line) => line.includes(`--repo /i/source --ref ${SHA}`)))
@@ -565,6 +571,24 @@ test("upgrade: a failed read of the commit's checks.yaml stops the update and le
   assert.equal(m.links.get('/i/current'), `releases/${OLD}`)
   assert.ok(!m.written.has('/i/install-check.yaml') && !m.written.has('/i/bin/system') && !pendingIn(m.written))
   assert.ok(m.log.some((l) => l.includes('checks.yaml') && l.includes('128')))
+})
+
+test("update reads afterInstall checks from the running Host's repo-config@1", async () => {
+  const stored = 'checks:\n  - name: x\n    run: "true"\nafterInstall:\n  - name: answers\n    run: system ping\n'
+  const m = machine({ current: OLD, stored, checksShow: 128 })
+  assert.equal(await update(m.deps), 0)
+  assert.ok(m.ran.some((line) => line.includes('repo config show') && line.includes('--approved')))
+  assert.ok(
+    m.ran.some((line) => line.includes('work submit --workflow /i/install-check.yaml')),
+    'the stored afterInstall ran',
+  )
+  // a stored config without afterInstall: nothing more is run, though the file at the commit lists some
+  const none = machine({ current: OLD, stored: 'checks:\n  - name: x\n    run: "true"\n', afterInstall: true })
+  assert.equal(await update(none.deps), 0)
+  assert.ok(!none.ran.some((line) => line.includes('install-check')))
+  // a first install reads no checks at all (ADR-0052 Q1): no store, and a commit with no file
+  const first = machine({ checksShow: 128 })
+  assert.equal(await update(first.deps), 0)
 })
 
 test('a passing afterInstall check leaves the new release current, with its Work named', async () => {

@@ -1,12 +1,11 @@
 /** The prompt of one CLI attempt: the step, its instructions, the inputs and context the Workspace lists, and where the outputs go. */
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { treeSlot, type Workspace } from '@system/attempt'
 import type { WorkerRequest } from '@system/work'
 import { writesRepository } from '@system/work/contract'
 
 const CHECKS_LINE =
-  'Before you finish, run focused tests (the tests of the files you changed and the tests you wrote), build and typecheck, the way `.system/checks.yaml` runs them, and fix your change until they pass. Leave the full test suite and the other checks to the checks step. If a check cannot pass for a reason outside your change, say so in your final message.'
+  'Before you finish, run focused tests (the tests of the files you changed and the tests you wrote), build and typecheck, the way the checks the Host pinned for this Task (`SYSTEM_CHECKS` names their file) run them, and fix your change until they pass. Leave the full test suite and the other checks to the checks step. If a check cannot pass for a reason outside your change, say so in your final message.'
 
 export function prompt(ws: Workspace, request: WorkerRequest): string {
   const tree = treeSlot(ws, request)
@@ -51,7 +50,7 @@ export function prompt(ws: Workspace, request: WorkerRequest): string {
     ...(writesRepository(request.capabilities)
       ? [
           'Run each command in the foreground and wait for it, however long it takes while it keeps printing; do not start background jobs or monitors.',
-          ...(ws.base && existsSync(join(ws.work, '.system', 'checks.yaml')) ? [CHECKS_LINE] : []),
+          ...(ws.base && ws.checks ? [CHECKS_LINE] : []),
         ]
       : []),
   ].join('\n')

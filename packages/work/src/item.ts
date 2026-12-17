@@ -1,7 +1,7 @@
 /**
  * `item@1` (ADR-0033 decision 2): the schema of an Item file, `.system/items/<id>.yaml`. The file's location is its
  * repository, and its state (todo, doing, done) is computed from Works, so neither is a field. Its JSON Schema 2020-12
- * is committed as `.system/item.schema.json`, written by `bin/item-schema.ts` and kept equal by `tests/item.test.ts`.
+ * is generated into `schema/item.schema.json` (and `.system/item.schema.json` until release N+1), written by `bin/item-schema.ts` and kept equal by `tests/item.test.ts`.
  */
 import { z } from 'zod'
 
@@ -59,7 +59,7 @@ export const newItemSchema = z
   .refine(hasOneEntry, exactlyOneEntry)
 export type ItemFile = z.infer<typeof itemSchema>
 
-/** The JSON Schema 2020-12 of `itemSchema`, as `.system/item.schema.json` commits it. */
+/** The JSON Schema 2020-12 of `itemSchema`, as `schema/item.schema.json` holds it. */
 export const itemJsonSchema = (): Record<string, unknown> => z.toJSONSchema(itemSchema, { io: 'input' }) as Record<string, unknown>
 
 /** An Item as the status reads it from an Item file: neutral of the file schema. */

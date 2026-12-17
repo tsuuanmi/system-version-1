@@ -1,4 +1,4 @@
-# Repository maintain (operator, 2026-11-09). One Worker of the best tier looks at one repository from three angles, picks what is worth doing and does it; it replaced the several Workers after the trial (ADR-0044 decision 6, PLAN.md). The repository's required checks verify it and System merges it into its base like any change. For any repository that can use System (.system/checks.yaml).
+# Repository maintain (operator, 2026-11-09). One Worker of the best tier looks at one repository from three angles, picks what is worth doing and does it; it replaced the several Workers after the trial (ADR-0044 decision 6, PLAN.md). The repository's required checks verify it and System merges it into its base like any change. For any repository that can use System (one with a config in the Host's store).
 schema: system.workflow/v1
 id: maintain
 version: 8
@@ -30,7 +30,7 @@ steps:
       valuable changes, one pull request's worth, and nothing else. Behaviour
       must stay the same: where you remove code, the tests that remain must
       still pass. Update the docs a change makes stale, in the same change.
-      If the repository has .system/checks.yaml with Preflight checks (`preflight: true`), before you finish run
+      If the repository's checks (the Host pins them into your Task; `SYSTEM_CHECKS` names their file) have Preflight checks (`preflight: true`), before you finish run
       `system checks preflight --base <base>`, where
       <base> is the commit the workspace lists as "the working directory starts
       from commit X" (the Task's base, or the new tip on a reopen), and fix the

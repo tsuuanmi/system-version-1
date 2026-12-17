@@ -85,6 +85,17 @@ export async function main(args: string[], home: string, runMcp?: RunMcp, extens
     },
     readSecret,
     confirmHuman,
+    // `checks preflight` asks a Host once, without waiting: with none running (a Worker in the Sandbox) it reads the checkout's file.
+    storedConfig: async (top: string) => {
+      try {
+        const shown = await hostClient({ open: (who, opts) => open(who, { ...opts, retry: 0 }), err: () => undefined }).call('repo.config.show', {
+          repository: top,
+        })
+        return shown.approvedConfig as Record<string, unknown> | undefined
+      } catch {
+        return undefined
+      }
+    },
   }
   buildProgram(
     hostClient({ open, err, reconnectMs: testMs('SYSTEM_WAIT_RECONNECT_MS'), retryMs: testMs('SYSTEM_WAIT_RETRY_MS'), away: () => hostAway(home) }),

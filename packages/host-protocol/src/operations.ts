@@ -80,7 +80,15 @@ export interface Services {
   /** `repo.add`: the config drafted from the repository's CI workflows; stores nothing. */
   repoDraft(repository: string): Promise<{ repository: string; exists: boolean; draft?: string; config?: RepoConfigFile; notes: string[] }>
   /** `repo.config.show`. */
-  repoShow(repository: string): Promise<{ repository: string; artifact: string; approved?: string; pending: boolean; versions: number; config: RepoConfigFile }>
+  repoShow(repository: string): Promise<{
+    repository: string
+    artifact: string
+    approved?: string
+    pending: boolean
+    versions: number
+    config: RepoConfigFile
+    approvedConfig?: RepoConfigFile
+  }>
   /** `repo.config.set`: a new version, compare-and-set on `base`. */
   repoSet(
     repository: string,
@@ -768,7 +776,7 @@ export function operations(services: Services) {
         config: anObject,
       }),
       summary:
-        "A repository's config in the Host's store: `{ repository, artifact, approved?, pending, versions, config }`. `artifact` is the current `repo-config@1` version (give it to `repo.config.set` as `base`); `approved` the newest version whose `checks`, `gates` and `afterInstall` the operator approved; `pending` is true while the current version waits for `system approve --config`. Refused for a repository with no row.",
+        "A repository's config in the Host's store: `{ repository, artifact, approved?, pending, versions, config }`. `artifact` is the current `repo-config@1` version (give it to `repo.config.set` as `base`); `approved` the newest version whose `checks`, `gates` and `afterInstall` the operator approved, `approvedConfig` its config; `pending` is true while the current version waits for `system approve --config`. Refused for a repository with no row.",
       params: z.object({ repository: z.string().min(1) }).strict(),
       handler: (_host, p) => services.repoShow(p.repository),
     }),

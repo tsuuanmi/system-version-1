@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { itemJsonSchema } from '@system/work/contract'
 import { carryItem, carryPass, carrySchedule } from '@system/schedule'
 import type { Extension } from './cli.ts'
 import { collect } from './io.ts'
@@ -36,6 +37,15 @@ export const itemsCommand: Extension = ({ program, host, io, select, home }) => 
       })
     })
   const repo = (path: string): string => resolve(path)
+  items
+    .command('schema')
+    .description('print the JSON Schema of item@1 (for editors; the same text as packages/work/schema/item.schema.json); needs no Host')
+    .action(() => {
+      select(async () => {
+        io.out(`${JSON.stringify(itemJsonSchema(), null, 2)}\n`)
+        return 0
+      })
+    })
   items
     .command('migrate')
     .description(

@@ -88,8 +88,9 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   (`systemctl --user is-failed system`): once the unit has failed it does not
   wait on, but switches `current` back at once, runs `reset-failed` and `start`
   on the unit, and prints the last lines of the unit's journal as the reason;
-- once the Host runs it, the commit's `.system/checks.yaml` may list
-  `afterInstall` checks (the schema of `checks`): `system update` runs them as a
+- once the Host runs it, the approved config of the repository in the running
+  Host's store (else the commit's `.system/checks.yaml`, until release N+1; a
+  first install reads none) may list `afterInstall` checks (the schema of `checks`): `system update` runs them as a
   Work of the verifier `release.install-check`, with the installed `system` on
   PATH, and prints the Work ID (a Verdict bound to the commit). When one fails
   it switches `current` back to the release before, asks the Host to run it, and

@@ -67,12 +67,15 @@ export const repoCommand: Extension = ({ program, host, io, select }) => {
   config
     .command('show <path>')
     .description('print the current config as YAML; stderr names its Artifact (give it to `config set --base`) and whether it waits for approval')
-    .action((path: string) => {
+    .option('--approved', 'print the approved version (its checks, gates and afterInstall are what runs) instead of the current one')
+    .action((path: string, options: { approved?: boolean }) => {
       select(async () => {
         const shown = await host.call('repo.config.show', { repository: resolve(path) })
         io.err(`artifact ${shown.artifact}\n`)
         io.err(shown.pending ? `waits for approval (system approve --config ${shown.repository}); approved: ${shown.approved ?? 'none'}\n` : 'approved\n')
-        io.out(stringify(shown.config))
+        if (options.approved && !shown.approvedConfig)
+          throw new Error(`${shown.repository} has no approved config yet (system approve --config ${shown.repository})`)
+        io.out(stringify(options.approved ? shown.approvedConfig : shown.config))
         return 0
       })
     })
