@@ -33,7 +33,8 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   again); the Host ignores a file whose update is gone or that names the commit
   it runs, and logs the hold's start and how long it lasted;
 - it finds the new release's `system` by the `bin` field of its `packages/cli/package.json`, and runs it as `node
-  <entry>`; a release without that field is refused, naming it. A change of where the entry is follows the N-1 rule: the
+  <entry>`. Before switching `current`, even on a first install or without a Host unit, it refuses a release
+  without that field or the built file, naming the release. A change of where the entry is follows the N-1 rule: the
   running release's updater looks in the places it knows, so a release keeps the old place (a forwarder) for one release
   before it is deleted;
 - it adds `releases/<commit>`, a worktree of its own, and runs
@@ -178,11 +179,12 @@ refused and nothing changes; the release already current is nothing to do. `pack
 rehearses a revert to the previous release and, through that release's CLI, reads back a Work the new release wrote, and fails
 naming the Work when it cannot. A revert switches code, not the schema or prior records; `afterInstall` may record a new check Work.
 
-Before it switches, a revert runs the target release's own `doctor --store --json` (read-only, safe beside the
-running Host) and refuses when its `unreadable` array names a Work or Artifact a newer release wrote: it logs the
+A revert also requires a built CLI entry. Before switching, the updater runs the target release's own
+`doctor --store --json` (read-only, safe beside the running Host). If its `unreadable` array names a Work
+or Artifact a newer release wrote, the updater refuses the revert: it logs the
 IDs and "needs a newer release", leaves `current` and the Host as they were, and exits 1. Update forward, or wait
-for that Work to end on the newer release. Only `unreadable` decides; a damaged blob never blocks a revert. A target
-that prints no `unreadable` field (or cannot run) logs "the release cannot say whether it reads the store; going
+for that Work to end on the newer release. Only `unreadable` decides store compatibility; a damaged blob never blocks a revert.
+If `doctor` prints no `unreadable` field or cannot run, the updater logs "the release cannot say whether it reads the store; going
 on" and the revert proceeds, so this protects only a revert to a release after the one that shipped the check:
 reverting to that release, or earlier, is unprotected. The rehearsal injects a future key and expects the refusal
 when the last release can answer, and skips the step when it has no `packages/work/src/tolerant.ts`.

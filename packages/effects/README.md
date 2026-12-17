@@ -67,6 +67,8 @@ only when the remote shows the effect `absent`. `unknown` holds the Work for the
 
 - **Apply:** push the exact `git-tree` commit to `system/<work>` with a lease on the commit just read, then reuse the
   branch's open pull request or open one as a **draft**. A branch already at the commit is not pushed again.
+  For a publish without merge, apply and reconciliation report the commit and pull request status, not that a push,
+  creation or readiness change necessarily occurred.
 - **The branch moves only from a commit System published** (pinned under `refs/system/artifacts/` when an attempt was
   captured); any other commit there is refused, never overwritten.
 - **Reconcile:** `applied` when the branch holds the commit and its pull request is open (and ready, if asked) or, with

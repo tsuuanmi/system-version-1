@@ -344,6 +344,10 @@ test('reading many paths at a revision takes one git process and tells text, a m
       paths.map(() => undefined),
     )
     assert.deepEqual(await readManyAt(dir, 'HEAD', []), [])
+    // A NUL is invalid in a git argument, not the end of a shorter, valid filename or revision.
+    await assert.rejects(readAt(dir, 'HEAD', 'a.txt\0suffix'), GitError)
+    await assert.rejects(readManyAt(dir, 'HEAD', ['empty.txt', 'a.txt\0suffix']), GitError)
+    await assert.rejects(readManyAt(dir, 'HEAD\0suffix', ['a.txt']), GitError)
     await assert.rejects(readManyAt(outside, 'HEAD', ['a.txt']), GitError)
   } finally {
     rm(dirname(dir), outside)

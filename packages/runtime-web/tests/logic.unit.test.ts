@@ -579,6 +579,9 @@ test('webstream-2: length-prefixed frames of base64 protobuf give the value at a
   const cut = decodeStream(body.slice(0, body.length - 5), section)
   assert.equal(cut.answer, undefined)
   assert.equal(cut.conversation, undefined)
+  // Even complete JSON is short when its declared length includes the missing final newline.
+  const short = body.slice(0, -1)
+  assert.deepEqual(decodeStream(geminiStream('first', 'c_1') + short, section), { answer: 'first', conversation: 'c_1' })
   assert.deepEqual(decodeStream('', section), {})
   // A payload that is no protobuf is named when nothing else gave an answer, and the later frames are still read.
   const bad = '[[1,["/////w=="]]]'

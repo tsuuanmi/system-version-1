@@ -331,12 +331,13 @@ const linkSkill = ({ install, home, readlink, exists, switchLink, mkdir, log }) 
 
 /**
  * The Work and Artifact IDs the target release's own `doctor --store --json` (read-only, safe beside a running Host) says it cannot read: its
- * `unreadable` array. A release from before that check, or one that cannot run, says nothing: one log line, and the revert goes on (as it
+ * `unreadable` array. An older CLI without that check, or a failed doctor command, says nothing: one log line, and the revert goes on (as it
  * did before this check), so only a release that ships the check protects a revert to it.
  */
 async function targetUnreadable({ run, release, read, exists, log }) {
+  // A missing CLI is not an older CLI without the optional store check.
+  const entry = releaseEntry(release, exists, read)
   try {
-    const entry = releaseEntry(release, exists, read)
     const answer = JSON.parse((await run(process.execPath, [entry, 'doctor', '--store', '--json'])).stdout)
     if (Array.isArray(answer?.unreadable)) return answer.unreadable.map(String)
   } catch {
@@ -539,6 +540,8 @@ async function upgrade({
       save({ built: true })
     }
 
+    // The launcher needs the built entry even on a first install or without a unit to try.
+    const entry = releaseEntry(release, exists, read)
     // Item safeup-1: prove the new release composes with the installed Host unit's overlays before checking or switching.
     const installedUnit = unit ? read(unit) : undefined
     if (installedUnit !== undefined) {
@@ -552,7 +555,6 @@ async function upgrade({
         log(`checking ${commit.slice(0, 12)} against the Host unit's profile`)
         // The new release's entry runs DSH's `--dump-config` (the composition) and then `--check-config`, which resolves every
         // plugin's `config` through its own Schema as the Host does at start (Item safeup-2); DSH's dump alone does not validate.
-        const entry = releaseEntry(release, exists, read)
         const patches = overlays.flatMap((overlay) => ['--patch', overlay])
         let composed = await run(process.execPath, [entry, ...patches, '--dump-config'])
         if (composed.status === 0) composed = await run(process.execPath, [entry, ...patches, '--check-config'])

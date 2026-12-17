@@ -61,39 +61,19 @@ interface ClaudeResult {
   modelUsage?: Record<string, unknown>
 }
 
-interface Counts {
-  input?: number
-  read?: number
-  write?: number
-  output?: number
-  cost?: number
-}
-
-const count = (n: unknown) => (Number.isInteger(n) ? (n as number) : undefined)
-const price = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? n : undefined)
+const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+const isPrice = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
 
 /** One model's entry of a result's `modelUsage`, which includes the models of subagents. */
-function modelCounts(m: unknown): Counts {
+function modelCounts(m: unknown) {
   const u = (m ?? {}) as Record<string, unknown>
-  return {
-    input: count(u.inputTokens),
-    read: count(u.cacheReadInputTokens),
-    write: count(u.cacheCreationInputTokens),
-    output: count(u.outputTokens),
-    cost: price(u.costUSD),
-  }
+  return { input: u.inputTokens, read: u.cacheReadInputTokens, write: u.cacheCreationInputTokens, output: u.outputTokens, cost: u.costUSD }
 }
 
 /** A result's `usage`, which excludes subagents; its cost, `total_cost_usd`, includes them. */
-function usageCounts(r: ClaudeResult): Counts {
+function usageCounts(r: ClaudeResult) {
   const u = r.usage ?? {}
-  return {
-    input: count(u.input_tokens),
-    read: count(u.cache_read_input_tokens),
-    write: count(u.cache_creation_input_tokens),
-    output: count(u.output_tokens),
-    cost: price(r.total_cost_usd),
-  }
+  return { input: u.input_tokens, read: u.cache_read_input_tokens, write: u.cache_creation_input_tokens, output: u.output_tokens, cost: r.total_cost_usd }
 }
 
 /**
@@ -104,16 +84,26 @@ function usageCounts(r: ClaudeResult): Counts {
  */
 function totalUsage(results: ClaudeResult[], byModel: boolean): Omit<NonNullable<Parsed['usage']>, 'source'> | undefined {
   const parts = results.flatMap((r) => (byModel ? Object.values(r.modelUsage!).map(modelCounts) : [usageCounts(r)]))
-  if (parts.some((p) => p.input === undefined || p.output === undefined)) return undefined
-  const sum = (of: (p: Counts) => number) => parts.reduce((total, p) => total + of(p), 0)
-  return {
-    inputTokens: sum((p) => p.input! + (p.read ?? 0) + (p.write ?? 0)),
-    ...(parts.every((p) => p.read !== undefined && p.write !== undefined)
-      ? { cacheReadTokens: sum((p) => p.read!), cacheWriteTokens: sum((p) => p.write!) }
-      : {}),
-    outputTokens: sum((p) => p.output!),
-    ...(parts.every((p) => p.cost !== undefined) ? { costUsd: sum((p) => p.cost!) } : {}),
+  let inputTokens = 0
+  let outputTokens = 0
+  let cacheReadTokens = 0
+  let cacheWriteTokens = 0
+  let split = true
+  let costUsd: number | undefined = 0
+  for (const { input, read, write, output, cost } of parts) {
+    // Claude reports fresh input, so an invalid cache count invalidates the total too.
+    if (!isCount(input) || !isCount(output) || (read !== undefined && !isCount(read)) || (write !== undefined && !isCount(write))) return undefined
+    inputTokens += input + (read ?? 0) + (write ?? 0)
+    outputTokens += output
+    if (read === undefined || write === undefined) split = false
+    else {
+      cacheReadTokens += read
+      cacheWriteTokens += write
+    }
+    costUsd = costUsd !== undefined && isPrice(cost) ? costUsd + cost : undefined
   }
+  if (!isCount(inputTokens) || !isCount(outputTokens)) return undefined
+  return { inputTokens, outputTokens, ...(split ? { cacheReadTokens, cacheWriteTokens } : {}), ...(isPrice(costUsd) ? { costUsd } : {}) }
 }
 
 /** `stream-json` prints one `result` per turn, so a follow-up turn (a background command's notification) adds one; usage is summed over all of them, and over every model in each. */
@@ -135,7 +125,7 @@ function parse(stdout: string, options?: ParseOptions): Parsed {
   const byModel = results.every((r) => r.modelUsage && Object.keys(r.modelUsage).length > 0)
   const usage = totalUsage(results, byModel)
   const base: Parsed = {
-    ...(usage ? {} : { usageGap: 'claude-code result events carried no input and output token counts' }),
+    ...(usage ? {} : { usageGap: 'claude-code result events lacked valid token totals' }),
     ok: last.is_error === false,
     message: String(last.result ?? last.subtype ?? ''),
     ...(last.is_error === false ? {} : failureOf(last, stdout)),
@@ -194,7 +184,7 @@ function progress(): (stdout: string) => Progress {
   let consumed = 0
   const messages = new Map<string, { tokens: number; input: number }>()
   let lastTool: string | undefined
-  const n = (value: unknown) => (Number.isInteger(value) ? (value as number) : 0)
+  const n = (value: unknown) => (isCount(value) ? value : 0)
   return (stdout) => {
     const end = stdout.lastIndexOf('\n') + 1
     for (const line of stdout.slice(consumed, Math.max(consumed, end)).split('\n')) {

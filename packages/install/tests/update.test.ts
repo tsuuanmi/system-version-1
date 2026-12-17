@@ -1059,6 +1059,23 @@ test("safeup-2: system update refuses a profile whose plugin config value the ne
   assert.ok(m.log.some((line) => line.includes('work: approval.confirm') && line.includes('current stays')))
 })
 
+test('ADR-0024: without a Host unit, a missing built CLI prevents the first install, upgrade and revert before switching', async () => {
+  for (const [current, to] of [
+    [undefined, undefined],
+    [OLD, undefined],
+    [OLD, SHA],
+  ] as const) {
+    const m = machine({ current, releases: to ? [OLD, SHA] : undefined })
+    const exists = m.deps.exists
+    m.deps.exists = (path) => path !== `/i/releases/${SHA}/packages/cli/lib/bin.js` && exists(path)
+    assert.equal(await update({ ...m.deps, to }), 1)
+    assert.equal(m.links.get('/i/current'), current && `releases/${current}`)
+    assert.equal(m.written.has('/i/bin/system'), false)
+    assert.equal(m.probes(), 0)
+    assert.ok(m.log.some((line) => line.includes(SHA) && line.includes('packages/cli/package.json')))
+  }
+})
+
 test('ADR-0024: the updater runs the new release through the bin field of its packages/cli/package.json, and --dump-config too', async () => {
   const unit = '/h/.config/systemd/user/system.service'
   const m = machine({ current: OLD, afterInstall: true })

@@ -370,7 +370,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
     commit: string,
     pull: Pull | undefined,
     ready: boolean,
-  ): Promise<{ pull: Pull | undefined; draft: boolean }> {
+  ): Promise<Pull | undefined> {
     const current = await remoteCommit(t)
     if (current !== commit) {
       if (current) {
@@ -379,7 +379,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       }
       await git(t.tree.repository, ['push', '--quiet', t.url, `${commit}:${localRef(t.branch)}`, `--force-with-lease=${localRef(t.branch)}:${current}`], t.env)
     }
-    if (t.forge === 'none') return { pull: undefined, draft: false }
+    if (t.forge === 'none') return undefined
     const merge = intent.params.merge === true
     pull ??= await api<Pull>(t, 'POST', `/repos/${t.slug}/pulls`, {
       title: `System ${t.branch.slice('system/'.length, 'system/'.length + 8)}: ${t.tree.commit.slice(0, 12)}`,
@@ -409,7 +409,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       // A lost lease reuses this pull on the next merge round.
       pull = { ...pull, draft: false }
     }
-    return { pull, draft: pull.draft }
+    return pull
   }
 
   /** The merge queue for one change: see the module comment. */
@@ -581,7 +581,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
           : `the change touches gate paths ${gated.join(', ')} (gates of the pinned config); \`system approve ${intent.workId}\` approves commit ${commit}`
         return { ...failed(why), held: mergeSubject, detail: { ...failed(why).detail, mergeCommit: commit, gated: gated.join(','), ...named(verdicts) } }
       }
-      const { pull } = await publishBranch(t, intent, commit, open, true)
+      const pull = await publishBranch(t, intent, commit, open, true)
       open = pull
       try {
         await git(t.tree.repository, ['push', '--quiet', t.url, `${commit}:${localRef(t.base)}`, `--force-with-lease=${localRef(t.base)}:${tip}`], t.env)
@@ -618,6 +618,16 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
     ...(merge ? { merged: 'true', mergeCommit: merge } : {}),
   })
 
+  // Apply may have reused both the branch and the pull. Record the same observed state as recovery, not unverified actions.
+  const published = (t: Awaited<ReturnType<typeof target>>, pull?: Pull) => {
+    const status = pull ? `pull request #${pull.number} is open (${pull.draft ? 'draft' : 'ready for review'})` : 'the remote has no forge, so no pull request'
+    return {
+      state: 'applied' as const,
+      reason: `branch ${t.branch} holds ${t.tree.commit}; ${status}`,
+      detail: detail(t, pull, pull?.draft ?? false),
+    }
+  }
+
   return {
     ref: 'github',
     version: '1',
@@ -651,7 +661,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       }
       // ADR-0008 decision 2: a pull request for the branch aimed elsewhere is never merged or retargeted.
       const open = await pullsOf(t)
-      let pull = open.find((p) => p.base?.ref === t.base)
+      const pull = open.find((p) => p.base?.ref === t.base)
       const elsewhere = open.find((p) => p.base?.ref !== t.base)
       if (elsewhere) {
         return {
@@ -661,16 +671,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         }
       }
       if (merge) return inQueue(`${t.url}#${t.base}`, () => mergeIn(t, intent, pull))
-      const published = await publishBranch(t, intent, t.tree.commit, pull, intent.params.ready === true)
-      const draft = published.draft
-      pull = published.pull
-      return {
-        state: 'applied',
-        reason: pull
-          ? `pushed ${t.tree.commit} to ${t.branch} and ${draft ? 'opened a draft' : 'marked ready'} pull request #${pull.number}`
-          : `pushed ${t.tree.commit} to ${t.branch}; the remote has no forge, so no pull request`,
-        detail: detail(t, pull, draft),
-      }
+      return published(t, await publishBranch(t, intent, t.tree.commit, pull, intent.params.ready === true))
     },
     async reconcile(intent): Promise<Reconciled> {
       const merge = intent.params.merge === true
@@ -693,7 +694,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         return { state: 'unknown', reason: `cannot read the remote: ${(error as Error).message}` }
       }
       if (current !== t.tree.commit) return { state: 'absent', reason: `branch ${t.branch} does not hold ${t.tree.commit}` }
-      if (t.forge === 'none') return { state: 'applied', reason: `branch ${t.branch} holds the commit`, detail: detail(t, undefined, false) }
+      if (t.forge === 'none') return published(t)
       let pull: Pull | undefined
       try {
         pull = await openPull(t)
@@ -703,7 +704,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       }
       if (!pull) return { state: 'absent', reason: `branch ${t.branch} holds the commit, but no open pull request` }
       if (intent.params.ready === true && pull.draft) return { state: 'absent', reason: `pull request #${pull.number} is still a draft` }
-      return { state: 'applied', reason: `branch ${t.branch} holds the commit; pull request #${pull.number} is open`, detail: detail(t, pull, pull.draft) }
+      return published(t, pull)
     },
   }
 }

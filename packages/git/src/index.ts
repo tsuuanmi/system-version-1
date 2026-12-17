@@ -221,13 +221,15 @@ export async function readAt(repo: string, rev: string, path: string): Promise<s
  * git's specified format: `<oid> <type> <size>\n`, the bytes and a newline, or `<name> missing\n`. Each result is the text of a
  * blob, or undefined for a path that is missing, is not a blob (a directory) or lies on a missing revision; a real failure
  * (not a repository) is a `GitError`. Read paths containing LF or ending in CR with `readAt`: git treats both LF and CRLF as line endings.
+ * Route embedded NULs through the same argument validation as readAt; cat-file would silently truncate the request.
  */
 export async function readManyAt(repo: string, rev: string, paths: string[]): Promise<(string | undefined)[]> {
   const out: (string | undefined)[] = paths.map(() => undefined)
   if (rev === '') return out
   const batched: { path: string; i: number }[] = []
+  const batchableRev = !rev.includes('\n') && !rev.includes('\0')
   for (const [i, path] of paths.entries()) {
-    if (path.includes('\n') || path.endsWith('\r') || rev.includes('\n')) out[i] = await readAt(repo, rev, path)
+    if (!batchableRev || path.includes('\n') || path.endsWith('\r') || path.includes('\0')) out[i] = await readAt(repo, rev, path)
     else batched.push({ path, i })
   }
   if (batched.length === 0) return out

@@ -87,6 +87,20 @@ test('Claude Code usage without both token counts is unknown', () => {
   })
 })
 
+test('Claude Code rejects invalid counts before summing turns or models, and drops invalid cost alone', () => {
+  const usage = { input_tokens: 3, output_tokens: 4 }
+  for (const invalid of [
+    { ...usage, input_tokens: -1 },
+    { ...usage, output_tokens: -1 },
+    { ...usage, cache_read_input_tokens: -1 },
+    { ...usage, cache_creation_input_tokens: Number.MAX_SAFE_INTEGER },
+  ]) {
+    assert.equal(parseClaude([result(usage), result(invalid)].join('\n')).usage, undefined)
+  }
+  assert.equal(parseClaude(result(usage, { modelUsage: { main: tokens(7, 1, 0, 2), other: tokens(1, -1, 0, 1) } })).usage, undefined)
+  assert.deepEqual(parseClaude(result(usage, { total_cost_usd: -1 })).usage, { inputTokens: 3, outputTokens: 4, source: SOURCE(1) })
+})
+
 test('Claude Code usage is summed over every result, such as the turn a background command starts', () => {
   const out = [
     line({ type: 'system', subtype: 'init' }),
@@ -190,6 +204,9 @@ test('Claude Code progress is read as the stream grows: turns are messages, toke
   // A malformed content field cannot interrupt progress or hide the input count used for the budget.
   stdout += `${line({ type: 'assistant', message: { id: 'm4', content: {}, usage: { input_tokens: 7 } } })}\n`
   assert.deepEqual(read(stdout), { turns: 4, lastTool: 'Read', tokens: 18 + 19 + 16 + 7, inputTokens: 3 * 115 + 7 })
+  // Invalid counters cannot cancel progress already recorded for another message.
+  stdout += `${line({ type: 'assistant', message: { id: 'm5', usage: { input_tokens: 2, cache_read_input_tokens: -8, output_tokens: -4 } } })}\n`
+  assert.deepEqual(read(stdout), { turns: 5, lastTool: 'Read', tokens: 18 + 19 + 16 + 7 + 2, inputTokens: 3 * 115 + 7 + 2 })
 })
 
 test('Codex progress counts completed turns and their tokens', () => {

@@ -219,6 +219,8 @@ test('applying the same operation again and reconciling it never opens a second 
   const found = await publisher.reconcile(i)
   assert.equal(found.state, 'applied')
   assert.equal(found.state === 'applied' && found.detail.pullRequest, '1')
+  assert.equal(again.reason, `branch system/1111-aaaa holds ${again.detail.commit}; pull request #1 is open (draft)`)
+  assert.deepEqual(again, found)
 })
 
 test('a branch pushed before a lost host opened the pull request reconciles as absent; apply then opens it once', async () => {
@@ -276,6 +278,9 @@ test('ready: true needs approval, then marks the draft ready; other parameters a
   const outcome = await publisher.apply(i)
   assert.equal(outcome.detail.draft, 'false')
   assert.equal(pulls[0]!.draft, false)
+  const reused = await publisher.apply(intent(i.subject))
+  assert.equal(reused.reason, `branch system/1111-aaaa holds ${outcome.detail.commit}; pull request #1 is open (ready for review)`)
+  assert.deepEqual(reused, await publisher.reconcile(i))
   assert.throws(() => publisher.validate('git.publish', { branch: 'dev' }), /unknown parameter branch/)
   assert.throws(() => publisher.validate('git.publish', { ready: 'yes' }), /ready must be true or false/)
   assert.doesNotThrow(() => publisher.validate('git.publish', { ready: false }))
@@ -1233,6 +1238,7 @@ test('no forge: apply pushes the exact commit to system/<work> and opens nothing
   assert.equal(outcome.detail.branch, 'system/1111-aaaa')
   const found = await publisher.reconcile(i)
   assert.equal(found.state, 'applied', found.reason)
+  assert.deepEqual(await publisher.apply(i), found)
   assert.deepEqual([ours(), pulls], [[], []], 'no forge API is called')
 })
 

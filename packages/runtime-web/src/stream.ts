@@ -26,7 +26,7 @@ function frames(body: string): { frames: unknown[][]; error?: string } {
     if (at >= body.length) return { frames: out }
     const eol = body.indexOf('\n', at)
     const length = eol < 0 ? NaN : Number(body.slice(at, eol))
-    if (!Number.isInteger(length) || length < 0) return { frames: out }
+    if (!Number.isInteger(length) || length < 0 || length > body.length - (eol + 1)) return { frames: out }
     const text = body.slice(eol + 1, eol + 1 + length)
     let entries: unknown
     try {
@@ -108,7 +108,6 @@ export function decodeStream(body: string, section: StreamSection): Decoded {
       }
     }
   }
-  if (found.answer !== undefined) delete found.error
   if (found.answer !== undefined) delete found.error
   return found
 }
