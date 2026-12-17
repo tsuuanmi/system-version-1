@@ -53,6 +53,16 @@ test('prompts/implement.md tells the Worker to build before writing the test and
   assert.match(text, /build before\s+writing the test[\s\S]*a failure to load or to compile is not\s+that reason[\s\S]*when the red was not seen/)
 })
 
+test('prompts/implement.md asks for the smallest complete change: reuse before new code, no unasked layers, never cutting a test or validation', async () => {
+  const { readFileSync } = await import('node:fs')
+  const text = readFileSync(join(bundledWorkflowsDir(), 'prompts/implement.md'), 'utf8').replace(/\s+/g, ' ')
+  assert.match(text, /smallest complete change/)
+  assert.match(text, /already does it, and reuse it[\s\S]*no dependency for a few lines[\s\S]*[Nn]o abstraction, wrapper, option or config/)
+  assert.match(text, /deleting beats adding[\s\S]*at its root[\s\S]*every caller/)
+  assert.match(text, /never cut validation at a trust boundary[\s\S]*never a reason to skip a test or a check/)
+  assert.match(text, /what you left out on purpose and what you did not check/)
+})
+
 test('prompts/implement.md tells the Worker to end `blocked`, changing no test, when the Item contradicts a test or needs a pinned test weakened, and marks it durable (output contract)', async () => {
   const { readFileSync } = await import('node:fs')
   const text = readFileSync(join(bundledWorkflowsDir(), 'prompts/implement.md'), 'utf8').replace(/\s+/g, ' ')
