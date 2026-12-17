@@ -42,7 +42,7 @@ export function createPublishEnv(prefix: string) {
     return { url, state: async () => (await fetch(`${url}/_state`, { headers: { connection: 'close' } })).json() as never }
   }
 
-  function profile(apiUrl: string, mergeInto = '[]') {
+  function profile(apiUrl: string, mergeInto = '[]', base = 'main') {
     writeFileSync(
       join(home, 'profiles', 'system', 'cordis.patch.yml'),
       `- id: runtime-cli
@@ -57,7 +57,7 @@ export function createPublishEnv(prefix: string) {
 - id: effects
   config:
     remote: origin
-    base: main
+    base: ${base}
     mergeInto: ${mergeInto}
     apiUrl: ${apiUrl}
     repository: tester/scratch
