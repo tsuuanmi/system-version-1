@@ -22,7 +22,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
+import { isDeepStrictEqual, parseArgs } from 'node:util'
 import {
   CLIENT_CAPABILITIES_META_KEY,
   CLIENT_INFO_META_KEY,
@@ -39,7 +39,18 @@ import {
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import type { Caller } from '@system/work'
 import { CLOCKS } from '@system/work/contract'
-import { NotRunning, RpcError, annotationsOf, outputSchemaOf, paramsSchemaOf, structuredOf, tableOf, type Client, type Methods } from '@system/host-protocol'
+import {
+  NotRunning,
+  REFUSED,
+  RpcError,
+  annotationsOf,
+  outputSchemaOf,
+  paramsSchemaOf,
+  structuredOf,
+  tableOf,
+  type Client,
+  type Methods,
+} from '@system/host-protocol'
 import { operations, type Services } from '@system/host-protocol/operations'
 import { explain, hostDidNotAnswer, operatorId, repeatable, rowsOf, withCommandId, type Code, type Row } from '@system/host-protocol/client'
 import { readWorkflowFile } from '@system/work/workflow-files'
@@ -458,7 +469,7 @@ interface Request {
 type Answer = { result: Record<string, unknown> } | { error: { code: number; message: string; data?: unknown } }
 
 /** A refusal the Host answered (not UPGRADING, which is a Host that did not answer): this process's RpcError, or one of another release's class (same name, as `client.ts` matches it). */
-const answeredRefusal = (error: unknown): boolean =>
+const answeredRefusal = (error: unknown): error is RpcError =>
   !hostDidNotAnswer(error) &&
   (error instanceof RpcError || (error instanceof Error && error.constructor.name === 'RpcError' && typeof (error as { code?: unknown }).code === 'number'))
 
@@ -846,7 +857,17 @@ export function createMcpServer(
   }))
   /** The data of a resource: a Work's record, the `items.query` of a repository, or one Item of it. */
   const readResource = async (resource: Resource, cancelled?: AbortSignal): Promise<{ data: unknown; tool: string }> => {
-    if (resource.kind === 'work') return { data: boundShow(await forwarded('work.show', { workId: resource.workId }, cancelled)), tool: 'work.show' }
+    if (resource.kind === 'work') {
+      const { workId } = resource
+      try {
+        return { data: boundShow(await forwarded('work.show', { workId }, cancelled)), tool: 'work.show' }
+      } catch (error) {
+        // A refused handshake is not a missing resource.
+        if (answeredRefusal(error) && error.code === REFUSED && isDeepStrictEqual(error.data, { missingWork: workId }))
+          throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message, { uri: `system://work/${workId}` })
+        throw error
+      }
+    }
     const query = (await forwarded('items.query', { repository: resource.repository }, cancelled)) as { items: { id: string }[] }
     if (resource.kind === 'items') return { data: query, tool: 'items.query' }
     const item = query.items.find((i) => i.id === resource.item)

@@ -309,7 +309,8 @@ test('reading a Work resource gives work.show', { timeout: 120_000 }, async () =
   const shown = textOf(await client.readResource({ uri }))
   assert.equal(shown.id, id)
   assert.equal(shown.state.status, 'succeeded')
-  await assert.rejects(client.readResource({ uri: 'system://work/work:nope' }), /no Work work:nope/)
+  const missing = 'system://work/work:nope'
+  await assert.rejects(client.readResource({ uri: missing }), { code: -32602, data: { uri: missing }, message: 'no Work work:nope' })
   await assert.rejects(client.readResource({ uri: 'file:///etc/passwd' }))
 })
 

@@ -114,6 +114,10 @@ test('the five measures over a range, with their counts', () => {
 test('the range bounds are by admission: since inclusive, until exclusive', () => {
   assert.equal(rangeReport([A, B, C, OLD], { since: '2026-11-15', until: '2026-11-17' }).works, 2)
   assert.equal(rangeReport([A, B, C, OLD], { since: '2026-11-16T00:00:00.000Z', until: '2026-11-17T00:00:00.000Z' }).works, 1)
+  const local = rangeReport([A, B, C], { since: '2026-11-15T07:00:00+07:00', until: '2026-11-16T07:00:00+07:00', confirmations: [{ date: T('15') }] })
+  assert.equal(local.verifiedSuccessRate.accepted, 1)
+  assert.equal(local.verifiedSuccessRate.ended, 1)
+  assert.equal(local.headline.parts.confirmations, 1)
 })
 
 test('with nothing to divide by, or no input, a measure is unknown, never zero', () => {

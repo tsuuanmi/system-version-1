@@ -138,9 +138,13 @@ export function rangeReport(
     handMerges,
   }: RangeOptions,
 ): RangeReport {
-  const inRange = records
-    .filter((r) => r.events[0]!.at >= since && (until === undefined || r.events[0]!.at < until))
-    .sort((a, b) => ms(a.events[0]!.at) - ms(b.events[0]!.at))
+  const from = ms(since)
+  const to = until === undefined ? Infinity : ms(until)
+  const inRangeAt = (at: string) => {
+    const time = ms(at)
+    return time >= from && time < to
+  }
+  const inRange = records.filter((r) => inRangeAt(r.events[0]!.at)).sort((a, b) => ms(a.events[0]!.at) - ms(b.events[0]!.at))
   const later = laterPasses(records)
   let accepted = 0
   let ended = 0
@@ -256,7 +260,6 @@ export function rangeReport(
   for (const h of handMerges ?? []) itemWorks.get(itemKey(h.repository, h.item))?.acts.push('hand-merge')
   const endedItems = [...itemWorks.values()].filter((i) => !i.open)
   const assisted = endedItems.filter((i) => i.acts.length > 0).map(({ item, works, acts }) => ({ item, works, acts }))
-  const inRangeAt = (at: string) => at >= since && (until === undefined || at < until)
   const parts = {
     intentsSettled: intents?.filter((i) => i.settledBy === 'operator' && inRangeAt(i.at)).length ?? 0,
     confirmations: confirmations?.filter((c) => inRangeAt(c.date)).length ?? 0,

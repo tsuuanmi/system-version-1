@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { parseChecksFile } from '@system/work/contract'
 import { bootstrapPlan } from '../src/bootstrap-plan.ts'
-import { storeConfig } from '../../testing/support/repo-config.ts'
+import { bootstrapMain } from '../src/bootstrap.ts'
+import { configOf } from '../../testing/support/repo-config.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
 
 const roots: string[] = []
@@ -193,12 +194,23 @@ test('the plan prints the sections and the commands in order, and writes nothing
   assert.equal(readdirSync(dir, { recursive: true }).join() + git(dir, 'for-each-ref'), before)
 })
 
-test("the commands name the branches and the remote of the repository's stored settings, not dev, main and origin", async () => {
-  const made = makeRepo({ branch: 'stable' })
+test('bootstrap plan uses one Host config for the checks and the commands', async () => {
+  const made = makeRepo({ branch: 'trunk', remote: 'upstream', files: {} })
   roots.push(made.root)
-  storeConfig(made.dir, 'checks:\n  - name: t\n    run: "true"\n', { settings: 'integrationBranch: trunk\nreleaseBranch: stable\nremote: upstream\n' })
-  const { text } = await bootstrapPlan(made.dir)
+  const config = configOf('checks:\n  - name: t\n    run: "true"\n', 'integrationBranch: trunk\nreleaseBranch: stable\nremote: upstream\n')
+  const reads: string[] = []
+  const stored = async (top: string) => {
+    reads.push(top)
+    return config
+  }
+  let text = ''
+  const status = await bootstrapMain(['bootstrap', 'plan', '--repo', made.dir], (out) => (text += out), { stored })
+  assert.equal(status, 0)
+  assert.deepEqual(reads, [made.dir])
+  assert.ok(text.includes('origin: ok\ndev: ok\nchecks: ok\nguard: ok\n'), text)
   const commands = text.slice(text.indexOf('== commands =='))
+  assert.ok(commands.includes(`system repo config show ${made.dir}\n`))
+  assert.ok(!commands.includes('system repo add'))
   assert.match(commands, /Create trunk from stable/)
   assert.match(commands, /branch trunk stable\n/)
   assert.match(commands, /switch trunk\n/)

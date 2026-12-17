@@ -13,6 +13,7 @@ import {
   isAncestor,
   listRefs,
   listTree,
+  mergeTree,
   readAt,
   readManyAt,
   readAtSync,
@@ -337,6 +338,22 @@ test('listTree lists every file of a rev, paths with odd characters intact', asy
     await assert.rejects(listTree(dir, 'no-such-rev'), GitError)
   } finally {
     rm(dirname(dir))
+  }
+})
+
+test('mergeTree preserves conflict paths verbatim and returns the exact tree on a clean merge', async () => {
+  const path = 'tài liệu\nnotes.txt'
+  const r = makeRepo({ files: { [path]: 'base\n' } })
+  try {
+    const base = r.git('rev-parse', 'HEAD')
+    const tip = r.commit('tip', { [path]: 'left\n' })
+    assert.deepEqual(await mergeTree(r.dir, base, tip), { tree: r.git('rev-parse', 'HEAD^{tree}') })
+    r.git('switch', '-q', '--detach', base)
+    const change = r.commit('change', { [path]: 'right\n' })
+    assert.deepEqual(await mergeTree(r.dir, tip, change), { conflicts: [path] })
+    await assert.rejects(mergeTree(r.dir, tip, 'no-such-rev'), GitError)
+  } finally {
+    r.cleanup()
   }
 })
 

@@ -3,7 +3,7 @@
  * The state is the one `status` shows (`projectStatus`); the Works measures are the definitions `work.report` uses (`summary.ts`): ended is a
  * Work that is not running or held, accepted one that ended `succeeded`, the success rate accepted over ended. Nothing is stored.
  */
-import { repositoryKey, sameRepository } from './repo-identity.ts'
+import { sameRepository } from './repo-identity.ts'
 import { factsOf } from './facts.ts'
 import { projectStatus, type ProjectStatusOptions } from './project-status.ts'
 import type { WorkRecord } from './record.ts'
@@ -56,6 +56,7 @@ export interface ItemsQuery {
 
 export async function itemsQuery(repository: string, options: ItemsQueryOptions): Promise<ItemsQuery> {
   const { intent, state, since, ...rest } = options
+  const from = since === undefined ? undefined : Date.parse(since)
   const status = await projectStatus(repository, { ...rest, filter: { state } })
   const intents = new Map(status.itemList.map((i) => [i.id, i.intent]))
   const byItem = new Map<string, WorkRecord[]>()
@@ -69,8 +70,8 @@ export async function itemsQuery(repository: string, options: ItemsQueryOptions)
   for (const i of status.items) {
     if (intent !== undefined && intents.get(i.id) !== intent) continue
     const records = (byItem.get(i.id) ?? [])
-      .filter((r) => since === undefined || factsOf(r).admittedAt >= since)
-      .sort((a, b) => (factsOf(a).admittedAt < factsOf(b).admittedAt ? -1 : 1))
+      .filter((r) => from === undefined || Date.parse(factsOf(r).admittedAt) >= from)
+      .sort((a, b) => Date.parse(factsOf(a).admittedAt) - Date.parse(factsOf(b).admittedAt))
     counted.push(...records)
     items.push({
       id: i.id,

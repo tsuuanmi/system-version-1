@@ -41,7 +41,8 @@ The importer is `@system/cli` (`lib/client.js` runs `bootstrapMain(args, out)`; 
     worktree of that branch; a repository with neither passes.
 - `system bootstrap plan [--repo path]` (`bootstrapPlan`): prints, as four sections, the file plan of
   `scripts/bootstrap_docs.py --plan` of the running release, the `check` lines, a draft of the checks and the
-  commands the human runs (create `dev` from `main`, push, store the config with `system repo add` and `system approve --config`, create each Item with `item_new`, `check`). Items are in the Host's store (ADR-0049), so bootstrap neither requires nor reads `.system/items/`.
+  commands the human runs. The checks and commands use the same Host config when available: the commands name its branches
+  and remote and suggest `system repo config show`. Without a config they use the defaults and suggest `system repo add` and `system approve --config`. Items are in the Host's store (ADR-0049), so bootstrap neither requires nor reads `.system/items/`.
   It writes no file and creates no branch or commit.
 
 ### Observable outcomes and failures

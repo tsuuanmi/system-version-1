@@ -249,7 +249,7 @@ export async function bootstrapMain(
     .action((options: { repo: string }) => {
       run = async () => {
         const { bootstrapPlan } = await import('./bootstrap-plan.ts')
-        out((await bootstrapPlan(options.repo)).text)
+        out((await bootstrapPlan(options.repo, bootstrapOptions.stored)).text)
         return 0
       }
     })

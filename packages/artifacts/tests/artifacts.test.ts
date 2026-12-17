@@ -198,7 +198,7 @@ test('bytes are stored before their record; a crash between them is repaired by 
 })
 
 test('a record whose bytes are gone reads as unavailable, never as content', async () => {
-  const { artifacts, blobs } = store()
+  const { artifacts, blobs, records } = store()
   const stored = await artifacts.putBytes({
     kind: 'file',
     schemaVersion: 1,
@@ -210,6 +210,34 @@ test('a record whose bytes are gone reads as unavailable, never as content', asy
   blobs.objects.clear()
   assert.equal(artifacts.get(stored.id).state, 'stored')
   await refusedWith('unavailable', () => artifacts.readBytes(stored.id))
+
+  // A DSH provider without a host path can report the missing object only while streaming.
+  const { AttachmentError } = await import('@deepseek-ai/dsh-attachment')
+  const { apply } = await import('../src/index.ts')
+  let failure = new AttachmentError('missing', 'ATTACHMENT_NOT_FOUND')
+  const attachments = {
+    fileHostPath: () => undefined,
+    async *readFileStream() {
+      throw failure
+    },
+  }
+  let mounted!: Artifacts
+  const ctx = {
+    fiber: { uid: 1 },
+    get: (name: string) => (name === 'storageDomain' ? { open: async () => ({ table: () => records }) } : attachments),
+    effect: () => {},
+    provide: (_name: string, service: Artifacts) => {
+      mounted = service
+    },
+    logger: () => ({}),
+  }
+  await apply(ctx as never, {})
+  await refusedWith('unavailable', () => mounted.readBytes(stored.id))
+  failure = new AttachmentError('corrupt', 'ATTACHMENT_CORRUPT')
+  await assert.rejects(
+    () => mounted.readBytes(stored.id),
+    (error: unknown) => error === failure,
+  )
 })
 
 test('concurrent puts of equal new content write one record with both occurrences', async () => {

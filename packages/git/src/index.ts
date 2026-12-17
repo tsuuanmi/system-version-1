@@ -330,9 +330,13 @@ export async function isAncestor(repo: string, a: string, b: string): Promise<bo
 /** `git merge-tree --write-tree` of `commit` into `tip`: the merged tree, or the files in conflict (exit 1); any other failure throws. */
 export async function mergeTree(repo: string, tip: string, commit: string): Promise<{ tree: string } | { conflicts: string[] }> {
   try {
-    return { tree: (await git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', tip, commit])).trim().split('\n')[0]! }
+    const result = await git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', tip, commit])
+    return { tree: result.split('\0', 1)[0]! }
   } catch (error) {
-    if (error instanceof GitError && error.exitCode === 1) return { conflicts: error.stdout.trim().split('\n').slice(1).filter(Boolean) }
+    // An invalid revision can also exit 1, but only a completed merge writes a tree id followed by NUL.
+    if (error instanceof GitError && error.exitCode === 1 && error.stdout.indexOf('\0') > 0) {
+      return { conflicts: error.stdout.split('\0').slice(1).filter(Boolean) }
+    }
     throw error
   }
 }

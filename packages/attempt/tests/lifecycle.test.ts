@@ -139,6 +139,37 @@ test("a cancel is cancelled, not failed, with the partial outputs and the Runtim
   assert.ok(result.log)
 })
 
+test('a cancel during log storage or teardown keeps the captured files and settled evidence for retry', async () => {
+  for (const phase of ['log', 'teardown']) {
+    const abort = new AbortController()
+    const usage = { inputTokens: 5, outputTokens: 2, source: 'test' }
+    const { result, artifacts } = await run(
+      request(['report'], abort.signal),
+      async ({ ws }) => {
+        writeFileSync(join(ws.outputs, 'report'), 'done')
+        return { usage }
+      },
+      {
+        settle: async () => ({ evidence: 'artifact:e' }),
+        log: () => {
+          if (phase === 'log') abort.abort()
+          return 'log'
+        },
+        teardown: async () => {
+          if (phase === 'teardown') abort.abort()
+        },
+      },
+    )
+    assert.equal(result.status, 'cancelled', phase)
+    assert.equal(result.reason, 'cancelled; stopped')
+    assert.deepEqual(result.outputs, {})
+    assert.equal(Buffer.from(await artifacts.readBytes(result.partial!.report!)).toString(), 'done')
+    assert.equal(result.partial?.evidence, 'artifact:e')
+    assert.deepEqual(result.usage, usage)
+    assert.ok(result.log)
+  }
+})
+
 test('a cancel before the turn starts still reaches it as an aborted signal', async () => {
   const abort = new AbortController()
   abort.abort()

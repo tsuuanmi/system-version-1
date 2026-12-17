@@ -188,6 +188,7 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     return id
   }
   let ws: Workspace | undefined
+  let completed: WorkerResult
   try {
     ws = await prepare(o.artifacts, request, o.dir, o.dependencies, o.reopen, stopper.signal)
     const ctx: TurnContext = {
@@ -337,7 +338,7 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
       }
     }
     stall()
-    return { ...result, log, ...(prompt ? { prompt } : {}), executor: o.executor }
+    completed = { ...result, log, ...(prompt ? { prompt } : {}), executor: o.executor }
   } finally {
     clearTimeout(timer)
     clearTimeout(stallTimer)
@@ -371,5 +372,19 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
           .catch(() => {})
       }
     }
+  }
+  // A cancel can arrive while storing evidence or cleaning up. The controller keeps only partial outputs on cancellation.
+  if (!request.signal.aborted || completed.status === 'cancelled') return completed
+  const { outputs, partial, log, prompt, executor, summary, usage, usageGap } = completed
+  return {
+    status: 'cancelled',
+    reason: redactString(o.cancelReason, o.secrets),
+    outputs: {},
+    partial: { ...outputs, ...partial },
+    log,
+    executor,
+    ...(prompt ? { prompt } : {}),
+    ...(summary ? { summary } : {}),
+    ...(usage ? { usage } : usageGap ? { usageGap } : {}),
   }
 }
