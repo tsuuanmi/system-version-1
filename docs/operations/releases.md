@@ -74,7 +74,7 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   [ADR-0014](../decisions/ADR-0014-checks-in-tiers-by-event.md)); a
   failure there leaves `current` where it was, and `system work report` counts it as a
   late-caught defect;
-- it writes the install's launcher `~/.system/bin/system` and links the skill `item-line` into `~/.claude/skills` (see [Install and start](install-and-update.md)),
+- it writes the install's launcher `~/.system/bin/system` and links the skills `item-line` and `lean-change` into `~/.claude/skills` and `~/.agents/skills` (see [Install and start](install-and-update.md)),
   switches `current` (a new link renamed over it), then asks the Host as a
   client of the new code, which makes the Host drain and restart on it (below);
 - once the Host runs the new code it logs how long the drain waited after the

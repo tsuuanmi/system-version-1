@@ -176,7 +176,24 @@ test(
 )
 
 test(
+  "ADR-0053: a link into another install whose path starts with this install's is kept",
+  withRoot(async (root) => {
+    const install = installAt(root)
+    const home = join(root, 'home')
+    const claude = join(home, DIRS[0]!)
+    mkdirSync(claude, { recursive: true })
+    const other = `${install}2/current/.agents/skills/item-line`
+    symlinkSync(other, join(claude, 'item-line'))
+    const { log } = await init(root, install, home)
+    assert.equal(readlinkSync(join(claude, 'item-line')), other)
+    assert.ok(log.includes(join(claude, 'item-line')), log)
+  }),
+)
+
+test(
   'ADR-0053: without HOME, or with a home that cannot be written, init succeeds, writes nothing there and says why',
+  // root writes through a mode of 0500, so the locked home is no test there.
+  { skip: process.getuid?.() === 0 },
   withRoot(async (root) => {
     const install = installAt(root)
     assert.equal((await init(root, install, undefined)).status, 0)
