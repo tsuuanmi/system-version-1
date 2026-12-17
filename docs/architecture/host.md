@@ -160,7 +160,7 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   row (a `once` row with its `commandId`); any other write (`item.claim`, `item.release`, `task.new`, `milestone.merge`, the Worker
   sign-in rows) is sent once and the caller sees the error. The test `every write says how a repeat is handled` lists the exceptions.
 - **Implemented (H3), the socket and the operation table:** `packages/host-protocol`.
-  Its README is the protocol (hello, 1 MiB frames, table rows, long calls) and the API reference, the latter generated
+  Its [README](../../packages/host-protocol/README.md) covers the protocol and API. A missing Work lookup carries the requested ID so a caller can distinguish it from a refused handshake. The API reference is generated
   from the
   table and checked by a test. `work.submit` takes the Workflow file's
   contents, never a path (`system mcp` and the CLI read a path, or a bundled

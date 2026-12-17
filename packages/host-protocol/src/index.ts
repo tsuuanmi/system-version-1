@@ -162,7 +162,7 @@ const METHOD_NOT_FOUND = -32601
 const INVALID_PARAMS = -32602
 /** The handler failed. */
 const INTERNAL_ERROR = -32603
-/** Refused by the Host: no hello yet, or a version mismatch. */
+/** Refused by the Host: no hello yet, a version mismatch or a lookup of a missing Work (data.missingWork). */
 export const REFUSED = -32000
 /** An operation the caller lacks Authority for (e.g. an `operator` operation called by an agent). */
 export const NOT_ALLOWED = -32001

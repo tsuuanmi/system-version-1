@@ -192,5 +192,17 @@
     "tests",
     "doneWhen"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "required": [
+        "entry"
+      ]
+    },
+    {
+      "required": [
+        "entryNone"
+      ]
+    }
+  ]
 }

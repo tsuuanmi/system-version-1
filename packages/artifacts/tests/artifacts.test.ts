@@ -80,6 +80,16 @@ test('producer occurrences stay distinct for equal content', async () => {
   assert.notEqual(read.occurrences[0]!.at, read.occurrences[1]!.at)
 })
 
+test('invalid provenance cannot make an existing Artifact unreadable on reopen', async () => {
+  const { artifacts, records } = store()
+  const first = await artifacts.put(note('same'))
+  const invalid = { producer: { type: worker.type, ref: '' } }
+  await refusedWith('invalid-content', () => artifacts.put(note('same', invalid)))
+  await refusedWith('invalid-content', () => artifacts.put(note('new', invalid)))
+  assert.equal(records.rows.size, 1)
+  assert.equal(recordSchema.parse(records.rows.get(first.id)).occurrences.length, 1)
+})
+
 test('inputs are a sorted set: order and duplicates never change the ID', async () => {
   const { artifacts } = store()
   const a = (await artifacts.put(note('a'))).id

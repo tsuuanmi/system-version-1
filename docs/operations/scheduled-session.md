@@ -128,7 +128,7 @@ and reconcile the pending command with the Host's Work records before changing a
 it could duplicate a Work. Resolve `pending` before rollback; an older release refuses a position containing it.
 
 While the Work in `work` is running or held, a firing prints `<date> <name>: skipped, Work <id> still running` or, for a held one, `<date> <name>: skipped, Work <id> held, needs the operator`, changes nothing and exits 0
-(so does a firing while another one holds the lock). A Work that ended in any state, or one the Host does not know, does not skip.
+(so does a firing while another one holds the lock). A Work that ended in any state does not block the next question. The Schedule also proceeds if the Host explicitly reports that the previous Work ID is missing. Other refusals fail the firing without advancing the cursor.
 A Host that does not answer within the Pass's wait, an unknown Workflow or a state file that is not JSON of that shape fails the
 firing as a Pass fails (stderr, one notifier line, exit 1); a corrupt state file is kept, never reset.
 

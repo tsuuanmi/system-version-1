@@ -134,8 +134,8 @@ export async function fireWorkSchedule(host: HostClient, schedule: WorkSchedule,
           return 0
         }
       } catch (error) {
-        // A Work the Host does not know (a refusal) does not skip; a Host that does not answer fails the firing.
-        if (!(error instanceof RpcError && error.code === REFUSED)) throw error
+        // Only an explicitly missing Work lets us proceed. A refused handshake says nothing about the previous Work.
+        if (!(error instanceof RpcError && error.code === REFUSED && isDeepStrictEqual(error.data, { missingWork: position.work }))) throw error
       }
     }
     const workflow = readWorkflowFile(bundledWorkflowPath(schedule.workflow))

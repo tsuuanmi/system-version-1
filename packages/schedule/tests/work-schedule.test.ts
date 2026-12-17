@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { REFUSED, RpcError } from '@system/host-protocol'
 import { caller, type HostClient } from '@system/host-protocol/client'
+import { operations, type Services } from '@system/host-protocol/operations'
+import type { Host } from '@system/work'
 import { carrySchedule } from '../src/scheduled.ts'
 
 function setup() {
@@ -18,13 +20,16 @@ function setup() {
   return { dir, install, file, state, out, err, io: { out: (t: string) => out.push(t), err: (t: string) => err.push(t) } }
 }
 
-function fakeHost(submit: (params: Record<string, unknown>) => unknown) {
+function fakeHost(
+  submit: (params: Record<string, unknown>) => unknown,
+  show: (params: Record<string, unknown>) => unknown = () => ({ state: { status: 'succeeded' } }),
+) {
   const calls: string[] = []
   const host = {
     call: async (method: string, params: Record<string, unknown>) => {
       calls.push(method)
       if (method === 'task.new') return { task: 'sha256:' + 'a'.repeat(64) }
-      if (method === 'work.show') return { state: { status: 'succeeded' } }
+      if (method === 'work.show') return show(params)
       if (method === 'work.submit') return submit(params)
       throw new Error(`unexpected ${method}`)
     },
@@ -55,6 +60,29 @@ async function run(s: ReturnType<typeof setup>, host: HostClient, { home = s.dir
     process.env = env
   }
 }
+
+test('only a missing previous Work lets the Schedule continue after a refused lookup', async (t) => {
+  const s = setup()
+  t.after(() => rmSync(s.dir, { recursive: true, force: true }))
+  mkdirSync(join(s.install, 'schedule-state'), { recursive: true })
+  const before = JSON.stringify({ next: 1, work: 'work:old' })
+  writeFileSync(s.state, before)
+  for (const data of [undefined, { missingWork: 'work:other' }]) {
+    const refused = fakeHost(acknowledged, () => {
+      throw new RpcError(REFUSED, 'lookup refused', data)
+    })
+    assert.equal(await run(s, refused.host), 1)
+    assert.deepEqual(refused.calls, ['work.show'])
+    assert.equal(readFileSync(s.state, 'utf8'), before)
+  }
+
+  const empty = { view: { get: () => undefined } } as unknown as Host
+  const show = operations({} as Services)['work.show']
+  const missing = fakeHost(acknowledged, (params) => show.handler(empty, params, caller()))
+  assert.equal(await run(s, missing.host), 0)
+  assert.deepEqual(missing.calls, ['work.show', 'task.new', 'work.submit'])
+  assert.deepEqual(JSON.parse(readFileSync(s.state, 'utf8')), { next: 2, work: 'w-1' })
+})
 
 test('a lost submit reply replays the exact admitted Work even after a Schedule edit', async (t) => {
   const s = setup()

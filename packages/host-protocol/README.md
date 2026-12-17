@@ -139,7 +139,8 @@ prints the data; the CLI's Task and Work commands have no flag for the pin.
 **Errors.** A failed call carries a JSON-RPC code: the standard ones, `-32000` (`REFUSED`),
 `-32001` (`NOT_ALLOWED`), `-32002` (`UPGRADING`), `-32003` (`ANCHORS_REQUIRED`) and `-32004` (`ITEM_FINISHED`; both
 refuse a `task.new` for an Item, carry structured `data` and are skipped, not counted failed, by a Pass). `src/index.ts`
-names each constant and says when it is sent.
+names each constant and says when it is sent. A lookup of a missing Work returns `REFUSED` with
+`data.missingWork` set to its ID; a refused handshake does not.
 
 **Client.** A connection the Host closes (it stopped) rejects the calls in flight and later
 ones with `NotRunning`. A follower that acts (not a patient read) and finds the Host's unit coming up or stopped

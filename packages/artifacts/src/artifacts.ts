@@ -9,6 +9,7 @@ import {
   MAX_INLINE_BYTES,
   artifactId,
   idSet,
+  recordSchema,
   stricter,
   type ArtifactRecord,
   type BlobRef,
@@ -280,6 +281,10 @@ export class Artifacts {
     const classification = stricter(input.classification, floor)
     const at = this.now()
     const occurrence: Occurrence = { producer: { ...input.producer }, workId: input.workId, attemptId: input.attemptId, at }
+    const envelope: Envelope = { id, ...fields, classification, createdAt: at }
+    // DSH validates on open, not on write. One bad occurrence would hide even an existing Artifact on restart.
+    const candidate = recordSchema.safeParse({ envelope, occurrences: [occurrence] })
+    if (!candidate.success) throw new ArtifactError('invalid-content', describeIssues(candidate.error))
     return this.locked(id, async () => {
       const existing = this.records.get(id)
       if (existing) {
@@ -301,8 +306,7 @@ export class Artifacts {
         await this.records.update(id, (current) => ({ ...current, occurrences: [...current.occurrences, occurrence] }))
         return structuredClone(existing.envelope)
       }
-      const envelope: Envelope = { id, ...fields, classification, createdAt: at }
-      await this.records.put(id, { envelope, occurrences: [occurrence] })
+      await this.records.put(id, candidate.data)
       return structuredClone(envelope)
     })
   }

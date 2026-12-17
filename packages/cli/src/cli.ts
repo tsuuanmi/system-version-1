@@ -113,7 +113,7 @@ export function quotaLine(quota: QuotaView, now: number): string {
     ['seven_day', '7d'],
   ] as const) {
     const w = quota.windows[name]
-    if (w) parts.push(`${label} ${Math.round(w.percentUsed)}%${w.resetsAt && !Number.isNaN(Date.parse(w.resetsAt)) ? ` (resets ${at(w.resetsAt)})` : ''}`)
+    if (w) parts.push(`${label} ${w.percentUsed}%${w.resetsAt && !Number.isNaN(Date.parse(w.resetsAt)) ? ` (resets ${at(w.resetsAt)})` : ''}`)
   }
   const observed = Date.parse(quota.observedAt ?? '')
   if (Number.isNaN(observed)) parts.push('read time unknown')

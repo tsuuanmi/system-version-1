@@ -60,7 +60,11 @@ export const newItemSchema = z
 export type ItemFile = z.infer<typeof itemSchema>
 
 /** The JSON Schema 2020-12 of `itemSchema`, as `schema/item.schema.json` holds it. */
-export const itemJsonSchema = (): Record<string, unknown> => z.toJSONSchema(itemSchema, { io: 'input' }) as Record<string, unknown>
+export const itemJsonSchema = (): Record<string, unknown> => ({
+  ...z.toJSONSchema(itemSchema, { io: 'input' }),
+  // Zod does not export the hasOneEntry refinement to JSON Schema.
+  oneOf: [{ required: ['entry'] }, { required: ['entryNone'] }],
+})
 
 /** An Item as the status reads it from an Item file: neutral of the file schema. */
 export interface Item {

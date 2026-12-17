@@ -10,7 +10,7 @@ import { fixture, workflowFile, type Fixture } from '../../testing/support/fixtu
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
 import { storedItems } from '../../work/tests/stored-items.ts'
-import { NOT_ALLOWED, VERSION, connect, serve, tableOf, type Client, type Methods } from '../src/index.ts'
+import { NOT_ALLOWED, REFUSED, VERSION, connect, serve, tableOf, type Client, type Methods } from '../src/index.ts'
 import { operations, type Services } from '../src/operations.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'system-host-ops-'))
@@ -779,7 +779,11 @@ test("the connection's caller is recorded on every Work event a call causes", as
 test('a missing Work or Artifact is an error, not a crash', async () => {
   const { open } = await started()
   const client = await open()
-  await assert.rejects(client.call('work.show', { workId: 'work:none' }), /no Work work:none/)
+  await assert.rejects(client.call('work.show', { workId: 'work:none' }), {
+    code: REFUSED,
+    message: 'no Work work:none',
+    data: { missingWork: 'work:none' },
+  })
   await assert.rejects(client.call('work.events', { workId: 'work:none' }), /no Work work:none/)
   await assert.rejects(client.call('artifact.cat', { id: `sha256:${'0'.repeat(64)}` }), /no Artifact/)
   assert.equal(((await client.call('host.status')) as { works: number }).works, 0)

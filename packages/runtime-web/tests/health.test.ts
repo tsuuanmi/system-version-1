@@ -81,6 +81,21 @@ test('a sign-in wall quarantines at once, a challenge too; nothing but a recheck
   assert.equal(h.unavailable(), undefined)
 })
 
+test('a late site error counts but never records a cooldown deadline for a quarantined Account', async () => {
+  for (const kind of ['challenge', 'reauth_required'] as const) {
+    const { health: h, make, clock, notices } = health()
+    h.failure(failed(kind, 'auth'))
+    clock.now += 1_000
+    h.failure(failed('overloaded'), START - 1_000)
+    await h.settled()
+    const restored = make()
+    assert.equal(restored.record.state, kind === 'challenge' ? 'challenged' : 'needs-sign-in')
+    assert.equal(restored.record.consecutive, 1)
+    assert.equal(restored.record.cooldownUntil, undefined)
+    assert.equal(notices.length, 1)
+  }
+})
+
 test('a site error cools down 2 minutes, then 5 after a consecutive one, and a success clears it; the cooldown ends by itself', () => {
   const { health: h, clock } = health()
   h.failure(failed('overloaded'))

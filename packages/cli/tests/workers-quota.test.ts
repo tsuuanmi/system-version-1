@@ -93,17 +93,16 @@ test('workers keeps account lines and prints exactly one quota line per account'
   assert.match(blocks[1]!, /  quota: unreadable - a web account has no quota reader/)
 })
 
-test('quotaLine names an event reading', () => {
-  // Structural assignment permits the planned optional source before the type gains it.
+test('quotaLine names an event reading without rounding usage up to the ceiling', () => {
   const reading = {
     observedAt,
     source: 'rate_limit_event' as const,
     windows: {
-      five_hour: { percentUsed: 43 },
+      five_hour: { percentUsed: 79.99 },
       seven_day: { percentUsed: 31 },
     },
   }
-  assert.equal(quotaLine(reading, now), 'quota: 5h 43%, 7d 31%, read 2 min ago (from the last attempt)')
+  assert.equal(quotaLine(reading, now), 'quota: 5h 79.99%, 7d 31%, read 2 min ago (from the last attempt)')
 })
 
 test("workers shows an Account's capabilities on one line", async () => {
