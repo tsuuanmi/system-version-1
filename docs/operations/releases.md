@@ -93,8 +93,8 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   Work of the verifier `release.install-check`, with the installed `system` on
   PATH, and prints the Work ID (a Verdict bound to the commit). When one fails
   it switches `current` back to the release before, asks the Host to run it, and
-  names the failed check. A `git show` of that file that ends non-zero stops the
-  update and `update --to` alike with status 1 and `current` unchanged. Releases other than the current one and the one
+  names the failed check. If the running Host cannot return the approved config via
+  `system repo config show <repo> --approved`, both update paths stop before switching `current`. Releases other than the current one and the one
   before are removed;
 - `~/.system/pending-install-check.json` is the Install record
   ([GLOSSARY](../../GLOSSARY.md)): from the first step it names the commit and

@@ -46,8 +46,9 @@ const included = (paths: string[], file: string) =>
 export function changedFiles(base: string | undefined, head = 'HEAD'): string[] | undefined {
   if (!base) return undefined
   try {
-    return gitSync('.', ['diff', '--name-only', base, head])
-      .split('\n')
+    // Keep both sides of a move and read paths verbatim, including those Git would otherwise quote.
+    return gitSync('.', ['diff', '--no-renames', '--name-only', '-z', base, head, '--'])
+      .split('\0')
       .filter((f) => f && !matchesGlob(f, '**/*.md'))
   } catch {
     return undefined // an unknown base
