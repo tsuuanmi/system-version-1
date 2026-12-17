@@ -150,7 +150,7 @@ _Avoid_: rebase (a rebase is how it is applied), re-apply
 **Idle**:
 An Item that is claimed or in progress while no Work for it runs or waits;
 shown by `status`, never ended by System. A Claim with no Work for
-`claimIdleDays` (`.system/repository.yaml`) is flagged idle.
+`claimIdleDays` (the repository's config) is flagged idle.
 _Avoid_: abandoned, expired
 
 **Stale**:

@@ -1,7 +1,7 @@
 /**
- * The `.system/checks.yaml` format: the one place that defines it (its keys, its schema, its parser) and the criteria names the
- * `code.required-checks` verifier pins from it. `gatesOf`, `lateChecks`, `system bootstrap`, the merge queue and the verifiers all read the
- * file through `parseChecksFile`, so a file the parser refuses yields nothing anywhere, not gates here and a refusal there.
+ * The checks format: the one place that defines it (its keys, its schema, its parser) and the criteria names the
+ * `code.required-checks` verifier pins from it. It is the checks half of `repo-config@1` (ADR-0052); `.system/checks.yaml` (`CHECKS_FILE`) is the
+ * file `repo import` still reads once and `repo add` drafts, never a file any reader reads.
  * (`packages/install/bin/update.mjs` keeps its own YAML read: it runs unbuilt, before any package is loaded.)
  */
 import { parse } from 'yaml'
@@ -59,7 +59,7 @@ export const checksFileSchema = z
 export type CheckSpec = z.infer<typeof checkSchema>
 export type ParsedChecksFile = { checks: CheckSpec[]; afterInstall?: CheckSpec[]; gates?: string[]; parallel?: number }
 
-/** The checks of a `.system/checks.yaml` text (and its `afterInstall` list, `gates` and `parallel` when it has them), or why the schema refuses it (it throws on text that is not YAML; `checks.yaml` as `bootstrap check` and admission both read it). */
+/** The checks of a checks text (and its `afterInstall` list, `gates` and `parallel` when it has them), or why the schema refuses it (it throws on text that is not YAML; `repo import` and the drafts read it). */
 export function parseChecksFile(text: string): ParsedChecksFile | { problem: string } {
   const parsed = checksFileSchema.safeParse(parse(text))
   if (!parsed.success) return { problem: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') }

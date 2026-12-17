@@ -10,17 +10,19 @@ import { test } from 'node:test'
 import { fakeAgent } from '../support/cli.ts'
 import { publishHarness } from '../support/publish.ts'
 import { gitIn, makeRepo } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 
 const { cli, system, restart, github, home, show } = publishHarness('system-milestone-merge')
 
 test('a milestone branch whose commit quotes an Item line in its body names only the trailer Items', async () => {
   const bare = makeRepo({ tmp: home, bare: true, branch: 'dev' }).dir
-  const made = makeRepo({ tmp: home, branch: 'dev', files: { '.system/checks.yaml': 'checks:\n  - name: no-bad\n    run: test ! -f BAD.md\n' } })
+  const made = makeRepo({ tmp: home, branch: 'dev', files: { 'README.md': 'scratch\n' } })
   const work = made.dir
   const git = made.git
   const ref = (branch: string) => gitIn(bare, ['rev-parse', '--verify', `refs/heads/${branch}`])
   const tracked = (branch: string) => gitIn(bare, ['ls-tree', '-r', '--name-only', branch]).split('\n').filter(Boolean)
   git('remote', 'add', 'origin', `file://${bare}`)
+  storeHostConfig(cli, work, 'checks:\n  - name: no-bad\n    run: test ! -f BAD.md\n')
   git('push', '--quiet', 'origin', 'dev')
   /** A milestone branch cut from dev with one commit adding `file`, carrying the Items as trailers, pushed to the origin. */
   const milestone = (branch: string, file: string, items: string[], body = '') => {
@@ -93,9 +95,10 @@ test('a milestone branch whose commit quotes an Item line in its body names only
 /** A fresh origin and project whose `dev` has `checks`, a milestone branch m/x adding `file`, and a Host on the profile for them. */
 async function milestoneProject(checks: string, file: string) {
   const bare = makeRepo({ tmp: home, bare: true, branch: 'dev' }).dir
-  const made = makeRepo({ tmp: home, branch: 'dev', files: { '.system/checks.yaml': checks } })
+  const made = makeRepo({ tmp: home, branch: 'dev', files: { 'README.md': 'scratch\n' } })
   const git = made.git
   git('remote', 'add', 'origin', `file://${bare}`)
+  storeHostConfig(cli, made.dir, checks)
   git('push', '--quiet', 'origin', 'dev')
   git('checkout', '--quiet', '-b', 'm/x', 'dev')
   writeFileSync(join(made.dir, file), `${file}\n`)

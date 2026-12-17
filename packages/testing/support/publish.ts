@@ -5,6 +5,7 @@ import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'no
 import { join } from 'node:path'
 import { after, before } from 'node:test'
 import { fakeAgent, repo, systemCli } from './cli.ts'
+import { storeHostConfig } from './host-config.ts'
 import { git, makeRepo } from './repo.ts'
 
 export const mainOf = (bare: string) => git(bare, 'rev-parse', 'refs/heads/main')
@@ -70,10 +71,11 @@ export function createPublishEnv(prefix: string) {
     const bare = makeRepo({ tmp: home, bare: true }).dir
     // `hooks/` comes from git's template directory, which a check in the Sandbox cannot see when git is installed under the hidden home.
     mkdirSync(join(bare, 'hooks'), { recursive: true })
-    const made = makeRepo({ tmp: home, files: { '.system/checks.yaml': checks } })
+    const made = makeRepo({ tmp: home, files: { 'README.md': 'scratch\n' } })
     const work = made.dir
     made.git('remote', 'add', 'origin', `file://${bare}`)
     made.git('push', '--quiet', 'origin', 'main')
+    storeHostConfig(cli, work, checks)
     const task = system(['task', 'new', '--text', 'FAKE:edit', '--repo', work]).stdout.trim().split('\n').at(-1)!
     return { bare, work, task, branchOf: (workId: string) => git(bare, 'rev-parse', `refs/heads/system/${workId.replace('work:', '')}`) }
   }

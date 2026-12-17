@@ -108,7 +108,7 @@ other.
       no effect is applied twice after an unknown outcome; no Verdict for
       another subject counts as a pass.
 - [ ] One update and one rollback or failed update are exercised.
-- [ ] The checks of `.system/checks.yaml` pass on the release commit for
+- [ ] The checks of the repository's stored config pass on the release commit for
       the `release` event. A skipped check is named and weighed, not
       silently green.
 - [ ] No release-blocking defect is open: lost data or evidence, an

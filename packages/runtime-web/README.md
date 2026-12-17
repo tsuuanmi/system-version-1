@@ -340,7 +340,7 @@ No shipped map has one: Gemini's was removed after the shadow trial ([ADR-0051](
 
 ### Tests
 
-The tests that drive a real headed Chrome run in `corepack pnpm test:web` (the `web` check of `.system/checks.yaml`);
+The tests that drive a real headed Chrome run in `corepack pnpm test:web` (the `web` check of the stored config);
 the rest run in `test`. [tests/README.md](tests/README.md) says which are which, describes them and names the smoke
 tests through a real Host. The real-site test is `SYSTEM_REAL_WEB=1 node --test packages/testing/smoke/real-web.test.ts`.
 

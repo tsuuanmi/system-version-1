@@ -1,6 +1,5 @@
 /**
- * `system checks preflight` (ADR-0027 decision 4) through the real `system`, against a temporary git repository, with no Host and no
- * profile: it reads git and the checks file of the working directory, so a throwaway DSH home with nothing in it is enough.
+ * `system checks preflight` (ADR-0027 decision 4) through the real `system`, against a temporary git repository and a Host that holds its config (ADR-0052).
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -9,9 +8,10 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { hostClient, openCurrent } from '@system/host-protocol/client'
 import { systemCli } from '../support/cli.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 import { gitIn } from '../support/repo.ts'
 
-const cli = systemCli('system-preflight', { SYSTEM_OPERATOR_ID: 'tester' })
+const cli = systemCli('system-preflight', { SYSTEM_OPERATOR_ID: 'tester', SYSTEM_CHECKS: '' })
 const host = hostClient({ open: (who, opts) => openCurrent(cli.home, who, opts), err: () => undefined })
 const dir = mkdtempSync(join(tmpdir(), 'preflight-smoke-'))
 before(async () => {
@@ -30,10 +30,8 @@ const runIn = (cwd: string, env: Record<string, string>, ...args: string[]) => c
 
 test('checks preflight runs the Preflight checks that the changed files select, in the working directory', () => {
   git('init', '-q', '-b', 'dev')
-  mkdirSync(join(dir, '.system'))
   mkdirSync(join(dir, 'src'))
-  writeFileSync(
-    join(dir, '.system', 'checks.yaml'),
+  const checks = [
     [
       'checks:',
       '  - name: lintish',
@@ -48,10 +46,16 @@ test('checks preflight runs the Preflight checks that the changed files select, 
       '    run: "false"',
       '',
     ].join('\n'),
-  )
+  ].join('\n')
   writeFileSync(join(dir, 'src', 'a.txt'), 'fine\n')
   git('add', '-A')
   git('commit', '-q', '-m', 'base')
+
+  // A repository with no config in the Host's store is told so, naming `system repo add`.
+  const unconfigured = run('--base', 'dev')
+  assert.notEqual(unconfigured.status, 0, unconfigured.stdout)
+  assert.match(unconfigured.stderr, /system repo add/)
+  storeHostConfig(cli, dir, checks)
 
   // Nothing changed: no Preflight check is selected.
   const none = run('--base', 'dev')

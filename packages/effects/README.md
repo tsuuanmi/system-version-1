@@ -98,7 +98,7 @@ that holds the base's tip goes in as it is. Any other is merged with the tip by 
 `failed`, naming the files); the merge commit is pinned, stored as a `git-tree@1` and checked with the effect's
 `required` checks and their pinned criteria.
 
-- **Re-check skipped when disjoint:** when the target moved but no check of the pinned check list (`paths` and `on:` as
+- **Re-check skipped when disjoint:** when the target moved but no check of the pinned checks file (`paths` and `on:` as
   the verifier reads them, `merge_group`) selects both a file the Work changed and a file the target changed since the
   Work's base, the re-check is skipped and the merge record says `re-check skipped: disjoint (<checks>)` (ckt-6). A check without `paths` that runs on `merge_group` (`tools` in this repository's own checks) selects every file, so it makes every merge overlap and the skip is not taken.
 - **The re-check is a verification like any other** (`mergeCheck`): it runs the verifier ref and version pinned at
@@ -107,16 +107,16 @@ that holds the base's tip goes in as it is. Any other is merged with the tip by 
   `detail.verdicts`. A verdict other than `pass` or `inconclusive` is `failed`.
 - **Held for an Approval:** an `inconclusive` verdict, or a verifier version that changed since admission, holds the
   Work (`held`: the merge commit, no push) for an Approval of that commit. So does a change touching a **gate path** (Item
-  gate-1, RES-0057 section 3.5). [Gate selection](src/gates.ts) uses the `gates` globs of the config version pinned
-  by `checks@2` ([ADR-0052](../../docs/decisions/ADR-0052-a-repository-needs-no-system-directory.md)).
-  File-backed criteria (`checks@1`) use `.system/checks.yaml` at the base tip, not the change's edit. A missing file
-  means no gates; an unreadable pinned config or file gates every changed path. An exclusion starts with `!`.
-  After checks pass, the hold names the paths and the command `system approve <work>` for that commit.
+  gate-1, RES-0057 section 3.5): the `gates:` globs of the `repo-config@1` version the Work's checks were pinned from (never a list the change
+  itself edits; `!` excludes) select the files the change touches, and after its checks pass the Work is held, the reason naming
+  the paths and that `system approve <work>` approves that commit (a change that already holds the tip is held too,
+  without a check). When the pinned version cannot be read for its gates, or the Work's criteria are a `checks@1` (pinned from a file before ADR-0052),
+  every file of the change is held the same way (fail closed); a Work with no criteria has no gates.
 - **The checked merge** (ADR-0027 decision 2, speed-4) is pushed as it is (`checkedMerge`, the first evidence of the required verdict of a `merge` checks step) only while the base's tip is still its parent and it holds the change, with no check; the reason says `pushed the checked merge`. Otherwise (a moved tip or a commit that does not hold the change) a new merge is built and checked as above.
 - **The approved commit** is pushed as it is (`approvedMerge`) only while the base is still its parent and it is the change or holds the change; otherwise the merge is built and checked again, and an Approval given
   for another commit counts for nothing. A gate-path Approval is of the change's own commit (Item gate-3): when the base
   moved, the change is merged and its merge checks run again, and no second Approval is asked while the change's commit
-  is the approved one and the applicable gate list selects no file of it that the list the Approval was given
+  is the approved one and the `gates:` list at the new tip selects no file of it that the list the Approval was given
   under did not; another commit, or a list widened over the change, holds again.
 - **Push:** the commit goes to `system/<work>`, the pull request is opened ready, and the base moves to exactly that
   commit by a push with a lease on the checked tip; if the base moved, the change is merged and checked again (three
@@ -132,7 +132,8 @@ that holds the base's tip goes in as it is. Any other is merged with the tip by 
   restart), `system/<work>` is deleted on the remote with `git push --delete`, best effort: `detail.branchDeleted` is
   `"true"` (also when it was already gone) or `"false"` with `branchDeleteReason`, and the outcome never changes. A
   publish without merge, a refused one and a reopened Work keep the branch.
-- **Required checks (ADR-0008):** the [pinned checks](../verifiers/README.md) govern the merge, not GitHub's CI.
+- **Required checks (ADR-0008, clarified 2026-11-07):** System merges once its own verifier (`code.required-checks` over
+  the stored config) has passed on the exact commit it moves the base to. It does not wait for GitHub's CI.
 
 ### Build output (fl-8)
 

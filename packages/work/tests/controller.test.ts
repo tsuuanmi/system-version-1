@@ -737,7 +737,7 @@ test('criteria a verifier cannot pin refuse admission, and no Work is created', 
   const h = harness({
     verifier: {
       async criteria() {
-        throw new Error('no .system/checks.yaml at the base commit')
+        throw new Error("no config for the repository in the Host's store")
       },
     },
   })
@@ -745,7 +745,7 @@ test('criteria a verifier cannot pin refuse admission, and no Work is created', 
   const task = await input(h)
   await assert.rejects(
     () => h.controller.admit({ spec, input: task, caller, source: { kind: 'workflow-file' } }),
-    /cannot pin criteria satisfied-tests-v1: no .system\/checks.yaml/,
+    /cannot pin criteria satisfied-tests-v1: no config for the repository/,
   )
   assert.equal(h.table.rows.size, 0)
 })

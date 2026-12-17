@@ -10,6 +10,7 @@ import { fakeAgent, repo, systemCli } from '../support/cli.ts'
 import { withFakes } from '../support/fakes.ts'
 import { stringify } from 'yaml'
 import { git, gitIn } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 
 const cli = systemCli('system-failure-kinds', { SYSTEM_OPERATOR_ID: 'tester' })
 const home = cli.home
@@ -153,7 +154,7 @@ test("i-38: through a real Host, a Work whose check fails the same way on its ba
     writeFileSync(join(dir, 'README.md'), 'base\n')
     mkdirSync(join(dir, '.system'))
     // Fails the same way on every commit, with digits and the run's own directories in its output: only the base can be to blame.
-    writeFileSync(join(dir, '.system', 'checks.yaml'), 'checks:\n  - name: unit\n    run: \'echo "No module named encodings at $PWD $HOME" >&2; exit 3\'\n')
+    storeHostConfig(brokenCli, dir, 'checks:\n  - name: unit\n    run: \'echo "No module named encodings at $PWD $HOME" >&2; exit 3\'\n')
     git(dir, 'add', '.')
     git(dir, 'commit', '--quiet', '-m', 'base')
     const workflow = join(brokenHome, 'software-engineering-checks.yaml')
@@ -229,7 +230,7 @@ test('i-40: through a real Host with loadPressureMax set, a failure with pressur
     writeFileSync(join(dir, 'README.md'), 'base\n')
     mkdirSync(join(dir, '.system'))
     // Fails with a different output each run, so the four runs differ.
-    writeFileSync(join(dir, '.system', 'checks.yaml'), 'checks:\n  - name: unit\n    run: \'echo "$(date +%N | tr 0-9 a-j)" >&2; exit 3\'\n')
+    storeHostConfig(loadCli, dir, 'checks:\n  - name: unit\n    run: \'echo "$(date +%N | tr 0-9 a-j)" >&2; exit 3\'\n')
     git(dir, 'add', '.')
     git(dir, 'commit', '--quiet', '-m', 'base')
     const workflow = join(loadHome, 'software-engineering-checks.yaml')

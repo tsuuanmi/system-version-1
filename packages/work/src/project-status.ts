@@ -35,7 +35,7 @@ export interface ProjectStatusOptions {
 
 /**
  * Flag what `itemStates` cannot see: a `todo` Item whose Anchor no longer holds at the tip `status` was read at is `stale`, and a Claim
- * with no Work for `claimIdleDays` (`.system/repository.yaml`) is idle. Report only, nothing is ended or deleted. A repository that cannot be read here flags nothing.
+ * with no Work for `claimIdleDays` (the stored config) is idle. Report only, nothing is ended or deleted. A repository that cannot be read here flags nothing.
  */
 async function flagged(status: StatusFile, items: ItemState[], now: number, readers?: TipReaders): Promise<ItemState[]> {
   if (!items.some((i) => i.state === 'todo' || i.claimedBy)) return items

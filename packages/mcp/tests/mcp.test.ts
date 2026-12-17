@@ -331,19 +331,9 @@ test('a notice only wakes the client: one that was away reads work.events from i
   assert.equal(missed.events.at(-1).type, 'terminal')
 })
 
-test('the server/discover result carries instructions: the steps, the checks file and the human-only commands', { timeout: 120_000 }, async () => {
+test('the server/discover result carries instructions: the steps, the repository config and the human-only commands', { timeout: 120_000 }, async () => {
   const text = (await mcp()).getInstructions() ?? ''
-  for (const word of [
-    'status',
-    'item_claim',
-    'task_new',
-    'intent_new',
-    'work_submit',
-    '.system/checks.yaml',
-    'system approve',
-    'system deny',
-    'system work retry',
-  ])
+  for (const word of ['status', 'item_claim', 'task_new', 'intent_new', 'work_submit', 'system repo add', 'system approve', 'system deny', 'system work retry'])
     assert.ok(text.includes(word), `instructions lack ${word}`)
 })
 

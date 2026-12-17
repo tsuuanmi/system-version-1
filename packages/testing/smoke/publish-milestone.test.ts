@@ -10,6 +10,7 @@ import { fakeAgent } from '../support/cli.ts'
 import { publishHarness } from '../support/publish.ts'
 import { stringify } from 'yaml'
 import { git, makeRepo } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 
 const { SE_MERGE, system, restart, github, home, show, commitOf, cli } = publishHarness('system-publish-milestone')
 
@@ -20,7 +21,6 @@ function project(extra: { branch: string; title: string }) {
     tmp: home,
     branch: 'dev',
     files: {
-      '.system/checks.yaml': 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n',
       'README.md': 'smoke\n',
       '.system/items/a-1.yaml': stringify({
         id: 'a-1',
@@ -38,6 +38,7 @@ function project(extra: { branch: string; title: string }) {
   })
   const work = made.dir
   made.git('remote', 'add', 'origin', `file://${bare}`)
+  storeHostConfig(cli, work, 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n')
   made.git('push', '--quiet', 'origin', 'dev')
   const ref = (branch: string) => git(bare, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`)
   return { bare, work, ref }

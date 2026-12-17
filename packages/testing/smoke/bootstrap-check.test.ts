@@ -1,19 +1,25 @@
 /**
- * `system bootstrap check` through the real `system`, against a temporary git repository, with no Host and no
- * profile: it reads git only, so a throwaway DSH home with nothing in it is enough.
+ * `system bootstrap check` through the real `system`, against a temporary git repository and a Host that holds its config (ADR-0052).
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { after, test } from 'node:test'
+import { after, before, test } from 'node:test'
 import { stringify } from 'yaml'
 import { systemCli } from '../support/cli.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 import { gitIn } from '../support/repo.ts'
 
 const cli = systemCli('system-bootstrap')
 const dir = mkdtempSync(join(tmpdir(), 'bootstrap-smoke-'))
-after(() => {
+// The checks and guard items read the repository's config from the Host's store (ADR-0052), so a Host runs.
+before(async () => {
+  assert.equal(cli.run(['init']).status, 0)
+  await cli.start()
+})
+after(async () => {
+  await cli.stop()
   rmSync(cli.home, { recursive: true, force: true })
   rmSync(dir, { recursive: true, force: true })
 })
@@ -23,7 +29,6 @@ const git = (...args: string[]) => gitIn(dir, args)
 test('bootstrap check prints one line per item, exits 0 when all pass and non-zero when one fails', () => {
   git('init', '-q', '-b', 'dev')
   mkdirSync(join(dir, '.system', 'items'), { recursive: true })
-  writeFileSync(join(dir, '.system', 'checks.yaml'), 'checks:\n  - name: unit\n    run: "true"\n')
   writeFileSync(join(dir, 'README.md'), 'A thing.\n')
   writeFileSync(
     join(dir, '.system', 'items', 'bs-1.yaml'),
@@ -48,6 +53,7 @@ test('bootstrap check prints one line per item, exits 0 when all pass and non-ze
   assert.equal(missing.stdout.trimEnd().split('\n').length, 5)
 
   git('remote', 'add', 'origin', 'https://github.com/o/r.git')
+  storeHostConfig(cli, dir, 'checks:\n  - name: unit\n    run: "true"\n')
   const ran = cli.run(['bootstrap', 'check', '--repo', dir])
   assert.equal(ran.status, 0, ran.stdout + ran.stderr)
   assert.equal(ran.stdout.trimEnd().split('\n').length, 5)
@@ -64,13 +70,11 @@ test('bootstrap check prints one line per item, exits 0 when all pass and non-ze
 test('bootstrap CLI needs no Item directory (ADR-0049): an absent one and a tracked .gitkeep both pass with the real Host running', async () => {
   const other = mkdtempSync(join(tmpdir(), 'bootstrap-absent-'))
   const at = (...args: string[]) => gitIn(other, args)
-  assert.equal(cli.run(['init']).status, 0)
-  await cli.start()
   at('init', '-q', '-b', 'dev')
   at('remote', 'add', 'origin', 'https://github.com/o/r.git')
+  storeHostConfig(cli, other, 'checks:\n  - name: unit\n    run: "true"\n')
   try {
     mkdirSync(join(other, '.system'), { recursive: true })
-    writeFileSync(join(other, '.system', 'checks.yaml'), 'checks:\n  - name: unit\n    run: "true"\n')
     writeFileSync(join(other, 'STATUS.md'), '# S\nAim: x.\n- [ ] bs-1 First\n')
     // An untracked, empty working-tree directory is absent at the tip.
     mkdirSync(join(other, '.system', 'items'))
@@ -85,7 +89,6 @@ test('bootstrap CLI needs no Item directory (ADR-0049): an absent one and a trac
     const kept = cli.run(['bootstrap', 'check', '--repo', other])
     assert.equal(kept.status, 0, kept.stdout + kept.stderr)
   } finally {
-    await cli.stop()
     rmSync(other, { recursive: true, force: true })
   }
 })
@@ -101,7 +104,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       at('remote', 'add', 'origin', 'https://github.com/o/r.git')
       mkdirSync(join(repoDir, '.system', 'items'), { recursive: true })
       mkdirSync(join(repoDir, 'scripts'))
-      writeFileSync(join(repoDir, '.system', 'checks.yaml'), 'checks:\n  - name: unit\n    run: "true"\n')
+      storeHostConfig(cli, repoDir, 'checks:\n  - name: unit\n    run: "true"\n')
       writeFileSync(join(repoDir, '.system', 'items', '.gitkeep'), '')
       writeFileSync(join(repoDir, 'scripts', 'docs.py'), `import os, time\nopen(${JSON.stringify(pidFile)}, 'w').write(str(os.getpid()))\ntime.sleep(600)\n`)
       at('add', '-A')
@@ -139,7 +142,7 @@ function repoWithDocs(script: string): string {
   at('remote', 'add', 'origin', 'https://github.com/o/r.git')
   mkdirSync(join(repoDir, '.system', 'items'), { recursive: true })
   mkdirSync(join(repoDir, 'scripts'))
-  writeFileSync(join(repoDir, '.system', 'checks.yaml'), 'checks:\n  - name: unit\n    run: "true"\n')
+  storeHostConfig(cli, repoDir, 'checks:\n  - name: unit\n    run: "true"\n')
   writeFileSync(join(repoDir, '.system', 'items', '.gitkeep'), '')
   writeFileSync(join(repoDir, 'scripts', 'docs.py'), script)
   at('add', '-A')

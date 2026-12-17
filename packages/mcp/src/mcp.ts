@@ -102,11 +102,11 @@ When to use it
 - Quick edits and questions stay in this session.
 
 What a repository needs
-- A git remote (any host; on GitHub System also opens a pull request), an integration branch (\`dev\` by default), and a config in the Host's store (its checks, gate paths and settings; \`system repo add <path>\` drafts one, the operator approves it). A \`.system/checks.yaml\` is read only until the repository has a config.
+- A git remote (any host; on GitHub System also opens a pull request), an integration branch (\`dev\` by default), and a config in the Host's store (its checks, gate paths and settings; \`system repo add <path>\` drafts one, the operator approves it).
 - System merges a change into the integration branch when its checks pass. The
   operator merges it into the release branch (\`main\` by default). The names
   come from the config (\`integrationBranch\`,
-  \`releaseBranch\`, \`batchPrefix\`, \`remote\`; \`.system/repository.yaml\` until the repository has one); below, dev, main and m/ are the defaults.
+  \`releaseBranch\`, \`batchPrefix\`, \`remote\`); below, dev, main and m/ are the defaults.
 
 Steps (the tools may be shown as status, item_claim, task_new, work_submit, with _ for .)
 1. \`status\` with the repository: what is done, in progress (by whom) and to do.

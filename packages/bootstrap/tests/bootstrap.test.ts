@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { bootstrapCheck, formatBootstrap } from '../src/bootstrap.ts'
+import { parse } from 'yaml'
+import { repoConfigSchema, type RepoConfigFile } from '@system/work/contract'
+import { bootstrapCheck as checkWith, formatBootstrap } from '../src/bootstrap.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
 
 const roots: string[] = []
@@ -16,7 +18,14 @@ const CHECKS = 'checks:\n  - name: unit\n    run: "true"\n'
 const ITEM_FILE = (id: string): string => `id: ${id}\ntitle: First\ngoal: First\nanchors: []\nfiles: []\ntests: []\nentryNone: a test fixture\ndoneWhen: []\n`
 const STATUS = '# System status\nAim: A thing.\n- [ ] bs-1 First\n- [x] bs-0 Zero\n'
 
+/** The configs the Host's store would hold, by repository (ADR-0052: `bootstrap check` reads its `checks` and `guard` items from the store, never `.system/`). */
+const stored = new Map<string, RepoConfigFile>()
+const bootstrapCheck = (dir: string, options: Parameters<typeof checkWith>[1] = {}) =>
+  checkWith(dir, { ...options, stored: async (top) => stored.get(realpathSync(top)) })
+
 interface Fixture {
+  /** The text of the stored checks (default: one passing check); null: the repository has no row. */
+  checks?: string | null
   origin?: string | null
   /** 'dev' (local branch), 'origin' (only origin/dev), or none. */
   dev?: 'dev' | 'origin' | 'none'
@@ -25,13 +34,15 @@ interface Fixture {
 
 /** A repository that passes every item, with the parts `fixture` changes. */
 function repository(fixture: Fixture = {}): string {
-  const files: Record<string, string | null> = { '.system/checks.yaml': CHECKS, '.system/items/bs-1.yaml': ITEM_FILE('bs-1'), ...fixture.files }
+  const files: Record<string, string | null> = { '.system/items/bs-1.yaml': ITEM_FILE('bs-1'), ...fixture.files }
   const made = makeRepo({
     branch: fixture.dev === 'origin' ? 'main' : 'dev',
     files: Object.fromEntries(Object.entries(files).filter((e): e is [string, string] => e[1] !== null)),
   })
   roots.push(made.root)
   const dir = made.dir
+  const checks = fixture.checks === undefined ? CHECKS : fixture.checks
+  if (checks !== null) stored.set(realpathSync(dir), repoConfigSchema.parse(parse(checks)))
   if (fixture.origin !== null) git(dir, 'remote', 'add', 'origin', fixture.origin ?? 'https://github.com/o/r.git')
   if (fixture.dev === 'origin') {
     git(dir, 'update-ref', 'refs/remotes/origin/dev', 'HEAD')
@@ -86,27 +97,32 @@ test('item 2: with neither dev nor origin/dev, the item fails and so do those th
   const failed = await failures(repository({ dev: 'none' }))
   assert.deepEqual(
     failed.map((r) => r.name),
-    ['dev', 'checks', 'guard'],
+    ['dev'],
   )
 })
 
-test('item 3: no checks file, or one the schema refuses, fails', async () => {
-  for (const text of [null, 'checks: []\n', 'checks:\n  - name: Bad Name\n    run: x\n', 'not: valid\n']) {
-    const failed = await failures(repository({ files: { '.system/checks.yaml': text } }))
-    assert.equal(failed[0]!.name, 'checks', String(text))
-    assert.match(failed[0]!.problem!, /checks\.yaml/)
-  }
+test("item 3: a repository with no config in the Host's store (or no Host) fails, naming `system repo add`", async () => {
+  const dir = repository({ checks: null })
+  const failed = await failures(dir)
+  assert.deepEqual(
+    failed.map((r) => r.name),
+    ['checks', 'guard'],
+  )
+  assert.match(failed[0]!.problem!, /system repo add/)
+  assert.deepEqual(
+    (await checkWith(dir)).filter((r) => r.name === 'checks').map((r) => r.problem?.includes('system repo add')),
+    [true],
+  )
 })
 
-test('item 3: the checks are read from dev, not the working tree', async () => {
-  const dir = repository()
-  writeFileSync(join(dir, '.system', 'checks.yaml'), 'garbage: [\n')
+test('item 3: the checks are read from the store, not from the files of the repository', async () => {
+  const dir = repository({ files: { '.system/checks.yaml': 'garbage: [\n' } })
   assert.deepEqual(await failures(dir), [])
 })
 
 test('item 4: every check limited to documentation paths fails the false-green guard', async () => {
   const docsOnly = 'checks:\n  - name: docs\n    run: "true"\n    paths: [docs/**, "*.md"]\n  - name: more\n    run: "true"\n    paths: [docs/a/b.md]\n'
-  const failed = await failures(repository({ files: { '.system/checks.yaml': docsOnly } }))
+  const failed = await failures(repository({ checks: docsOnly }))
   assert.deepEqual(
     failed.map((r) => r.name),
     ['guard'],
@@ -116,9 +132,9 @@ test('item 4: every check limited to documentation paths fails the false-green g
 
 test('item 4: a check without paths, or with a path that reaches code, passes the guard', async () => {
   const withCode = 'checks:\n  - name: docs\n    run: "true"\n    paths: [docs/**]\n  - name: unit\n    run: "true"\n    paths: [packages/**]\n'
-  assert.deepEqual(await failures(repository({ files: { '.system/checks.yaml': withCode } })), [])
+  assert.deepEqual(await failures(repository({ checks: withCode })), [])
   const noPaths = 'checks:\n  - name: docs\n    run: "true"\n    paths: [docs/**]\n  - name: unit\n    run: "true"\n'
-  assert.deepEqual(await failures(repository({ files: { '.system/checks.yaml': noPaths } })), [])
+  assert.deepEqual(await failures(repository({ checks: noPaths })), [])
 })
 
 const NO_ITEMS = { '.system/items/bs-1.yaml': null }

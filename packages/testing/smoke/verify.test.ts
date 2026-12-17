@@ -15,6 +15,7 @@ import { stringify } from 'yaml'
 import { createPublishEnv } from '../support/publish.ts'
 import { git, makeRepo } from '../support/repo.ts'
 import { seedTask } from '../support/seed-task.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 
 const cli = systemCli('system-verify')
 const home = cli.home
@@ -108,16 +109,13 @@ function gitRepo(checks?: string, files: Record<string, string> = {}): string {
   const dir = mkdtempSync(join(home, 'repo-'))
   git(dir, 'init', '--quiet')
   writeFileSync(join(dir, 'README.md'), 'base\n')
-  if (checks) {
-    mkdirSync(join(dir, '.system'))
-    writeFileSync(join(dir, '.system', 'checks.yaml'), checks)
-  }
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true })
     writeFileSync(join(dir, name), text)
   }
   git(dir, 'add', '.')
   git(dir, 'commit', '--quiet', '-m', 'base')
+  if (checks) storeHostConfig(cli, dir, checks)
   return dir
 }
 
@@ -320,19 +318,6 @@ describe('verify', { concurrency: true }, () => {
     assert.equal(attempt.inputs!.failure, verdictId, 'the attempt lists the failure input, which the Runtime writes as in/failure-1-<check>.txt')
   })
 
-  test('Software Engineering: a change whose checks file the Host cannot read fails the Work naming the file, and no check runs', async () => {
-    const repository = gitRepo('checks:\n  - name: ran\n    run: touch "$(git rev-parse --git-common-dir)/ran-marker"\n')
-    const marker = join(repository, '.git', 'ran-marker')
-    rmSync(marker, { force: true })
-    const ran = await system(['work', 'submit', '--workflow', SE, '--input', await task('FAKE:empty-reads', repository)])
-    assert.equal(ran.status, 1)
-    const record = await show(ran.stdout.trim())
-    const verified = record.events.find((e) => e.type === 'verified')!
-    assert.equal(verified.verdict, 'fail')
-    assert.match(String((await artifact(verified.verdictId!)).envelope.content.reason), /\.system\/checks\.yaml/)
-    assert.equal(existsSync(marker), false, 'no check ran')
-  })
-
   test('Software Engineering: a check failed by the environment is verified again with work retry --step integrate.checks, on the same change', async () => {
     // The checks run in the Sandbox, which shows a check no file of the test's home: the marker is in the repository's git directory, which it opens.
     const repository = gitRepo('checks:\n  - name: environment\n    run: test ! -f NOTE.md || test -f "$(git rev-parse --git-common-dir)/environment-fixed"\n')
@@ -493,10 +478,10 @@ describe('verify', { concurrency: true }, () => {
     assert.equal((await artifact(verified.evidence![0]!)).envelope.content.commit, base)
   })
 
-  test('Software Engineering: a base commit with no .system/checks.yaml is refused at admission', async () => {
+  test("Software Engineering: a repository with no config in the Host's store is refused at admission, naming system repo add", async () => {
     const ran = await system(['work', 'submit', '--workflow', SE, '--input', await task('FAKE:edit', gitRepo())])
     assert.equal(ran.status, 1)
-    assert.match(ran.stderr, /cannot pin criteria satisfied-tests-v1: no \.system\/checks\.yaml at commit/)
+    assert.match(ran.stderr, /cannot pin criteria satisfied-tests-v1: no config for .* in the Host's store: add one with `system repo add/)
   })
 
   test('Research: cited quotes found at their URLs pass, through the same controller', async () => {
@@ -960,8 +945,6 @@ describe('verify', { concurrency: true }, () => {
         tmp: home,
         branch: 'dev',
         files: {
-          '.system/checks.yaml': 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n',
-          '.system/repository.yaml': 'entryTests: [t/]\n',
           'README.md': 'base\n',
           ...itemFile('d-1', 'Do', goal, {
             files: [{ path: 't/d.test.ts', why: 'the test that goes red first', new: true }],
@@ -972,6 +955,7 @@ describe('verify', { concurrency: true }, () => {
           }),
         },
       })
+      storeHostConfig(cli, made.dir, 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n\nentryTests: [t/]\n')
       cli.migrate(made.dir)
       return made
     }
@@ -998,38 +982,6 @@ describe('verify', { concurrency: true }, () => {
   })
 })
 
-/** i-29: the checks file is a Gate path, so a change to it is held for the operator after its checks pass; an agent cannot approve it. */
-describe('gate', () => {
-  const g = createPublishEnv('system-verify-gate')
-  before(() => g.init())
-  after(() => g.close())
-
-  test('a checks-file rename remains held at the Gate until the operator approves through a real Host', async () => {
-    // The merge goes through the merge queue onto main; a change to a gate path waits for `system approve`.
-    const checks = 'gates:\n  - .system/checks.yaml\nchecks:\n  - name: statusmd\n    run: test -f NOTE.md\n'
-    const p = g.project(checks)
-    const task = g.system(['task', 'new', '--text', 'FAKE:edit FAKE:rename-check=statusmd:items', '--repo', p.work]).stdout.trim().split('\n').at(-1)!
-    const gh = await g.github('--bare', p.bare)
-    g.profile(gh.url, '[main]')
-    await g.restart()
-    const ran = g.system(['work', 'submit', '--workflow', g.SE_MERGE, '--input', task])
-    assert.equal(ran.status, 3, ran.stdout + ran.stderr)
-    const record = g.show(ran.stdout.trim())
-    assert.equal(record.state.status, 'held')
-    assert.match(record.state.reason!, /\.system\/checks\.yaml/)
-    assert.equal(git(p.work, 'show', 'main:.system/checks.yaml').includes('name: statusmd'), true)
-    assert.ok(
-      record.events.some((e) => e.type === 'verified'),
-      'the checks ran and passed first',
-    )
-    assert.equal(git(p.bare, 'rev-parse', 'refs/heads/main'), git(p.work, 'rev-parse', 'main'), 'main did not move')
-    const piped = g.system(['approve', ran.stdout.trim(), '--reason', 'agent'])
-    assert.equal(piped.status, 1)
-    assert.match(piped.stderr, /needs a human at a terminal/)
-    assert.equal(g.show(ran.stdout.trim()).state.status, 'held')
-  })
-})
-
 /** The test seeds a stored Task into a stopped Host, so it has a Host and home of its own: the concurrent `verify` suite never stops the Host it shares. */
 describe('verify: stored legacy base', () => {
   const g = createPublishEnv('system-verify-legacy')
@@ -1042,12 +994,11 @@ describe('verify: stored legacy base', () => {
       tmp: g.home,
       branch: 'dev',
       files: {
-        '.system/checks.yaml': 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n',
-        '.system/repository.yaml': 'entryTests: [t/]\n',
         'README.md': 'base\n',
         'STATUS.md': '- [ ] d-1 Do `README.md`: "base" (Done when: `t/d.test.ts`)\n',
       },
     })
+    storeHostConfig(g.cli, made.dir, 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n\nentryTests: [t/]\n')
     const checksOnly = join(g.home, 'software-engineering-checks.yaml')
     writeFileSync(
       checksOnly,

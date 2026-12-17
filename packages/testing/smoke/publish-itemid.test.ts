@@ -10,6 +10,7 @@ import { fakeAgent } from '../support/cli.ts'
 import { publishHarness } from '../support/publish.ts'
 import { stringify } from 'yaml'
 import { makeRepo } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 
 const { SE_MERGE, system, restart, github, home, show, cli } = publishHarness('system-publish-itemid')
 
@@ -19,7 +20,6 @@ test('an Item whose earlier Work merged is refused by task new, and accepted wit
     tmp: home,
     branch: 'dev',
     files: {
-      '.system/checks.yaml': 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n',
       'README.md': 'smoke\n',
       '.system/items/a-1.yaml': stringify({
         id: 'a-1',
@@ -35,6 +35,7 @@ test('an Item whose earlier Work merged is refused by task new, and accepted wit
     },
   })
   made.git('remote', 'add', 'origin', `file://${bare}`)
+  storeHostConfig(cli, made.dir, 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n')
   made.git('push', '--quiet', 'origin', 'dev')
   const gh = await github('--bare', bare)
   writeFileSync(

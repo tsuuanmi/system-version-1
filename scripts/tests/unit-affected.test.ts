@@ -90,10 +90,8 @@ test('a change under a selects a, b and c; a change under c selects only c', () 
   assert.deepEqual(listed({ SYSTEM_CHECK_BASE: 'base' }), ['c'])
 })
 
-test('a change to pnpm-lock.yaml or .system, or an unset base, selects every package', () => {
+test('a change to pnpm-lock.yaml, or an unset base, selects every package', () => {
   change({ 'pnpm-lock.yaml': 'x' })
-  assert.deepEqual(listed({ SYSTEM_CHECK_BASE: 'base' }), EVERY)
-  change({ '.system/checks.yaml': 'x' })
   assert.deepEqual(listed({ SYSTEM_CHECK_BASE: 'base' }), EVERY)
   change({ 'packages/c/src/x.ts': 'x' })
   assert.deepEqual(listed(), EVERY)

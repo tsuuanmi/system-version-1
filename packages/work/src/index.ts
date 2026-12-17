@@ -21,7 +21,7 @@ import { exists, remoteRef } from './refs.ts'
 import { identityOf, repositoryKey, sameRepository } from './repo-identity.ts'
 import { git, listTree, readAt, readManyAt, resolve, toplevel } from '@system/git'
 import { ensureOriginBranch, fetchOrigin, freshBranch, milestoneItems, snapshot } from './git.ts'
-import { batchPattern, parseRepositoryConfig } from './repository.ts'
+import { batchPattern } from './repository.ts'
 import { repoRef } from './refs.ts'
 import { OperatorRecords, recordKind, registerRecordKinds } from './operator-records.ts'
 import { hasItemsDirAt, readStatus, readTipItemFiles, type ClaimTable, type GateOptions } from './gate.ts'
@@ -639,7 +639,7 @@ export class WorkService {
     let fromStatus = false
     // i-13: the results of the Items this Item comes after that were done by a Work that merges nothing.
     let carried: { id: string; title: string; results: [string, string][] }[] = []
-    // The repository is resolved once for this request: its root and `.system/repository.yaml`.
+    // The repository is resolved once for this request: its root and stored config.
     const repo = repository ? await repoRef(repository) : undefined
     if (item) {
       // Every Worker is told the Item's line, so an Item without one is refused here.
@@ -804,15 +804,8 @@ export function specStore(artifacts: Artifacts, dispose?: (() => void)[]): SpecS
       const taskBase = task?.base ? artifacts.content<GitTreeContent>(task.base, GIT_TREE_KIND.kind) : undefined
       if (!tree || !task?.item || !taskBase || taskBase.repository !== tree.repository) return []
       const { repository, commit: base } = taskBase
-      const configText = await readAt(repository, base, '.system/repository.yaml')
-      // A file this release cannot read turns the rule off, as in anchorProblemsAt; the Host's own config read has refused an invalid one.
-      let config: ReturnType<typeof parseRepositoryConfig> | undefined
-      try {
-        config = configText === undefined ? undefined : parseRepositoryConfig(configText)
-      } catch {
-        return []
-      }
-      const entryTests = config?.entryTests ?? []
+      // The entryTests of the repository's row in the Host's store (ADR-0052); none without a row, which turns the rule off.
+      const entryTests = (await storedConfig(repository))?.config.entryTests ?? []
       if (!entryTests.length) return []
       // ADR-0049: the Item as the Task carries it, its item@1 Artifact. A Task stored before the move has none for its Item, and names no tests.
       const carried = (task.context ?? []).map((c) => artifacts.content<ItemFile>(c, ITEM_KIND.kind)).find((i) => i?.id === task.item)

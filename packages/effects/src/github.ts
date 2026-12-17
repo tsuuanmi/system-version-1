@@ -49,7 +49,6 @@ import { git as runGit, GitError, isAncestor, listTree, mergeTree, readAt, resol
 import {
   batchPattern,
   BATCH_SHAPE,
-  CHECKS_FILE,
   CLOCKS,
   disjointChecks,
   GIT_TREE_KIND,
@@ -60,7 +59,7 @@ import {
   type EffectPort,
 } from '@system/work/contract'
 import type { EffectIntent, EffectOutcome, FailureFields, GitTreeContent, Reconciled } from '@system/work'
-import { gatedFiles, gatesOf, pinnedGates } from './gates.ts'
+import { gatedFiles, pinnedGates } from './gates.ts'
 
 /** What the merge queue's re-check says of a merge commit: `pass` merges, `hold` waits for an operator's Approval of that commit, anything else is refused. `verdicts` are the stored verdict Artifacts. */
 export interface MergeCheck {
@@ -431,29 +430,27 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       return content?.parent === tip ? content.commit : undefined
     }
     /**
-     * The files the change touches (against the tip) that the `gates:` of `gatesAt` select. When that file cannot be read for its
-     * gates (refused by the format's parser, or git failing to read it), every file of the change is gated: a merge is held, never let through (fail closed).
+     * The files the change touches (against the tip) that the `gates:` of the pinned config version select. When that version cannot be read for its
+     * gates (or the Work's criteria are a `checks@1`, pinned from a file), every file of the change is gated: a merge is held, never let through (fail closed).
      */
-    const gatedPaths = async (t2: typeof t, tip: string, commit: string, gatesAt = tip): Promise<{ files: string[]; unreadable: boolean }> => {
-      // ADR-0052 decision 4: the gates of the config version the checks were pinned from; a Work pinned from a file (checks@1) reads the base's file.
-      // No file at all is no gates (admission refuses a repository without one); a file the format refuses, or a git failure, is unreadable.
+    const gatedPaths = async (t2: typeof t, tip: string, commit: string): Promise<{ files: string[]; unreadable: boolean }> => {
+      // ADR-0052 decision 4: the gates of the config version the checks were pinned from; a Work with no criteria has none.
       const pinned = pinnedGates(
         artifacts,
         (intent.required ?? []).map((r) => r.criteria),
       )
-      const file = pinned === undefined ? await readAt(t2.tree.repository, gatesAt, CHECKS_FILE).catch(() => '') : undefined
-      const gates = pinned === undefined ? (file === undefined ? [] : gatesOf(file)) : pinned === 'unreadable' ? undefined : pinned
+      const gates = pinned === 'unreadable' ? undefined : (pinned ?? [])
       if (gates !== undefined && !gates.length) return { files: [], unreadable: false }
       const changed = (await git(t2.tree.repository, ['diff', '--name-only', '-z', `${tip}...${commit}`])).split('\0').filter(Boolean)
       return gates === undefined ? { files: changed, unreadable: true } : { files: gatedFiles(changed, gates), unreadable: false }
     }
-    /** Item gate-3: the gate paths of `change` that an Approval already covers. It is of the change's own commit (the merge's second parent, or the commit itself), under the gate list at the base tip it was given on. */
+    /** Item gate-3: the gate paths of `change` that an Approval already covers. It is of the change's own commit (the merge's second parent, or the commit itself), under the gates of the pinned config. */
     const approvedGated = async (subject: string | undefined, tip: string, change: string): Promise<string[]> => {
       const content = subject ? artifacts.content<GitTreeContent>(subject, GIT_TREE_KIND.kind) : undefined
       if (!content?.parent) return []
       const commits = (await git(t.tree.repository, ['rev-list', '--parents', '-n', '1', content.commit]).catch(() => '')).trim().split(' ')
       if ((commits[2] ?? commits[0]) !== change) return []
-      return gatedPaths(t, tip, change, content.parent).then(
+      return gatedPaths(t, tip, change).then(
         (g) => g.files,
         () => [],
       )
@@ -565,15 +562,8 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
           })
         ).id
         const why = gates.unreadable
-          ? `cannot read the gates of ${CHECKS_FILE} at ${tip.slice(0, 12)}, so every file of the change is held: ${gated.join(', ')}; \`system approve ${intent.workId}\` approves commit ${commit}`
-          : `the change touches gate paths ${gated.join(', ')} (gates of ${
-              pinnedGates(
-                artifacts,
-                (intent.required ?? []).map((r) => r.criteria),
-              ) === undefined
-                ? `${CHECKS_FILE} at ${tip.slice(0, 12)}`
-                : 'the pinned config'
-            }); \`system approve ${intent.workId}\` approves commit ${commit}`
+          ? `cannot read the gates of the pinned config, so every file of the change is held: ${gated.join(', ')}; \`system approve ${intent.workId}\` approves commit ${commit}`
+          : `the change touches gate paths ${gated.join(', ')} (gates of the pinned config); \`system approve ${intent.workId}\` approves commit ${commit}`
         return { ...failed(why), held: mergeSubject, detail: { ...failed(why).detail, mergeCommit: commit, gated: gated.join(',') } }
       }
       const { pull } = await publishBranch(t, intent, commit, open, true)

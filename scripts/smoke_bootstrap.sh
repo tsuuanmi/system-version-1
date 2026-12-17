@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Portable-bootstrap smoke test; called by .github/workflows/docs.yml and the `docs` check in .system/checks.yaml.
+# Portable-bootstrap smoke test; called by .github/workflows/docs.yml and the `docs` check of the stored config.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp="$(mktemp -d)"

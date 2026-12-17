@@ -8,9 +8,8 @@ kind: "package-reference"
 ## Summary
 
 `system bootstrap check|plan` (commands in the [cli README](../cli/README.md#commands)): whether a repository is ready
-for System. A library with no Cordis entry: `@system/cli` calls `bootstrapMain`. Neither command writes to the repository.
-The [CLI](../cli/src/client.ts) asks the Host for the repository config for `check`; if none is returned, it reads git alone
-([ADR-0052](../../docs/decisions/ADR-0052-a-repository-needs-no-system-directory.md)).
+for System, read from git alone. A library with no Cordis entry: `@system/cli`'s thin client calls `bootstrapMain`. It
+needs no Host and writes nothing to the repository: a human commits the draft it prints.
 
 ## Table of Contents
 
@@ -33,16 +32,16 @@ The importer is `@system/cli` (`lib/client.js` runs `bootstrapMain(args, out)`; 
 - `system bootstrap check [--repo path]` (`bootstrapCheck`, `formatBootstrap`; `--repo` defaults to `.`): one line per
   item, `<item>: ok` or `<item>: fail: <reason>`; exit 1 if any item fails. It writes nothing to the working tree.
   The items, in order:
-  - `origin`: the configured remote (default `origin`) exists, on any git host (ADR-0043);
-  - `dev`: the configured integration branch exists, remote first, then local (defaults: `origin/dev`, then `dev`);
-  - `checks`: use the returned config's checks, otherwise parse `.system/checks.yaml` on that branch (`parseChecksFile`);
+  - `origin`: the repository's remote (`origin`, or the `remote` of the stored config) exists, on any git host (ADR-0043);
+  - `dev`: the integration branch exists, as `origin/dev` or else `dev` (read as `status` reads);
+  - `checks`: the repository has a config in the Host's store (asked of the Host; with no Host or no row it says so and names `system repo add`);
   - `guard`: some check has no `paths`, or one beyond `*.md` and `docs/**`, else a code change would pass with no
     check run;
   - `docs`: when the branch has `scripts/docs.py` (or, N-1, `tools/docs.py`), its `check` runs in a temporary
     worktree of that branch; a repository with neither passes.
 - `system bootstrap plan [--repo path]` (`bootstrapPlan`): prints, as four sections, the file plan of
-  `scripts/bootstrap_docs.py --plan` of the running release, the `check` lines, a draft `.system/checks.yaml` and the
-  commands the human runs (create `dev` from `main`, commit the checks file on `dev`, push, create each Item with `item_new`, `check`). Items are in the Host's store (ADR-0049), so bootstrap neither requires nor reads `.system/items/`.
+  `scripts/bootstrap_docs.py --plan` of the running release, the `check` lines, a draft of the checks and the
+  commands the human runs (create `dev` from `main`, push, store the config with `system repo add` and `system approve --config`, create each Item with `item_new`, `check`). Items are in the Host's store (ADR-0049), so bootstrap neither requires nor reads `.system/items/`.
   It writes no file and creates no branch or commit.
 
 ### Observable outcomes and failures

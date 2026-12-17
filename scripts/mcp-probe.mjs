@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The `mcp` afterInstall check of .system/checks.yaml (Item fl-6): start an MCP server over stdio, send `server/discover`
+// The `mcp` afterInstall check of the stored config (Item fl-6): start an MCP server over stdio, send `server/discover`
 // and `tools/list` (MCP 2026 era, ADR-0034), and exit 0 only when the server lists at least one tool. Plain Node, no dependency.
 //   node scripts/mcp-probe.mjs [--timeout <seconds, default 30>] -- <command> [args...]
 import { spawn } from 'node:child_process'

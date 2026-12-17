@@ -26,8 +26,8 @@ waiver clearance check are not copied or run in the target.
 ## Make it ready for System
 
 Run `system bootstrap plan --repo <path>` (it lists each file as `create`, `unchanged` or `conflict`) and do the human
-steps it prints. Ask the operator before creating `dev`. The first `.system/checks.yaml` is a direct commit on `dev`
-the operator reviews, since admission refuses a Work without one. Write STATUS.md (an `Aim:` line and Items
+steps it prints. Ask the operator before creating `dev`. The first config is stored with `system repo add <path>` (it drafts the
+checks, shows them and stores them on the operator's confirmation, then `system approve --config`), since admission refuses a Work without one. Write STATUS.md (an `Aim:` line and Items
 `- [ ] <id> <title>`) and commit it on `dev` before the push. Run `system bootstrap check` until it passes. Only a
 human approves, denies or verifies again: a session never acts as the human and prints the command instead.
 

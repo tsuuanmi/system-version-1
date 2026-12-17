@@ -164,15 +164,6 @@ test('knownKeys reads a release before the constants from its schema', () => {
   assert.deepEqual([...known.check], ['name', 'run'])
 })
 
-test("this repository's .system/checks.yaml uses only keys the last release knows (Escaped defect 7)", (t) => {
-  const ref = releaseRef()
-  if (ref === undefined) return t.skip('no main branch in this clone (shallow clone?): cannot read the last release')
-  // The keys are in work's checks-file.ts from the release that moved the format there, before that in verifiers' checks.ts.
-  const moved = gitIfPresent('show', `${ref}:packages/work/src/checks-file.ts`)
-  const known = knownKeys(moved || git(repo, 'show', `${ref}:packages/verifiers/src/checks.ts`))
-  assert.deepEqual(unknownKeys('.system/checks.yaml', parse(readFileSync(join(repo, '.system/checks.yaml'), 'utf8')), known), [], `keys unknown to ${ref}`)
-})
-
 test('the schema and the exported key constants list the same keys', async () => {
   const { checksFileSchema, CHECKS_FILE_KEYS, CHECK_KEYS } = await import('../../work/src/checks-file.ts')
   assert.deepEqual(Object.keys(checksFileSchema.shape).sort(), [...CHECKS_FILE_KEYS].sort())

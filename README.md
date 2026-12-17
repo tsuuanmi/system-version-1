@@ -83,7 +83,7 @@ for each Worker (see the [operations index](docs/operations/README.md)). First
 [configure the repository](docs/operations/using-system.md#repository-configuration):
 
 ```sh
-TASK=$(system task new --repo <path> --text "<what to do>")
+TASK=$(system task new --repo <path> --text "<what to do>")   # the repository needs a config in the Host's store (`system repo add <path>`) and an `origin` remote
 system work submit --workflow develop --input "$TASK"
 system work show <work>          # events, verdicts, the published branch and pull request
 ```
@@ -91,5 +91,5 @@ system work show <work>          # events, verdicts, the published branch and pu
 The `develop` Workflow is the default for a change to a repository; the
 others are in [workflows](packages/workflows/).
 
-**System develops System:** this checkout retains [`.system/checks.yaml`](.system/checks.yaml)
-for the file-backed transition in [ADR-0052](docs/decisions/ADR-0052-a-repository-needs-no-system-directory.md).
+**System develops System:** this repository's own required checks are its config in the
+Host's store (`system repo config show <path>`).

@@ -69,7 +69,7 @@ configuration.
   code).
 - `prepareRelease` ([src/release.ts](src/release.ts)): `system release prepare [--allow-pending]`, the branch and the
   report ([releases](../../docs/operations/releases.md)). The release and integration branches and the remote come from
-  `.system/repository.yaml` (`repositoryConfig` of `@system/work/contract`; defaults `main`, `dev`, `origin`), not from
+  the repository's stored config (`repositoryConfig` of `@system/work/contract`; defaults `main`, `dev`, `origin`), not from
   names in this file. It refuses a commit that is not on the integration branch's first-parent history, and, unless
   `--allow-pending`, another `release/*` branch of the remote not yet merged into the release branch.
 - `completePendingInstallCheck` ([src/pending-install-check.ts](src/pending-install-check.ts)): what a Host
@@ -92,7 +92,7 @@ configuration.
 | [`bin/service.mjs`](bin/service.mjs), [`bin/service.d.mts`](bin/service.d.mts) | The unit text, the Node choice, `releaseEntry`, `installEntry`, the launcher text, `releaseWorkflow` |
 | [`bin/update.mjs`](bin/update.mjs), [`bin/update.d.mts`](bin/update.d.mts) | `system update` |
 | [`bin/records.mjs`](bin/records.mjs), [`bin/records.d.mts`](bin/records.d.mts) | The hold and the Install record shared by the updater and the Host |
-| [`bin/upgrade-rehearsal.mjs`](bin/upgrade-rehearsal.mjs) | The `upgrade` check of [`.system/checks.yaml`](../../.system/checks.yaml): an update from the last release to the commit under check in temporary homes |
+| [`bin/upgrade-rehearsal.mjs`](bin/upgrade-rehearsal.mjs) | The `upgrade` check of the stored config: an update from the last release to the commit under check in temporary homes |
 | [`bin/build-lock.mjs`](bin/build-lock.mjs), [`bin/build-lock.d.mts`](bin/build-lock.d.mts) | The lock of the rehearsal's release cache (a waiter goes on while the builder's process lives) |
 | [`src/init.ts`](src/init.ts) | `initInstall` |
 | [`src/update-command.ts`](src/update-command.ts) | `runUpdate`, `finishPendingCheck` |
@@ -118,7 +118,7 @@ What it does step by step is the header of [bin/update.mjs](bin/update.mjs); the
   `current` left where it was or switched back; a bad `--wait` or `--to` is an Error that `bin.ts` of `@system/cli`
   prints.
 - **The branch** the update fetches is `main` of `origin`, written in `upgrade` of `bin/update.mjs`; unlike
-  `prepareRelease` it does not read `.system/repository.yaml`.
+  `prepareRelease` it does not read the repository's config.
 - **Hold and Install record**: from its first step an update writes the hold and removes it however it ends; each
   step passed is kept in the Install record, so the same commit resumes. A revert writes no hold.
 - **Build cache**: `build-cache/<commit>-<lockfile hash>` holds the last build only; a failed copy from it builds
@@ -134,7 +134,7 @@ What it does step by step is the header of [bin/update.mjs](bin/update.mjs); the
 ### The upgrade rehearsal
 
 [bin/upgrade-rehearsal.mjs](bin/upgrade-rehearsal.mjs), the `upgrade` check, installs the last release (the
-remote-tracking ref of the release branch of `.system/repository.yaml`, else its local ref; default `origin/main`, `main`;
+remote-tracking ref of the release branch of the repository's config (`--config <file>` or the Host's approved config), else its local ref; default `origin/main`, `main`;
 `--release <ref>`), updates it to the commit under check (`--commit <ref>`, else the working tree) and
 reverts. It passes when the update ends on the new commit with its `afterInstall` Verdict passed, the revert ends on the
 last release, the skill link is there, and the previous release's own `work show` reads the Work the new release's
@@ -182,7 +182,7 @@ Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a
 
 - **Plain scripts keep their own git calls** — the `.mjs` files of `bin` run before anything is built, so they do not go
   through `@system/git` (see its README).
-- **The update fetches `main`** — `system update` does not read the release branch from `.system/repository.yaml`
+- **The update fetches `main`** — `system update` does not read the release branch from the repository's config
   (`prepareRelease` does); a repository whose release branch has another name is not updated from it.
 - **Probe of another release** — the updater probes the Host of another release by the path of that release's own
   `lib` (`loadHostApi` in `src/update-command.ts`). Pre-reshape release layouts are outside the N-1 support window.

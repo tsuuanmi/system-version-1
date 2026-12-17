@@ -35,14 +35,13 @@ assumptions into another project. For reuse, see [bootstrap](bootstrap.md).
 Other standard areas will be added when source, specific design, validation
 or engineering knowledge actually exists.
 
-`.system/` is not required for a repository with approved configuration in the
-Host's store ([ADR-0052](../decisions/ADR-0052-a-repository-needs-no-system-directory.md)).
-This checkout retains its file-backed configuration for the release-N
-transition. See [repository configuration](../operations/using-system.md#repository-configuration)
-for which version is authoritative and how to inspect it.
+A repository's System configuration (the required checks, the Gate paths, the
+branch names and the remote) is its `repo-config@1` in the Host's store, not a
+directory of the repository (ADR-0052, which supersedes the operator's
+2026-12-02 decision that `.system/` stays at the root).
 
 Code formatting is Biome's, configured in `biome.json` at the root (formatter only);
-the `format` check in `.system/checks.yaml` enforces it.
+the `format` check of the repository's config enforces it.
 
 ## Local identity and graph policy
 

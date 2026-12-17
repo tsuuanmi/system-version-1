@@ -2,8 +2,7 @@
  * `code.required-checks`: run a repository's required check commands on a
  * fresh worktree of the exact commit under judgment.
  *
- * Criteria are pinned at admission from `.system/checks.yaml` **at the task's
- * base commit** (the format is `@system/work`'s `checks-file.ts`), so a Worker cannot weaken them by editing that file. Each
+ * Criteria are pinned at admission from the repository's approved config in the Host's store (ADR-0052; the format is `@system/work`'s `checks-file.ts`), so a Worker cannot weaken them by editing a file. Each
  * check runs `sh -c <run>` in the worktree with a minimal environment and its
  * own timeout; its exit, duration and output tails are one evidence Artifact.
  * The change is what differs from the task's base (and from the subject's parent); a check that failed in an earlier verdict of the same step in the Work runs again.
@@ -103,13 +102,13 @@ export const checksV2Schema = z
   .strict()
 export type ChecksV2 = z.infer<typeof checksV2Schema>
 
-/** A stored criteria Artifact of either version, as the verifiers read it: the `checks@1` shape, whose `source.commit` of a `checks@2` is its `base`; `stored` says it came from the store. */
-export function readChecks(artifacts: Artifacts, id: string): (Checks & { stored: boolean }) | undefined {
+/** A stored criteria Artifact of either version, as the verifiers read it: the `checks@1` shape, whose `source.commit` of a `checks@2` is its `base`; a `checks@1` is the shape a file at a commit once gave. */
+export function readChecks(artifacts: Artifacts, id: string): Checks | undefined {
   const content = artifacts.content<Checks | ChecksV2>(id, CHECKS_KIND.kind)
   if (!content) return undefined
-  if (!('config' in content.source)) return { ...(content as Checks), stored: false }
+  if (!('config' in content.source)) return content as Checks
   const { name, source, base, checks, parallel } = content as ChecksV2
-  return { name, source: { repository: source.repository, commit: base, path: CHECKS_FILE }, checks, ...(parallel ? { parallel } : {}), stored: true }
+  return { name, source: { repository: source.repository, commit: base, path: CHECKS_FILE }, checks, ...(parallel ? { parallel } : {}) }
 }
 
 export const CHECK_RUN_KIND = { kind: 'check-run', schemaVersion: 1 } as const
@@ -473,22 +472,6 @@ export function requiredChecks({
               ...(merged.kind === 'merged' ? [] : await diffNames(tree.repository, checks.source.commit, tree.commit)),
             ]),
           ]
-      // Item chkparse-1: a change to the checks file must leave one the Host can read, or no later Work is admitted from it. The criteria stay the base's.
-      // Not for a repository whose config is in the store (ADR-0052 decision 3): no file there decides what later Works are admitted with.
-      if (!pinned.stored && touched.includes(CHECKS_FILE)) {
-        const text = await readAt(tree.repository, tree.commit, CHECKS_FILE)
-        let problem: string | undefined
-        if (text === undefined) problem = 'the file is deleted'
-        else {
-          try {
-            const parsed = parseChecksFile(text)
-            if ('problem' in parsed) problem = parsed.problem
-          } catch (error) {
-            problem = (error as Error).message
-          }
-        }
-        if (problem !== undefined) return verdict('fail', `${CHECKS_FILE} at ${tree.commit.slice(0, 12)} cannot be read: ${problem}; no check ran`, [])
-      }
       // A check that failed in an earlier verdict of this verify step in the Work runs again, whatever the diff selects.
       const failedBefore = new Set<string>()
       for (const id of request.earlier ?? []) {
@@ -608,7 +591,7 @@ export function requiredChecks({
       await out.done()
     }
     if (checks.name === REPO_CHECKS_V2 && !ran.length) {
-      return { ...verdict('inconclusive', `no check ran: every check in ${CHECKS_FILE} is limited by paths the change does not touch`, evidence), skipped }
+      return { ...verdict('inconclusive', `no check ran: every check in the config is limited by paths the change does not touch`, evidence), skipped }
     }
     if (strays.length) failed.push(`left running by checks run at once, no check named: ${strays.join(', ')}`)
     const mergeNote = merged.kind === 'merged' ? `the merge of ${subjectTree.commit} with ${merged.branch} at ${merged.tip}: ` : ''
@@ -636,8 +619,8 @@ export function requiredChecks({
 }
 
 /**
- * Pin the criteria of a check list: the approved config of the repository in the Host's store as `checks@2` when it has a row, else `.system/checks.yaml` at the base of `input` (a Task, or a change's tree: a change that already exists has no Task and is checked
- * against its parent commit), never from the change itself, parsed and stored as `checks@1`. `pick` names the list: `checks`, or `afterInstall` (refused when the file has none).
+ * Pin the criteria of a check list: the approved config of the repository in the Host's store as `checks@2`, from the base of `input` (a Task, or a change's tree: a change that already exists has no Task and is checked
+ * against its parent commit), never from the change itself. `pick` names the list: `checks`, or `afterInstall` (refused when the config has none). A repository with no row is refused (`RepoConfigRequired`).
  */
 export async function pinChecks(artifacts: Artifacts, input: string, { name, pick }: { name: string; pick: 'checks' | 'afterInstall' }): Promise<string> {
   const producer = { type: 'verifier' as const, ref: pick === 'checks' ? 'code.required-checks' : 'release.install-check' }
@@ -662,28 +645,16 @@ export async function pinChecks(artifacts: Artifacts, input: string, { name, pic
     baseId = task.base
     base = artifacts.requireContent<GitTreeContent>(task.base, GIT_TREE_KIND.kind)
   }
-  // ADR-0052: a repository with a row is pinned from the store's approved version and its files are never read (N-1: the file path below stays until release N+1).
+  // ADR-0052: the store's approved version; a repository with no row is refused, naming `system repo add`.
   const stored = await storedConfig(base.repository)
-  if (stored) {
-    const approved = approvedOf(stored, base.repository)
-    if (pick === 'afterInstall' && !approved.config.afterInstall)
-      throw new Error(`no afterInstall checks in the config ${approved.artifact} of ${base.repository}`)
-    const source = { repository: base.repository, config: approved.artifact }
-    const content: ChecksV2 =
-      pick === 'checks'
-        ? { name, source, base: base.commit, checks: approved.config.checks, ...(approved.config.parallel ? { parallel: approved.config.parallel } : {}) }
-        : { name, source, base: base.commit, checks: approved.config.afterInstall! }
-    return (await artifacts.put({ ...CHECKS_V2_KIND, content, inputs: [baseId, approved.artifact], classification: 'operator-shared', producer })).id
-  }
-  const text = await readAt(base.repository, base.commit, CHECKS_FILE)
-  if (text === undefined) throw new RepoConfigRequired(base.repository, base.commit)
-  const parsed = parseChecksFile(text)
-  if ('problem' in parsed) throw new Error(`${CHECKS_FILE} at ${base.commit} is invalid: ${parsed.problem}`)
-  if (pick === 'afterInstall' && !parsed.afterInstall) throw new Error(`no afterInstall checks in ${CHECKS_FILE} at ${base.commit}`)
-  const source = { repository: base.repository, commit: base.commit, path: CHECKS_FILE as typeof CHECKS_FILE }
-  const content: Checks =
+  if (!stored) throw new RepoConfigRequired(base.repository)
+  const approved = approvedOf(stored, base.repository)
+  if (pick === 'afterInstall' && !approved.config.afterInstall)
+    throw new Error(`no afterInstall checks in the config ${approved.artifact} of ${base.repository}`)
+  const source = { repository: base.repository, config: approved.artifact }
+  const content: ChecksV2 =
     pick === 'checks'
-      ? { name, source, checks: parsed.checks, ...(parsed.parallel ? { parallel: parsed.parallel } : {}) }
-      : { name, source, checks: parsed.afterInstall! }
-  return (await artifacts.put({ ...CHECKS_KIND, content, inputs: [baseId], classification: 'operator-shared', producer })).id
+      ? { name, source, base: base.commit, checks: approved.config.checks, ...(approved.config.parallel ? { parallel: approved.config.parallel } : {}) }
+      : { name, source, base: base.commit, checks: approved.config.afterInstall! }
+  return (await artifacts.put({ ...CHECKS_V2_KIND, content, inputs: [baseId, approved.artifact], classification: 'operator-shared', producer })).id
 }

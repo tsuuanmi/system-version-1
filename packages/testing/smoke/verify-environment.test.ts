@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fakeAgent, repo, systemCli } from '../support/cli.ts'
 import { git } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 
 const cli = systemCli('system-verify-environment')
 const home = cli.home
@@ -52,7 +53,7 @@ test('a Work held inconclusive is verified again once when the Host starts with 
   git(dir, 'init', '--quiet')
   writeFileSync(join(dir, 'README.md'), 'base\n')
   mkdirSync(join(dir, '.system'))
-  writeFileSync(join(dir, '.system', 'checks.yaml'), 'checks:\n  - name: unit\n    run: "false"\n')
+  storeHostConfig(cli, dir, 'checks:\n  - name: unit\n    run: "false"\n')
   git(dir, 'add', '.')
   git(dir, 'commit', '--quiet', '-m', 'base')
   const task = (await system(['task', 'new', '--text', 'FAKE:edit', '--repo', dir])).stdout.trim().split('\n').at(-1)!
@@ -104,7 +105,7 @@ test('failcount-1: through a real Host, a Work held on an inconclusive verdict a
   git(dir, 'init', '--quiet')
   writeFileSync(join(dir, 'README.md'), 'base\n')
   mkdirSync(join(dir, '.system'))
-  writeFileSync(join(dir, '.system', 'checks.yaml'), 'checks:\n  - name: unit\n    run: "false"\n')
+  storeHostConfig(cli, dir, 'checks:\n  - name: unit\n    run: "false"\n')
   git(dir, 'add', '.')
   git(dir, 'commit', '--quiet', '-m', 'base')
   const task = (await system(['task', 'new', '--text', 'FAKE:edit', '--repo', dir])).stdout.trim().split('\n').at(-1)!

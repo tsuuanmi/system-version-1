@@ -1,21 +1,17 @@
 /**
- * The branch names of one repository, from its optional `.system/repository.yaml`:
+ * The branch names of one repository, from the settings of its `repo-config@1` in the Host's store (the keys of the retired `.system/repository.yaml`, which `repo import` still reads once, ADR-0052):
  * `integrationBranch` (default `dev`: where Works merge and `.system/items/` is read), `releaseBranch` (default `main`: where the
  * operator releases), `batchPrefix` (default `m/`: a Batch branch is `<prefix><name>`) and `remote` (default `origin`) `entryTests` (directories of entry tests; default none) and `claimIdleDays` (default 7).
- * The one place that knows these names; absent file, absent key: the defaults, which are what System used before the file.
+ * The one place that knows these names; absent row, absent key: the defaults, which are what System used before the file.
  *
  * Standards considered: git's `init.defaultBranch` and `refs/remotes/origin/HEAD`, and GitHub's default branch. Each names
  * one branch of one clone, not the integration/release/batch roles System needs, and `origin/HEAD` is only set by a clone and
  * is not reviewed with the code. A committed file is.
- *
- * Read from the commit the checkout is at (`HEAD`), not from the integration branch: that branch's name is what the file
- * says, so it cannot be where it is found. A checkout is normally at the integration branch, and the file is committed, so an
- * edit not yet committed changes nothing here.
  */
 import { parse } from 'yaml'
 import { z } from 'zod'
 import { describeIssues } from '@system/artifacts/contract'
-import { readAt, resolve } from '@system/git'
+import { resolve } from '@system/git'
 import { BRANCH_NAME, DEFAULTS, localRef, remoteRef } from './branch-names.ts'
 import { storedConfig } from './repo-config-source.ts'
 
@@ -37,9 +33,9 @@ export const repositorySchema = z.strictObject({
     .default(DEFAULTS.batchPrefix),
   remote: name.default(DEFAULTS.remote),
   /** Directories of the repository's entry tests (ADR-0029 rule 4, `anchors.ts`); default none, which turns that rule off.
-   * N-1: a release before ADR-0029 refuses this key (strictObject), so System's own `.system/repository.yaml` sets it only once the installed release reads it (Item entrycfg-1). */
+   * N-1: a release before ADR-0029 refuses this key (strictObject), so a stored config sets it only once the installed release reads it (Item entrycfg-1). */
   entryTests: z.array(z.string().min(1)).default([]),
-  /** A Claim with no Work for this many days is idle (`status` flags it; nothing ends it). Item itemf-6; N-1: a release before it refuses this key, so System's own file sets it only once the installed release reads it. */
+  /** A Claim with no Work for this many days is idle (`status` flags it; nothing ends it). Item itemf-6; N-1: a release before it refuses this key, so a stored config sets it only once the installed release reads it. */
   claimIdleDays: z.number().positive().default(DEFAULT_CLAIM_IDLE_DAYS),
 })
 export type RepositoryConfig = z.infer<typeof repositorySchema>
@@ -56,14 +52,12 @@ export const settingsOf = (config: object): RepositoryConfig =>
   repositorySchema.parse(Object.fromEntries(Object.entries(config).filter(([key]) => key in repositorySchema.shape)))
 
 /**
- * The configuration of the repository that contains `path`: the current version in the Host's store when the repository has a row (ADR-0052; the file is
- * not read), else the file at the commit it is at, the defaults when that has none. Throws when the file is invalid. The file path is N-1 compatibility; release N+1 removes it.
+ * The configuration of the repository that contains `path`: the current version in the Host's store (ADR-0052), the defaults when the repository has no
+ * row or this process has no store. No file is read.
  */
 export async function repositoryConfig(path: string): Promise<RepositoryConfig> {
   const stored = await storedConfig(path)
-  if (stored) return settingsOf(stored.config)
-  const text = await readAt(path, 'HEAD', REPOSITORY_FILE)
-  return text === undefined ? { ...DEFAULTS, entryTests: [], claimIdleDays: DEFAULT_CLAIM_IDLE_DAYS } : parseRepositoryConfig(text)
+  return stored ? settingsOf(stored.config) : { ...DEFAULTS, entryTests: [], claimIdleDays: DEFAULT_CLAIM_IDLE_DAYS }
 }
 
 /** The first of the remote-tracking ref and the local ref of `branch` that names a commit. */

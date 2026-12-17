@@ -85,6 +85,7 @@ export {
 export { draftChecks, type DraftChecks, type WorkflowFile } from './draft-checks.ts'
 export { installRepoConfigSource, storedConfig, approvedOf, RepoConfigRequired, type StoredConfig } from './repo-config-source.ts'
 export { REPO_CONFIG_KIND, repoConfigSchema, repoConfigInputSchema, type RepoConfigFile, type RepoConfigInput } from './repo-config.ts'
+export { repositoryKey } from './repo-identity.ts'
 export { readStatus } from './gate.ts'
 export { factsOf, type WorkFacts, type WorkUsage, type ItemRef } from './facts.ts'
 export { itemLines, itemStates, type ItemState, readyCount, countedFailedWorks, workStatus, whoHas } from './status.ts'

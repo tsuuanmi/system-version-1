@@ -8,18 +8,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { captureTree } from '@system/git'
+import { REPO_CONFIG_KIND, repoConfigSchema } from '@system/work/contract'
+import { putConfig, storeConfig } from '../../testing/support/repo-config.ts'
 import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, gitTreeSchema, snapshot, taskSchema, verdictSchema, type GitTreeContent } from '@system/work'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
 import {
   CHECKS_KIND,
+  CHECKS_V2_KIND,
   CHECK_OUTPUT_KIND,
   CHECK_RUN_KIND,
   CHECK_RUN_V2_KIND,
   checkRunSchema,
   checkRunV2Schema,
   checksSchema,
+  checksV2Schema,
   requiredChecks,
   type CheckRun,
 } from '../src/checks.ts'
@@ -48,13 +52,17 @@ async function world() {
     { ...TASK_KIND, content: taskSchema },
     { ...GIT_TREE_KIND, content: gitTreeSchema },
     { ...CHECKS_KIND, content: checksSchema },
+    { ...CHECKS_V2_KIND, content: checksV2Schema },
+    { ...REPO_CONFIG_KIND, content: repoConfigSchema },
     { ...CHECK_RUN_KIND, content: checkRunSchema },
     { ...CHECK_RUN_V2_KIND, content: checkRunV2Schema },
     { ...CHECK_OUTPUT_KIND },
     { ...VERDICT_KIND, content: verdictSchema },
   )
-  const origin = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'a.txt': 'a\n', '.system/checks.yaml': CHECKS } })
+  const origin = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'a.txt': 'a\n' } })
   const repository = origin.dir
+  storeConfig(repository, CHECKS)
+  await putConfig(artifacts, repository)
   const tree = await snapshot(repository)
   const treeId = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
   const task = (

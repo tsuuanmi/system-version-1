@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { parseChecksFile } from '@system/work/contract'
 import { bootstrapPlan } from '../src/bootstrap-plan.ts'
+import { storeConfig } from '../../testing/support/repo-config.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
 
 const roots: string[] = []
@@ -168,7 +169,7 @@ test('the plan prints the sections and the commands in order, and writes nothing
   const dir = repository({ 'ci.yml': PLAIN })
   const before = readdirSync(dir, { recursive: true }).join() + git(dir, 'for-each-ref')
   const { text } = await bootstrapPlan(dir)
-  const at = ['== files ==', '== checks ==', '== draft .system/checks.yaml ==', '== commands =='].map((h) => {
+  const at = ['== files ==', '== checks ==', '== draft checks ==', '== commands =='].map((h) => {
     const i = text.indexOf(h)
     assert.ok(i >= 0, h)
     return i
@@ -178,7 +179,7 @@ test('the plan prints the sections and the commands in order, and writes nothing
     [...at].sort((a, b) => a - b),
   )
   const commands = text.slice(at[3]!)
-  const order = ['branch dev main', 'commit', 'push', 'item_new', 'bootstrap check'].map((s) => commands.indexOf(s))
+  const order = ['branch dev main', 'push', 'repo add', 'item_new', 'bootstrap check'].map((s) => commands.indexOf(s))
   assert.doesNotMatch(commands, /git -C \S+ add \.system\/items/, 'Items are stored in the Host, not committed (ADR-0049)')
   assert.ok(
     order.every((i) => i >= 0),
@@ -192,12 +193,10 @@ test('the plan prints the sections and the commands in order, and writes nothing
   assert.equal(readdirSync(dir, { recursive: true }).join() + git(dir, 'for-each-ref'), before)
 })
 
-test('the commands name the branches and the remote of .system/repository.yaml, not dev, main and origin', async () => {
-  const made = makeRepo({
-    branch: 'stable',
-    files: { '.system/repository.yaml': 'integrationBranch: trunk\nreleaseBranch: stable\nremote: upstream\n' },
-  })
+test("the commands name the branches and the remote of the repository's stored settings, not dev, main and origin", async () => {
+  const made = makeRepo({ branch: 'stable' })
   roots.push(made.root)
+  storeConfig(made.dir, 'checks:\n  - name: t\n    run: "true"\n', { settings: 'integrationBranch: trunk\nreleaseBranch: stable\nremote: upstream\n' })
   const { text } = await bootstrapPlan(made.dir)
   const commands = text.slice(text.indexOf('== commands =='))
   assert.match(commands, /Create trunk from stable/)

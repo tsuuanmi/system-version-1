@@ -15,6 +15,7 @@ import { connectMcp, type McpClient } from '../support/mcp.ts'
 import { entryOf, repo, systemCli } from '../support/cli.ts'
 import { withFakes } from '../support/fakes.ts'
 import { gitIn } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 
 const cli = systemCli('system-mcp-2026', { SYSTEM_OPERATOR_ID: 'tester' })
 const home = cli.home
@@ -29,7 +30,7 @@ before(async () => {
   const git = (...args: string[]) => gitIn(project, args)
   git('init', '--quiet', '-b', 'dev')
   mkdirSync(join(project, '.system', 'items'), { recursive: true })
-  writeFileSync(join(project, '.system', 'checks.yaml'), 'checks:\n  - name: ok\n    run: "true"\n')
+  storeHostConfig(cli, project, 'checks:\n  - name: ok\n    run: "true"\n')
   writeFileSync(join(project, 'README.md'), 'Aim: smoke test\n')
   writeFileSync(
     join(project, '.system', 'items', 'o-1.yaml'),

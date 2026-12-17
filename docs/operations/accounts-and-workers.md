@@ -215,9 +215,8 @@ slot never clears, find the process with `pgrep -fa claude` or `pgrep -fa codex`
 ## Before a Worker starts
 
 Before the Worker starts, the verifiers plugin reads setup checks from the repository's approved
-configuration. Where no stored row exists, it uses `.system/checks.yaml` from the Attempt's base commit, not
-the worktree ([ADR-0052](../decisions/ADR-0052-a-repository-needs-no-system-directory.md)).
-It runs checks marked `setup: true` in order (or `install` and `build` if no check has a `setup` key).
+configuration in the Host's store, pinned for the Attempt's base commit ([ADR-0052](../decisions/ADR-0052-a-repository-needs-no-system-directory.md)).
+It runs checks marked `setup: true` in order.
 A retry or reopen runs setup in the new worktree.
 They run with the verifier's `checkEnv` and `checkWritable`, so the operator's cache is the one a verify uses; the
 Worker gets no write access to it. They count toward the Attempt's time limit and stall clock, and a cancel stops

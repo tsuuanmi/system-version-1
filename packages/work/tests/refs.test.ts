@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { storeConfig } from './stored-config.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
 import { exists, localRef, remoteRef, repoRef, tip } from '../src/refs.ts'
 
@@ -9,7 +10,8 @@ test('the roles of a repository are remote-tracking refs from its configuration;
   const r = makeRepo({ branch: 'trunk' })
   try {
     const repo = r.dir
-    r.write('.system/repository.yaml', 'integrationBranch: trunk\nreleaseBranch: stable\nbatchPrefix: b/\nremote: up\n')
+    storeConfig(repo, 'checks:\n  - name: t\n    run: "true"\n', { settings: 'integrationBranch: trunk\nreleaseBranch: stable\nbatchPrefix: b/\nremote: up\n' })
+    r.write('.system/keep', 'x\n')
     const commit = r.commit('one')
     const sub = join(repo, '.system')
     const resolved = await repoRef(sub)

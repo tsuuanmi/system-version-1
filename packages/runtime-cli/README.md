@@ -236,8 +236,8 @@ not a role.
 
 A `repo.write` attempt runs every command in the foreground (PROP-0007 decision 1): Claude Code gets
 `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` and `Monitor` among its disallowed tools, and every Runtime's prompt says to
-run each command in the foreground and wait for it (no fixed time cap). When the repository has `.system/checks.yaml`
-at the base commit, the prompt also tells it to run the checks that apply before it finishes.
+run each command in the foreground and wait for it (no fixed time cap). When the Task pins the repository's config (`SYSTEM_CHECKS`),
+the prompt also tells it to run the checks that apply before it finishes.
 
 `attemptBudget` (decision 2) stops an attempt through the same abort as a cancel, and fails it with
 `over budget: input tokens (<n> of <limit>)` or `over budget: <m> minutes`; its partial output is kept. Input tokens
@@ -389,7 +389,7 @@ This row starts Claude Code, Codex and Antigravity for each attempt and passes t
   that its working-tree changes are captured as the named output (it may commit but not push or open pull requests);
   the output files to write in `out/` and the optional ones; the line "Do not read or change anything outside these
   directories unless the instructions require it."; for a `repo.write` step the foreground rule and, when
-  `.system/checks.yaml` exists at the base, the line telling it to run focused tests, build and typecheck before it
+  the Task pins a config, the line telling it to run focused tests, build and typecheck before it
   finishes and to leave the full suite to the checks step.
 - **Flags:**
   - `claude -p <prompt> --output-format stream-json --verbose [--model <m>] --permission-mode acceptEdits --add-dir <in>

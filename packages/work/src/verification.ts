@@ -12,8 +12,8 @@ import type { VerifierPort, VerifyRequest, VerifyResult } from './registry.ts'
 
 /**
  * A check declares `setup: true` (it makes what later checks use, such as node_modules and dist): it runs first and once, and is never reused.
- * Compatibility for a repository whose `.system/checks.yaml` declares no `setup:` yet (System declares it since wave 3): REMOVE once DNA's
- * checks.yaml declares `setup:` and `reads:` (DNA Item scripts-1):
+ * Compatibility for a repository whose stored config declares no `setup:` yet (System declares it since wave 3): REMOVE once DNA's
+ * config declares `setup:` and `reads:` (DNA Item scripts-1):
  * a file where no check has a `setup` key reads the checks named `install` and `build` as setup, as every release before did.
  */
 const LEGACY_SETUP_NAMES = ['install', 'build']

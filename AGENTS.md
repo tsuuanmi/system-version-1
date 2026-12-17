@@ -4,8 +4,8 @@ System is a DSH-hosted **durable work control plane**, not a new agent runtime.
 The source is in [packages](packages/README.md); [test support](packages/testing/support/README.md)
 holds the shared test stand-ins. Finished milestones and open work are in
 [PLAN.md](PLAN.md) and the Items in the Host's store (`items_show`, `item_new`; ADR-0049); [GLOSSARY.md](GLOSSARY.md) is the
-vocabulary. Changes to this repository are checked by
-[`.system/checks.yaml`](.system/checks.yaml).
+vocabulary. Changes to this repository are checked by the checks of its config
+in the Host's store (`system repo config show <path>`; ADR-0052).
 
 ## Read before changing
 
@@ -75,7 +75,7 @@ vocabulary. Changes to this repository are checked by
   - Every behavior change comes with a test that failed first.
   - A new CLI command or MCP tool has a smoke test through a real Host: three
     DF features passed their unit tests and failed at first real use.
-  - Keep `.system/checks.yaml` within its time budget.
+  - Keep the repository's checks (its stored config) within their time budget.
   - Treat a flaky test as a defect to fix before new features.
   - A Worker never skips a flaky test, adds a sleep or retries it until it
     passes. When the Item cannot find the root cause, it deletes the test,
@@ -99,15 +99,15 @@ vocabulary. Changes to this repository are checked by
     no typed signal or status command, kept in one data file (operator,
     2026-12-12).
   - No hardcoded names, paths or hosts: branches and the remote come from
-    `.system/repository.yaml`, tools are found on `PATH` or in config.
+    the repository's config in the Host's store, tools are found on `PATH` or in config.
   - Every git call goes through `@system/git`.
   - Compatibility is kept with the previous release only (N-1); each
     compatibility path says in a comment which release removes it.
     A stored Artifact or Work record is not under this rule: it stays readable
     for as long as it is stored, and its read path is not removed (operator,
     2026-12-07).
-  - A new key in a stored record or a public file (`.system/checks.yaml`,
-    `.system/repository.yaml`) takes two releases: the
+  - A new key in a stored record or in the repository config
+    (`repo-config@1`, `system repo config set`) takes two releases: the
     release that reads it, then the release that writes it. Every such
     schema is strict, so the previous release cannot read a key it does not
     know and a revert stops at it. A new Artifact kind needs one release
@@ -138,5 +138,5 @@ System implementation truth.
 Run `python3 scripts/docs.py check` and
 `python3 scripts/docs.py sync --check`. On a PR with covered paths run
 `python3 scripts/docs.py impact <base-ref>`. Also run `corepack pnpm check` and the checks of
-[`.system/checks.yaml`](.system/checks.yaml), among them `format` (`corepack pnpm format:check`).
+the repository's config (`system repo config show <path>`), among them `format` (`corepack pnpm format:check`).
 Run `corepack pnpm format` to write the formatting before you commit. Report what was not verified.

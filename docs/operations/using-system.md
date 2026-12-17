@@ -105,7 +105,7 @@ stderr). `task new --item` is refused when the repository has no such Item; it a
 marked `preflight: true` that their `paths` select for the files changed against the base, and exits 1 if one
 fails. The checks are the file `SYSTEM_CHECKS` names (an Attempt's Task pins
 them), else the repository's approved config in the Host's store when a Host
-runs, else `.system/checks.yaml`. It is not a Verdict and nothing is recorded; the checks step still runs
+runs (with no Host or no row it says so and names `system repo add`). It is not a Verdict and nothing is recorded; the checks step still runs
 every check ([ADR-0027](../decisions/ADR-0027-a-work-checks-its-merge-with-the-integration-tip.md)
 decision 4).
 
@@ -121,18 +121,15 @@ version without changing it:
 system repo config show <path> --approved
 ```
 
-Use `system repo add <path>` for a repository without `.system/`. Review the
+Use `system repo add <path>` to store a repository's config. Review the
 draft from its CI and confirm it at a terminal. For an existing repository
 with valid tracked checks, `system repo import <path>` stores the first
 approved version from the fetched integration tip. That does not import old
 Item files; use `system items migrate --repo <path>` separately when needed.
 
 The stored settings name the integration branch, release branch, Batch
-prefix and remote (defaults: `dev`, `main`, `m/` and `origin`). In release N
-an unconfigured repository still falls back to `.system/checks.yaml` and
-optional `.system/repository.yaml`. Once a row is stored, file edits do not
-change it. Keep the files and fallback until the N+1 cutover in
-[ADR-0052](../decisions/ADR-0052-a-repository-needs-no-system-directory.md#the-order).
+prefix and remote (defaults: `dev`, `main`, `m/` and `origin`). A repository with no row is refused at admission with `RepoConfigRequired`, naming
+`system repo add`; no `.system/` file is read ([ADR-0052](../decisions/ADR-0052-a-repository-needs-no-system-directory.md#the-order)).
 
 ## Using System from an agent
 

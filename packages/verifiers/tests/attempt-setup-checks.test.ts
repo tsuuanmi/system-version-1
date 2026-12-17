@@ -1,8 +1,9 @@
-/** attemptSetup runs the setup checks of the base commit's checks file before an attempt. */
+/** attemptSetup runs the setup checks of the base commit's stored config before an attempt. */
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { storeConfig } from '../../testing/support/repo-config.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { attemptSetup } from '../src/attempt-setup.ts'
 import { failureLine } from '../src/reasons.ts'
@@ -26,7 +27,7 @@ const at = (worktree: string) => ({ base: { repository: worktree, commit: 'HEAD'
 
 const setupIn = (setup: ReturnType<typeof attemptSetup>, worktree: string) => setup(worktree, at(worktree))
 
-test("attemptSetup runs the setup checks of the base commit's checks file in order, skips the others, and stops at the first failing one with its output tail", async () => {
+test("attemptSetup runs the setup checks of the repository's approved config in order, skips the others, and stops at the first failing one with its output tail", async () => {
   const worktree = repo(SETUP_CHECKS)
   const setup = attemptSetup({ spawner: processSpawner })
   assert.deepEqual(await setup(worktree, at(worktree)), { ran: ['prepare', 'fetch'] })
@@ -48,11 +49,13 @@ test("attemptSetup runs the setup checks of the base commit's checks file in ord
   assert.deepEqual(await setup(named, at(named)), { ran: ['install', 'build'] })
   assert.ok(!existsSync(join(named, 'u.txt')))
 
-  // A file that does not parse fails, naming the file.
-  const bad = await setupIn(setup, repo('checks: [\n'))
+  // A repository with no row has no setup checks (admission refuses it before an Attempt starts); one whose first version waits for approval fails, naming the command.
+  assert.deepEqual(await setupIn(setup, repo()), { ran: [] })
+  const waiting = repo()
+  storeConfig(waiting, SETUP_CHECKS, { approved: false })
+  const bad = await setupIn(setup, waiting)
   assert.ok('failed' in bad)
-  assert.equal(bad.failed.check, '.system/checks.yaml')
-  assert.ok(bad.failed.reason.length > 0)
+  assert.match(bad.failed.reason, /system approve --config/)
 })
 
 test('attemptSetup reports activity while a setup check prints and none while it is silent', async () => {

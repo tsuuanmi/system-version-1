@@ -1,6 +1,6 @@
 /**
- * `system bootstrap check --repo <path>` (Item bs-2): whether a repository is ready for System, read from git, and from the Host's store when the repository has a
- * config there (ADR-0052 decision 7: its `checks` and `guard` items read the store, and `.system/` is not read). It needs no Host (without one every repository is read from git) and writes nothing, not even to the working tree; the one thing it runs, `scripts/docs.py check`,
+ * `system bootstrap check --repo <path>` (Item bs-2): whether a repository is ready for System, read from git, and from the Host's store for its config
+ * (ADR-0052 decision 7: its `checks` and `guard` items read only the store; with no Host or no row they say so and name `system repo add`). It needs no Host and writes nothing, not even to the working tree; the one thing it runs, `scripts/docs.py check`,
  * runs in a temporary worktree of dev.
  */
 import { spawn } from 'node:child_process'
@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Command } from 'commander'
 import { addWorktree, git, readAt, removeWorktree, resolve, toplevel } from '@system/git'
-import { branchRef, CHECKS_FILE, CLOCKS, parseChecksFile, repositoryConfig, settingsOf, type RepoConfigFile } from '@system/work/contract'
+import { branchRef, CLOCKS, repositoryConfig, settingsOf, type RepoConfigFile } from '@system/work/contract'
 
 interface BootstrapResult {
   name: string
@@ -56,27 +56,16 @@ export async function bootstrapCheck(
   // Read as `status` reads: the remote's integration branch (origin/dev by default), else the local one.
   const ref = await branchRef(top, integrationBranch, remote)
   await item('dev', async () => (ref ? undefined : `no ${integrationBranch} branch and no ${remote}/${integrationBranch}`))
-  const show = async (file: string): Promise<string | undefined> => (ref ? readAt(top, ref, file) : undefined)
-  const missing = (file: string): string =>
-    ref ? `no ${file} on ${ref.replace(/^refs\/(heads|remotes)\//, '')}` : `no ${integrationBranch} branch to read it from`
 
   let checks: { name: string; paths?: string[] }[] | undefined
   await item('checks', async () => {
-    if (stored) {
-      checks = stored.checks
-      return undefined
-    }
-    // N-1: a repository with no row in the store is read from its file; release N+1 removes this path (ADR-0052 decision 9).
-    const text = await show(CHECKS_FILE)
-    if (text === undefined) return missing(CHECKS_FILE)
-    const parsed = parseChecksFile(text)
-    if ('problem' in parsed) return `${CHECKS_FILE} is invalid: ${parsed.problem}`
-    checks = parsed.checks
+    if (!stored) return `no config in the Host's store (or no Host runs): add one with \`system repo add ${top}\``
+    checks = stored.checks
     return undefined
   })
 
   await item('guard', async () => {
-    if (!checks) return `no valid ${CHECKS_FILE} to judge`
+    if (!checks) return `no config to judge`
     return checks.some((c) => !c.paths || c.paths.some((glob) => !DOCS_ONLY.test(glob)))
       ? undefined
       : 'every check is limited to documentation paths: a code change would pass with no check run'

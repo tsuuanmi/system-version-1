@@ -14,34 +14,6 @@ export interface AnchorFileItem {
 
 const normalise = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
-/**
- * The directories of `entryTests` in `.system/repository.yaml`'s text, each with a closing `/`; empty when the key is absent or its value cannot be
- * read (rule 4 is then off). Reads that one key, as a flow `[a, b]` or a block list, a ` #` comment after a value dropped.
- */
-export function entryTestsOf(text: string): string[] {
-  const lines = text.split('\n')
-  const at = lines.findIndex((l) => /^entryTests:/.test(l))
-  if (at < 0) return []
-  const uncomment = (s: string) => s.replace(/(^|\s)#.*$/, '')
-  const unquote = (s: string) => s.trim().replace(/^(["'])(.*)\1$/, '$2')
-  const inline = /^entryTests:\s*\[(.*)\]\s*$/.exec(uncomment(lines[at]!))
-  const values = inline ? inline[1]!.split(',') : []
-  if (!inline) {
-    for (const l of lines.slice(at + 1)) {
-      const item = /^\s+-\s+(.*)$/.exec(uncomment(l))
-      if (!item) {
-        if (l.trim() && !l.trim().startsWith('#')) break
-        continue
-      }
-      values.push(item[1]!)
-    }
-  }
-  return values
-    .map(unquote)
-    .filter(Boolean)
-    .map((d) => (d.endsWith('/') ? d : `${d}/`))
-}
-
 export function checkAnchors(anchors: readonly { path: string; excerpt: string }[], read: (path: string) => string | undefined, emptyReason: string): string[] {
   const problems: string[] = []
   if (!anchors.length) problems.push(emptyReason)

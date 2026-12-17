@@ -11,8 +11,9 @@ import { parse } from 'yaml'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
-import { CHECKS_KIND, CHECK_RUN_KIND, checkRunSchema, checksSchema } from '../src/checks.ts'
-import { checksFileSchema, parseChecksFile } from '@system/work/contract'
+import { CHECKS_KIND, CHECKS_V2_KIND, CHECK_RUN_KIND, checkRunSchema, checksSchema, checksV2Schema } from '../src/checks.ts'
+import { REPO_CONFIG_KIND, checksFileSchema, parseChecksFile, repoConfigSchema } from '@system/work/contract'
+import { putConfig, storeConfig } from '../../testing/support/repo-config.ts'
 import { INSTALL_CHECK_V1, installCheck } from '../src/install-check.ts'
 import { GIT_TREE_KIND, TASK_KIND, gitTreeSchema, snapshot, taskSchema } from '@system/work'
 
@@ -26,6 +27,8 @@ const store = () =>
     { ...TASK_KIND, content: taskSchema },
     { ...GIT_TREE_KIND, content: gitTreeSchema },
     { ...CHECKS_KIND, content: checksSchema },
+    { ...CHECKS_V2_KIND, content: checksV2Schema },
+    { ...REPO_CONFIG_KIND, content: repoConfigSchema },
     { ...CHECK_RUN_KIND, content: checkRunSchema },
   ).artifacts
 
@@ -38,12 +41,15 @@ function installBin(): string {
 }
 
 function repo(checksYaml: string): string {
-  return makeRepo({ tmp: root, files: { '.system/checks.yaml': checksYaml } }).dir
+  const dir = makeRepo({ tmp: root, files: { 'README.md': 'x\n' } }).dir
+  storeConfig(dir, checksYaml)
+  return dir
 }
 
 async function release(yaml: string) {
   const artifacts = store()
   const repository = repo(yaml)
+  await putConfig(artifacts, repository)
   const tree = await snapshot(repository)
   const treeId = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
   const task = (
@@ -137,27 +143,6 @@ test('a commit that cannot be checked out is error', async () => {
   ).id
   const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-c`, stepId: 'install', capability: 'release.install-check', subject: bad, criteria })
   assert.equal(result.verdict, 'error')
-})
-
-test("this repository's own .system/checks.yaml lists the five afterInstall checks (Item fl-6), read-only, with the installed system", () => {
-  const parsed = parseChecksFile(readFileSync(new URL('../../../.system/checks.yaml', import.meta.url), 'utf8'))
-  assert.ok('checks' in parsed, 'problem' in parsed ? parsed.problem : '')
-  assert.deepEqual(
-    parsed.afterInstall?.map((c) => c.name),
-    ['doctor', 'workers', 'status', 'bootstrap', 'mcp'],
-  )
-  for (const check of parsed.afterInstall ?? []) {
-    assert.match(check.run, /\bsystem\b/, check.name)
-    assert.doesNotMatch(check.run, /\/home\/|\/Users\//, `${check.name} hard-codes a path`)
-  }
-  assert.ok(parsed.checks.length >= 9, 'the checks list is unchanged')
-  // The install's repository fetches only main, so status and bootstrap refresh origin/dev first (Escaped defect, work:d37085f2).
-  for (const name of ['status', 'bootstrap']) {
-    const run = parsed.afterInstall?.find((c) => c.name === name)?.run ?? ''
-    const fetch = run.indexOf('git fetch -q origin dev:refs/remotes/origin/dev')
-    assert.ok(fetch >= 0, `${name} fetches dev`)
-    assert.ok(fetch < run.indexOf('system '), `${name} fetches dev before running system`)
-  }
 })
 
 test('a long check output is tailed without cutting a surrogate pair', async () => {

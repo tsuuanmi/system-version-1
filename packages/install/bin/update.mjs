@@ -13,12 +13,12 @@
 //      the evidence is a Work bound to the exact commit (the Host's `code.required-checks`). With a
 //      `current`, the commit is a change from it (`task new --against`, the base's `parent`): the
 //      verifier runs the checks `paths` selects for the files that differ between the two releases, from
-//      the approved config of the repository (the Host's store, ADR-0052; `.system/checks.yaml` at the commit until release N+1); the first install checks the whole commit. As the event `release` (a check's
+//      the approved config of the repository (the Host's store, ADR-0052); the first install checks the whole commit. As the event `release` (a check's
 //      `on:`, Item ct-1) when the running release's verifiers know `repo-checks-release-v1`, else as `pull_request`;
 //      The commit already current with a pending install check whose updater is gone is finished by this run; a live updater finishes its own (Items i-92, i-149).
 //   3b. before the check, the profile trial (Item i-143): the new release's entry runs `--dump-config` then `--check-config` against the Host
 //      unit's overlays; a pass is kept in the Install record as `profile`, a failure stops the update;
-//   3c. whether the commit lists `afterInstall` checks is read from the running Host's approved `repo-config@1` (`system repo config show --approved`), else (release N-1 Hosts) the commit's `.system/checks.yaml`; when neither can be read the update stops (the upgrade, and `--to` since Item i-170); a first install reads none;
+//   3c. whether the commit lists `afterInstall` checks is read from the running Host's approved `repo-config@1` (`system repo config show --approved`), when it cannot be read the update stops (the upgrade, and `--to` since Item i-170); a first install reads none;
 //   4. switch `current` (a new link renamed over it, so the switch is atomic);
 //   5. ask the Host, as a client of the new code, until it runs it: a hello of other code makes a Host
 //      whose `current` changed drain and exit 75, and the unit starts the new code (D). If it does not
@@ -46,7 +46,7 @@ import {
 import { launcherText, linkItemSkill, releaseEntry, releaseWorkflow, unitOverlays } from './service.mjs'
 
 /**
- * Whether a `.system/checks.yaml` has an `afterInstall` key, read with the YAML parser (the `yaml` package of the verifiers row, in this
+ * Whether a stored config (`system repo config show --approved`, YAML text) has an `afterInstall` key, read with the YAML parser (the `yaml` package of the verifiers row, in this
  * release's node_modules: this file is plain JavaScript with no build, so it reaches it by path), not by a line pattern: a quoted key or
  * one after a comment is the same key to the verifiers.
  * It reads the YAML itself rather than through `parseChecksFile` of `@system/work`: this script runs unbuilt, so no workspace package is loaded.
@@ -59,17 +59,17 @@ export async function hasAfterInstall(yamlText) {
 
 /**
  * Whether System's release lists `afterInstall` checks (ADR-0052 decision 6, Q1): the running Host's approved `repo-config@1` of the repository, asked with
- * the release's own client; a Host that has none (a first install, an older release, no row) falls back to `.system/checks.yaml` at the commit. REMOVE the
- * fallback in release N+1 (ADR-0052 decision 9). Resolves `{ pending }`, or `{ problem }` when only the file could answer and it cannot be read.
+ * the release's own client. A first install has no store and lists none. Resolves `{ listed }`, or `{ problem }` when the Host cannot answer.
  */
-async function afterInstallListed({ run, cli, repo, commit, before }) {
+async function afterInstallListed({ run, cli, repo, before }) {
   // A first install runs no afterInstall checks and has no Host or store to ask: only the release check of the commit stands.
   if (before === undefined) return { listed: false }
   const stored = await run(cli, ['repo', 'config', 'show', repo, '--approved'])
-  if (stored.status === 0) return { listed: await hasAfterInstall(stored.stdout) }
-  const shown = await run('git', ['-C', repo, 'show', `${commit}:.system/checks.yaml`])
-  if (shown.status !== 0) return { problem: `the .system/checks.yaml of ${commit.slice(0, 12)} could not be read (git show exited ${shown.status})` }
-  return { listed: await hasAfterInstall(shown.stdout) }
+  if (stored.status !== 0)
+    return {
+      problem: `the approved config of ${repo} could not be read from the running Host (system repo config show exited ${stored.status}); add one with \`system repo add ${repo}\``,
+    }
+  return { listed: await hasAfterInstall(stored.stdout) }
 }
 
 /** The Work of the install check: a verify step of `release.install-check`, its input the release commit's task. */
@@ -386,7 +386,7 @@ async function revert({
       )
       return 1
     }
-    const found = await afterInstallListed({ run, cli, repo, commit, before })
+    const found = await afterInstallListed({ run, cli, repo, before })
     if (found.problem) {
       log(`${found.problem}; current stays ${before ?? 'unset'}`)
       return 1
@@ -635,7 +635,7 @@ async function upgrade({
 
     // The afterInstall checks of this commit, run against the installed release (not the checkout). When there are any, the switch
     // leaves a record (Item upd-1): a killed update, or a Host that restarts, still finds the check to complete.
-    const found = await afterInstallListed({ run, cli, repo, commit, before })
+    const found = await afterInstallListed({ run, cli, repo, before })
     if (found.problem) {
       log(`${found.problem}; current stays ${before ?? 'unset'}`)
       return 1

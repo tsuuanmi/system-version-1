@@ -1,4 +1,5 @@
 /** The required checks (code.required-checks) against real git repositories: pinning, the base run, failure reasons, timeouts, checkEnv and `parallel`. */
+import { storeConfig } from '../../testing/support/repo-config.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -16,7 +17,7 @@ import { inDependencyOrder, runCheck, stopLeftovers } from '../src/check-run.ts'
 import { parseChecksFile } from '@system/work/contract'
 import { root, RUN, store, repo, taskOn, change, CHECKS, verifyChange, ranOf, waitFor } from './support.ts'
 
-test('criteria are pinned from .system/checks.yaml at the base commit, refused when absent or invalid', async () => {
+test("criteria are pinned from the repository's approved config in the store, refused with no row (naming system repo add)", async () => {
   const artifacts = store()
   const verifier = requiredChecks({ artifacts, spawner: processSpawner })
   const pinned = await verifier.criteria({
@@ -35,17 +36,7 @@ test('criteria are pinned from .system/checks.yaml at the base commit, refused w
   await assert.rejects(
     async () =>
       verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: (await taskOn(artifacts, repo())).task, operatorId: 't' }),
-    /no \.system\/checks\.yaml at commit/,
-  )
-  await assert.rejects(
-    async () =>
-      verifier.criteria({
-        capability: 'code.required-checks',
-        name: 'repo-checks-v1',
-        input: (await taskOn(artifacts, repo('checks: []\n'))).task,
-        operatorId: 't',
-      }),
-    /is invalid/,
+    /system repo add/,
   )
 })
 
@@ -96,7 +87,7 @@ test('checks run on the exact subject commit: a good change passes with one evid
   assert.equal(git(repository, 'worktree', 'list').trim().split('\n').length, 1, 'the check worktree is removed')
 })
 
-test('a change that breaks a check fails; a Worker editing checks.yaml cannot weaken the pinned criteria', async () => {
+test('a change that breaks a check fails; a Worker editing a checks file cannot weaken the pinned criteria', async () => {
   const artifacts = store()
   const repository = repo(CHECKS)
   const { task, tree } = await taskOn(artifacts, repository)
@@ -766,7 +757,8 @@ test('basetip-1: a merge that fails a check runs "the base fails it too" on the 
   const yaml = 'checks:\n  - name: check\n    run: grep -qx good base.txt && grep -qx good mine.txt\n'
   let attempt = 0
   const runMerge = async (pinnedFiles: Record<string, string>, tipFiles: Record<string, string>, changeFiles: Record<string, string>) => {
-    const origin = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { '.system/checks.yaml': yaml, ...pinnedFiles } })
+    const origin = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { ...pinnedFiles } })
+    storeConfig(origin.dir, yaml)
     const { task, tree } = await taskOn(artifacts, origin.dir)
     const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v2', input: task, operatorId: 't' })
     const subject = await change(artifacts, origin.dir, tree.commit, changeFiles)
@@ -815,7 +807,8 @@ test('reopentip-1: a failing merge verdict names the tip as its base; a failing 
   const artifacts = store()
   const verifier = requiredChecks({ artifacts, spawner: processSpawner })
   const yaml = 'checks:\n  - name: check\n    run: grep -qx good mine.txt\n'
-  const origin = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { '.system/checks.yaml': yaml, 'mine.txt': 'good\n' } })
+  const origin = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'mine.txt': 'good\n' } })
+  storeConfig(origin.dir, yaml)
   const { task, tree } = await taskOn(artifacts, origin.dir)
   const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v2', input: task, operatorId: 't' })
   const subject = await change(artifacts, origin.dir, tree.commit, { 'mine.txt': 'bad\n' })

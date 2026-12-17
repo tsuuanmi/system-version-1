@@ -9,6 +9,7 @@ import { after, before, test } from 'node:test'
 import { connectMcp } from '../support/mcp.ts'
 import { entryOf, fakeAgent, repo, systemCli } from '../support/cli.ts'
 import { gitIn } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 
 const cli = systemCli('system-trace')
 const home = cli.home
@@ -21,7 +22,7 @@ function gitRepo(checks: string): string {
   writeFileSync(join(dir, 'README.md'), 'base\n')
   writeFileSync(join(dir, 'NOTE.md'), 'base\n')
   mkdirSync(join(dir, '.system'))
-  writeFileSync(join(dir, '.system', 'checks.yaml'), checks)
+  storeHostConfig(cli, dir, checks)
   git('add', '.')
   git('commit', '--quiet', '-m', 'base')
   return dir

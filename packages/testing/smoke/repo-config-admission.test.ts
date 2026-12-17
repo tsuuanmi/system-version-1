@@ -15,9 +15,9 @@ import { makeRepo } from '../support/repo.ts'
 const { cli, system, restart, github, home, show } = publishHarness('system-repo-config-admission')
 
 /** A project with no `.system/` and a bare origin that has milestone branches m/<name> each adding one file. */
-async function project(branches: Record<string, string>) {
+async function project(branches: Record<string, string>, files: Record<string, string> = {}) {
   const bare = makeRepo({ tmp: home, bare: true, branch: 'dev' }).dir
-  const made = makeRepo({ tmp: home, branch: 'dev', files: { 'README.md': 'no .system here\n' } })
+  const made = makeRepo({ tmp: home, branch: 'dev', files: { 'README.md': 'no .system here\n', ...files } })
   const git = made.git
   git('remote', 'add', 'origin', `file://${bare}`)
   git('push', '--quiet', 'origin', 'dev')
@@ -99,4 +99,28 @@ test('repoconfig-read: through a real Host, a repository with no .system/ and an
   assert.equal(boot.status, 0, boot.stdout + boot.stderr)
   assert.match(boot.stdout, /^checks: ok$/m)
   assert.match(boot.stdout, /^guard: ok$/m)
+})
+
+test('repoconfig-dropfiles: through a real Host, a repository with a .system/checks.yaml but no row is refused at admission with RepoConfigRequired naming system repo add', {
+  timeout: 300_000,
+}, async () => {
+  const { work, bare } = await project({ 'm/file': 'FILE.md' }, { '.system/checks.yaml': stringify({ checks: [{ name: 'ok', run: 'true' }] }) })
+  const gh = await github('--bare', bare)
+  writeFileSync(
+    join(home, 'profiles', 'system', 'cordis.patch.yml'),
+    `- id: effects
+  config:
+    remote: origin
+    base: dev
+    mergeInto: [dev]
+    apiUrl: ${gh.url}
+    repository: tester/scratch
+    tokenRef: GITHUB_TOKEN
+`,
+  )
+  await restart()
+  const refused = system(['milestone', 'merge', 'm/file', '--repo', work])
+  assert.notEqual(refused.status, 0, refused.stdout + refused.stderr)
+  assert.match(refused.stdout + refused.stderr, /RepoConfigRequired|system repo add/)
+  assert.match(refused.stdout + refused.stderr, /system repo add/)
 })
