@@ -34,16 +34,23 @@ export async function bootstrapPlan(path: string, readConfig?: (top: string) => 
   const results = formatBootstrap(await bootstrapCheck(top, { stored: async () => stored }))
 
   const dir = join(top, '.github', 'workflows')
-  const workflows = (() => {
-    try {
-      return readdirSync(dir)
-        .filter((f) => /\.ya?ml$/.test(f))
-        .map((name) => ({ name, text: readFileSync(join(dir, name), 'utf8') }))
-    } catch {
-      return []
+  const workflows = []
+  const unreadable: string[] = []
+  try {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const { name } = entry
+      if ((!entry.isFile() && !entry.isSymbolicLink()) || !/\.ya?ml$/.test(name)) continue
+      try {
+        workflows.push({ name, text: readFileSync(join(dir, name), 'utf8') })
+      } catch (error) {
+        unreadable.push(`not translated: ${name}: ${(error as Error).message}`)
+      }
     }
-  })()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
   const draft = draftChecks(workflows)
+  draft.notTranslated.push(...unreadable.sort())
 
   const repo = shell(top)
   // The names come from the repository's config in the Host's store (the defaults dev, main and origin when it has none or no Host answers).

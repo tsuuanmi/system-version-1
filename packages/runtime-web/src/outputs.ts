@@ -214,7 +214,12 @@ export function fillOutputs(
   // blocks' own code is taken out first, so a fence inside an output's content is not one.
   const given = slots.filter((slot) => filled[slot] === 'block')
   if (given.length && !escapedMarkdown(text)) {
-    const bare = answer.blocks.reduce((rest, block) => rest.replace(block.code, ''), text)
+    const bare = answer.blocks.reduce((rest, { code }) => {
+      if (rest.includes(code)) return rest.replace(code, '')
+      // The page trims its last block's trailing whitespace. Do not remove a shorter match elsewhere in the answer.
+      const end = code.trimEnd()
+      return end && rest.endsWith(end) ? rest.slice(0, -end.length) : rest
+    }, text)
     const claims = readBlocks(unjoin(bare, given), given).blocks
     const slot = given.find((name) => name in claims)
     if (slot) return { contents: {}, missing: [], empty: [], filled: {}, outside: 0, stripped: {}, ambiguous: { slot, blocks: 2 } }

@@ -77,7 +77,8 @@ export function summarize(record: WorkRecord, later?: LaterPass): WorkSummary {
   let waitedForSlotMs = 0
   let rateLimitedAttempts = 0
   const failures = failuresOf(record, later)
-  const approvalHolds = record.events.filter((e) => e.type === 'terminal' && e.outcome === 'held' && e.hold === 'approval').length
+  // failuresOf counts every hold except Approval waits, including those it infers in older records.
+  const approvalHolds = record.events.filter((e) => e.type === 'terminal' && e.outcome === 'held').length - failures.filter((f) => f.kind === 'hold').length
   for (const event of record.events) {
     if (event.type === 'dispatched') {
       if (event.executor === 'worker') attempts += 1

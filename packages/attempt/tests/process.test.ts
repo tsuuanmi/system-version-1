@@ -1,7 +1,25 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { test } from 'node:test'
-import { exited, parentOf, processAlive, readIdentity, startOf } from '../src/index.ts'
+import { exited, lazyVersion, parentOf, processAlive, readIdentity, startOf } from '../src/index.ts'
+
+test('a failed or truncated version probe cannot become the cached executor version', async () => {
+  const probes = [
+    { exitCode: 1, text: 'not installed', lossy: false },
+    { exitCode: 0, text: 'tail only', lossy: true },
+    { exitCode: 0, text: '1.2.3', lossy: false },
+  ]
+  const version = lazyVersion(
+    {
+      spawn() {
+        const { exitCode, ...read } = probes.shift()!
+        return { done: Promise.resolve({ exitCode, signal: null }), collected: { stdout: { readFrom: () => read } } }
+      },
+    } as unknown as Parameters<typeof lazyVersion>[0],
+    'fake',
+  )
+  assert.deepEqual([await version(), await version(), await version(), await version()], ['', '', '1.2.3', '1.2.3'])
+})
 
 test('this process is alive, its parent is read from /proc, and a recorded start time tells it from a reused ID', () => {
   assert.equal(processAlive(process.pid), true)

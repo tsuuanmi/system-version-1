@@ -477,6 +477,10 @@ test('fillOutputs: a fence inside a rendered block’s content is content, not a
   const inside = fillOutputs({ text: `report\n${example}`, blocks: [blk('report', example)] }, ['report'], [])
   assert.equal(inside.ambiguous, undefined)
   assert.deepEqual([inside.contents, inside.filled], [{ report: example }, { report: 'block' }])
+  // The page may trim the last block's trailing space. Its example still belongs to that block.
+  const trimmed = fillOutputs({ text: `report\n${example}`, blocks: [blk('report', example + ' ')] }, ['report'], [])
+  assert.equal(trimmed.ambiguous, undefined)
+  assert.deepEqual(trimmed.contents, { report: example + ' ' })
   // (2) An example of another slot cannot supply it or take precedence over an actual output after the block.
   const report = 'Example:\n~~~~sources\n[]\n~~~~\nDone.'
   const mixed = (tail: string) => fillOutputs({ text: `report\n${report}${tail}`, blocks: [blk('report', report)] }, ['report', 'sources'], [])

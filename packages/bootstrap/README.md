@@ -47,6 +47,7 @@ The importer is `@system/cli` (`lib/client.js` runs `bootstrapMain(args, out)`; 
 
 ### Observable outcomes and failures
 
+A workflow that cannot be read is listed as `not translated` without discarding checks from other files.
 A draft is absent when no step could be translated or the draft fails the checks schema; `note` says why. A plain step
 that only installs or sets up a tool (`cargo install`, `npm ci`, `rustup target add`, ...) is listed as
 `setup, not a check: <workflow>/<job>/<step>: <command>`. Any other step that is not a plain `run:` is listed as

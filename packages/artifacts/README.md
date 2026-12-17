@@ -37,7 +37,7 @@ schemas, types and `Context.artifacts`. The row is mounted by the [System bundle
 - **Record:** one key per Artifact ID, holding the envelope and every occurrence. A new Artifact is one `put`; equal
   content produced again is one atomic `update` that appends an occurrence. The store validates each incoming
   envelope and occurrence against the record schema before writing. Before appending an occurrence it also
-  checks that the stored envelope still hashes to the requested ID.
+  checks that the stored envelope still hashes to the requested ID and its byte count matches the saved attachment.
 - **Bytes:** a blob Artifact's bytes go to the DSH attachment store, addressed by their own sha256 and verified on
   read. Inline content is limited to 256 KiB of canonical JSON (`MAX_INLINE_BYTES`).
 - **Kinds:** a kind is registered with its schema version and either a zod content schema or `blob: true`. Only

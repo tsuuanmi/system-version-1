@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { parseChecksFile } from '@system/work/contract'
@@ -121,8 +121,15 @@ test('install and setup steps are listed as setup, not a check, and left out of 
   for (const line of plan.setup) assert.ok(plan.text.includes(line + '\n'), line)
 })
 
-test('an npm job drafts npm test only', async () => {
-  const plan = await bootstrapPlan(repository({ 'node.yml': NPM }))
+test('an npm job drafts npm test only, even beside a directory and an unreadable workflow', async () => {
+  const dir = repository({ 'node.yml': NPM })
+  // A directory is not a workflow, even with a YAML suffix.
+  mkdirSync(join(dir, '.github', 'workflows', 'archive.yaml'))
+  symlinkSync('absent', join(dir, '.github', 'workflows', 'missing.yml'))
+  const plan = await bootstrapPlan(dir)
+  assert.ok(plan.draft, plan.text)
+  assert.equal(plan.notTranslated.length, 1)
+  assert.match(plan.text, /not translated: missing.yml: .*ENOENT/)
   const checks = (parseChecksFile(plan.draft!) as { checks: { run: string }[] }).checks
   assert.deepEqual(
     checks.map((c) => c.run),

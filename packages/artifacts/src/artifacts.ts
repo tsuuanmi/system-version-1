@@ -304,6 +304,9 @@ export class Artifacts {
           )
         // A stale or corrupt row must not acquire provenance for content it does not hold.
         if (!matchesId(existing.envelope, id)) throw new ArtifactError('invalid-content', `stored Artifact does not match its ID: ${id}`)
+        // The byte count is outside artifact-id/v1, but DSH needs the exact length to read the attachment.
+        if (existing.envelope.blob?.bytes !== body.blob?.bytes)
+          throw new ArtifactError('invalid-content', `stored byte count does not match the attachment: ${id}`)
         // Deduplication never relabels stored content: a stricter request is refused, a laxer one keeps the stored label.
         if (stricter(classification, existing.envelope.classification) !== existing.envelope.classification) {
           throw new ArtifactError(

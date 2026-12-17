@@ -90,7 +90,7 @@ test('invalid provenance cannot make an existing Artifact unreadable on reopen',
   assert.equal(recordSchema.parse(records.rows.get(first.id)).occurrences.length, 1)
 })
 
-test('deduplication refuses a stored payload that no longer matches its ID without appending provenance', async () => {
+test('deduplication refuses a mismatched payload or byte count without appending provenance', async () => {
   const { artifacts, records } = store()
   const first = await artifacts.put(note('original'))
   const row = records.rows.get(first.id)!
@@ -98,6 +98,20 @@ test('deduplication refuses a stored payload that no longer matches its ID witho
 
   await refusedWith('invalid-content', () => artifacts.put(note('original', { workId: 'work:2' })))
   assert.equal(records.rows.get(first.id)?.occurrences.length, 1)
+
+  const file = {
+    kind: 'file',
+    schemaVersion: 1,
+    data: new Uint8Array([7]),
+    mediaType: 'application/octet-stream',
+    classification: 'public',
+    producer: worker,
+  } as const
+  const stored = await artifacts.putBytes(file)
+  const bytesRow = records.rows.get(stored.id)!
+  await records.put(stored.id, { ...bytesRow, envelope: { ...stored, blob: { ...stored.blob!, bytes: 0 } } })
+  await refusedWith('invalid-content', () => artifacts.putBytes(file))
+  assert.equal(records.rows.get(stored.id)?.occurrences.length, 1)
 })
 
 test('inputs are a sorted set: order and duplicates never change the ID', async () => {

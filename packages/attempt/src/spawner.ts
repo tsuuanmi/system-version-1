@@ -39,7 +39,7 @@ export function subprocessSpawner(subprocess: SubprocessRuntime): Spawner {
   }
 }
 
-/** `<command> --version`, spawned once, on first use: startup spawns nothing. */
+/** `<command> --version`, asked lazily until the first successful, intact reading. */
 export function lazyVersion(subprocess: SubprocessRuntime, command: string): () => Promise<string> {
   let asked: Promise<string> | undefined
   return () => {
@@ -52,8 +52,10 @@ export function lazyVersion(subprocess: SubprocessRuntime, command: string): () 
           graceMs: CLOCKS.versionProbeGraceMs,
           stdio: { stdin: 'ignore', stdout: { maxBytes: 4096 }, stderr: { maxBytes: 4096 } },
         })
-        await handle.done
-        return (handle.collected.stdout?.readFrom(0).text ?? '').trim().split('\n')[0] ?? ''
+        if ((await handle.done).exitCode !== 0) return ''
+        const read = handle.collected.stdout?.readFrom(0)
+        // A lossy read contains only the tail, not the first line we record.
+        return !read || read.lossy ? '' : (read.text.trim().split('\n')[0] ?? '')
       } catch {
         // A managed Chrome that is not installed yet has no version to report.
         return ''

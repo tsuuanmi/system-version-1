@@ -64,10 +64,16 @@ test('work.verifyAgain trims the oldest events in the operator result without ch
 })
 
 test('work.verifyAgain with oversized state points to a read, not another attempt', async (t) => {
-  const { text, structuredContent, isError } = await verifyAgain(t, { id: 'work:retry', state: { status: 'running', detail: 'x'.repeat(40_000) }, events: [] })
+  const record = { id: 'work:retry', state: { status: 'running', detail: '\uFFFD'.repeat(13_000) }, events: [] }
+  const { text, structuredContent, isError } = await verifyAgain(t, record)
   assert.equal(isError, true)
   assert.equal(structuredContent, undefined)
   assert.ok(text.includes('system work show'))
+  // Keep literal replacement characters, not a partial UTF-8 sequence at the cut.
+  const prefix = text.split('\n')[0]!
+  assert.ok(JSON.stringify(record).startsWith(prefix))
+  assert.ok(Buffer.byteLength(prefix) >= 32 * 1024 - 2)
+  assert.ok(Buffer.byteLength(prefix) <= 32 * 1024)
 })
 
 test('work.submit with oversized state directs the caller to read the admitted Work, not submit it again', async (t) => {

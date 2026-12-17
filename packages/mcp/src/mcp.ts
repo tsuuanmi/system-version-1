@@ -266,10 +266,8 @@ function boundShow(record: unknown): unknown {
 function cutText(text: string, tool: string): { text: string; cut: boolean } {
   const size = Buffer.byteLength(text)
   if (size <= RESULT_BOUND) return { text, cut: false }
-  const kept = Buffer.from(text)
-    .subarray(0, RESULT_BOUND)
-    .toString('utf8')
-    .replace(/\uFFFD+$/, '')
+  // Leave only an incomplete final code point buffered. A literal U+FFFD belongs to the result.
+  const kept = new TextDecoder('utf-8', { ignoreBOM: true }).decode(Buffer.from(text).subarray(0, RESULT_BOUND), { stream: true })
   const rest =
     tool === 'artifact.cat'
       ? 'call `artifact.cat` with `offset` and a smaller `maxBytes` to read the rest'
