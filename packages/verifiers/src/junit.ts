@@ -130,6 +130,7 @@ function read(xml: string): FailingTests | undefined {
         const c = xml[end]
         if (c === undefined) reject()
         if (c === '>' || c === '/') break
+        if (!isSpace(xml[end - 1])) reject() // XML 1.0 requires whitespace before each attribute.
         const nameStart = end
         while (end < xml.length && isNameChar(xml[end]!)) end++
         const key = xml.slice(nameStart, end)

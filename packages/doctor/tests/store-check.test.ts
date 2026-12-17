@@ -70,6 +70,24 @@ test('the store walk checks a prompt and a merge base even when no later event u
   assert.equal(report.ok, false)
 })
 
+test('the store walk checks merge evidence named only in effect details', async () => {
+  const { artifacts } = memoryArtifacts(NOTE)
+  const { id } = await artifacts.put({ kind: 'note', schemaVersion: 1, content: { text: 'stored' }, classification: 'public', producer: operator })
+  const works = memoryWorkTable()
+  const base = `sha256:${'1'.repeat(64)}`
+  const work = record('work:publish', [
+    { type: 'effect-observed', seq: 1, state: 'failed', rejected: 'conflict', detail: { base } },
+    { type: 'effect-observed', seq: 2, state: 'applied', detail: { verdicts: `${id},${GONE}`, checkedOn: 'abc123' } },
+  ])
+  work.events[0] = { ...work.events[0]!, specId: id } as never
+  works.rows.set(work.id, work)
+  const report = await checkStore({ works, artifacts })
+  assert.deepEqual(report.problems, [
+    `Work work:publish: Artifact ${base} (event 1 (effect-observed) base) is not stored`,
+    `Work work:publish: Artifact ${GONE} (event 2 (effect-observed) verdict 1) is not stored`,
+  ])
+})
+
 test('a blob whose bytes are gone, and an inline Artifact whose ID is not its hash, are reported', async () => {
   const { artifacts, records, blobs } = memoryArtifacts(NOTE)
   const file = await artifacts.putBytes({

@@ -31,7 +31,8 @@ test('with no SYSTEM_CHECKS and no Host config, preflight stops naming `system r
 })
 
 test("the Host's approved config and the Attempt's pinned file are what it runs", async () => {
-  const made = makeRepo({ tmp: root, files: { 'README.md': 'x\n' } })
+  // The trailing space distinguishes this checkout from its sibling `repo`.
+  const made = makeRepo({ tmp: root, files: { 'README.md': 'x\n' } }).clone('repo ')
   const lines: string[] = []
   const config = { checks: [{ name: 'tidy', run: 'true', timeoutSeconds: 60, preflight: true }] }
   assert.equal(
@@ -39,7 +40,10 @@ test("the Host's approved config and the Attempt's pinned file are what it runs"
       made.dir,
       'HEAD',
       (t) => lines.push(t),
-      async () => config,
+      async (top) => {
+        assert.equal(top, made.dir)
+        return config
+      },
       {},
     ),
     0,

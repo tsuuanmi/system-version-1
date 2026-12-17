@@ -23,7 +23,7 @@ export const unknownSummary = (runtime: AttemptSummary['runtime']): AttemptSumma
 export const jsonEvents = (output: string): Array<Record<string, any>> => {
   const found: Array<Record<string, any>> = []
   for (const text of output.split('\n')) {
-    if (!text.startsWith('{')) continue
+    if (!text.trimStart().startsWith('{')) continue
     try {
       const event = JSON.parse(text)
       if (event && typeof event === 'object') found.push(event)

@@ -42,12 +42,13 @@ export function capture(
   return new Promise((done) => {
     const child = spawn(command, args, { cwd, stdio: [stdin, 'pipe', 'inherit'], env })
     let stdout = ''
-    child.stdout.on('data', (data) => {
+    child.stdout.setEncoding('utf8').on('data', (data) => {
       stdout += data
       if (basename(command) === 'corepack') process.stderr.write(data)
     })
     child.on('error', (error) => done({ status: 127, stdout: `${error.message}\n` }))
-    child.on('exit', (code) => done({ status: code ?? 1, stdout }))
+    // Wait for stdout to drain, including the decoder's final buffered bytes.
+    child.on('close', (code) => done({ status: code ?? 1, stdout }))
   })
 }
 

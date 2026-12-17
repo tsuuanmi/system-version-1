@@ -41,7 +41,7 @@ Import `git`, `gitSync` and the helpers below from `@system/git`. Every git call
   (`GIT_SSH_COMMAND` with `ServerAliveInterval=15 ServerAliveCountMax=4`); the caller's `env` wins,
   and a caller's `GIT_SSH` or `GIT_SSH_COMMAND` is left as it is. `options.timeoutMs` is an optional
   backstop for a caller that wants one; `options.maxBuffer` sets an optional output limit in bytes and
-  `options.input` is written to git's standard input.
+  `options.input` is written to git's standard input. Without input, git receives EOF immediately.
 - The commit identity is the product's own: `System <system@localhost>` as author and committer, whatever
   the repository or the user configures.
 - Hardening of that environment (as DSH's own git runners do): `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`,

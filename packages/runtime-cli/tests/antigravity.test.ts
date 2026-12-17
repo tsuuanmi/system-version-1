@@ -54,6 +54,8 @@ test('parse: a structured done result is ok with its reason and the token counts
   assert.equal(parsed.usage?.outputTokens, 18)
   assert.equal(parsed.usage?.cacheReadTokens, 200)
   assert.match(parsed.usage!.source, /antigravity/)
+  // Leading JSON whitespace must not hide a terminal result or its usage.
+  assert.deepEqual(adapter.parse(fixture('stream-done.jsonl').replaceAll('\n', '\n \t')), parsed)
 })
 
 test('parse: a structured blocked result fails with the Worker own reason and keeps finalResult', () => {

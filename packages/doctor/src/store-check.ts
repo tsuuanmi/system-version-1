@@ -3,7 +3,7 @@
  * deletes nothing. Reading a Work through its record schema re-folds its state; each Artifact ID its events name must be
  * stored; each stored Artifact is verified by `Artifacts.verify` (a blob read in full, inline content re-hashed).
  */
-import type { Artifacts, NewerArtifact } from '@system/artifacts/contract'
+import { CONTENT_ID_RE, type Artifacts, type NewerArtifact } from '@system/artifacts/contract'
 import type { NewerWork, WorkRecord, WorkTable } from '@system/work'
 
 export interface StoreReport {
@@ -71,6 +71,11 @@ function namedArtifacts(record: WorkRecord): { id: string; role: string }[] {
         break
       case 'effect-observed':
         add(`${at} held`, event.held)
+        // Publish details mix Git refs with Artifact IDs. A rejection need not be followed by a reopen.
+        if (event.rejected && event.detail?.base && CONTENT_ID_RE.test(event.detail.base)) add(`${at} base`, event.detail.base)
+        for (const [i, id] of (event.detail?.verdicts?.split(',') ?? []).entries()) {
+          if (CONTENT_ID_RE.test(id)) add(`${at} verdict ${i}`, id)
+        }
         break
       case 'terminal':
         addAll(`${at} result`, event.results)

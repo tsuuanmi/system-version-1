@@ -77,6 +77,7 @@ test('no failure, a DOCTYPE, a custom entity, a second root, a tag mismatch and 
     `<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e "v">]><testsuites>${bad}</testsuites>`,
     wrap(`<testcase name="&e;" file="/f"><failure message="m"/></testcase>`),
     wrap(`<testcase name="&#0;" file="/f"><failure message="m"/></testcase>`),
+    wrap(`<testcase name="t"file="/f"><failure message="m"/></testcase>`),
     `<testsuites>${bad}</testsuites><testsuites/>`,
     `<testsuites>${bad}</testsuite>`,
     `<testsuites>${bad}`,

@@ -261,6 +261,9 @@ test('a failure carries its exit status and output as fields; input reaches stdi
   const { dir, base } = repo()
   try {
     assert.equal(gitSync(dir, ['rev-parse', 'HEAD']).trim(), base)
+    // With no input, both calls must send EOF rather than leaving git waiting on an open pipe.
+    const hash = ['hash-object', '--stdin']
+    assert.equal(await git(dir, hash, {}, { timeoutMs: 5000 }), gitSync(dir, hash))
   } finally {
     rmSync(dirname(dir), { recursive: true, force: true })
   }

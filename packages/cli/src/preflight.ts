@@ -5,7 +5,7 @@
  */
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { git } from '@system/git'
+import { git, toplevel } from '@system/git'
 import { CHECKS_FILE_KEYS, branchRef, checkSelected, parseChecksFile, settingsOf } from '@system/work/contract'
 
 /** The files that differ from `base`, as paths from the repository's top: committed, staged and unstaged changes, and untracked files (not ignored ones). */
@@ -54,7 +54,7 @@ export async function preflight(
   stored?: Stored,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<number> {
-  const top = (await git(cwd, ['rev-parse', '--show-toplevel'])).trim()
+  const top = await toplevel(cwd)
   const source = await configOf(top, env, stored)
   const config = settingsOf(source.config)
   const ref = base ?? (await branchRef(top, config.integrationBranch, config.remote))

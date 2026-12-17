@@ -26,6 +26,11 @@ test("system update's runner returns a query's stdout without writing it to the 
   assert.equal(query.out, '')
   assert.equal(query.err, '')
 
+  // A UTF-8 code point split across stdout chunks still belongs to the query's result.
+  const long = runCapture(process.execPath, ['-e', "process.stdout.write('€'.repeat(100_000))"])
+  assert.equal(long.result.status, 0)
+  assert.ok(long.result.stdout === '€'.repeat(100_000), 'the entire UTF-8 query result is intact')
+
   const dir = mkdtempSync('/tmp/uc-')
   try {
     const corepack = join(dir, 'corepack')
