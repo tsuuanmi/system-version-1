@@ -17,9 +17,16 @@ verifier contract, the verdict record or the `.system/checks.yaml` format: `@sys
 the `verdict@1`; the format is its [checks-file.ts](../work/src/checks-file.ts)). It does not publish or merge: the
 [effects](../effects/README.md) merge queue calls it.
 
-It also provides the service `attemptSetup(worktree, { base, signal, activity })` (read by a caller when used, not injected): it runs the
-`setup` checks from the config approved **when setup runs** (which can differ from the admission pin after another approval), or without a row from `.system/checks.yaml` at the Attempt's `base` commit, not the reopened worktree's file. It runs every setup check `withSetup` and `isSetup` select, whatever its `paths` and `on` say, through `runCheck` as a verify runs it (with the row's `checkEnv`,
-`checkWritable` and Sandbox) and returns `{ ran }` or the first `{ failed: { check, reason, fields } }`: a check that fails, a stop (`<check> (stopped)`) and an error thrown while a check starts all give `failed`; it stores no Artifact. `signal` stops it, and `activity` is called while a check's output grows.
+The `attemptSetup` service uses Work's `code.required-checks` criteria IDs, even after another config is approved
+or an Attempt reopens on a newer tip. The pins can name different policies but must agree on repository, admission
+base, source and check list. Missing, invalid or conflicting pins fail before any command runs. Only a Workflow
+without these pins reads the current approval or, without a row, the Attempt base's file.
+
+A successful setup returns `{ ran, config? }`. For a pinned Work, `config` names the `repo-config@1` Artifact
+(or the first `checks@1` for file pins) that [Attempt](../attempt/README.md) writes for `SYSTEM_CHECKS`. Linked
+workspaces resolve the same ID without running commands. Otherwise setup runs each `isSetup` check in order
+through `runCheck` regardless of `paths` or `on`, with the row's environment, writable binds and Sandbox.
+A failure or stop returns `{ failed: { check, reason, fields } }`; no new Artifact is stored.
 
 ## Table of Contents
 

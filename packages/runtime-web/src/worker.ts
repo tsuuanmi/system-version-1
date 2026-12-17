@@ -174,8 +174,9 @@ async function webAttempt(
     inputs: Object.values(request.inputs),
     log: () => `${log.join('\n')}\n`,
     logMediaType: 'text/plain',
-    // The evidence is kept whatever the status (the controller records `partial` for it too); the tab was closed, and that recorded, by the request.
+    // Keep evidence for every turn. Setup can stop the attempt before a turn, when there is nothing to report about the Site.
     settle: async (result) => {
+      if (!evidence) return
       note(`evidence ${evidence.json()}`)
       recordHealth(result)
       await evidence.settled()

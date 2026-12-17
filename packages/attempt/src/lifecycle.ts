@@ -12,7 +12,7 @@ import type { Artifacts } from '@system/artifacts/contract'
 import type { FailureFields, PortCause, UsageObserved, WorkerRequest, WorkerResult } from '@system/work'
 import type { Dependencies } from './dependencies.ts'
 import { redactLog, redactString, redactValue } from './redact.ts'
-import { capture, cleanup, prepare, type Reopen, type Workspace } from './workspace.ts'
+import { capture, cleanup, hasPinnedChecks, prepare, type Reopen, type Workspace, writePinnedChecks } from './workspace.ts'
 
 /** What the lifecycle gives a turn. */
 export interface TurnContext {
@@ -52,13 +52,23 @@ interface TurnOutcome {
 export type Turn = (ctx: TurnContext) => Promise<TurnOutcome>
 
 /**
- * The base's setup checks (verifiers' `attemptSetup`, i-135), given as a hook so this package does not depend on it: run on the worktree
- * after `prepare`, reading the checks at `base` (i-159) and before the turn; `{ failed }` ends the attempt before the Worker starts.
+ * Verifiers resolve the Work's checks and return their source Artifact ID for preflight. A linked workspace needs
+ * resolution only; otherwise the hook also runs setup before the turn. A failure never starts the Worker.
  */
 export type AttemptSetupHook = (
   worktree: string,
-  options: { base: { repository: string; commit: string }; signal: AbortSignal; activity: () => void },
-) => Promise<{ failed: { check: string; reason: string } } | object>
+  options: {
+    base: { repository: string; commit: string }
+    signal: AbortSignal
+    activity: () => void
+    verificationCriteria?: WorkerRequest['verificationCriteria']
+    linked?: boolean
+  },
+) => Promise<{ failed: { check: string; reason: string } } | { ran?: readonly string[]; config?: string }>
+
+function setupFailure(check: string, reason: string): TurnOutcome {
+  return { failure: `setup check ${check} failed before the Worker started: ${reason}`, fields: { kind: 'toolchain', check, cause: 'setup' } }
+}
 
 /** The service verifiers provides as `attemptSetup` and runtime-cli reads when an attempt starts (optional: undefined without the verifiers row). */
 declare module '@deepseek-ai/cordis' {
@@ -104,7 +114,7 @@ interface AttemptOptions {
   dependencies?: Dependencies
   /** How a reopened step's inputs are laid out (the Runtime's; see `Reopen`); none lays out neither failure files nor a carried change. */
   reopen?: Reopen
-  /** Setup checks for the worktree; absent when the Host has none. Not run for an attempt whose pnpm workspace was linked (already prepared). */
+  /** Setup checks for the worktree; required when the Work pins checks, even for a linked workspace. */
   setup?: AttemptSetupHook
   turn: Turn
 }
@@ -192,16 +202,27 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
       put,
     }
     let outcome: TurnOutcome | undefined
-    if (o.setup && ws.base && !ws.dependencies) {
+    const pinned = hasPinnedChecks(request)
+    if (ws.base && (pinned || (o.setup && !ws.dependencies))) {
       // The setup is part of the attempt: its time and stall clocks are the turn's, and a cancel or limit stops it.
       activity()
-      const setup = await o.setup(ws.work, { base: ws.base, signal: stopper.signal, activity })
+      const setup = await o.setup?.(ws.work, {
+        base: ws.base,
+        signal: stopper.signal,
+        activity,
+        verificationCriteria: request.verificationCriteria,
+        linked: !!ws.dependencies,
+      })
       activity()
       // A stop during setup (cancel, time limit, stall) is not a setup fault, and no turn starts for it: the result is the stop's.
       if (stopper.signal.aborted) outcome = {}
-      else if ('failed' in setup) {
-        const { check, reason } = setup.failed as { check: string; reason: string }
-        outcome = { failure: `setup check ${check} failed before the Worker started: ${reason}`, fields: { kind: 'toolchain', check, cause: 'setup' } }
+      else if (setup && 'failed' in setup) outcome = setupFailure(setup.failed.check, setup.failed.reason)
+      else if (pinned) {
+        try {
+          writePinnedChecks(o.artifacts, ws, setup?.config)
+        } catch (error) {
+          outcome = setupFailure('code.required-checks', (error as Error).message)
+        }
       }
     }
     outcome ??= await o.turn(ctx)
