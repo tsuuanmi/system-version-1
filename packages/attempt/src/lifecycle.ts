@@ -227,6 +227,9 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
       }
     }
     outcome ??= await o.turn(ctx)
+    // Only a stop during the turn makes its counts incomplete. A Host stall after it cannot erase reported usage.
+    const interrupted = stopper.signal.aborted
+    const accounting = outcome.usage ? { usage: outcome.usage } : outcome.usageGap ? { usageGap: outcome.usageGap } : {}
     // The time limit measures the Worker's turn, not the Host's capture after it; the stall clock restarts and goes on.
     post = true
     clearTimeout(timer)
@@ -247,13 +250,12 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     const kept = captured || Object.keys(partial).length ? { partial } : {}
     // A post-turn stall can rebuild the result after settle. Never rebuild it from an unmasked summary.
     const summary = outcome.summary ? { summary: redactValue(outcome.summary, o.secrets) } : {}
-    // A stopped turn's output is incomplete, so its usage is unknown rather than a partial count.
     const stopped = (reason: string, status: WorkerResult['status']): Omit<WorkerResult, 'executor' | 'log' | 'prompt'> => ({
       status,
       outputs: {},
       ...kept,
       reason,
-      usageGap: 'the attempt was stopped before the Runtime reported usage',
+      ...(interrupted ? { usageGap: 'the attempt was stopped before the Runtime reported usage' } : accounting),
       ...summary,
     })
     const noun = o.outputNoun ?? 'file'
@@ -266,7 +268,7 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
       const common = {
         ...summary,
         ...(outcome.finalResult ? { finalResult: outcome.finalResult } : {}),
-        ...(outcome.usage ? { usage: outcome.usage } : outcome.usageGap ? { usageGap: outcome.usageGap } : {}),
+        ...accounting,
       }
       if (outcome.failure !== undefined)
         result = {

@@ -217,9 +217,10 @@ export async function finishPending({ install, commit, alive, ...deps }) {
 }
 
 /**
- * Wait until a Host runs `release` (Item safeup-2). Resolves undefined when it does, else `{ failed, journal }` once `waitMs` is
+ * Wait until a Host runs `release` (Item safeup-2). Resolves undefined when it does, else `{ failed, reason }` once `waitMs` is
  * over or, sooner, once the systemd unit `system` has failed (`systemctl --user is-failed`), with the last lines of its journal.
- * Without a `unit` (no systemd) only the time limit applies. The clock counts only while no Host answers (Item updwait-1): a look
+ * A probe that cannot load the target release also ends the wait, without treating the unit as failed.
+ * The clock counts only while no Host answers (Item updwait-1): a look
  * at which a Host of another release answers (`probe` calls its second argument) is that Host draining, and starts the count again.
  */
 async function waitForHost({ unit, run, probe, release, sleep, now, waitMs, log }) {
@@ -227,7 +228,11 @@ async function waitForHost({ unit, run, probe, release, sleep, now, waitMs, log 
   let said = false
   for (;;) {
     let other = false
-    if (await probe(release, () => (other = true))) return undefined
+    try {
+      if (await probe(release, () => (other = true))) return undefined
+    } catch (error) {
+      return { failed: false, reason: `Host probe failed: ${error instanceof Error ? error.message : String(error)}` }
+    }
     if (other) {
       until = now() + waitMs
       if (!said) {
@@ -239,10 +244,10 @@ async function waitForHost({ unit, run, probe, release, sleep, now, waitMs, log 
       const state = await run('systemctl', ['--user', 'is-failed', 'system'])
       if (state.status === 0 && state.stdout.trim() === 'failed') {
         const journal = (await run('journalctl', ['--user', '-u', 'system', '-n', '20', '--no-pager'])).stdout.trim()
-        return { failed: true, journal }
+        return { failed: true, reason: `the unit failed:\n${journal}` }
       }
     }
-    if (now() >= until) return { failed: false }
+    if (now() >= until) return { failed: false, reason: `not within ${Math.round(waitMs / 60_000)} min` }
     await sleep(5000)
   }
 }
@@ -412,9 +417,7 @@ async function revert({
       switchLink(link, before)
       removeInstallRecord({ remove }, install)
       if (down.failed) await run('systemctl', ['--user', 'reset-failed', 'system']).then(() => run('systemctl', ['--user', 'start', 'system']))
-      log(
-        `the Host did not come up on ${commit.slice(0, 12)} (${down.failed ? `the unit failed:\n${down.journal}` : `not within ${Math.round(waitMs / 60_000)} min`}); switched back to ${before}`,
-      )
+      log(`the Host did not come up on ${commit.slice(0, 12)} (${down.reason}); switched back to ${before}`)
       return 1
     }
     log(`the Host runs ${commit.slice(0, 12)}`)
@@ -664,9 +667,7 @@ async function upgrade({
       switchLink(link, before)
       save({ previous: undefined, workflow: undefined, installCheck: undefined })
       if (down.failed) await run('systemctl', ['--user', 'reset-failed', 'system']).then(() => run('systemctl', ['--user', 'start', 'system']))
-      log(
-        `the Host did not come up on ${commit.slice(0, 12)} (${down.failed ? `the unit failed:\n${down.journal}` : `not within ${Math.round(waitMs / 60_000)} min`}); switched back to ${before}`,
-      )
+      log(`the Host did not come up on ${commit.slice(0, 12)} (${down.reason}); switched back to ${before}`)
       return 1
     }
     log(

@@ -81,6 +81,8 @@ export interface NewerArtifact {
 
 const needsNewer = (id: string, paths: string[]): string => `Artifact ${id} needs a newer release (does not read at ${paths.join(', ')})`
 
+const matchesId = (envelope: Envelope, id: string): boolean => envelope.id === id && artifactId(envelope) === id
+
 export class ArtifactError extends Error {
   readonly code: 'unknown-kind' | 'invalid-content' | 'unknown-input' | 'too-large' | 'stricter-on-dedup' | 'invalid-id' | 'unavailable' | 'newer-release'
 
@@ -225,7 +227,7 @@ export class Artifacts {
     if (!record) return { problem: 'not stored' }
     if (isUnreadable(record)) return { problem: needsNewer(id, record.paths) }
     const { envelope } = record
-    if (artifactId(envelope) !== id || envelope.id !== id) return { problem: 'its ID is not the hash of its content' }
+    if (!matchesId(envelope, id)) return { problem: 'its ID is not the hash of its content' }
     if (!envelope.blob) return { bytes: 0, blob: false }
     try {
       const data = await this.blobs.read(envelope.blob)
@@ -296,6 +298,8 @@ export class Artifacts {
             'newer-release',
             `Artifact ${id} was written by a newer release (keys this release does not know: ${dropped.join(', ')}); an occurrence is not added`,
           )
+        // A stale or corrupt row must not acquire provenance for content it does not hold.
+        if (!matchesId(existing.envelope, id)) throw new ArtifactError('invalid-content', `stored Artifact does not match its ID: ${id}`)
         // Deduplication never relabels stored content: a stricter request is refused, a laxer one keeps the stored label.
         if (stricter(classification, existing.envelope.classification) !== existing.envelope.classification) {
           throw new ArtifactError(

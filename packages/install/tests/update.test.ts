@@ -224,6 +224,21 @@ test('when the Host does not come up on the new code in time, current is switche
   assert.ok(m.log.some((line) => /switched back/.test(line)))
 })
 
+test('a target release whose Host probe cannot load rolls back both an upgrade and a revert', async () => {
+  for (const to of [undefined, SHA]) {
+    const m = machine({ current: OLD, releases: [OLD, SHA], afterInstall: true })
+    m.deps.probe = async () => {
+      assert.equal(m.links.get('/i/current'), `releases/${SHA}`)
+      throw new Error('cannot load host-protocol')
+    }
+    assert.equal(await update({ ...m.deps, ...(to ? { to } : {}) }), 1)
+    assert.equal(m.links.get('/i/current'), `releases/${OLD}`)
+    assert.equal(pendingIn(m.written), false)
+    assert.ok(m.log.some((line) => line.includes('cannot load host-protocol') && line.includes('switched back')))
+    assert.ok(!m.ran.some((line) => line.includes('reset-failed')))
+  }
+})
+
 test('updwait-1: an old Host that answers for longer than --wait and then gives way to the new one is waited for', async () => {
   const m = machine({ current: OLD })
   const wait = 15 * 60_000

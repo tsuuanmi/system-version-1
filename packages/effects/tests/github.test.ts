@@ -934,11 +934,21 @@ const foreignPull = (extra: Partial<Pull> = {}): Pull => ({
 })
 
 test('an open pull request for the branch that targets another base fails, naming both, and is neither merged nor retargeted', async () => {
-  for (const params of [merging, {}]) {
+  for (const { params, matching } of [merging, {}].flatMap((params) => [
+    { params, matching: false },
+    { params, matching: true },
+  ])) {
     fresh()
     const artifacts = store()
-    const { work } = setup()
+    const { work, run, remoteRef } = setup()
+    const before = remoteRef('main')
+    const branch = 'system/1111-aaaa'
+    const previous = run('rev-parse', 'HEAD')
+    await pin(work, previous)
+    run('push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`)
+    commitFiles(run, work, { 'MORE.md': 'additional change' })
     pulls.push(foreignPull())
+    if (matching) pulls.push(foreignPull({ number: 2, node_id: 'PR_2', base: 'main' }))
     const publisher = githubPublisher(artifacts, { token: async () => undefined }, mergeConfig())
     const outcome = await publisher.apply(intent(await subjectOf(artifacts, work), params))
     assert.equal(outcome.state, 'failed', outcome.reason)
@@ -946,7 +956,9 @@ test('an open pull request for the branch that targets another base fails, namin
     assert.match(outcome.reason, /other/)
     assert.match(outcome.reason, /main/)
     assert.equal(mergeCalls().length, 0)
-    assert.equal(pulls.length, 1)
+    assert.equal(pulls.length, matching ? 2 : 1)
+    assert.equal(remoteRef('main'), before)
+    assert.equal(remoteRef(branch), previous)
     assert.deepEqual([pulls[0]!.base, pulls[0]!.merged], ['other', undefined])
     assert.equal(calls.filter((c) => !c.startsWith('GET ')).length, 0)
   }

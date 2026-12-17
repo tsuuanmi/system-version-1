@@ -403,6 +403,7 @@ export function hostClient(remote: Remote): HostClient {
     wait: (workId, options) => follow(workId, options),
     async waitFor(workIds, { any, timeoutMs }: WaitOptions): Promise<Waited> {
       const stop = new AbortController()
+      const snapshot = new AbortController()
       let timedOut = false
       let down = false
       let decided: string | undefined
@@ -416,6 +417,7 @@ export function hostClient(remote: Remote): HostClient {
           : setTimeout(() => {
               timedOut = true
               stop.abort()
+              snapshot.abort()
             }, timeoutMs)
       // Each Work is followed as `work run` follows one; a Work that ended (held and awaiting approval included) decides.
       const ended = workIds.map(async (workId) => {
@@ -427,25 +429,24 @@ export function hostClient(remote: Remote): HostClient {
         if (isNotAnswering(error) || isNotRunning(error) || (isRpcError(error) && error.code === UPGRADING)) return error.message
         throw error
       }
-      let gone: string | undefined
       try {
-        await (any ? Promise.race(ended) : Promise.all(ended))
-      } catch (error) {
-        gone = unreachable(error)
-      } finally {
-        clearTimeout(timer)
-        stop.abort()
-        for (const one of ended) one.catch(() => {})
-      }
-      // The timeout fired while a call was failing: the Host was unreachable, not merely slow to finish.
-      if (gone === undefined && timedOut && down) gone = 'the Host did not answer before the timeout'
-      if (gone !== undefined) return { records: [], timedOut: false, unreachable: gone }
-      // The records as they are now, whichever ended: a read, so it works while the Host upgrades.
-      try {
-        const records = await Promise.all(workIds.map((workId) => reread('work.show', { workId }, true, undefined, outage) as Promise<WorkRecord>))
+        try {
+          await (any ? Promise.race(ended) : Promise.all(ended))
+        } finally {
+          stop.abort()
+          for (const one of ended) one.catch(() => {})
+        }
+        // The timeout fired while a call was failing: the Host was unreachable, not merely slow to finish.
+        if (timedOut && down) return { records: [], timedOut: false, unreachable: 'the Host did not answer before the timeout' }
+        // Stopping the other followers (--any) must not cancel the final read. Its retries share the original
+        // deadline: if that has already passed, reread still asks once for the current state but won't retry.
+        const records = await Promise.all(workIds.map((workId) => reread('work.show', { workId }, true, snapshot.signal, outage) as Promise<WorkRecord>))
         return { records, decided: timedOut ? undefined : decided, timedOut, ...(interrupted ? { interrupted } : {}) }
       } catch (error) {
         return { records: [], timedOut: false, unreachable: unreachable(error) }
+      } finally {
+        clearTimeout(timer)
+        snapshot.abort()
       }
     },
     // A manual sign-in waits for the operator: the call is kept alive by the Host's keepalive, so it needs no time of its own.

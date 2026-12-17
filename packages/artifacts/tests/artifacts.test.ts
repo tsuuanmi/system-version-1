@@ -90,6 +90,16 @@ test('invalid provenance cannot make an existing Artifact unreadable on reopen',
   assert.equal(recordSchema.parse(records.rows.get(first.id)).occurrences.length, 1)
 })
 
+test('deduplication refuses a stored payload that no longer matches its ID without appending provenance', async () => {
+  const { artifacts, records } = store()
+  const first = await artifacts.put(note('original'))
+  const row = records.rows.get(first.id)!
+  await records.put(first.id, { ...row, envelope: { ...row.envelope, content: { text: 'different' } } })
+
+  await refusedWith('invalid-content', () => artifacts.put(note('original', { workId: 'work:2' })))
+  assert.equal(records.rows.get(first.id)?.occurrences.length, 1)
+})
+
 test('inputs are a sorted set: order and duplicates never change the ID', async () => {
   const { artifacts } = store()
   const a = (await artifacts.put(note('a'))).id

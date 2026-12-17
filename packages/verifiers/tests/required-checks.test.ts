@@ -757,9 +757,9 @@ test('basetip-1: a merge that fails a check runs "the base fails it too" on the 
   const verifier = requiredChecks({ artifacts, spawner: processSpawner })
   const yaml = 'checks:\n  - name: check\n    run: grep -qx good base.txt && grep -qx good mine.txt\n'
   let attempt = 0
-  const runMerge = async (pinnedFiles: Record<string, string>, tipFiles: Record<string, string>, changeFiles: Record<string, string>) => {
+  const runMerge = async (pinnedFiles: Record<string, string>, tipFiles: Record<string, string>, changeFiles: Record<string, string>, checks = yaml) => {
     const origin = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { ...pinnedFiles } })
-    storeConfig(origin.dir, yaml)
+    storeConfig(origin.dir, checks)
     const { task, tree } = await taskOn(artifacts, origin.dir)
     const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v2', input: task, operatorId: 't' })
     const subject = await change(artifacts, origin.dir, tree.commit, changeFiles)
@@ -792,6 +792,16 @@ test('basetip-1: a merge that fails a check runs "the base fails it too" on the 
     'base check ran on tip',
   )
   assert.ok(!fixedOnTip.runs.some((r) => r.commit === fixedOnTip.pinned), 'base check did not run on pinned commit')
+
+  // The tip passes only on the re-run. The failed merge must reopen on that tip as well.
+  const recovered = await runMerge({ 'base.txt': 'start\n' }, { 'base.txt': 'updated\n' }, { 'mine.txt': 'x\n' }, flakyChecks(3))
+  assert.equal(recovered.result.verdict, 'fail', recovered.result.reason)
+  assert.deepEqual(
+    recovered.runs.map((r) => r.exitCode),
+    [1, 1, 1, 0],
+  )
+  assert.ok(recovered.result.base, 'the failing merge names the tip even after the base re-run')
+  assert.equal(artifacts.requireContent<GitTreeContent>(recovered.result.base, GIT_TREE_KIND.kind).commit, recovered.tip)
 
   // Tip fails too: verdict stays inconclusive, and reason names the tip commit.
   const brokenOnTip = await runMerge({ 'base.txt': 'good\n', 'mine.txt': 'good\n' }, { 'base.txt': 'bad\n' }, { 'notes.txt': 'x\n' })

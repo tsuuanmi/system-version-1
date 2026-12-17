@@ -25,6 +25,24 @@ test('following a Work reconnects once when the Host closes the connection for a
   assert.equal((followed as { id: string }).id, 'work:x')
 })
 
+test('work wait keeps its timeout through an outage on the final snapshot', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let shows = 0
+  const open = async () =>
+    client(async (method) => {
+      if (method === 'work.events') return { events: [], status: 'succeeded' }
+      // The follower saw the Work end. Only the final snapshot fails, and a retry would be past the deadline.
+      if (++shows === 2) throw new NotRunning('Host went away')
+      return { id: 'work:x', state: { status: 'succeeded' } }
+    })
+  const pending = hostClient({ open, err: () => {}, retryMs: 1000 }).waitFor(['work:x'], { any: false, timeoutMs: 10 })
+  await new Promise<void>((done) => setImmediate(done)) // Let the final read enter backoff before advancing the clock.
+  t.mock.timers.tick(1000)
+  const result = await pending
+  assert.equal(shows, 2)
+  assert.deepEqual(result, { records: [], timedOut: false, unreachable: 'Host went away' })
+})
+
 test('a Host that is still away after RECONNECT_MS is the error', { timeout: 120_000 }, async () => {
   const open = async (): Promise<Client> =>
     client(async () => {

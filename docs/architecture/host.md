@@ -177,6 +177,8 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
 - **Following a Work.** `work.events` takes `{ workId, after }` and returns the
   events after that `seq` with the current status. The CLI polls it every
   second. Ctrl-C detaches the client, and the Work goes on.
+  For `work wait --timeout`, retries of the final `work.show` share the polling deadline.
+  At timeout the client still asks once for the current state; it does not start another retry loop.
   - **Implemented (H4b-1):** the CLI is a thin client (`packages/cli`:
     the Host client over the socket is `client.ts` of `@system/host-protocol`
     (`@system/host-protocol/client`), derived from the

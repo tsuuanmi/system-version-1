@@ -642,7 +642,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       const open = await pullsOf(t)
       let pull = open.find((p) => p.base?.ref === t.base)
       const elsewhere = open.find((p) => p.base?.ref !== t.base)
-      if (!pull && elsewhere) {
+      if (elsewhere) {
         return {
           state: 'failed',
           reason: `pull request #${elsewhere.number} for ${t.branch} targets ${elsewhere.base?.ref ?? 'an unknown base'}, not ${t.base}; resolve it by hand`,

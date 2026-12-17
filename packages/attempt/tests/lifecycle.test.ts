@@ -130,10 +130,11 @@ test("a cancel is cancelled, not failed, with the partial outputs and the Runtim
     writeFileSync(join(ctx.ws.outputs, 'report'), 'half')
     abort.abort()
     await aborted(ctx)
-    return { failure: 'would be a failure otherwise' }
+    return { failure: 'would be a failure otherwise', usage: { inputTokens: 1, outputTokens: 1, source: 'incomplete' } }
   })
   assert.equal(result.status, 'cancelled')
   assert.equal(result.reason, 'cancelled; stopped')
+  assert.equal(result.usage, undefined, 'the interrupted turn reported only an incomplete count')
   assert.deepEqual(result.outputs, {})
   assert.ok(result.partial?.report)
   assert.ok(result.log)
@@ -586,6 +587,7 @@ test('stallflake: the cause of the setup-stall flake reproduced deterministicall
     },
   })
   const req = request([])
+  const usage = { inputTokens: 8, outputTokens: 4, costUsd: 0.02, source: 'test' }
   const result = await runAttempt({
     artifacts: slow,
     ref: 'x/y',
@@ -596,10 +598,12 @@ test('stallflake: the cause of the setup-stall flake reproduced deterministicall
     cancelReason: 'cancelled; stopped',
     log: () => 'log\n',
     secrets: ['synthetic-account-value'],
-    turn: async () => ({ summary: { filesRead: ['synthetic-account-value'] } as never }),
+    turn: async () => ({ usage, summary: { filesRead: ['synthetic-account-value'] } as never }),
     settle: async () => ({ evidence: 'artifact:kept' }),
   }).finally(release)
   assert.deepEqual(result.failure, { kind: 'timeout' }, 'on a real clock a store slower than the limit is a stall')
+  assert.deepEqual(result.usage, usage, 'the turn reported its usage before the log stalled')
+  assert.equal(result.usageGap, undefined)
   assert.deepEqual(
     { redacted: !!result.summary && !JSON.stringify(result.summary).includes('synthetic-account-value'), evidence: result.partial?.evidence },
     { redacted: true, evidence: 'artifact:kept' },

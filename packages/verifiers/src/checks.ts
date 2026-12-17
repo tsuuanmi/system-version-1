@@ -349,6 +349,8 @@ export function requiredChecks({
           : failedCheck && (v === 'fail' || v === 'inconclusive')
             ? { failure: fieldsByCheck.get(failedCheck) ?? { kind: 'check' as const, check: failedCheck } }
             : {}),
+      // reopentip-1: every failed merge, including a failure settled by a re-run, reopens on the checked tip.
+      ...(v === 'fail' && merged.kind !== 'alone' ? { base: merged.base } : {}),
       verdict: v,
       reason,
       subject: request.subject,
@@ -367,7 +369,7 @@ export function requiredChecks({
     const merged: Merged = toMerge ? await mergeWithBase(artifacts, subjectTree, request.base) : { kind: 'alone' }
     if (merged.kind === 'conflict') {
       const reason = `the change conflicts with ${merged.branch} at ${merged.tip.slice(0, 12)}: ${merged.files.join(', ')}`
-      return { ...verdict('fail', reason, []), failure: { kind: 'conflict' }, base: merged.base }
+      return { ...verdict('fail', reason, []), failure: { kind: 'conflict' } }
     }
     const tree = merged.kind === 'merged' ? merged.tree : subjectTree
     // Item nodever-1: a configured *_HOME or *_DIR that is not there fails now, not later inside a check.
@@ -635,17 +637,13 @@ export function requiredChecks({
     const which = `run: ${ran.join(', ')}${skipped.length ? `; skipped: ${skipped.join(', ')}` : ''}`
     return {
       ...(failed.length
-        ? {
-            ...verdict(
-              'fail',
-              `failed: ${failed.join('; ')}${baseNote}${skipped.length ? ` (skipped: ${skipped.join(', ')})` : ''}`,
-              evidence,
-              undefined,
-              failedNames.find((name) => fieldsByCheck.has(name)),
-            ),
-            // reopentip-1: a failing merge reopens the Worker step on the tip it was checked on.
-            ...(merged.kind === 'merged' ? { base: merged.base } : {}),
-          }
+        ? verdict(
+            'fail',
+            `failed: ${failed.join('; ')}${baseNote}${skipped.length ? ` (skipped: ${skipped.join(', ')})` : ''}`,
+            evidence,
+            undefined,
+            failedNames.find((name) => fieldsByCheck.has(name)),
+          )
         : {
             ...verdict('pass', `${flaky?.note ?? ''}${mergeNote}all ${ran.length} check(s) run passed on ${tree.commit}; ${which}`, evidence),
             ...(flaky ? { flaky: { checks: flaky.checks } } : {}),
