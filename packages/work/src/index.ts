@@ -24,7 +24,7 @@ import { ensureOriginBranch, fetchOrigin, freshBranch, milestoneItems, snapshot 
 import { batchPattern, parseRepositoryConfig } from './repository.ts'
 import { repoRef } from './refs.ts'
 import { OperatorRecords, recordKind, registerRecordKinds } from './operator-records.ts'
-import { hasItemsDirAt, readStatus, readTipItemFiles, type ClaimTable, type GateOptions } from './gate.ts'
+import { hasItemsDirAt, readStatus, readTipItemFiles, type ClaimTable, type GateOptions, type StatusFile } from './gate.ts'
 import { REPOSITORY_FILE } from './repository.ts'
 import { installRepoConfigSource, storedConfig } from './repo-config-source.ts'
 import { CHECKS_FILE } from './checks-file.ts'
@@ -297,6 +297,7 @@ export class WorkService {
       home,
       capabilities: this.capabilities,
       ...storage,
+      checkSelection: this.checkSelection.bind(this),
       ...(this.items ? { items: this.items } : {}),
       stallMinutes: this.config.stallMinutes,
       maxCpuPressure: this.config.admission.maxCpuPressure,
@@ -617,6 +618,19 @@ export class WorkService {
     return found
   }
 
+  /** ADR-0049 decision 6c: the selected version must still be current and confirmed. At admission, also check the Task's pin. */
+  private checkSelection(status: StatusFile, item: string, expected: string, context?: string[]): void {
+    const key = status.itemStoreKey
+    if (!key || status.itemArtifacts?.get(item) !== expected || !this.items?.marker(key) || this.items.row(key, item)?.artifact !== expected)
+      throw new WorkError(`Item ${item} changed since selection; read status again`)
+    if (!this.operatorRecords.all('confirmation').some((c) => c.subject === expected))
+      throw new WorkError(`Item ${item}: the selected version needs a confirmation`)
+    if (context) {
+      const pins = context.filter((id) => this.artifacts.content<ItemFile>(id, ITEM_KIND.kind)?.id === item)
+      if (pins.length !== 1 || pins[0] !== expected) throw new WorkError(`Task does not pin the selected version of Item ${item}`)
+    }
+  }
+
   /**
    * Store a `task@1` input; with a repository, first snapshot `ref` there as a
    * `git-tree@1` Artifact the task starts from.
@@ -629,7 +643,10 @@ export class WorkService {
     context: string[] = [],
     item?: string,
     against?: string,
+    expectedItemArtifact?: string,
   ): Promise<{ task: string; base?: string; note?: string }> {
+    if (expectedItemArtifact !== undefined && !item) throw new WorkError('a selected version needs an Item')
+    let checkSelection: (() => void) | undefined
     const producer = { type: 'operator' as const, ref: caller.operatorId }
     let base: string | undefined
     let intent: string | undefined
@@ -651,6 +668,10 @@ export class WorkService {
       const storedArtifact = status.itemArtifacts?.get(item)
       if (!line || !itemFile || !storedArtifact)
         throw new WorkError(`Item ${item} has no version in the Host's store for ${status.repository}; item.new makes one`)
+      if (expectedItemArtifact !== undefined) {
+        checkSelection = () => this.checkSelection(status, item, expectedItemArtifact)
+        checkSelection()
+      }
       if (line.branch !== undefined) {
         const { batchPrefix } = repo!.config
         // ckt-7: the Item's Work takes its base from, and merges into, a Batch branch of the remote, made from its integration branch when missing.
@@ -668,7 +689,7 @@ export class WorkService {
         if (problems.length) throw new AnchorError(item, problems)
       }
       if (branch !== undefined) {
-        note = await ensureOriginBranch(repo!, branch)
+        note = await ensureOriginBranch(repo!, branch, checkSelection)
         ref = `${repo!.config.remote}/${branch}`
       }
       // carrybase-2: with no ref of the caller and no Batch branch, the Task starts from the commit the line was read at (no second fetch); its note is that read's.
@@ -753,6 +774,7 @@ export class WorkService {
     if (approvedConfig && !context.includes(approvedConfig)) context = [...context, approvedConfig]
     for (const c of carried) for (const [, id] of c.results) if (!context.includes(id)) context = [...context, id]
     if (intent && !context.includes(intent)) context = [...context, intent]
+    checkSelection?.()
     const task = await this.artifacts.put({
       ...TASK_KIND,
       content: { instructions, ...(base ? { base } : {}), ...(context.length ? { context } : {}), ...(item ? { item } : {}), ...(branch ? { branch } : {}) },

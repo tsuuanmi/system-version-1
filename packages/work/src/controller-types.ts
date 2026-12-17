@@ -68,6 +68,8 @@ export const resolvedSpecSchema = z
   .strict()
 
 export interface Admission {
+  /** An unattended caller pins the confirmed Item version selected from status. */
+  expectedItemArtifact?: string
   spec: ResolvedSpec
   input?: string
   /** Only this Worker may take the Work's Worker steps; it must be enabled and offer each step's capabilities. */
