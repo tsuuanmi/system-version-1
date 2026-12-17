@@ -106,7 +106,7 @@ test('each Work row releases only its own repository reader when its domain unlo
     await oldRow.dispose()
     await repositoryConfig(repo.dir)
     await newRow.dispose()
-    assert.equal((await repositoryConfig(repo.dir)).integrationBranch, 'from-file')
+    assert.equal((await repositoryConfig(repo.dir)).integrationBranch, 'dev')
     assert.deepEqual(reads, ['first', 'next'])
   } finally {
     await first.fiber.dispose()
@@ -115,7 +115,7 @@ test('each Work row releases only its own repository reader when its domain unlo
   }
 })
 
-test('an in-flight lookup cannot switch owners or fall back to the file during reload', async () => {
+test('an in-flight lookup cannot switch owners or silently use defaults during reload', async () => {
   const repo = makeRepo({ files: { '.system/repository.yaml': 'integrationBranch: from-file\n' } })
   try {
     const read = () => ({ artifact: 'sha256:a', config: config({ integrationBranch: 'from-store' }) })
