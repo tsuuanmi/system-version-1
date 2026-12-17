@@ -53,7 +53,11 @@ export async function carryCheck(host: HostClient, repoPaths: string[], options:
           const items = parseStatusItems(entry.repository, data).filter((i) => i.kind === 'ready' && !i.awaitsConfirmation)
           for (const item of items) {
             if (item.problem) findings.push(`${entry.repository}: Item ${item.id}: ${item.problem}`)
-            else wanted.push(item)
+            else {
+              if (item.tipAnchorProblems)
+                findings.push(`${entry.repository}: Item ${item.id}: Anchors at the integration tip: ${singleLine(item.tipAnchorProblems)}`)
+              wanted.push(item)
+            }
           }
           findings.push(...(await skippedByTheRule(host, entry.repository, now.getTime(), items)))
         }

@@ -135,25 +135,27 @@ test('readSchedule names the file in its errors', () => {
   }
 })
 
-test('anchorfix-2: carryPass builds the Anchor skip reason from error.data.problems even when the message lacks "needs Anchors:"', async () => {
+test('anchorfix-2: carryPass uses the Host Anchor refusal, not the integration-tip warning or the RPC message', async () => {
   const home = mkdtempSync(join(tmpdir(), 'sched-anchorfix2-home-'))
   const repo = mkdtempSync(join(tmpdir(), 'sched-anchorfix2-repo-'))
   await git(repo, ['init', '--quiet'])
   let out = ''
   let err = ''
   const host = {
-    async call(method: string) {
+    async call(method: string, params: { expectedItemArtifact?: string }) {
       if (method === 'status.items')
         return {
           repository: repo,
           ref: 'HEAD',
-          items: [{ id: 'a-1', listed: true, title: 'Item', state: 'todo', line: '[ ] a-1 Item - todo: nobody' }],
+          source: 'store',
+          items: [{ ...storedItem, stale: true, staleReason: ['only a tip hint'] }],
           notes: [],
           missing: false,
         }
       if (method === 'work.list') return []
       if (method === 'workers.list') return { registered: ['claude/a'], accounts: [], room: { accounts: 1, free: 1, unknown: [], ready: [] } }
       if (method === 'task.new') {
+        assert.equal(params.expectedItemArtifact, selection.artifact)
         throw new RpcError(ANCHORS_REQUIRED, 'refused in other words', { problems: ['no Anchor', 'file missing'] })
       }
       if (method === 'artifact.put') return { id: 'sha256:report' }
@@ -297,7 +299,7 @@ test('stored Pass pins Task and admission on a resumed Claim and retry; two Item
   const host = {
     async call(method: string, p: { item: string; input: string; expectedItemArtifact?: string; workflow: string }) {
       if (method === 'status.items') {
-        if (p.item) return { source: 'store', items: [storedItem] }
+        if (p.item) return { source: 'store', items: [{ ...storedItem, stale: true, staleReason: ['only a tip hint'] }] }
         iteration++
         return { source: 'store', items: [{ ...storedItem, state: 'doing', claimedBy: 'scheduled/pass' }, next] }
       }
@@ -353,7 +355,7 @@ test('check refuses missing or unsafe stored selections and uses declared Workfl
         return {
           source: 'store',
           items: [
-            storedItem,
+            { ...storedItem, stale: true, staleReason: ['file changed'] },
             { ...storedItem, id: 'a-2', selection: undefined },
             { ...storedItem, id: 'a-3', selection: { ...selection, workflow: '../review' } },
           ],
@@ -363,6 +365,7 @@ test('check refuses missing or unsafe stored selections and uses declared Workfl
     },
   } as unknown as HostClient
   assert.equal(await carryCheck(host, ['/r'], {}, { out: ok, err: (s) => (stderr += s) }), 1)
+  assert.match(stderr, /a-1: Anchors at the integration tip: file changed/)
   assert.match(stderr, /a-2: missing or invalid stored Item selection/)
   assert.match(stderr, /a-3: invalid stored Workflow name/)
   assert.match(stderr, /reviewer is not available/)

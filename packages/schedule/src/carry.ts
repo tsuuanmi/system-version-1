@@ -54,6 +54,7 @@ export async function prepareWork(host: HostClient, target: Target, priorVerdict
   const workflow = readWorkflowFile(workflowPathFor(target))
   const pin = scheduled && selection ? { expectedItemArtifact: selection.artifact } : {}
   const instructions = selection ? `Carry out Item ${id}` : [`Carry out Item ${id}: ${itemLine}`, ...(await docsToKeepInStep(repository, itemLine))].join('\n')
+  // Status Anchors are a tip hint. The Host checks the actual base, which may be a Batch branch.
   const created = await host.call('task.new', {
     instructions,
     ...pin,

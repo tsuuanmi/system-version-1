@@ -21,7 +21,6 @@ export function selectionProblem(source: StatusItems['source'], row: StatusRow):
   )
     return 'missing or invalid stored Item selection'
   if (typeof selection.workflow !== 'string' || !isWorkflowName(selection.workflow)) return 'invalid stored Workflow name'
-  if (row.stale) return 'stale stored Item: check its Anchors'
 }
 
 export interface ParsedStatusItem {
@@ -32,6 +31,8 @@ export interface ParsedStatusItem {
   itemLine: string
   selection?: StatusRow['selection']
   problem?: string
+  /** Diagnostic only. The Host verifies Anchors at the actual base when storing the Task. */
+  tipAnchorProblems?: string
   workId?: string
   kind: 'ready' | 'claimed' | 'active'
   claimedBy?: string
@@ -67,6 +68,7 @@ export function parseStatusItems(repository: string, { items, source }: StatusIt
       itemLine: i.line,
       selection: i.selection,
       problem: selectionProblem(source, i),
+      ...(i.stale ? { tipAnchorProblems: i.staleReason?.join('; ') || 'check its Anchors' } : {}),
       ...(i['awaitsConfirmation'] === true ? { awaitsConfirmation: true } : {}),
     }
     if (i.state === 'todo') {

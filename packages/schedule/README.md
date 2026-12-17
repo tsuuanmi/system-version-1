@@ -47,7 +47,8 @@ name and declared file paths. A Pass uses these paths even for new files and use
 Account checks and submission. It sends `expectedItemArtifact` on both `task.new` and `work.submit`. This applies to
 resumed Claims and retries too: a newer confirmation never authorizes a retry of an earlier selection. On restart,
 a running Work whose Task cannot establish the selected version prevents new starts in that repository for the Pass.
-A missing or invalid selection cannot fall back to the displayed line. Only Git-backed Items use Workflow markers
+A missing or invalid selection cannot fall back to the displayed line. `--check` reports stale Anchors at the
+integration tip; only the Host's check at the Task's actual base can refuse a start or retry for stale Anchors. Only Git-backed Items use Workflow markers
 and tracked paths from the line. Explicit single-Item carry still permits an unconfirmed version
 ([ADR-0049](../../docs/decisions/ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md)).
 
