@@ -186,6 +186,8 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
         throwIfFollowerDown()
         if (!interrupted) {
           trackedByRepo.clear() // merges move the base: read the tracked paths again
+          // Only running Works keep their path snapshot. A deferred Item or the tracked set may have changed.
+          for (const key of pathsByItem.keys()) if (!inFlight.has(key)) pathsByItem.delete(key)
           const candidates: ParsedStatusItem[] = []
           for (const repository of repos) {
             if (unreadableRepos.has(repository)) continue
