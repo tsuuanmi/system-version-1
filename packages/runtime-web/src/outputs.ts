@@ -158,7 +158,7 @@ function withoutBlocks(rendered: string, blocks: ReadonlyArray<{ label: string; 
     const code = text.includes(block) ? block : block.trim()
     const at = code ? text.indexOf(code) : -1
     if (at < 0) continue
-    const named = label ? text.lastIndexOf(label, at) : -1
+    const named = label ? text.slice(0, at).lastIndexOf(label) : -1
     text =
       named >= 0 ? text.slice(0, named) + text.slice(named + label.length, at) + text.slice(at + code.length) : text.slice(0, at) + text.slice(at + code.length)
   }

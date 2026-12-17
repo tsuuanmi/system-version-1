@@ -59,7 +59,7 @@ export function planChecks(input: PlanInput): Plan {
       check.name,
       verdict !== undefined
         ? () => `${check.name} pass (reused ${verdict})`
-        : (ms) => `${check.name} ${(ms / 1000).toFixed(1)} s${!picked(input, check) ? ' (failed earlier)' : ''}`,
+        : (ms) => `${check.name} ${(ms / 1000).toFixed(1)} s${input.failedBefore.has(check.name) && !picked(input, check) ? ' (failed earlier)' : ''}`,
     )
   }
   return { wanted, chosen, skipped, ranLabels }

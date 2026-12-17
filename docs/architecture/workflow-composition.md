@@ -97,7 +97,8 @@ The CLI sends the used files it finds beside the using file; the Host reads the 
 
 Preflight refuses, before any Worker runs: unknown fields, YAML duplicate keys,
 another schema version, duplicate step IDs (including `uses` IDs before expansion),
-unknown or self dependencies, cycles
+unknown or self dependencies, `preferOtherProvider` references to anything
+other than another Worker step, cycles
 (with their path), a reference to a step the step does not depend on or to an
 output that step does not declare, an accept step on a non-verify step, more
 than one accept step, and any Worker or verifier capability the **effective**

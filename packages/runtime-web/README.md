@@ -293,7 +293,8 @@ in a turn (`reloaded` in the evidence): a load does not always finish.
   When that leaves an output missing, a fence line the page joined
   to the line next to it is taken apart and the text read once more
   (`joined` in the evidence). Two rendered blocks of one name are ambiguous and fail, as does more than `maxOutsideChars` outside the
-  blocks; a missing or empty block ends `adapter`/`no-output`. The map's `answer.leakedTokens` are removed from an output's edges only.
+  blocks. The outside count excludes whitespace, code and the label before the code, even when the code starts with that label.
+  A missing or empty block ends `adapter`/`no-output`. The map's `answer.leakedTokens` are removed from an output's edges only.
 - **A send** whose click or key was made and that the page never shows is `send_unknown`: it is not resent on the same page and the step runs again on another Account ([ADR-0031](../../docs/decisions/ADR-0031-a-web-site-failure-is-outside-a-stale-ui-map-is-process.md)); one that
   failed before the click sent nothing and fails as what stopped it. The Site's own error in the answer fails the
   attempt at once. While an answer is awaited, a session that ended, a challenge or the Site's error page ends the wait

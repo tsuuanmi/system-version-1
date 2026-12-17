@@ -207,7 +207,8 @@ excludes, as in GitHub Actions (the last pattern matching a file decides; `['pac
 subject, and, when the subject names a `parent`, from that parent to the subject. So a reopened step's second attempt is
 selected by everything it changed since the base, as well as by its own delta over the previous attempt. A check that
 failed in an earlier verdict of the same verify step in the Work (`VerifyRequest.earlier`, the evidence IDs of its
-non-pass verdicts) runs again whatever the diff selects, marked `(failed earlier)` in the reason. A commit checked as it
+non-pass verdicts) runs again whatever the diff selects. Only a check added because it failed before is marked
+`(failed earlier)` in the reason, not a setup check pulled in solely as a prerequisite. A commit checked as it
 is (`checks.yaml` on its own) runs every check. A skipped check has no `check-run@2`. The verdict's reason lists what
 ran, with its time, and what was skipped: `run: docs 0.4 s, unit 38.0 s; skipped: smoke`.
 

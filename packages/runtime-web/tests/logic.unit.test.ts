@@ -86,6 +86,10 @@ test('unblocked counts the page text outside the label and the code of the block
   const text = 'Done, here it is.\nreview\nthe review\nAnd a closing remark.'
   assert.equal(unblocked(text, [{ label: 'review', code: 'the review' }]), 'Done,hereitis.Andaclosingremark.'.length)
   assert.equal(unblocked(text, []), text.replace(/\s/g, '').length)
+  // Code that begins with the label does not hide the separate label above it.
+  const block = { label: 'report', code: 'report summary' }
+  assert.equal(unblocked('Intro.\nreport\nreport summary\nEnd.', [block]), 'Intro.End.'.length)
+  assert.equal(unblocked('report summary\nEnd.', [block]), 'End.'.length)
   // A label that is not shown, or code that is not in the text, takes nothing out.
   assert.equal(unblocked('x y', [{ label: '', code: 'y' }]), 1)
   assert.equal(unblocked('x y', [{ label: 'a', code: 'nope' }]), 2)

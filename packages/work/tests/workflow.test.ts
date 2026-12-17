@@ -865,7 +865,8 @@ test('research-lanes.yaml compiles: the two lanes name each other and accept req
     verifiers: new Set(['research.citation-check']),
     effects: new Set<string>(),
   }
-  const spec = resolve(parseWorkflow(fixture('research-lanes.yaml')), lanes)
+  const yaml = fixture('research-lanes.yaml')
+  const spec = resolve(parseWorkflow(yaml), lanes)
   assert.deepEqual(
     spec.steps.map((s) => s.id),
     ['lane-a', 'citations-a', 'lane-b', 'citations-b', 'synthesis', 'citations', 'accept'],
@@ -881,6 +882,10 @@ test('research-lanes.yaml compiles: the two lanes name each other and accept req
   assert.deepEqual(lane('lane-a').preferOtherProvider, ['lane-b'])
   assert.deepEqual(lane('lane-b').preferOtherProvider, ['lane-a'])
   assert.deepEqual([...accept.accept.requires].sort(), ['citations', 'citations-a', 'citations-b'])
+  for (const other of ['citations-a', 'accept'])
+    assert.deepEqual(problems(yaml.replace('preferOtherProvider: [lane-a]', `preferOtherProvider: [${other}]`), lanes), [
+      `step lane-b preferOtherProvider names ${other}, which is not a Worker step`,
+    ])
 })
 
 test('review.yaml compiles to one Worker step on the frontier tier that writes summary', () => {

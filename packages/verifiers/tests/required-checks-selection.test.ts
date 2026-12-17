@@ -328,7 +328,9 @@ test('on: a run where no check is chosen for the event stays inconclusive', asyn
 test('on: setup checks (install, build) run whenever a later chosen check needs them', async () => {
   const w = await eventWorld('checks:\n  - name: install\n    run: "true"\n    on: [release]\n  - name: unit\n    run: "true"\n    on: [pull_request]\n')
   const subject = await change(w.artifacts, w.repository, w.tree.commit, { 'docs/a.md': 'x\n' })
-  assert.deepEqual(ranOf((await w.verify(subject, await w.pin('repo-checks-v2'), { event: 'pull_request' })).reason), ['install', 'unit'])
+  const { reason } = await w.verify(subject, await w.pin('repo-checks-v2'), { event: 'pull_request' })
+  assert.deepEqual(ranOf(reason), ['install', 'unit'])
+  assert.ok(!reason.includes('(failed earlier)'), reason)
 })
 
 test('on: the schema accepts the three events and refuses an unknown one, an empty list and a string', () => {

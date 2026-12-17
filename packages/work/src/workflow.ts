@@ -264,8 +264,10 @@ export function preflight(workflow: { steps: Step[] }, available: AvailableCapab
       else if (!byId.has(dep)) problems.push(`step ${s.id} depends on unknown step ${dep}`)
     }
     for (const other of (isWorkerStep(s) && s.preferOtherProvider) || []) {
+      const target = byId.get(other)
       if (other === s.id) problems.push(`step ${s.id} prefers another Provider than itself`)
-      else if (!byId.has(other)) problems.push(`step ${s.id} prefers another Provider than unknown step ${other}`)
+      else if (!target) problems.push(`step ${s.id} prefers another Provider than unknown step ${other}`)
+      else if (!isWorkerStep(target)) problems.push(`step ${s.id} preferOtherProvider names ${other}, which is not a Worker step`)
     }
   }
   if (problems.length) throw new WorkflowError(problems)

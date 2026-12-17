@@ -571,7 +571,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         const why = gates.unreadable
           ? `cannot read the gates of the pinned config, so every file of the change is held: ${gated.join(', ')}; \`system approve ${intent.workId}\` approves commit ${commit}`
           : `the change touches gate paths ${gated.join(', ')} (gates of the pinned config); \`system approve ${intent.workId}\` approves commit ${commit}`
-        return { ...failed(why), held: mergeSubject, detail: { ...failed(why).detail, mergeCommit: commit, gated: gated.join(',') } }
+        return { ...failed(why), held: mergeSubject, detail: { ...failed(why).detail, mergeCommit: commit, gated: gated.join(','), ...named(verdicts) } }
       }
       const { pull } = await publishBranch(t, intent, commit, open, true)
       open = pull

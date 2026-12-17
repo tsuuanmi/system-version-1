@@ -273,7 +273,7 @@ function cutText(text: string, tool: string): { text: string; cut: boolean } {
   const rest =
     tool === 'artifact.cat'
       ? 'call `artifact.cat` with `offset` and a smaller `maxBytes` to read the rest'
-      : tool === 'work.show' || tool === VERIFY_AGAIN
+      : tool === 'work.show'
         ? 'call `work.events` for the events or run `system work show <id>` for the full record'
         : tool === 'work.events'
           ? 'call `work.events` again with `after` set to the last `seq` you read'
@@ -778,9 +778,11 @@ export function createMcpServer(
     result: unknown,
   ): { content: { type: 'text'; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean } => {
     // A Work record (the result of any Work write or of work.show) is trimmed to the bound; any other result over it is cut (i-146).
-    const shown = name === 'work.show' || isWorkRecord(result) ? boundShow(result) : result
+    const work = name === 'work.show' || isWorkRecord(result)
+    const shown = work ? boundShow(result) : result
     const method = methods.get(name)
-    const { text, cut } = cutText(JSON.stringify(shown) ?? 'null', name)
+    // A new call of a Work write would get a fresh commandId, not the record of the first call.
+    const { text, cut } = cutText(JSON.stringify(shown) ?? 'null', work ? 'work.show' : name)
     if (cut) return { isError: true, content: [{ type: 'text' as const, text }] }
     return {
       content: [{ type: 'text' as const, text }],

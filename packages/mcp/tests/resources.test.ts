@@ -69,3 +69,21 @@ test('work.verifyAgain with oversized state points to a read, not another attemp
   assert.equal(structuredContent, undefined)
   assert.ok(text.includes('system work show'))
 })
+
+test('work.submit with oversized state directs the caller to read the admitted Work, not submit it again', async (t) => {
+  const params = { name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } }
+  const response = await request(t, 'tools/call', params, async () => ({
+    async call(method) {
+      assert.equal(method, params.name)
+      return { id: 'work:admitted', state: { status: 'running', detail: 'x'.repeat(40_000) }, events: [] }
+    },
+    close() {},
+  }))
+  assert.ok('result' in response)
+  const { content, structuredContent, isError } = response.result
+  assert.equal(isError, true)
+  assert.equal(structuredContent, undefined)
+  const marker = (content as { text: string }[])[0]!.text.split('\n').at(-1)!
+  assert.ok(marker.includes('system work show'), marker)
+  assert.ok(!marker.includes('work.submit'))
+})
