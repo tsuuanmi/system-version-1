@@ -86,17 +86,26 @@ export interface SystemCli {
   stop(): Promise<void>
 }
 
+/** Pass the toolchain and suite guards, not a developer's install, MCP session, account directories or credentials. */
+export function fixtureEnv(home: string, overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { HOME: home, DSH_HOME: home }
+  for (const key of ['PATH', 'COREPACK_HOME', 'COREPACK_ENABLE_NETWORK', 'SYSTEM_NO_BROWSER', 'SYSTEM_REQUIRE_SANDBOX']) {
+    if (process.env[key] !== undefined) env[key] = process.env[key]
+  }
+  return { ...env, ...overrides }
+}
+
 /**
  * A throwaway DSH home (or `home`, such as the operator's own) and a runner for it.
  * A socket path is limited to about 100 bytes, and tmpdir() may be longer.
  */
 export function systemCli(
   prefix: string,
-  base: Record<string, string> = { SYSTEM_OPERATOR_ID: 'tester', SYSTEM_CALLER: 'human' },
+  base: NodeJS.ProcessEnv = { SYSTEM_OPERATOR_ID: 'tester', SYSTEM_CALLER: 'human' },
   home = mkdtempSync(join(existsSync('/tmp') ? '/tmp' : tmpdir(), `${prefix}-`)),
   entry = entryOf(repo),
 ): SystemCli {
-  const env = { ...process.env, DSH_HOME: home, ...base }
+  const env = fixtureEnv(home, base)
   const socket = join(home, 'system', 'host.sock')
   const hosts: RunningHost[] = []
 

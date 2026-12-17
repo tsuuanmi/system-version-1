@@ -4,12 +4,12 @@
  */
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { rmSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { fakeQuotaCli } from '../../testing/support/quota.ts'
 import { nodeSubprocess } from '../../testing/support/process.ts'
 import { TASK_KIND, taskSchema, type WorkerPort } from '@system/work'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import { fakeClaudeHome, fakeCodexHome, tempDir } from '../../testing/support/accounts.ts'
 import { apply } from '../src/index.ts'
 import { REGISTERING } from '../src/service.ts'
@@ -68,7 +68,10 @@ const cliMount = async (
   onWorker: (w: WorkerPort) => void = () => {},
 ): Promise<{ registered: string[]; accounts: any[]; before: any[]; started: Promise<void> }> => {
   const registered: string[] = []
+  const baseDir = tempDir('base-')
+  after(() => rmSync(baseDir, { recursive: true, force: true }))
   const services = {
+    dshHomePath: (...parts: string[]) => join(baseDir, ...parts),
     storageDomain: { open: async () => ({ table: () => ({ get: () => undefined, put: async () => {} }), close: async () => {} }) },
     capabilities: observed((w) => {
       registered.push(w.ref)
@@ -83,7 +86,7 @@ const cliMount = async (
     inject: injecting(services),
     effect: () => {},
     logger: () => ({ info() {}, error() {} }),
-    baseDir: tempDir('base-'),
+    baseDir,
   }
   const started = apply(ctx as never, { ...row, accounts: accounts as never })
   const before = (await viewOf(services.capabilities as never).accounts()) as any[]
@@ -169,9 +172,22 @@ test('the listing shows label and provider account from the first moment, and no
   assert.doesNotMatch(JSON.stringify(accounts), /SECRET-|TOKEN-VALUE/)
 })
 
-test('a ref without a rename stays valid', async () => {
-  const { accounts } = await cliMount([claude('claude-code/1')])
+test('a ref without a rename stays valid; default homes neither read nor populate the ambient DSH_HOME', async (t) => {
+  const ambient = tempDir('runner-dsh-')
+  const saved = process.env.DSH_HOME
+  t.after(() => {
+    if (saved === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = saved
+    rmSync(ambient, { recursive: true, force: true })
+  })
+  const homes = join(ambient, 'system', 'claude')
+  fakeClaudeHome(join(homes, '1'), { accountUuid: 'runner-account', emailAddress: 'runner@example.invalid' })
+  process.env.DSH_HOME = ambient
+  const { accounts } = await cliMount([claude('claude-code/1'), claude('claude-code/2')])
   assert.equal(accounts[0].available, true)
+  assert.equal(accounts[0].providerAccount, undefined)
+  assert.equal(accounts[0].email, undefined)
+  assert.equal(existsSync(join(homes, '2')), false)
 })
 
 test('a Claude account reads the last rate_limit_event after the Host restarts', async (t) => {
@@ -355,35 +371,21 @@ test('cliweb-1: Claude Code declares web.search; Codex and Antigravity do not', 
 
 test('a CLI Account registers with its Runtime abilities and what its profile grants; status lists the one set dispatch matches', async () => {
   const ports: WorkerPort[] = []
-  const services = {
-    storageDomain: { open: async () => ({ table: () => ({ get: () => undefined, put: async () => {} }), close: async () => {} }) },
-    capabilities: observed((w) => {
-      ports.push(w)
-    }),
-    artifacts: {},
-    credentials: { describe: async () => ({ configured: true }), resolve: async () => ({ value: 'TOKEN-VALUE' }) },
-    subprocess: { resolveExecutable: async (c: string) => c, spawn: () => ({ done: Promise.resolve({}), collected: {} }) },
-  } as Record<string, unknown>
-  const ctx = {
-    get: (key: string) => services[key],
-    inject: injecting(services),
-    effect: () => {},
-    logger: () => ({ info() {}, error() {} }),
-    baseDir: tempDir('base-'),
-  }
-  await apply(ctx as never, {
-    accounts: [
+  const { accounts: status } = await cliMount(
+    [
       claude('claude-code/a', { claudeHome: tempDir(), capabilities: ['develop.implement', 'research'], models: { standard: 'm' } }),
       codex('codex/b', fakeCodexHome(undefined, 'acct-b'), { capabilities: ['research'] }),
-    ] as never,
-  })
+    ],
+    false,
+    {},
+    (worker) => ports.push(worker),
+  )
   const [a, b] = ports
   for (const need of ['repo.read', 'repo.write', 'develop.implement', 'research', 'tier.standard']) assert.ok(a!.capabilities.includes(need), `claude ${need}`)
   assert.ok(b!.capabilities.includes('repo.write') && b!.capabilities.includes('research'))
   assert.ok(a!.capabilities.includes('web.search'), 'a Claude Code Account has web.search')
   assert.ok(!b!.capabilities.includes('web.search'), 'a Codex Account does not')
   // One canonical list: what `workers.list` shows is what a step is matched against (the 2026-12-01 pass found no Account for repo.write).
-  const status = (await viewOf(services.capabilities as never).accounts()) as { ref: string; abilities?: string[]; capabilities: string[] }[]
   assert.deepEqual(
     status.map((s) => [s.ref, s.abilities, s.capabilities]),
     [

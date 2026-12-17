@@ -13,6 +13,7 @@ import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { Artifacts } from '@system/artifacts/contract'
 import { ITEM_KIND, REPO_CONFIG_KIND, itemSchema, repoConfigSchema } from '@system/work/contract'
+import { fakeCodexHome } from '../../testing/support/accounts.ts'
 import { memoryArtifacts, memoryWorkTable } from '../../testing/support/memory.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git, gitRaw, makeRepo } from '../../testing/support/repo.ts'
@@ -861,7 +862,7 @@ test('each Codex attempt gets a fresh CODEX_HOME with only auth.json; a refresh 
 
 test('an agent error fails the attempt with its message', async () => {
   const { artifacts } = memory()
-  const worker = agentWorker(account('codex', { codexHome: join(root, 'codex-account') }), artifacts, processSpawner, join(root, 'attempts-8'))
+  const worker = agentWorker(account('codex', { codexHome: fakeCodexHome(join(root, 'codex-error')) }), artifacts, processSpawner, join(root, 'attempts-8'))
   const result = await worker.run(request({ question: await task(artifacts, 'FAKE:fail') }, ['report']))
   assert.equal(result.status, 'failed')
   assert.match(result.reason!, /codex\/1 exit 1: scripted failure/)
@@ -967,8 +968,9 @@ test("a step asking for a tier runs that tier's model; no tier runs standard; th
   const plain = await run(['repo.write'])
   assert.equal(plain.seen, 'sonnet')
   assert.equal(plain.executor?.tier, undefined)
-  const bare = agentWorker(account('codex', { codexHome: join(root, 'codex-account') }), artifacts, processSpawner, join(root, 'attempts-10'))
+  const bare = agentWorker(account('codex', { codexHome: fakeCodexHome(join(root, 'codex-no-model')) }), artifacts, processSpawner, join(root, 'attempts-10'))
   const none = await bare.run({ ...request({ task: await task(artifacts, 'FAKE:env', repository) }, ['change']), capabilities: ['repo.write'] })
+  assert.equal(none.status, 'succeeded', none.reason)
   const seen = JSON.parse(gitRaw(repository, 'show', `${treeOf(artifacts, none.outputs.change!).commit}:ENV.json`)) as { model?: string }
   assert.equal(seen.model, undefined, 'an account with no models passes no model flag')
 })

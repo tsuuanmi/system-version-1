@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { CHROME, skipHeaded } from '../../testing/support/headed.ts'
-import { realSubprocess } from '../../testing/support/process.ts'
+import { nodeSubprocess, realSubprocess } from '../../testing/support/process.ts'
 import { webDefaults, type WebConfig } from '../src/config.ts'
 import { profileLockPid } from '../src/launch.ts'
 import { apply } from '../src/index.ts'
@@ -297,8 +297,44 @@ test('the session expires after its time, and Xvfb, the VNC server, the browser 
   }
 })
 
+const skipXvfb = findXvfb() ? false : 'Xvfb is not installed'
+
+test('an Xvfb is spawned through the subprocess service, and stop leaves no process', {
+  skip: skipXvfb,
+  timeout: 30_000,
+}, async () => {
+  const subprocess = nodeSubprocess()
+  const display = await startXvfb(subprocess as never)
+  try {
+    assert.equal(subprocess.spawned.length, 1)
+    assert.ok(subprocess.spawned[0]!.argv.includes(findXvfb()!), 'the Xvfb is in the spawned argv')
+    assert.equal(alive(display.pid), true)
+  } finally {
+    await display.stop()
+  }
+  assert.equal(subprocess.terminated, 1)
+  assert.equal(alive(display.pid), false, 'Xvfb is still running after stop')
+})
+
+test('stop removes the X socket and lock of an Xvfb that was killed instead of exiting (web-1)', {
+  skip: skipXvfb,
+  timeout: 30_000,
+}, async () => {
+  const display = await startXvfb(nodeSubprocess() as never)
+  const number = display.display.slice(1)
+  try {
+    assert.ok(existsSync(`/tmp/.X11-unix/X${number}`))
+    // A SIGKILL (the grace of a loaded Host ran out) leaves Xvfb's socket and lock behind; stop must not.
+    process.kill(display.pid, 'SIGKILL')
+  } finally {
+    await display.stop()
+  }
+  assert.equal(existsSync(`/tmp/.X11-unix/X${number}`), false, 'the X socket is removed')
+  assert.equal(existsSync(`/tmp/.X${number}-lock`), false, 'the X lock is removed')
+})
+
 test('Xvfbs that start together from the same display number each get their own display', {
-  skip: findXvfb() ? false : 'Xvfb is not installed',
+  skip: skipXvfb,
   timeout: 60_000,
 }, async () => {
   const random = Math.random
@@ -317,42 +353,6 @@ test('Xvfbs that start together from the same display number each get their own 
   } finally {
     for (const d of displays) if (d.status === 'fulfilled') await d.value.stop()
   }
-})
-
-/** Mount the `runtime-web` row on a bare context with one account: whether it is available, and the reason if not. */
-async function accountsOf(account: Record<string, unknown>, path?: string) {
-  let registered = 0
-  const listings: { status(): { available: boolean; reason: string } }[] = []
-  const services: Record<string, unknown> = {
-    capabilities: {
-      registerWorker: () => {
-        registered += 1
-        return () => {}
-      },
-      registerListing: (listing: { status(): { available: boolean; reason: string } }) => {
-        listings.push(listing)
-        return () => {}
-      },
-    },
-    artifacts: {},
-    subprocess: { resolveExecutable: async (command: string) => command },
-  }
-  const ctx = { get: (key: string) => services[key], effect() {}, provide() {}, logger: () => ({ info() {}, warn() {}, error() {}, debug() {} }) }
-  const was = process.env.PATH
-  if (path !== undefined) process.env.PATH = path
-  try {
-    apply(ctx as never, { accounts: [{ ref: 'web/chatgpt/1', site: 'chatgpt', capabilities: ['research'], chromePath: CHROME, ...account }] })
-  } finally {
-    process.env.PATH = was
-  }
-  return { accounts: listings.map((listing) => listing.status()), registered }
-}
-
-test('without Xvfb the account is unavailable and the reason names it', { timeout: 30_000 }, async () => {
-  const { accounts, registered } = await accountsOf({}, mkdtempSync(join(root, 'empty-path-')))
-  assert.equal(accounts[0]!.available, false)
-  assert.match(accounts[0]!.reason, /Xvfb is not installed/)
-  assert.equal(registered, 0)
 })
 
 test('a cleanup step that throws never leaves the sign-in unsettled: done resolves naming it, the rest still ran and the server is closed', {

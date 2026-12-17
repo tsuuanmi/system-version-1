@@ -111,7 +111,7 @@ test('trace-1: system work trace and work.trace show a Work with one failed chec
   assert.equal(data.timeline[6]!.verdict, 'pass')
 
   // Caller operation `work.trace` through `system mcp`
-  const { client } = await connectMcp({ args: [entryOf(repo), 'mcp'], env: { ...process.env, DSH_HOME: home }, name: 'trace-test' })
+  const { client } = await connectMcp({ args: [entryOf(repo), 'mcp'], env: cli.env, name: 'trace-test' })
   try {
     const res = (await client.callTool({ name: 'work.trace', arguments: { workId } })) as { isError?: boolean; content: { text: string }[] }
     assert.notEqual(res.isError, true, res.content[0]!.text)

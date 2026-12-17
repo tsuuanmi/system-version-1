@@ -354,7 +354,7 @@ nothing itself.
 [tests/README.md](tests/README.md) describes the fake agent ([fake-agent.mjs](tests/fake-agent.mjs)) and each test
 file; the attempt lifecycle both Runtimes share is specified in [@system/attempt](../attempt/tests/README.md). The
 booted profile is covered by [packages/testing/smoke/agents.test.ts](../testing/smoke/README.md), and the real CLIs by
-the credential-gated `packages/testing/smoke/real-agents.test.ts`. The synthetic quota fixtures and CLIs live in
+the credential-gated `packages/testing/smoke/real-agents.live.ts`. The synthetic quota fixtures and CLIs live in
 [test support](../testing/support/README.md).
 
 </details>

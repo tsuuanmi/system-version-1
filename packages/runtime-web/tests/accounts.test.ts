@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import type { WorkerPort } from '@system/work/contract'
+import { XVFB_MISSING } from '../src/display.ts'
 import { apply, type AccountConfig, type Config } from '../src/index.ts'
 import { offeredTiers } from '../src/worker.ts'
 import { MAP, POWER_MAP } from './chatgpt-site.ts'
@@ -23,9 +24,11 @@ interface Listing {
 
 /** Any executable: the row only needs the configured Chrome path to exist, nothing is launched. */
 const CHROME = process.execPath
+// Registration only checks for an executable. Never consult the runner's display tools.
+writeFileSync(join(root, 'Xvfb'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
 
 /** Mount the row on a bare context; what it listed, the Workers it registered, and the services it read. */
-function mount(accounts: Partial<AccountConfig>[], row: Omit<Config, 'accounts'> = {}) {
+function mount(accounts: Partial<AccountConfig>[], row: Omit<Config, 'accounts'> = {}, path = root) {
   const listings: Listing[] = []
   const workers: WorkerPort[] = []
   const read: string[] = []
@@ -57,13 +60,28 @@ function mount(accounts: Partial<AccountConfig>[], row: Omit<Config, 'accounts'>
     logger: () => ({ info() {}, error() {} }),
     provide: () => {},
   }
-  apply(ctx as never, {
-    ...row,
-    accounts: accounts.map((own, i) => ({ ref: `web/chatgpt/a${i}`, site: 'chatgpt', capabilities: ['research'], chromePath: CHROME, ...own })),
-  })
+  const saved = process.env.PATH
+  try {
+    process.env.PATH = path
+    apply(ctx as never, {
+      ...row,
+      accounts: accounts.map((own, i) => ({ ref: `web/chatgpt/a${i}`, site: 'chatgpt', capabilities: ['research'], chromePath: CHROME, ...own })),
+    })
+  } finally {
+    if (saved === undefined) delete process.env.PATH
+    else process.env.PATH = saved
+  }
   return { listings, workers, read, unload: () => effects.forEach((dispose) => dispose()) }
 }
 const reasons = (listings: Listing[]) => listings.map((l) => l.status().reason)
+
+test('without Xvfb the account is unavailable and the reason names it', () => {
+  const { listings, workers } = mount([{}], {}, '')
+  const account = listings[0]!.status()
+  assert.equal(account.available, false)
+  assert.equal(account.reason, XVFB_MISSING)
+  assert.equal(workers.length, 0)
+})
 
 test('every Account of the row is listed from its own config, its capabilities the web abilities with what the profile grants', () => {
   const { listings } = mount([

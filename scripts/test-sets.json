@@ -27,6 +27,12 @@
     "packages/testing/smoke/chatgpt-web.test.ts",
     "packages/testing/smoke/web-machine.test.ts"
   ],
+  "live-agents": [
+    "packages/testing/smoke/real-agents.live.ts"
+  ],
+  "live-web": [
+    "packages/testing/smoke/real-web.live.ts"
+  ],
   "install-guide": [
     "packages/testing/smoke/install-guide.test.ts"
   ],

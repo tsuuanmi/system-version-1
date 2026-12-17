@@ -47,7 +47,9 @@ test('the smoke script with SYSTEM_CHECK_REPORT set writes a JUnit report naming
   assert.equal(without.status, 1)
   assert.match(without.stdout, /names itself/)
   assert.equal(existsSync(report), false)
-  // smoke:full runs the same line over its own set (none here claimed by a tag, so the fixture is the one file in the directory).
+  // An empty selection must not silently run Node's auto-discovery. Unclaim the fixture before exercising smoke:full.
+  assert.equal(run('smoke:full', {}).status, 2)
+  writeFileSync(join(dir, 'scripts/test-sets.json'), JSON.stringify({ smoke: [], web: [], 'install-guide': [], upgrade: [] }))
   const full = run('smoke:full', { SYSTEM_CHECK_REPORT: report })
   assert.equal(full.status, 1)
   assert.equal(failingTests(readFileSync(report, 'utf8'))?.first.test, 'names itself')

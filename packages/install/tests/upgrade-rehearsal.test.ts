@@ -1,15 +1,25 @@
 /**
- * Item rb-1: the `upgrade` check. The rehearsal (packages/install/bin/upgrade-rehearsal.mjs) builds the last release (`origin/main`) in a temporary
+ * Item rb-1: the `upgrade` check. The rehearsal (packages/install/bin/upgrade-rehearsal.mjs) builds the last release in a temporary
  * install, starts its Host, and runs THAT install's `system update` to the commit under check. Not in `unit` (scripts/test-sets.json tags it `upgrade`):
- * it builds two releases, so only the `upgrade` check of the repository's config runs it. The config comes from the Host that `system` reaches, or from `--config <file>`.
+ * it builds two releases. The scratch Host approves the test's own `--config`.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { repo } from '../../testing/support/cli.ts'
+import { GIT_ENV, git, makeRepo } from '../../testing/support/repo.ts'
+
+// On a push to the release branch, origin/main already names the candidate, not the previous release.
+// A missing object must fail --release, never silently fall back to the candidate.
+const release = process.env.SYSTEM_TEST_RELEASE
+if (release !== undefined) {
+  assert.match(release, /^[a-f0-9]{40}$/, 'SYSTEM_TEST_RELEASE must name the previous release by full commit SHA')
+  assert.notEqual(release, git(repo, 'rev-parse', 'HEAD'), 'the previous release must differ from the candidate')
+}
+const releaseArgs = release ? ['--release', release] : []
 
 // Item ckt-5: both cases share one release cache and run at the same time: one builds the last release, the other reuses it.
 const cache = mkdtempSync(join(tmpdir(), 'upg-cache-'))
@@ -19,13 +29,16 @@ after(() => rmSync(cache, { recursive: true, force: true }))
 const configFile = join(cache, 'config.yaml')
 writeFileSync(configFile, 'checks:\n  - name: unit\n    run: "true"\nafterInstall:\n  - name: doctor\n    run: system doctor --json\n')
 
+// The first build runs before the rehearsal creates its own install HOME. Keep it off the operator's home too.
+const env = { ...process.env, ...GIT_ENV, HOME: cache, SYSTEM_NO_SERVICE: '1' }
 const rehearse = (...args: string[]) =>
   new Promise<{ status: number | null; output: string }>((done) => {
     const child = spawn(
       process.execPath,
-      [join(repo, 'packages', 'install', 'bin', 'upgrade-rehearsal.mjs'), '--release-cache', cache, '--config', configFile, ...args],
+      [join(repo, 'packages', 'install', 'bin', 'upgrade-rehearsal.mjs'), '--release-cache', cache, '--config', configFile, ...releaseArgs, ...args],
       {
         cwd: repo,
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     )
@@ -71,6 +84,7 @@ test('revertstore-1: after the revert the previous release shows the Work the ne
     const line = ran.output.split('\n').find((line) => line.startsWith('system update: {"code":"REVERT_STORE_UNREADABLE"'))
     assert.ok(line, ran.output)
     const evidence = JSON.parse(line.slice('system update: '.length)) as { target: string; unreadable: string[] }
+    if (release) assert.equal(evidence.target, release)
     assert.equal(evidence.unreadable.length, 1)
     assert.ok(ran.output.includes(`the previous release read ${evidence.unreadable[0]} after the revert`))
     assert.ok(ran.output.includes(`ok: reverted to ${evidence.target.slice(0, 12)}`))
@@ -97,26 +111,18 @@ test('a second rehearsal with the same cache reuses the built last release and r
 // Item i-136: the release branch, integration branch and remote come from the repository's config settings (read by
 // `settingsOf` of @system/work, the one reader), not from literals. These cases start the script on a scratch repository
 // (`--repository`) and need no build of any release: the first stops before it, the second is stopped once it names its last release.
-const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 function scratchRepository(config: string, branches: string[]) {
-  const root = mkdtempSync(join(tmpdir(), 'upg-cfg-'))
-  const dir = join(root, 'repo')
-  mkdirSync(dir, { recursive: true })
-  git(dir, 'init', '-q', '-b', 'trunk')
-  writeFileSync(join(dir, 'README.md'), 'x\n')
+  const { root, dir, git } = makeRepo({ branch: 'trunk', files: { 'README.md': 'x\n' } })
   const configPath = join(root, 'config.yaml')
   writeFileSync(configPath, `${config}checks:\n  - name: unit\n    run: "true"\n`)
-  const env = ['-c', 'user.name=t', '-c', 'user.email=t@localhost', '-c', 'commit.gpgsign=false']
-  git(dir, ...env, 'add', '-A')
-  git(dir, ...env, 'commit', '-q', '-m', 'one')
-  for (const branch of branches) git(dir, 'branch', branch)
-  return { root, dir, configPath, sha: git(dir, 'rev-parse', 'HEAD') }
+  for (const branch of branches) git('branch', branch)
+  return { root, dir, configPath, sha: git('rev-parse', 'HEAD') }
 }
 const rehearseIn = (root: string, dir: string, configPath: string, stopAt?: RegExp) =>
   new Promise<{ status: number | null; output: string }>((done) => {
     const child = spawn(process.execPath, [join(repo, 'packages', 'install', 'bin', 'upgrade-rehearsal.mjs'), '--repository', dir, '--config', configPath], {
       cwd: repo,
-      env: { ...process.env, TMPDIR: root },
+      env: { ...env, TMPDIR: root },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let output = ''

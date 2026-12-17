@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { connectMcp, type McpClient } from '../../testing/support/mcp.ts'
 import { TASK_KIND, taskSchema } from '@system/work'
-import { entryOf, repo } from '../../testing/support/cli.ts'
+import { entryOf, fixtureEnv, repo } from '../../testing/support/cli.ts'
 import { fixture } from '../../testing/support/fixture.ts'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
@@ -22,6 +22,7 @@ import { createMcpServer } from '../src/mcp.ts'
 import { operations, type Services } from '../../host-protocol/src/operations.ts'
 
 const entry = entryOf(repo)
+const mcpEnv = (dir: string, overrides: NodeJS.ProcessEnv = {}) => fixtureEnv(dir, { SYSTEM_OPERATOR_ID: 'o1', ...overrides })
 // A socket path is limited to about 100 bytes, and tmpdir() may be longer.
 const home = mkdtempSync('/tmp/sm-')
 const human = { type: 'human', operatorId: 'tan' }
@@ -74,7 +75,7 @@ after(async () => {
 
 /** An MCP client on a `system mcp` child of this Host. */
 async function mcp(env: Record<string, string> = {}): Promise<McpClient> {
-  const { client } = await connectMcp({ args: [entry, 'mcp'], env: { ...process.env, DSH_HOME: home, SYSTEM_OPERATOR_ID: 'o1', ...env } })
+  const { client } = await connectMcp({ args: [entry, 'mcp'], env: mcpEnv(home, env) })
   clients.push(client)
   return client
 }
@@ -289,7 +290,7 @@ test('a tool call goes to the Host: submit a direct Task, run it and follow it w
 
 test('--goal is no longer an option: the adapter refuses it and starts nothing', () => {
   const run = spawnSync(process.execPath, [entry, 'mcp', '--goal', `sha256:${'a'.repeat(64)}`], {
-    env: { ...process.env, DSH_HOME: home, SYSTEM_OPERATOR_ID: 'o1' },
+    env: mcpEnv(home),
     encoding: 'utf8',
     timeout: 30_000,
   })
@@ -444,7 +445,7 @@ test('an MCP server of older code than the Host recovers on the code under SYSTE
   const old = await connect(join(dir, 'system', 'host.sock'))
   await assert.rejects(old.call('host.hello', { version: VERSION, caller: human }), /the client is older: restart the client/)
   old.close()
-  const { client } = await connectMcp({ args: [entry, 'mcp'], env: { ...process.env, DSH_HOME: dir, SYSTEM_CODE: dir, SYSTEM_OPERATOR_ID: 'o1' } })
+  const { client } = await connectMcp({ args: [entry, 'mcp'], env: mcpEnv(dir, { SYSTEM_CODE: dir }) })
   clients.push(client)
   const listed = await call(client, 'work.list')
   assert.equal(listed.error, undefined, listed.error)
@@ -479,8 +480,7 @@ test("an MCP server recovers on every update: the install's current link moves t
   let server = await listen(1)
   let client!: McpClient
   try {
-    client = (await connectMcp({ args: [entry, 'mcp'], env: { ...process.env, DSH_HOME: dir, SYSTEM_CODE: join(dir, 'current'), SYSTEM_OPERATOR_ID: 'o1' } }))
-      .client
+    client = (await connectMcp({ args: [entry, 'mcp'], env: mcpEnv(dir, { SYSTEM_CODE: join(dir, 'current') }) })).client
     for (const n of [1, 2, 3]) {
       if (n > 1) {
         move(n)
@@ -529,7 +529,7 @@ test('an MCP session refreshes its tools and notifies after recovering on newer 
     client = (
       await connectMcp({
         args: [entry, 'mcp'],
-        env: { ...process.env, DSH_HOME: dir, SYSTEM_CODE: dir, SYSTEM_OPERATOR_ID: 'o1' },
+        env: mcpEnv(dir, { SYSTEM_CODE: dir }),
         notifications: { 'notifications/tools/list_changed': (notice) => changed.push(notice) },
       })
     ).client
@@ -569,7 +569,7 @@ test('fl-7: the first call after the Host restarts reconnects and is sent again 
     host = await f.startHost(join(dir, 'data'))
     server = await serve(host, { path: join(dir, 'system', 'host.sock'), methods })
   }
-  const { client } = await connectMcp({ args: [entry, 'mcp'], env: { ...process.env, DSH_HOME: dir, SYSTEM_OPERATOR_ID: 'o1' } })
+  const { client } = await connectMcp({ args: [entry, 'mcp'], env: mcpEnv(dir) })
   clients.push(client)
   const submit = { capabilities: ['repo.write'], run: false, commandId: 'c-restart' }
   const first = await call(client, 'work.submit', submit)
@@ -749,7 +749,7 @@ test('a list whose Host answers within connectRetryMs is complete in the first a
     client = (
       await connectMcp({
         args: [entry, 'mcp'],
-        env: { ...process.env, DSH_HOME: dir, SYSTEM_OPERATOR_ID: 'o1' },
+        env: mcpEnv(dir),
         name: 'claude-code',
         notifications: { 'notifications/tools/list_changed': (notice) => heard.push(notice) },
         listen: { toolsListChanged: true },
@@ -797,7 +797,7 @@ async function heldSubmit(gated: 'work.submit' | 'work.show' = 'work.submit') {
   const submit = methods[gated] as (typeof methods)['work.submit']
   const held = { ...methods, [gated]: { ...submit, handler: async (h: any, p: unknown, c: any) => (arrived(), await gate, submit.handler(h, p, c)) } }
   const server = await serve(host, { path: join(dir, 'system', 'host.sock'), methods: held as typeof methods })
-  const child = spawn(process.execPath, [entry, 'mcp'], { env: { ...process.env, DSH_HOME: dir, SYSTEM_OPERATOR_ID: 'o1' }, stdio: ['pipe', 'pipe', 'ignore'] })
+  const child = spawn(process.execPath, [entry, 'mcp'], { env: mcpEnv(dir), stdio: ['pipe', 'pipe', 'ignore'] })
   const replies = new Map<number, (reply: any) => void>()
   const got: any[] = []
   createInterface({ input: child.stdout }).on('line', (line) => {

@@ -21,3 +21,18 @@ the header of each file says what it does.
 - **`scripts/*.ts` run by Node's type stripping** (`node scripts/<file>.ts`): no build
   step, so they use erasable TypeScript syntax only (no enums, no parameter
   properties) and import with explicit extensions.
+
+## Cloud tests
+
+For the full account-free suite, use **Actions → Build → Run workflow** on
+the candidate branch or tag (once [Build](../.github/workflows/build.yml)
+is on the default branch). Supply the full SHA of the released `origin/main`;
+on `main` itself, supply the preceding release SHA, not the candidate.
+Check the run's commit: a PR run tests GitHub's synthetic merge, not the branch tip.
+Manual runs also gate the install-guide and upgrade/rollback rehearsals.
+These build throwaway installs; nothing is deployed.
+
+[Runner prerequisites](ci-prerequisites.sh) run before the test jobs on disposable
+GitHub-hosted Ubuntu VMs, **not** on an operator machine. Setup downloads tools
+and dependencies. The tests use disposable Hosts, local fixtures and fake Workers,
+not live providers. A passing run does not qualify a signed-in Account.

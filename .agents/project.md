@@ -11,9 +11,9 @@ From the repository root.
 | Toolchain | `export PATH="$(node scripts/node-bin.ts .):$PATH"` (the shell's default Node is older than `engines.node`) |
 | Setup | `corepack pnpm install --frozen-lockfile` |
 | Build | `corepack pnpm build`. A test imports its own package's `../src/*.ts`, but every other `@system/*` from its built `lib`: rebuild after changing a package another package's test reads |
-| One test | `SYSTEM_NO_BROWSER=1 node --import ./packages/test/support/clean-git-env.mjs --test [--test-name-pattern '<name>'] <file>` |
+| One test | `SYSTEM_NO_BROWSER=1 node --import ./packages/testing/support/clean-git-env.mjs --test [--test-name-pattern '<name>'] <file>` |
 | Affected tests | `node scripts/unit-affected.ts --base origin/dev` (`--list` prints the packages); `corepack pnpm test:tools` when `scripts/` changed; the smoke files of the surface you changed |
-| Full checks | the checks of the repository's config (`system repo config show <path>`), each check with `SYSTEM_CHECK_BASE=<base>`; `corepack pnpm check` runs every test set |
+| Full checks | the checks of the repository's config (`system repo config show <path>`), each check with `SYSTEM_CHECK_BASE=<base>`; `corepack pnpm check` runs the [Build workflow](../.github/workflows/build.yml) checks, not the separate [`upgrade` and `install-guide` checks](../docs/operations/releases.md) |
 | Typecheck, lint | `corepack pnpm typecheck`; `node scripts/lint-affected.ts --base origin/dev` |
 | Docs checks | `python3 scripts/docs.py check`, `python3 scripts/docs.py sync --check`, `python3 scripts/docs.py impact <base>` |
 
@@ -21,10 +21,10 @@ From the repository root.
 
 ## Where tests live
 
-- `packages/test/smoke/`: needs a booted profile and the real `system` CLI. A new CLI command or MCP tool always gets one. Which set runs a file: [smoke README](../packages/test/smoke/README.md).
+- `packages/testing/smoke/`: needs a booted profile and the real `system` CLI. A new CLI command or MCP tool always gets one. Which set runs a file: [smoke README](../packages/testing/smoke/README.md).
 - `scripts/tests/`: tools under `scripts/` that need no booted profile.
 - `packages/<package>/tests/`: everything else, beside the tests of the file you change.
-- Shared fakes (Workers, CLIs, GitHub, in-memory stores, throwaway `DSH_HOME`): [packages/test/support](../packages/test/support/README.md); a second copy in a test file is a defect.
+- Shared fakes (Workers, CLIs, GitHub, in-memory stores, throwaway `DSH_HOME`): [packages/testing/support](../packages/testing/support/README.md); a second copy in a test file is a defect.
 - A test file's header names the Item, gate or Escaped defect it guards.
 
 ## Evidence map

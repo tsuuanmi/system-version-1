@@ -49,8 +49,15 @@ const gitIfPresent = (...args: string[]): string => {
   }
 }
 
-/** The last release: `origin/main` when it exists (a local `main` can be stale), else `main`; undefined in a clone without either. */
+/** The last release: the pinned CI predecessor, else `origin/main` when it exists (a local `main` can be stale), else `main`; undefined in a clone without either. */
 function releaseRef(): string | undefined {
+  const release = process.env.SYSTEM_TEST_RELEASE
+  if (release) {
+    assert.match(release, /^[0-9a-f]{40}$/)
+    assert.equal(git(repo, 'rev-parse', '--verify', `${release}^{commit}`), release)
+    assert.notEqual(release, git(repo, 'rev-parse', 'HEAD'))
+    return release
+  }
   for (const ref of ['origin/main', 'main']) {
     try {
       git(repo, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`)

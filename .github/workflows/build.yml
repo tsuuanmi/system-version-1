@@ -4,6 +4,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Full SHA of origin/main (on main itself, specify the previous released commit)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
 
 # The parts of `pnpm check` run side by side; each job installs and builds once.
 # `build` is the one context the branch protection of main requires (with `docs`).
@@ -13,6 +22,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24.21.0'
@@ -26,7 +37,7 @@ jobs:
         run: pnpm typecheck
       - name: Lint
         run: pnpm lint
-      - name: Format (the `format` check of the stored config, which `pnpm check` does not run)
+      - name: Format
         run: pnpm format:check
 
   unit:
@@ -34,133 +45,136 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '24.21.0'
+      - name: Prepare Linux tests
+        env:
+          SYSTEM_TEST_RELEASE: ${{ inputs.release || (github.event_name == 'push' && github.event.before) || '' }}
+        run: bash scripts/ci-prerequisites.sh unit
       - name: Enable corepack
         run: corepack enable
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Make bubblewrap usable (ADR-0016 layer tests)
-        run: |
-          command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Install pdftotext (citations-v8 reads PDF sources with it; packages/verifiers/README.md)
-        # The runner image's packages.microsoft.com source answers 403 ("no longer signed") and fails `apt-get update`; this job
-        # needs only the Ubuntu archive, so that source is dropped first (2026-12-15).
-        run: |
-          command -v pdftotext >/dev/null && exit 0
-          grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | xargs -0r sudo rm -f
-          sudo apt-get update -q && sudo apt-get install -y poppler-utils
       - name: Build
         run: pnpm build
       - name: Run pnpm test
         run: pnpm test
-        env:
-          SYSTEM_REQUIRE_SANDBOX: '1'
 
   tools:
-    # pinned like node-version; 26.04 changes how a timed-out check's kill is reported (exit 137), see PLAN section 4
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24.21.0'
+      - name: Prepare Linux tests
+        run: bash scripts/ci-prerequisites.sh tools
       - name: Enable corepack
         run: corepack enable
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Make bubblewrap usable (ADR-0016 layer tests)
-        run: |
-          command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build
         run: pnpm build
       - name: Run pnpm test:tools
         run: pnpm test:tools
-        env:
-          SYSTEM_REQUIRE_SANDBOX: '1'
 
   smoke:
-    # pinned like node-version; 26.04 changes how a timed-out check's kill is reported (exit 137), see PLAN section 4
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24.21.0'
+      - name: Prepare Linux tests
+        run: bash scripts/ci-prerequisites.sh smoke
       - name: Enable corepack
         run: corepack enable
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Make bubblewrap usable (ADR-0016 layer tests)
-        run: |
-          command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Install pdftotext (citations-v8 reads PDF sources with it; packages/verifiers/README.md)
-        # The runner image's packages.microsoft.com source answers 403 ("no longer signed") and fails `apt-get update`; this job
-        # needs only the Ubuntu archive, so that source is dropped first (2026-12-15).
-        run: |
-          command -v pdftotext >/dev/null && exit 0
-          grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | xargs -0r sudo rm -f
-          sudo apt-get update -q && sudo apt-get install -y poppler-utils
       - name: Build
         run: pnpm build
       - name: Run pnpm smoke
         run: pnpm smoke
-        env:
-          SYSTEM_REQUIRE_SANDBOX: '1'
 
   smoke-full:
-    # pinned like node-version; 26.04 changes how a timed-out check's kill is reported (exit 137), see PLAN section 4
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24.21.0'
+      - name: Prepare Linux tests
+        run: bash scripts/ci-prerequisites.sh smoke-full
       - name: Enable corepack
         run: corepack enable
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Make bubblewrap usable (ADR-0016 layer tests)
-        run: |
-          command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build
         run: pnpm build
       - name: Run pnpm smoke:full
         run: pnpm smoke:full
-        env:
-          SYSTEM_REQUIRE_SANDBOX: '1'
 
   web:
-    # pinned like node-version; 26.04 changes how a timed-out check's kill is reported (exit 137), see PLAN section 4
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24.21.0'
+      - name: Prepare Linux tests
+        run: bash scripts/ci-prerequisites.sh web
       - name: Enable corepack
         run: corepack enable
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Make bubblewrap usable (ADR-0016 layer tests)
-        run: |
-          command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build
         run: pnpm build
       - name: Run pnpm test:web
         run: pnpm test:web
+
+  rehearsals:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [upgrade, install-guide]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - name: Prepare Linux tests
         env:
-          SYSTEM_REQUIRE_SANDBOX: '1'
+          SYSTEM_TEST_RELEASE: ${{ inputs.release || (github.event_name == 'push' && github.event.before) || '' }}
+        run: bash scripts/ci-prerequisites.sh ${{ matrix.check }}
+      - name: Enable corepack
+        run: corepack enable
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
+      - name: Rehearse on the checked-out candidate
+        run: node scripts/test-sets.ts run ${{ matrix.check }}
 
   build:
     name: build
-    needs: [static, unit, tools, smoke, smoke-full, web]
+    needs: [static, unit, tools, smoke, smoke-full, web, rehearsals]
     # A job skipped because a needed job failed counts as passing a required check,
     # so this job always runs and fails unless every part succeeded.
     if: always()
@@ -168,9 +182,17 @@ jobs:
     steps:
       - name: Every part must have succeeded
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          RESULTS: >-
+            ${{ needs.static.result }} ${{ needs.unit.result }} ${{ needs.tools.result }}
+            ${{ needs.smoke.result }} ${{ needs.smoke-full.result }} ${{ needs.web.result }}
+          REHEARSALS: ${{ needs.rehearsals.result }}
         run: |
-          echo "part results: $RESULTS"
+          echo "part results: $RESULTS; rehearsals: $REHEARSALS"
           for r in $RESULTS; do
             [ "$r" = success ] || { echo "a part did not succeed: $r"; exit 1; }
           done
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            test "$REHEARSALS" = success
+          else
+            test "$REHEARSALS" = skipped
+          fi
