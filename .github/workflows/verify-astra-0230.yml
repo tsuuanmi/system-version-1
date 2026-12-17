@@ -1,0 +1,68 @@
+name: Verify Astra sweep 02:30
+on:
+  push:
+    branches: [review/verify-astra-0230-20261218]
+permissions:
+  contents: read
+jobs:
+  gate:
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [static, unit, web, smoke, smoke-full, upgrade, install-guide]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SYSTEM_REQUIRE_SANDBOX: '1'
+      SYSTEM_CHECK_BASE: 1ae431b06c4621fef0af7aac20414990c0cf4a07
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 684d726868a1e3b6b60a9e8f7d7c2d76f3a30286
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - name: Verify exact source tree and predecessor
+        run: |
+          test "$(git rev-parse HEAD)" = 684d726868a1e3b6b60a9e8f7d7c2d76f3a30286
+          test "$(git rev-parse HEAD^{tree})" = af12353062c20d161441d373ec1cb2e25a142c3d
+          test "$(git rev-parse HEAD^1)" = 1ae431b06c4621fef0af7aac20414990c0cf4a07
+          if [ '${{ matrix.check }}' = upgrade ]; then
+            test "$(git rev-parse origin/main)" = 10e562c2b1298d074409a0f3f22874b96ffbb00b
+          fi
+      - name: Install and build
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          pnpm build
+      - name: PDF extraction for smoke
+        if: matrix.check == 'unit' || matrix.check == 'smoke' || matrix.check == 'smoke-full'
+        run: |
+          command -v pdftotext >/dev/null && exit 0
+          grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | xargs -0r sudo rm -f
+          sudo apt-get update -q && sudo apt-get install -y poppler-utils
+      - name: Run gate on throwaway Linux
+        run: |
+          case '${{ matrix.check }}' in
+            static)
+              python3 scripts/docs.py check
+              python3 scripts/docs.py sync --check
+              python3 scripts/docs.py impact "$SYSTEM_CHECK_BASE"
+              pnpm typecheck
+              pnpm lint
+              pnpm format:check
+              pnpm test:tools
+              ;;
+            unit) pnpm test ;;
+            web) pnpm test:web ;;
+            smoke) pnpm smoke ;;
+            smoke-full) pnpm smoke:full ;;
+            upgrade) node --test --test-timeout=2350000 packages/install/tests/upgrade-rehearsal.test.ts ;;
+            install-guide) node --test --test-timeout=2340000 packages/testing/smoke/install-guide.test.ts ;;
+            *) exit 2 ;;
+          esac
