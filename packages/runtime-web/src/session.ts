@@ -229,6 +229,7 @@ export class BrowserSession {
       if (this.disposed) throw new Failure(DISPOSED, 'browser_failed')
       const held = this.hold()
       if (held) throw new Failure(`${held.reason}; no attempt starts on the Account until it ends`, 'browser_failed')
+      signal?.throwIfAborted() // Do not start Chrome for a caller that already gave up.
       this.pending += 1
       let gen: Generation
       try {

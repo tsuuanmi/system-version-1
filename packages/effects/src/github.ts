@@ -492,7 +492,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         return {
           state: 'applied',
           reason: `${t.base} already holds ${change}`,
-          detail: { repository: t.slug, branch: t.branch, commit: change, merged: 'true', mergeCommit: tip, ...(await deleteBranch(t, tip)) },
+          detail: { ...detail(t, undefined, false, tip), ...(await deleteBranch(t, tip)) },
         }
       let commit = change
       let checkedOn: string | undefined
@@ -594,7 +594,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       return {
         state: 'applied',
         reason: `${t.base} already holds ${change}`,
-        detail: { repository: t.slug, branch: t.branch, commit: change, merged: 'true', mergeCommit: last, ...(await deleteBranch(t, last)) },
+        detail: { ...detail(t, undefined, false, last), ...(await deleteBranch(t, last)) },
       }
     return failed(`${t.base} kept moving during ${rounds} merges; run the step again`)
   }
@@ -603,7 +603,9 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
     repository: t.slug,
     branch: t.branch,
     commit: t.tree.commit,
-    ...(pull ? { pullRequest: String(pull.number), url: pull.html_url, draft: String(draft) } : { forge: 'none' }),
+    // A recovered GitHub merge needs no pull lookup; only git-only remotes report no forge.
+    ...(t.forge === 'none' ? { forge: 'none' } : {}),
+    ...(pull ? { pullRequest: String(pull.number), url: pull.html_url, draft: String(draft) } : {}),
     ...(merge ? { merged: 'true', mergeCommit: merge } : {}),
   })
 
@@ -673,7 +675,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
             return {
               state: 'applied',
               reason: `${t.base} holds ${t.tree.commit}`,
-              detail: { repository: t.slug, branch: t.branch, commit: t.tree.commit, merged: 'true', mergeCommit: tip, ...(await deleteBranch(t, tip)) },
+              detail: { ...detail(t, undefined, false, tip), ...(await deleteBranch(t, tip)) },
             }
           return { state: 'absent', reason: `${t.base} does not hold ${t.tree.commit}` }
         }

@@ -71,7 +71,9 @@ In `src/index.ts` (`runHost`) and `src/serve.ts` (`serveHost`); the architecture
   `src/serve.ts`); each call uses the current row, even on an existing connection. Without it the Host answers unknown method.
 - `workflowFile`, `workersView` and `releaseHolds` are the services the operation table reads. A Workflow file comes
   from `workflows/<name>` at the input Task's base commit, else from [`packages/workflows`](../workflows).
-  `workersView` reads the registrations of `capabilities`; no Runtime's own service.
+  `workersView` reads the registrations of `capabilities`; no Runtime's own service. For an Item's `released`
+  prerequisites, `releaseHolds` pins the running checkout and its first successfully resolved commit. If Git
+  cannot read its HEAD, a later query retries that checkout rather than following a switched `current` link.
 
 -----
 

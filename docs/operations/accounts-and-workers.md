@@ -411,8 +411,10 @@ tests on a pull request that touches its paths.
 
 Install the timer as a user unit from
 `packages/bundle/system-web-canary.{service,timer}`, replacing `@REPO@`, `@PATH@`
-and `@NODE@` (with `$(command -v node)`), under `~/.config/systemd/user`; it
-needs the Host running and `system init` does not install it.
+and `@NODE@` (with `$(command -v node)`), under `~/.config/systemd/user`. Keep the
+quotes in the template so spaces in the executable, checkout and PATH do not split
+the arguments or environment assignment. The timer needs the Host running;
+`system init` does not install it.
 
 Read it with `systemctl --user list-timers system-web-canary` and
 `journalctl --user -u system-web-canary`; start a run with

@@ -40,6 +40,8 @@ turn; the lifecycle prepares the workspace, applies the optional time and stall 
 redacted log and
 prompt as Artifacts and captures the declared outputs. Usage is unknown for an interrupted turn. A stall while
 storing outputs or logs after the turn fails the attempt but keeps the usage the Runtime already reported.
+Profile time and stall limits must convert to 1 through 2,147,483,647 ms; a value outside Node's timer range
+is rejected before the turn, not silently reduced to 1 ms.
 
 After `prepare`, the `setup` hook (`AttemptSetupHook`) runs on a
 worktree before the turn, under the same time and stall clocks. A failure stops the Worker before it starts with

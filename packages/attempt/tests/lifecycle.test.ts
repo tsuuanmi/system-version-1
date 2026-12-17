@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import type { WorkerRequest } from '@system/work'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
-import { runAttempt, type Turn, type TurnContext } from '../src/index.ts'
+import { minutesToMs, runAttempt, type Turn, type TurnContext } from '../src/index.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'system-lifecycle-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -55,6 +55,13 @@ test('the time limit stops the turn through its signal and fails with the limit 
   assert.deepEqual(result.failure, { kind: 'timeout' }, 'the limit is a field, not only words')
   assert.deepEqual(result.outputs, {})
   assert.ok(result.partial?.report)
+})
+
+test('attempt profile clocks refuse out-of-range delays instead of becoming a 1 ms timer', () => {
+  assert.equal(minutesToMs(undefined), undefined)
+  assert.equal(minutesToMs(0.05), 3000)
+  assert.equal(minutesToMs(35_791), 35_791 * 60_000)
+  for (const minutes of [35_792, Infinity, NaN, -1, 0]) assert.throws(() => minutesToMs(minutes), RangeError)
 })
 
 test('with no limit configured the lifecycle sets no wall-clock timer', async () => {

@@ -855,6 +855,7 @@ test('reconcile with merge: true is applied once main holds the change, absent b
   const merged = await publisher.reconcile(i)
   assert.equal(merged.state, 'applied', merged.reason)
   assert.equal(merged.state === 'applied' && merged.detail.merged, 'true')
+  assert.equal(merged.detail.forge, undefined, 'a recovered GitHub merge is not a git-only publish')
   assert.equal(calls.filter((c) => !c.startsWith('GET ')).length, 0, 'reconcile only reads')
   const dead = githubPublisher(artifacts, { token: async () => undefined }, mergeConfig({ remote: 'nowhere' }))
   assert.equal((await dead.reconcile(i)).state, 'unknown')
@@ -1212,7 +1213,12 @@ test('no forge: merge: true merges into the base over git, deletes the branch an
   assert.equal(outcome.state, 'applied', outcome.reason)
   assert.equal(remoteRef('main'), commit)
   assert.deepEqual([outcome.detail.merged, outcome.detail.branchDeleted, outcome.detail.pullRequest], ['true', 'true', undefined])
-  assert.equal((await publisher.reconcile(i)).state, 'applied')
+  assert.equal(outcome.detail.forge, 'none')
+  for (const operation of [publisher.reconcile, publisher.apply]) {
+    const recovered = await operation(i)
+    assert.equal(recovered.state, 'applied', recovered.reason)
+    assert.deepEqual(recovered.detail, outcome.detail)
+  }
   assert.deepEqual([ours(), pulls], [[], []], 'no forge API is called')
 })
 

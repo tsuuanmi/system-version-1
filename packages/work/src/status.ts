@@ -28,11 +28,11 @@ function worksFor(records: WorkRecord[], item: ItemRef): WorkRecord[] {
   return oldestFirst(records.filter((r) => factsOf(r).item?.id === item.id && sameRepository(factsOf(r).item?.repository, item.repository)))
 }
 
-/** The records, oldest admitted first (a stable sort: equal times keep their order). */
+/** Order by admission instant across offsets; the stable sort keeps equal instants in record order. */
 const oldestFirst = (records: WorkRecord[]): WorkRecord[] =>
   records
-    .map((record) => ({ record, at: admittedAt(record) }))
-    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+    .map((record) => ({ record, at: Date.parse(admittedAt(record)) }))
+    .sort((a, b) => a.at - b.at)
     .map((x) => x.record)
 
 /** The Works of every Item of a read, grouped once: `(repository, item)` to its Works, oldest admitted first (what `worksFor` finds by a scan of all records). */

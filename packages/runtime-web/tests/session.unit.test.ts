@@ -212,6 +212,12 @@ test('a launch that fails reaches every waiter and is not kept: the next tab lau
 })
 
 test('a caller that gives up while Chrome starts leaves no browser behind, and the launch still serves another caller', async () => {
+  // A request may be cancelled while its launch-stage evidence is being written, before it calls tab.
+  const cancelled = session(new FakeContext())
+  await assert.rejects(cancelled.session.tab(AbortSignal.abort(new Error('cancelled'))), /cancelled/)
+  await cancelled.session.dispose()
+  assert.equal(cancelled.state.displays, 0, 'a cancelled request starts no display')
+  assert.equal(cancelled.state.launches, 0)
   const chrome = new FakeContext()
   let up!: () => void
   const { session: s, state } = session(() => new Promise<FakeContext>((resolve) => (up = () => resolve(chrome))), new FakeContext())

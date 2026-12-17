@@ -104,11 +104,19 @@ export async function workersView(mounted: Pick<Mounted, 'get'>): Promise<Worker
   return { registered: capabilities?.workerRefs() ?? [], accounts: ((await capabilities?.accounts()) as WorkersView['accounts']) ?? [] }
 }
 
-/** Whether `commit` is in the code this Host runs (its commit read once): false when it is not (git exits 1), undefined when git cannot say. */
-let running: Promise<string> | undefined
+// Keep the original checkout even if the install's current link switches during a failed Git lookup.
+let runningRoot: string | undefined
+let running: Promise<string | undefined> | undefined
+/** Whether `commit` is in the code this Host runs: false when it is not (git exits 1), undefined when git cannot say. */
 export async function releaseHolds(repository: string, commit: string): Promise<boolean | undefined> {
   try {
-    const head = await (running ??= resolve(realpathSync(codeRoot()), 'HEAD').then((oid) => oid ?? Promise.reject(new Error('HEAD names no commit'))))
+    runningRoot ??= realpathSync(codeRoot())
+    const lookup = (running ??= resolve(runningRoot, 'HEAD').catch(() => undefined))
+    const head = await lookup
+    if (!head) {
+      if (running === lookup) running = undefined
+      return undefined
+    }
     return await isAncestor(repository, commit, head)
   } catch {
     return undefined // the contract: a hold is judged only on what git says, and a failure says nothing

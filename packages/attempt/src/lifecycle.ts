@@ -120,7 +120,13 @@ interface AttemptOptions {
 }
 
 /** An account's profile value in minutes (`attemptTimeoutMinutes`, `attemptStallMinutes`) as the lifecycle's milliseconds; none stays none. */
-export const minutesToMs = (minutes: number | undefined): number | undefined => (minutes === undefined ? undefined : minutes * 60_000)
+export function minutesToMs(minutes: number | undefined): number | undefined {
+  if (minutes === undefined) return undefined
+  const ms = minutes * 60_000
+  // Node reduces an out-of-range timer to 1 ms, turning a wide backstop into an immediate stop.
+  if (!(ms >= 1 && ms <= 2 ** 31 - 1)) throw new RangeError(`attempt clock of ${minutes} minutes is outside the Node timer range (1 to 2147483647 ms)`)
+  return ms
+}
 
 const STALL = Symbol('stall')
 

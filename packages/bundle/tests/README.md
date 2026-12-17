@@ -6,7 +6,7 @@
   `null`, `$patch: replace`, and other rows untouched.
 - [bundle-deps.test.ts](bundle-deps.test.ts) — the bundle may depend on `@system/testing`
   (a DSH profile resolves plugins only from its bundle's dependencies), but none of
-  its rows is on in the shipped composition.
+  its rows is on in the shipped composition. The canary unit keeps paths with spaces intact.
 - [config-descriptions.test.ts](config-descriptions.test.ts) — every field of every
   System row's `Config` schema in `cordis.patch.yml` carries a `.description()`.
 - [roles.test.ts](roles.test.ts) — the Roles the shipped Accounts hold.

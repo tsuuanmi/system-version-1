@@ -88,8 +88,8 @@ only when the remote shows the effect `absent`. `unknown` holds the Work for the
 GitHub is the forge only when `repository` is set or the remote is on github.com. Any other remote (GitLab, Bitbucket,
 `file://`) is published over git alone: the branch is pushed and the merge queue below merges as it does on GitHub, but
 no pull request is opened or read, `ready` marks nothing, reconcile reads the branch (or, with `merge`, the base), the
-detail carries `forge: none` in place of `pullRequest`, and the GitHub token is never sent. Git authenticates to that
-host with the machine's own SSH key or credential helper.
+detail carries `forge: none` in place of `pullRequest` even on a recovered merge, and the GitHub token is never sent.
+Git authenticates to that host with the machine's own SSH key or credential helper.
 
 ### Merge (`merge: true`), the merge queue
 
