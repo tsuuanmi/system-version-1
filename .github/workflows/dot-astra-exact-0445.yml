@@ -1,0 +1,75 @@
+name: Verify exact Astra sweep 04:45
+on:
+  push:
+    branches: [review/verify-astra-sweep-20261218-0445]
+permissions:
+  contents: read
+jobs:
+  gate:
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [static, unit, web, smoke, smoke-full, upgrade, install-guide]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SYSTEM_REQUIRE_SANDBOX: '1'
+      SYSTEM_CHECK_BASE: 60319112bda1c50ebb39e735f1b982575c9b36d9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: eb86ec47e4be8901714fadd0c807e36ba9838690
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - name: Verify exact source tree and predecessor
+        run: |
+          test "$(git rev-parse HEAD)" = eb86ec47e4be8901714fadd0c807e36ba9838690
+          test "$(git rev-parse HEAD^{tree})" = 67cb5dfbf40877d0b7c07afc8d5e6ba249c963b5
+          test "$(git rev-parse HEAD^1)" = 60319112bda1c50ebb39e735f1b982575c9b36d9
+          if [ '${{ matrix.check }}' = upgrade ]; then
+            test "$(git rev-parse origin/main)" = 10e562c2b1298d074409a0f3f22874b96ffbb00b
+          fi
+      - name: Install and build
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          pnpm build
+      - name: PDF extraction for smoke
+        if: matrix.check == 'unit' || matrix.check == 'smoke' || matrix.check == 'smoke-full'
+        run: |
+          command -v pdftotext >/dev/null && exit 0
+          grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | xargs -0r sudo rm -f
+          sudo apt-get update -q && sudo apt-get install -y poppler-utils
+      - name: Run gate on throwaway Linux
+        run: |
+          case '${{ matrix.check }}' in
+            static)
+              python3 scripts/docs.py check
+              python3 scripts/docs.py sync --check
+              python3 scripts/docs.py impact "$SYSTEM_CHECK_BASE"
+              pnpm typecheck
+              pnpm lint
+              node scripts/lint-affected.ts
+              pnpm format:check
+              pnpm test:tools
+              bash scripts/smoke_bootstrap.sh
+              archive="$RUNNER_TEMP/gitleaks.tar.gz"
+              curl -fsSL --retry 2 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$archive"
+              echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum -c -
+              tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+              GITLEAKS_BIN="$RUNNER_TEMP/gitleaks" sh scripts/secrets-check.sh
+              ;;
+            unit) pnpm test ;;
+            web) pnpm test:web ;;
+            smoke) pnpm smoke ;;
+            smoke-full) pnpm smoke:full ;;
+            upgrade) node --test --test-timeout=2350000 packages/install/tests/upgrade-rehearsal.test.ts ;;
+            install-guide) node --test --test-timeout=2340000 packages/testing/smoke/install-guide.test.ts ;;
+            *) exit 2 ;;
+          esac
