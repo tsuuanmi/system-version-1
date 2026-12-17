@@ -737,6 +737,14 @@ export function createMcpServer(
       throw failed(error)
     }
   }
+  /** Tasks need the original event times, before shownResult trims long Work records. */
+  const callerTool = async (name: string, given: Record<string, unknown>, cancelled?: AbortSignal) => {
+    if (!current.some((tool) => tool.name === name)) throw new Error(`unknown tool ${name}`)
+    let args = withWorkflowFile(name, given)
+    if (name === 'artifact.cat' && args.maxBytes === undefined) args = { ...args, maxBytes: CAT_PART }
+    return forwarded(name, args, cancelled)
+  }
+  const toolError = (error: unknown) => ({ isError: true, content: [{ type: 'text' as const, text: (error as Error).message }] })
   /** The result of a tool call, as `tools/call` answers it: an error is the result's `isError`, never a protocol error. */
   const callTool = async (name: string, given: Record<string, unknown>, meta: unknown, cancelled?: AbortSignal) => {
     try {
@@ -748,12 +756,9 @@ export function createMcpServer(
         const result = await forwardApproval(name, given, meta)
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: (result ?? {}) as Record<string, unknown> }
       }
-      if (!current.some((tool) => tool.name === name)) throw new Error(`unknown tool ${name}`)
-      let args = withWorkflowFile(name, given)
-      if (name === 'artifact.cat' && args.maxBytes === undefined) args = { ...args, maxBytes: CAT_PART }
-      return shownResult(name, await forwarded(name, args, cancelled))
+      return shownResult(name, await callerTool(name, given, cancelled))
     } catch (error) {
-      return { isError: true, content: [{ type: 'text' as const, text: (error as Error).message }] }
+      return toolError(error)
     }
   }
   /**
@@ -785,13 +790,15 @@ export function createMcpServer(
     const refuse = (code: number, text: string): Answer => ({ error: { code, message: text } })
     if (message.method === 'tools/call') {
       if (message.params?.name !== 'work.submit' || !offersTasks(message)) return undefined
-      const result = await callTool('work.submit', message.params.arguments ?? {}, message.params._meta)
-      const id = (result.structuredContent as { id?: unknown } | undefined)?.id
-      // A refused or failed admission is today's answer; the Work is admitted before a task is named.
-      if ('isError' in result || typeof id !== 'string') return { result }
-      const now = new Date().toISOString()
-      const record = result.structuredContent as { state?: { status?: string } }
-      return { result: { resultType: 'task', ...taskOf(id, record, now, now) } }
+      try {
+        const record = await callerTool('work.submit', message.params.arguments ?? {})
+        const task = taskFromRecord(record)
+        if (!task) return refuse(-32603, 'invalid Work record from work.submit')
+        return { result: { resultType: 'task', ...task } }
+      } catch (error) {
+        // A refused admission is a tool error, not a task.
+        return { result: toolError(error) }
+      }
     }
     if (!message.method.startsWith('tasks/')) return undefined
     if (!offersTasks(message)) return { error: tasksNotOffered(message.method) }
@@ -818,9 +825,9 @@ export function createMcpServer(
       // No answer: a JSON-RPC error, never a terminal status, so the client polls again while the Work goes on.
       return refuse(-32603, (error as Error).message)
     }
-    const events = (record as { events?: { at?: string }[] }).events ?? []
-    const state = (record as { state?: { status?: string } }).state?.status
-    const task = taskOf(taskId, record as never, events[0]?.at ?? new Date().toISOString(), events.at(-1)?.at ?? new Date().toISOString())
+    const task = taskFromRecord(record)
+    if (task?.taskId !== taskId) return refuse(-32603, `invalid Work record for ${taskId}`)
+    const state = (record as { state: { status: string } }).state.status
     return {
       result: {
         resultType: 'complete',
@@ -878,6 +885,16 @@ export function createMcpServer(
     },
     tasks,
   }
+}
+
+/** The Host supplies event times; neither replay nor a reconnect starts a new task clock. */
+function taskFromRecord(value: unknown) {
+  if (!isWorkRecord(value)) return undefined
+  const record = value as { id: string; events: { at?: string }[]; state: { status: string; awaiting?: string; reason?: string } }
+  const first = record.events[0]?.at
+  const last = record.events.at(-1)?.at
+  if (typeof first !== 'string' || typeof last !== 'string') return undefined
+  return taskOf(record.id, record, first, last)
 }
 
 /** A Work's status as the fields of a task (ADR-0037 decision 2): a running or held Work is `working`; a succeeded or failed Work is `completed`, a failed one with `isError` on its result; a cancelled Work is `cancelled`, with its reason as the `statusMessage` (changed 2026-12-10, Item mcptask-3). */

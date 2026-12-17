@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CLOCKS } from '@system/work/contract'
-import { taskOf } from '../src/mcp.ts'
+import { createMcpServer, taskOf } from '../src/mcp.ts'
 
 const at = '2026-12-15T00:00:00.000Z'
 const later = '2026-12-15T00:01:00.000Z'
@@ -46,4 +46,34 @@ test('taskproj-3: held, running and ended stay apart: running is working with no
   assert.equal(cancelled.statusMessage, 'operator stopped it')
   // The same record always gives the same Task: nothing is kept between calls.
   assert.deepEqual(project({ status: 'held', awaiting: 'publish' }), project({ status: 'held', awaiting: 'publish' }))
+})
+
+test('Tasks submit, command replay and poll use the same Work events, including the oldest event beyond the display bound', async () => {
+  const record = { id: 'work:submitted', state: { status: 'running' }, events: [{ at, detail: 'x'.repeat(40_000) }, { at: later }] }
+  const calls: string[] = []
+  const session = createMcpServer('/nonexistent', async () => ({
+    async call(method, params) {
+      calls.push(method)
+      if (method === 'work.submit') assert.equal((params as { commandId: string }).commandId, 'repeat')
+      return record
+    },
+    close() {},
+  }))
+  const _meta = { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/tasks': {} } } }
+  const submit = { name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false, commandId: 'repeat' }, _meta }
+  try {
+    for (const reply of [
+      await session.tasks({ id: 1, method: 'tools/call', params: submit }),
+      await session.tasks({ id: 2, method: 'tools/call', params: submit }),
+      await session.tasks({ id: 3, method: 'tasks/get', params: { taskId: record.id, _meta } }),
+    ]) {
+      assert.ok(reply && 'result' in reply)
+      assert.equal(reply.result.taskId, record.id)
+      assert.equal(reply.result.createdAt, at)
+      assert.equal(reply.result.lastUpdatedAt, later)
+    }
+    assert.deepEqual(calls, ['work.submit', 'work.submit', 'work.show'])
+  } finally {
+    await session.close()
+  }
 })
