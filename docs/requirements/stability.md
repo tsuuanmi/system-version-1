@@ -138,7 +138,7 @@ than a relaxed line.
 ## Counted tasks and the window
 
 - **A task is counted** only when its Task carries the Intent of the
-  qualification at admission (an Item's `(intent: ...)`, or the Intent in
+  qualification at admission (the `intent` field of an `item@1`, or the Intent in
   the Task's context). None is added after its result is known.
 - **The window starts** on the day the operator settles that Intent, which
   names the candidate release commit. It is a second Intent, not the one

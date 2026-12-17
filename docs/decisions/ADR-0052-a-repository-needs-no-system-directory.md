@@ -9,7 +9,7 @@ related: [ADR-0049, ADR-0014, ADR-0016, ADR-0027, ADR-0029, ADR-0033, ADR-0043, 
 
 # A repository needs no `.system` directory
 
-**Accepted 2026-12-16 by the operator, with Q1 (a) and Q2 as proposed; nothing is built yet.** The operator asked on 2026-12-16 to remove entirely the logic
+**Accepted 2026-12-16 by the operator, with Q1 (a) and Q2 as proposed.** See [Host commands](../architecture/host.md#commands) for the current path; decision 9 separates the transition from final removal. The operator asked on 2026-12-16 to remove entirely the logic
 that requires a repository to have `.system/`. Items already left it ([ADR-0049](ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md);
 System and DNA migrated on 2026-12-16; Item i-227 deletes `.system/items/`). The first real repository without one is
 `mtdna_raw` on Bitbucket ([ADR-0043](ADR-0043-publishing-needs-no-forge.md)). This record lists what still reads

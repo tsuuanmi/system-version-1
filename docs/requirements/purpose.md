@@ -84,14 +84,13 @@ exceptions.** The long-term form of this (versioned Intents, graphs of
 Items and Works across projects, outcome-level evidence, review at
 milestones) is the [draft Vision](vision.md), and is not implemented.
 
-**Current boundary:** Work, Artifact and verifier continuity, the step
-DAG inside one Work, Item lines with `(after:)` and `(released:)`
-dependencies, the `plan` Workflow that proposes Item lines from an Intent
-for a caller to submit, and the deterministic scheduled caller are
-implemented. System has no cross-project Intent planning and no
-Intent-level acceptance. ADR-0012 still assigns Item selection and Work
-submission to a caller; changing that authority requires a separate
-accepted decision.
+**Current boundary:** A Work pins its Workflow and verification criteria;
+Attempts exchange immutable Artifact IDs. The [plan Workflow](../../packages/workflows/plan.yaml)
+proposes `item@1` documents for a caller to submit after operator agreement.
+`system status` derives readiness from `after` and `released`. Callers,
+including the deterministic Scheduled session, select Items and submit Work
+under [ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md).
+Cross-project planning and Intent-level acceptance are not implemented.
 
 ## Fundamental purposes
 

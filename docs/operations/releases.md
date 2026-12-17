@@ -165,14 +165,14 @@ what a revert does not undo (a record schema change, above).
 
 ## Rollback
 
-`system update --to <release>` (a commit in `~/.system/releases`, or a unique prefix of one; normally the
+`system update --to <release>` (a commit in `~/.system/releases`, or a unique prefix of at least seven characters; normally the
 release before, which `ls ~/.system/releases` shows next to `current`) switches `current` to that kept release
 through the same switch, drain and `afterInstall` check as an update (the pending record, the Host asked until
-it runs it, a failed check or a Host that does not come up switches back to the release it left). It fetches,
-builds and checks nothing: a kept release passed that when it was installed. A release not in `releases/` is
+it runs it, a failed check or a Host that does not come up switches back to the release it left). It does not fetch, build or run the release check again. The target's
+readability check and `afterInstall` still apply. A release not in `releases/` is
 refused and nothing changes; the release already current is nothing to do. `packages/install/bin/upgrade-rehearsal.mjs`
 rehearses a revert to the previous release and, through that release's CLI, reads back a Work the new release wrote, and fails
-naming the Work when it cannot. A revert never touches the store.
+naming the Work when it cannot. A revert switches code, not the schema or prior records; `afterInstall` may record a new check Work.
 
 Before it switches, a revert runs the target release's own `doctor --store --json` (read-only, safe beside the
 running Host) and refuses when its `unreadable` array names a Work or Artifact a newer release wrote: it logs the

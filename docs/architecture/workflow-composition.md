@@ -2,7 +2,7 @@
 type: architecture
 status: active
 reviewed: 2026-11-30
-decided-by: [ADR-0002, ADR-0006]
+decided-by: [ADR-0002, ADR-0006, ADR-0008, ADR-0027]
 covers: [packages/work/src/workflow.ts, packages/workflows/*.yaml]
 ---
 
@@ -97,30 +97,22 @@ output that step does not declare, an accept step on a non-verify step, more
 than one accept step, and any Worker or verifier capability the **effective**
 composition does not provide.
 
-The repository's canonical files are
-[`workflows/develop.yaml`](../../packages/workflows/develop.yaml) (the default for any change
-to a repository), [`workflows/maintain.yaml`](../../packages/workflows/maintain.yaml),
-[`workflows/research.yaml`](../../packages/workflows/research.yaml) and
-[`workflows/brainstorm.yaml`](../../packages/workflows/brainstorm.yaml). They differ
-only in capabilities, output slots, instructions and verifier; Brainstorm has
-none, and gives both of its independent proposals one Role (`brainstorm.idea`,
-held by any number of Accounts); each proposal's `preferOtherProvider` names the
-other, so the two run on Accounts of two Providers while the Host has them free. [`workflows/research-lanes.yaml`](../../packages/workflows/research-lanes.yaml) runs the same question in two lanes (`research.lane`, each preferring another Provider than the other's), checks each answer, and merges them in a `research.synthesis` step that says where they differ. [`workflows/review.yaml`](../../packages/workflows/review.yaml) is one frontier `critique.synthesis` step that reads one repository or change from four angles, checks its findings against the checkout and writes the one summary; it has no Verifier. [`workflows/synthesise.yaml`](../../packages/workflows/synthesise.yaml) is one frontier `research.synthesis` step (no `web.search`) that merges the reports in the Task's context into one report, then a `citations` check. Research's `investigate` needs `web.search`, an
-[Ability](../../GLOSSARY.md) of the Claude Code and web Runtimes, not a [Role](../../GLOSSARY.md) (see
-[workflows/README.md](../../packages/workflows/README.md)). Since the B3 evaluation (RES-0008,
-[retired](../governance/retired.md)) the two proposals also take
-different stances (pragmatist and skeptic) through their step instructions;
-the one-shared-prompt variant and `review-replay.yaml` were removed on 2026-12-01.
+The [bundled Workflow catalog](../../packages/workflows/README.md#use-this-package)
+owns the list of shipped Workflows, Role and Ability requirements, and their
+inputs and outputs. The [Brainstorm composition](brainstorm-composition.md)
+describes the independent proposals and provider preference as an example.
+
 The `implement` instructions of `develop.yaml` and `maintain.yaml` also tell the Worker to run the
 repository's Preflight (`system checks preflight --base <base>`, ADR-0027 decision 4: the checks marked
 `preflight: true`, among them the docs checks) before finishing and fix the change until it passes, so
 Workflows stay generic, and to waive a
 docs finding with a `Docs-Unchanged: <path> — <reason>` git trailer of its commit (ADR-0019), not a
 waivers file.
-Compared with the earlier
-sketch, `inputs` binds Artifacts explicitly, `version` is required, and
-`approval: operator` replaces `operator-merge`, because System never merges
-(ADR-0004 decision 10).
+Compared with the earlier sketch, `inputs` binds Artifacts explicitly and
+`version` is required. `approval: operator` is a decision gate, not a merge
+command. [Integrate](../../packages/workflows/integrate.yaml) verifies the
+change against the base tip before a merge-capable publish; the accepted
+[merge policy](../decisions/ADR-0008-dev-integration-branch.md) governs the effect.
 
 The resolved spec is the validated workflow with its steps in a stable
 dependency order (file order among ready steps) and each `dependsOn` sorted
