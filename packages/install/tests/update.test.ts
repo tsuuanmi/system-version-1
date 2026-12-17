@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { test } from 'node:test'
-import { launcherText } from '../bin/service.mjs'
+import { HOME_SKILLS, launcherText } from '../bin/service.mjs'
 import { HOLD, PENDING } from '../bin/records.mjs'
 import { finishPending, hasAfterInstall, update } from '../bin/update.mjs'
 import { initInstall } from '../src/init.ts'
@@ -33,6 +33,8 @@ function machine(
     /** What `<home>/.claude/skills/item-line` is before the update: a link to this target, or a directory. */
     skillLink?: string
     skillDir?: boolean
+    /** The skills every release directory holds (`.agents/skills/<name>/SKILL.md`); all of HOME_SKILLS when not given. */
+    skills?: string[]
     /** What the target release's `doctor --store --json` prints: a report with these unreadable IDs, a text that is no JSON (an older release), or a failure to run. */
     store?: { unreadable: string[] } | 'no-json' | 'cannot-run'
   } = {},
@@ -83,6 +85,9 @@ function machine(
       (path.startsWith('/i/source/.git/worktrees/') ? !options.unregistered?.includes(path.split('/')[5]!) : false) ||
       dirs.has(path) ||
       links.has(path) ||
+      (/^\/i\/releases\/[^/]+\/\.agents\/skills\/[^/]+\/SKILL\.md$/.test(path) &&
+        dirs.has(path.slice(0, path.indexOf('/.agents/'))) &&
+        (options.skills ?? HOME_SKILLS).includes(path.split('/')[6]!)) ||
       (/^\/i\/releases\/[^/]+\/packages\/cli\/lib\/bin\.js$/.test(path) && dirs.has(path.slice(0, path.indexOf('/packages/')))),
     readlink: (path: string) => links.get(path),
     switchLink: (path: string, target: string) => {
@@ -326,6 +331,27 @@ test('the switch of current links the skill item-line into the home through curr
   assert.equal(mine.links.get(SKILL), SKILL_TARGET)
 })
 
+test('ADR-0053: an update links every skill of the release it installs into both skill directories; one that release lacks is not linked and is named', async () => {
+  const m = machine({ current: OLD })
+  assert.equal(await update(m.deps), 0)
+  for (const dir of ['/h/.claude/skills', '/h/.agents/skills']) {
+    assert.ok(m.made.includes(dir))
+    for (const name of HOME_SKILLS) assert.equal(m.links.get(`${dir}/${name}`), `/i/current/.agents/skills/${name}`)
+  }
+  const lacking = machine({ current: OLD, skills: ['item-line'] })
+  assert.equal(await update(lacking.deps), 0)
+  assert.equal(lacking.links.get('/h/.agents/skills/lean-change'), undefined)
+  assert.equal(lacking.links.get('/h/.agents/skills/item-line'), '/i/current/.agents/skills/item-line')
+  assert.ok(lacking.log.some((line) => line.includes('lean-change')))
+})
+
+test('ADR-0053: a revert to a release without a skill does not link it, and keeps the skills it has linked', async () => {
+  const m = machine({ current: SHA, releases: [SHA, OLD], skills: ['item-line'] })
+  assert.equal(await update({ ...m.deps, to: OLD }), 0)
+  assert.equal(m.links.get('/h/.claude/skills/lean-change'), undefined)
+  assert.equal(m.links.get(SKILL), SKILL_TARGET)
+})
+
 test('a revert links the skill too', async () => {
   const m = machine({ current: SHA, releases: [SHA, OLD] })
   assert.equal(await update({ ...m.deps, to: OLD }), 0)
@@ -347,6 +373,11 @@ test('skillfix-1: initInstall against a real temporary home never fails or delet
     mkdirSync(join(release, 'packages', 'cli', 'lib'), { recursive: true })
     writeFileSync(join(release, 'packages', 'cli', 'package.json'), '{"bin":{"system":"./lib/bin.js"}}')
     writeFileSync(join(release, 'packages', 'cli', 'lib', 'bin.js'), '')
+    // The release has the skills: the install links only a skill the release that becomes current has (ADR-0053).
+    for (const name of HOME_SKILLS) {
+      mkdirSync(join(release, '.agents', 'skills', name), { recursive: true })
+      writeFileSync(join(release, '.agents', 'skills', name, 'SKILL.md'), '')
+    }
     mkdirSync(join(install, 'packages', 'bundle'), { recursive: true })
     symlinkSync(`releases/old`, join(install, 'current'))
     const dshHome = join(root, 'dsh')
