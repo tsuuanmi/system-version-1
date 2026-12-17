@@ -10,6 +10,10 @@
  *   heading only a screen reader shows ("Gemini said") starts it; a fence becomes `code-block`, headed by its name in
  *   `.code-block-decoration > span` (none with `plainBlocks`); a pasted text stays text (the map pastes nothing);
  * - `tip` puts a `gem-discovery-tooltip` over a `cdk-overlay-backdrop-showing` that takes every click until it is clicked.
+ * - after a send the page opens a long-poll `GET /v1/processSession` (a WebChannel session, as the live page does) that answers
+ *   with the answer it renders in the live framing: a decimal length line, then a JSON array of entries `[aid, [payload]]`, a
+ *   payload being base64 protobuf (the answer's Markdown at `2.7.1.4.4.5.2.1`, the conversation id at `2.7.1.4.4.2.1`) or a
+ *   keep-alive; `stream` makes it differ, not decode, or not come;
  * Each send is a `POST /api/send`, counted with the model it went out under and whether the Send button was clicked.
  */
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http'
@@ -33,6 +37,29 @@ export interface GeminiOptions {
   tip?: 'shown' | 'onHover' | 'onSendHover' | 'none'
   /** The Send button does nothing when clicked (Enter still sends), so a test can tell which way a prompt went. */
   buttonDead?: boolean
+  /** The long-poll stream beside the page: carries the answer the page renders (default), a different answer, a payload that is no protobuf, or never comes. */
+  stream?: 'same' | 'differs' | 'garbled' | 'none'
+}
+
+const varint = (n: number): number[] => {
+  const out: number[] = []
+  for (; n > 127; n = Math.floor(n / 128)) out.push((n % 128) | 128)
+  return [...out, n]
+}
+/** A length-delimited field of a protobuf message. */
+const field = (number: number, data: Buffer): Buffer => Buffer.concat([Buffer.from(varint(number * 8 + 2)), Buffer.from(varint(data.length)), data])
+/** The nested messages at `path` (field numbers, outermost first) ending in the string `value`. */
+const nested = (path: number[], value: string): Buffer => path.reduceRight<Buffer>((inner, number) => field(number, inner), Buffer.from(value))
+const frame = (entries: unknown[]): string => {
+  const json = JSON.stringify(entries)
+  return `${json.length + 1}\n${json}\n`
+}
+
+/** What the live page's long-poll answers (ADR-0051, captured 2026-12-16): a keep-alive, then the answer and the conversation id as base64 protobuf. */
+export function geminiStream(answer: string, conversation: string): string {
+  const message = Buffer.concat([nested([2, 7, 1, 4, 4, 5, 2, 1], answer), nested([2, 7, 1, 4, 4, 2, 1], conversation)])
+  // The two paths share the outer messages in the live stream; the decoder reads the last value at each path.
+  return frame([[1, ['noop']]]) + frame([[2, [message.toString('base64')]]])
 }
 
 const LANDING = '<!doctype html><title>Gemini</title><main><h1>Meet Gemini</h1></main>'
@@ -40,6 +67,10 @@ const LANDING = '<!doctype html><title>Gemini</title><main><h1>Meet Gemini</h1><
 export class FakeGemini {
   readonly sent: string[] = []
   readonly models: string[] = []
+  /** The answer the next long-poll carries: the one of the last send. */
+  private streamed = ''
+  /** Long-polls answered. */
+  polls = 0
   /** Sends that were made by a click on the Send button. */
   clicks = 0
   private server: Server | undefined
@@ -60,6 +91,7 @@ export class FakeGemini {
       models: ['Fast', 'Thinking', 'Pro'],
       tip: 'none',
       buttonDead: false,
+      stream: 'same',
       ...options,
     }
   }
@@ -86,7 +118,16 @@ export class FakeGemini {
       this.models.push(model)
       if (clicked) this.clicks += 1
       const answer = typeof this.options.answer === 'function' ? this.options.answer(prompt) : this.options.answer
+      this.streamed = answer
       return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ answer }))
+    }
+    if (url.pathname === '/v1/processSession' && req.method === 'GET') {
+      this.polls += 1
+      const { stream } = this.options
+      const body =
+        stream === 'garbled' ? frame([[2, ['/////w==']]]) : geminiStream(stream === 'differs' ? this.streamed.toUpperCase() : this.streamed, 'c_fake')
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      return void res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(body)
     }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(url.pathname === '/app' ? this.page() : LANDING)
   }
@@ -172,6 +213,8 @@ async function submit(clicked) {
   $('send').disabled = true
   const res = await fetch('/api/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt, model, clicked }) })
   const { answer } = await res.json()
+  // The long-poll of the session, opened once the send is made; its body is read to the end before the answer is shown as finished.
+  const streamed = OPT.stream === 'none' ? undefined : fetch('/v1/processSession?SID=1&RID=rpc').then((r) => r.text()).catch(() => '')
   if (OPT.dropSend) return
   $('send').hidden = true
   $('stop').hidden = false
@@ -187,6 +230,7 @@ async function submit(clicked) {
     bot.querySelector('.body').textContent = words.slice(0, i).join('')
     await wait(40)
   }
+  await streamed
   bot.querySelector('.body').innerHTML = OPT.failAnswer ? '<p>I encountered an error doing what you asked. Could you try again?</p>' : render(answer)
   const actions = document.createElement('message-actions')
   actions.innerHTML = '<button type="button" aria-label="Copy"></button>'

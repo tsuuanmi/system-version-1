@@ -100,6 +100,13 @@ without a name keeps the model the Site has selected. A name the menu does not o
 as `invalid_request`, listing the names offered. A Power level that cannot be reached or read back fails the same way
 before anything is typed.
 
+What an attempt records of the model (RES-0064, option a): the executor's `tier` and `model` are the tier the step
+asked and the name the Account's `models` gives it, recorded on every attempt as a CLI Runtime records them.
+`servedModels` and the conversation's `model` are set only on an answer that came back: they hold the model the page
+showed for that request (the read-back after `selectModel`, else the one the page had selected). That is what the page
+says, not a provider's report. A failed, unsent or cancelled request records no served model (the page's reading stays in
+`web-evidence@1`); a model the page did not show is unknown, never a change of model. Nothing compares the two.
+
 A Site whose map binds no Power control has no levels: there the model is the level. An Account on it offers only the
 tiers its `models` names, and a step's tier selects that model and nothing else.
 
@@ -321,6 +328,14 @@ fake page) and on an invented hostile Site's.
 The page logic was ported from System 1 (`tsuuanmi/system`, commit `f199a277b2634f8995a499601cbf03616aa639f7`); every ported
 file starts with a line naming its source path and that commit, and the code and comments in them are System 1's. What
 was not ported, and every change since, is in git history, not here.
+
+### The answer stream (shadow)
+
+When the map has a `stream` section (Gemini's), `ask` listens, passively, to the responses its own tab receives that match
+`stream.response` (no request of its own, no token or cookie read), decodes each by the section and records in the
+evidence's `stream` key whether it was seen and decoded, the answer's length and, from the web Worker, whether its
+fenced blocks give the page read's outputs (`matched`) or what failed (`error`). It decides nothing: the answer, outputs
+and failures stay the page read's, and a missing, undecodable or different stream never changes an attempt or sends again.
 
 ### Tests
 

@@ -6,9 +6,9 @@
 # analysis answered with the Site's own error sentences (`answer.error`), and Code & complex work was not in the
 # Account's plan: choosing it opens an upgrade dialog over the page (not bound).
 # When the Site changes, edit this file, not code: .agents/skills/site-map/SKILL.md.
-schema: ui-map@1.14
+schema: ui-map@1.15
 provider: gemini-web
-uiRevision: '2026-12-06'
+uiRevision: '2026-12-17'
 locales: [en]
 
 # Every clock is generous: a wait that sees progress is not cut while it continues.
@@ -259,3 +259,14 @@ states:
   turn.running: { visible: composer.stop }
   answer.finished: { countAtLeast: { of: turn.assistant.done, as: turn.assistant } }
   answer.site-error: { visible: answer.error }
+
+# ADR-0051 (shadow): where the answer is in the stream the page receives, from one passive capture of 2026-12-16 (one prompt,
+# the operator's written consent). The answer comes on the long-poll GET of a WebChannel session on the Google API host the
+# page talks to; a frame is a decimal length line then a JSON array of entries `[aid, [payload]]`; a payload is base64
+# protobuf or a short keep-alive. Nothing decides by it yet: the page read is the answer.
+stream:
+  response: { url: '/v1/processSession', method: GET }
+  framing: length-prefixed-json
+  payload: [1, 0]
+  encoding: base64-protobuf
+  fields: { answer: '2.7.1.4.4.5.2.1', conversation: '2.7.1.4.4.2.1' }

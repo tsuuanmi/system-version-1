@@ -47,17 +47,16 @@ in the ranked list below is its own pull request, linked to pull request
    GLOSSARY except `vendor` in runtime-cli names. RES-0058's three repo-only findings are the cheapest real fixes.
 5. **No new framework, protocol or package is needed.** The ranked list is seven small changes, four repo-only.
 
-## Status by category (2026-12-15, after the round-6 merges)
+## Status by category (2026-12-15, after the round-6 merges; release row 2026-12-16)
 
 **Full MCP conformance is not claimed** while the open gaps below remain. "Verified" means unit and smoke tests in CI
-through a real Host and `system mcp` started by the tests; none of these changes has run on the operator's Host yet
-(that happens at the next dev→main release).
+through a real Host and `system mcp` started by the tests.
 
 | Category | What | Evidence |
 |---|---|---|
 | Implemented and verified in CI | dead `codexFailure`, `CliAdapter.accountId`, unread `effects`/`verifiers` services removed (#1395, merge `b188f357`); `-32021` with `data.requiredCapabilities` from the SDK error (#1396, `05d71400`); Cordis `Context` declarations instead of casts (#1397, `62954e66`); `DSH_HOME` resolved as DSH does (#1398, `2e526da1`); `work.submit`/host.md `run: false` wording (#1401, `2ce94a55`); cancelled-task lookup across a restart (#1400, `7fd548f0`); listen `taskIds` without Tasks gets `-32021` (#1402, `fc0c75e6`); a rejecting domain close is logged (#1399, `e5b078ad`); `held` Task projection test (#1403, `a1e68065`, coverage of existing behaviour); Host `stop()` never rejects, exit 1 after a failed core close, and a served Host's `close()` resolves twice and with a client connected (#1404, `30c65382`); Tasks-adapter cancellation: a per-request `AbortController` made on arrival, `work.show` reads abort, `work.submit`/`work.cancel` writes finish, no answer after a cancel, no entry left behind, a reused id keeps its own controller (#1405, `9ae062c8`) | each PR's red-first test; 8/8 CI at its final head |
-| Implemented, merge pending | a smoke flake found during round 6: `verify.test.ts` "a hung check's output tails" held the Work (exit 3) when the 8 s check also timed out on the base under CI load (12,000 tests, 6.8 s on one CPU); the fixture's base now passes at once (#1408) | the failed CI jobs on #1404 (`ef90db3a`, first run) and #1406 |
-| Implemented but not verified on a real Host | all of the above (CI and the cloud container only); the deployed Host was inspected read-only for #1395 (no out-of-repo consumer) and #1398 (`DSH_HOME` absolute or unset) | PR comments on #1395 and #1398 |
+| Implemented and verified in CI | a smoke flake found during round 6: `verify.test.ts` "a hung check's output tails" held the Work (exit 3) when the 8 s check also timed out on the base under CI load (12,000 tests, 6.8 s on one CPU); the fixture's base now passes at once (#1408, `1a338070`) | the failed CI jobs on #1404 (`ef90db3a`, first run) and #1406 |
+| Installed on the operator's Host | all of the above, in the release merged as `ccc54dff` (2026-12-16): its release check and `afterInstall` check passed on the operator's Host and the store check reads clean; that is the update's own suite, not a separate test of each change. Before it, the deployed Host was inspected read-only for #1395 (no out-of-repo consumer) and #1398 (`DSH_HOME` absolute or unset) | release PR #1430; PR comments on #1395 and #1398 |
 | Accepted but not implemented | ADR-0039 form elicitation; shipped approval paths are the terminal and the client's per-call prompt (ADR-0036), and the session's delegated decision under `approval.confirm: false` (ADR-0045) | `packages/mcp/src` has no `elicit` |
 | Deferred by policy or scope | `checkEnv` keeps zod (upstream Schemastery `dict` drops a bad key instead of refusing it); the hand-written Tasks adapter stays (SDK 2.5.0 has no 2026 Tasks runtime; MCP Tasks use the existing Work ledger, ADR-0037, no second ledger); `tasks/update` (valid while no task is `input_required`); a running-Work restart smoke (cost); ACP Antigravity spike A1 (unexecuted, needs the operator's permission and credentials) | section 2 ledger, section 3 |
 | Open protocol-conformance gaps | B2.1b task-status listens from a Tasks client are not served (clients poll); `tasks/update` answers `-32601` rather than the SHOULD `-32602` for an unknown task | section 2 ledger |

@@ -9,9 +9,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { stringify } from 'yaml'
+import { hostClient, openCurrent } from '@system/host-protocol/client'
 import { fakeAgent, systemCli } from '../support/cli.ts'
 import { withFakes } from '../support/fakes.ts'
 import { gitIn } from '../support/repo.ts'
+import { commitAndMigrate } from '../support/smoke-items.ts'
 
 const cli = systemCli('system-schedule-carry', { SYSTEM_OPERATOR_ID: 'tester' })
 const home = cli.home
@@ -40,7 +42,7 @@ const notifier = { SYSTEM_SCHEDULE_NOTIFY_COMMAND: `printf '%s\\n' "$1" >> ${sen
 const system = (args: string[], env: Record<string, string> = {}) => cli.run(args, { env: { ...notifier, ...env } })
 const lines = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean) : [])
 
-function repository(name: string, id: string, title: string): string {
+async function repository(name: string, id: string, title: string): Promise<string> {
   const dir = mkdtempSync(join(home, `${name}-`))
   const git = (...args: string[]) => gitIn(dir, args)
   git('init', '--quiet', '-b', 'dev')
@@ -60,8 +62,7 @@ function repository(name: string, id: string, title: string): string {
     }),
   )
   mkdirSync(join(dir, 'workflows'), { recursive: true })
-  git('add', '.')
-  git('commit', '--quiet', '-m', 'init')
+  await commitAndMigrate(cli, dir)
   return dir
 }
 
@@ -90,8 +91,8 @@ test("split-8: the Pass code is @system/schedule's, not the thin client's", () =
   assert.ok(!lib('cli', 'pass.js') && !lib('cli', 'carry.js') && !lib('cli', 'schedule.js'))
 })
 
-test('smoke-1: a Pass from a Schedule file runs the Item with the stub Worker and sends one line', () => {
-  const repo = repository('pass', 's-1', 'Ready item')
+test('smoke-1: a Pass from a Schedule file runs the Item with the stub Worker and sends one line', async () => {
+  const repo = await repository('pass', 's-1', 'Ready item')
   rmSync(log, { force: true })
   rmSync(sent, { force: true })
   const res = system(['items', 'carry', '--schedule', schedule('pass', repo)])
@@ -109,8 +110,8 @@ test('smoke-1: a Pass from a Schedule file runs the Item with the stub Worker an
   assert.match(sentLines[0]!, /merged 1|failed 1|held 1/)
 })
 
-test('smoke-1: --check on the healthy path is silent and exits 0', () => {
-  const repo = repository('healthy', 'h-1', 'Ready item')
+test('smoke-1: --check on the healthy path is silent and exits 0', async () => {
+  const repo = await repository('healthy', 'h-1', 'Ready item')
   rmSync(sent, { force: true })
   const res = system(['items', 'carry', '--schedule', schedule('healthy', repo), '--check'])
   assert.deepEqual({ status: res.status, stdout: res.stdout, stderr: res.stderr }, { status: 0, stdout: '', stderr: '' })
@@ -120,7 +121,7 @@ test('smoke-1: --check on the healthy path is silent and exits 0', () => {
 test('smoke-1: a Pass that only skips exits 0 and sends nothing', async () => {
   // An Item with two failed Works is skipped by the next Pass; the stub Worker fails its implement step.
   await cli.start({ env: { SYSTEM_FAKE_LOG: log, SYSTEM_FAKE_FAIL: 'implement' } })
-  const repo = repository('skip', 'k-1', 'Always fails')
+  const repo = await repository('skip', 'k-1', 'Always fails')
   const file = schedule('skip', repo)
   let res = system(['items', 'carry', '--schedule', file])
   for (let i = 0; i < 3 && !/skipping k-1/.test(res.stderr); i += 1) res = system(['items', 'carry', '--schedule', file])
@@ -134,8 +135,8 @@ test('smoke-1: a Pass that only skips exits 0 and sends nothing', async () => {
   assert.deepEqual(lines(log), [])
 })
 
-test('a Schedule file whose name has a space is refused before any Task is stored, on a Pass and on --check', () => {
-  const repo = repository('spaced', 'sp-1', 'Ready item')
+test('a Schedule file whose name has a space is refused before any Task is stored, on a Pass and on --check', async () => {
+  const repo = await repository('spaced', 'sp-1', 'Ready item')
   const file = schedule('my sched', repo)
   for (const check of [false, true]) {
     rmSync(log, { force: true })
@@ -164,7 +165,7 @@ test('--check on a Schedule that names a repository twice counts its Ready Items
   writeFileSync(patch, ACCOUNTS.replace('tokenRef: CLAUDE_CODE_OAUTH_TOKEN', 'tokenRef: UNSET_TOKEN'))
   await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
   try {
-    const repo = repository('twice', 't-1', 'Ready item')
+    const repo = await repository('twice', 't-1', 'Ready item')
     const file = join(home, 'twice.yaml')
     writeFileSync(file, `kind: items\nrepositories: [${repo}, ${repo}]\nat: daily\n`)
     rmSync(sent, { force: true })
@@ -187,12 +188,15 @@ test('a Pass whose first Item cannot be resubmitted records it failed and still 
   await cli.start({
     env: { SYSTEM_FAKE_LOG: log, SYSTEM_FAKE_HOLD_AT: 'implement', SYSTEM_FAKE_HOLD_FILE: hold, SYSTEM_FAKE_FAIL: 'implement', SYSTEM_FAKE_FAIL_TIMES: '1' },
   })
-  const repo = repository('resubmit', 'm-2', 'Second item')
+  const repo = await repository('resubmit', 'm-2', 'Second item')
   const git = (...args: string[]) => gitIn(repo, args)
   writeFileSync(join(repo, 'one.txt'), 'Anchor: here\n')
-  writeFileSync(
-    join(repo, '.system', 'items', 'm-1.yaml'),
-    stringify({
+  git('add', '.')
+  git('commit', '--quiet', '-m', 'add one.txt')
+  const host = hostClient({ open: (who, opts) => openCurrent(home, who, opts), err: () => undefined })
+  const first = (await host.call('item.new', {
+    repository: repo,
+    item: {
       id: 'm-1',
       title: 'First item',
       goal: 'Carry out m-1',
@@ -201,10 +205,9 @@ test('a Pass whose first Item cannot be resubmitted records it failed and still 
       tests: [{ path: 'tests/m-1.test.ts', name: 'm-1' }],
       entryNone: 'smoke test',
       doneWhen: [{ text: 'it passes' }],
-    }),
-  )
-  git('add', '.')
-  git('commit', '--quiet', '-m', 'add m-1')
+    } as never,
+  })) as unknown as { artifact: string }
+  await host.call('artifact.confirm', { subject: first.artifact, note: 'a fixture Item' })
   rmSync(log, { force: true })
   rmSync(sent, { force: true })
   const run = cli.runAsync(['items', 'carry', '--schedule', schedule('resubmit', repo)], { env: notifier })
@@ -227,7 +230,7 @@ test('a Pass whose first Item cannot be resubmitted records it failed and still 
 
 test('a Pass whose submit is refused leaves the Item unclaimed', { timeout: 180_000 }, async () => {
   await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
-  const repo = repository('refused', 'r-1', 'Refused submit')
+  const repo = await repository('refused', 'r-1', 'Refused submit')
   // task.new accepts the Item, but work.submit refuses a Workflow whose verifier no plugin provides, after the Pass took the Claim.
   writeFileSync(
     join(repo, 'workflows', 'develop.yaml'),
@@ -270,10 +273,10 @@ test('a Pass started while the Host drives a running Work with only its admissio
     return cli.runAsync(['work', 'submit', '--workflow', workflow, '--input', task])
   }
   // The only Account is busy on a held Worker, so the second Work waits for a slot with just its admission event.
-  const busy = submit(repository('drive-busy', 'd-0', 'Holds the Account'), 'd-0')
+  const busy = submit(await repository('drive-busy', 'd-0', 'Holds the Account'), 'd-0')
   for (let i = 0; i < 600 && lines(log).length === 0; i += 1) await new Promise((done) => setTimeout(done, 100))
   assert.equal(lines(log).length, 1, busy.stderr())
-  const repo = repository('drive', 'd-1', 'Driven by the Host')
+  const repo = await repository('drive', 'd-1', 'Driven by the Host')
   const waiting = submit(repo, 'd-1')
   let work = ''
   for (let i = 0; i < 600 && !work; i += 1) {
@@ -322,8 +325,8 @@ const killed = (child: ChildProcess) =>
 
 test('a Pass over two repositories, one of them held by another Pass, carries the free one and names the held one', { timeout: 180_000 }, async () => {
   await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
-  const held = repository('lock-held', 'l-1', 'Held repository')
-  const free = repository('lock-free', 'l-2', 'Free repository')
+  const held = await repository('lock-held', 'l-1', 'Held repository')
+  const free = await repository('lock-free', 'l-2', 'Free repository')
   const holder = await holdLock([held])
   try {
     rmSync(log, { force: true })
@@ -348,8 +351,8 @@ test('a Pass over two repositories, one of them held by another Pass, carries th
 })
 
 test('a Pass whose repositories are all held by another Pass carries nothing and exits 0', async () => {
-  const a = repository('lock-all-a', 'la-1', 'Held A')
-  const b = repository('lock-all-b', 'lb-1', 'Held B')
+  const a = await repository('lock-all-a', 'la-1', 'Held A')
+  const b = await repository('lock-all-b', 'lb-1', 'Held B')
   const holder = await holdLock([a, b])
   try {
     rmSync(log, { force: true })
@@ -367,7 +370,7 @@ test('a Pass whose repositories are all held by another Pass carries nothing and
 })
 
 test("carrying one Item while another process holds its repository's lock claims nothing and says another pass is running", async () => {
-  const repo = repository('carry-one-held', 'c-1', 'Held for carry one')
+  const repo = await repository('carry-one-held', 'c-1', 'Held for carry one')
   const holder = await holdLock([repo])
   try {
     rmSync(log, { force: true })
@@ -388,7 +391,7 @@ test("carrying one Item while another process holds its repository's lock claims
 
 test('carrying one Item with the lock free carries it and releases the lock', { timeout: 180_000 }, async () => {
   await cli.start({ env: { SYSTEM_FAKE_LOG: log } })
-  const repo = repository('carry-one-free', 'c-2', 'Free for carry one')
+  const repo = await repository('carry-one-free', 'c-2', 'Free for carry one')
   const res = system(['items', 'carry', 'c-2', '--repo', repo])
   assert.equal(res.status, 1, res.stderr)
   assert.doesNotMatch(res.stderr, /another pass is already running/)

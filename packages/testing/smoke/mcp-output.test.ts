@@ -42,6 +42,7 @@ before(async () => {
   )
   git('add', '.')
   git('commit', '--quiet', '-m', 'init')
+  cli.migrate(project)
   client = (await connectMcp({ args: [entryOf(repo), 'mcp'], env: cli.env as Record<string, string>, name: 'mcp-output' })).client
 })
 

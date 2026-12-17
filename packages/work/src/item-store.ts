@@ -4,7 +4,7 @@
  * - a row per Item, keyed `<repository identity>\n<Item ID>`, holds `{ artifact, versions }`: the current `item@1` Artifact ID, and every version
  *   (that one included), oldest first, newest last;
  * - one marker row per repository, keyed by the repository identity alone, holds `{ marker: { commit, items, at } }`. `migrate` writes it last: a
- *   repository with rows and no marker is read from `.system/items/` as before (ADR-0049 decision 6b), so an interrupted migration loses nothing.
+ *   repository with rows and no marker has no Items yet (ADR-0049 decision 6b); the files stay at its tip, so an interrupted migration loses nothing.
  *
  * The Artifact is stored before the row, and a caller holds the commit lane while it writes (6a). Nothing here reads git.
  */

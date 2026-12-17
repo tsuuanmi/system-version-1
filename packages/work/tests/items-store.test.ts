@@ -1,4 +1,4 @@
-/** itemstore (ADR-0049): the `items` table of `system_work`, its versions, the fallback to `.system/items/` and the migration marker. */
+/** itemstore (ADR-0049): the `items` table of `system_work`, its versions, the migration marker, and a repository without its marker (no Items; `.system/items/` is read only by `items migrate`). */
 import assert from 'node:assert/strict'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -169,20 +169,17 @@ test('itemstore: item.update with a stale base is refused and the row keeps the 
   }
 })
 
-test('itemstore: a migration stopped before its marker leaves the repository read from .system/items/, and a rerun completes it', async () => {
+test('itemstore: a migration stopped before its marker leaves the repository with no Items, and a rerun completes it', async () => {
   const s = setup({ 'src/a.ts': 'export const a = 1\n', '.system/items/a-1.yaml': yamlOf('a-1', 'First'), '.system/items/a-2.yaml': yamlOf('a-2', 'Second') })
   try {
     s.items.state.failMarker = true
     await assert.rejects(s.service.migrateItems(s.dir, caller), /stopped before the marker/)
     assert.equal(s.items.rows.size, 2, 'the rows are there, the marker is not')
-    // read as before: from the tip, with the same note and no store note
+    // no marker: no Items, whatever rows an interrupted run left, and the note says to migrate
     const before = await readStatus(s.dir, { items: s.store })
     assert.equal(before.source, undefined)
-    assert.deepEqual(
-      before.items.map((i) => i.id),
-      ['a-1', 'a-2'],
-    )
-    assert.equal(before.notes, undefined)
+    assert.deepEqual(before.items, [])
+    assert.match(before.notes![0]!, /system items migrate/)
     s.items.state.failMarker = false
     const done = await s.service.migrateItems(s.dir, caller)
     assert.deepEqual([done.items, done.stored, done.already], [2, 0, false], 'the rows were stored; the rerun only adds the marker')
@@ -228,6 +225,50 @@ test('itemstore: a migration interrupted at tip A and rerun at tip B, where one 
     assert.equal(after.itemFiles?.get('a-2')?.title, 'Second, changed')
     // the Artifacts written at tip A stay readable
     for (const artifact of first.values()) if (artifact) assert.ok(s.artifacts.content(artifact, 'item'), `${artifact} is still readable`)
+  } finally {
+    s.cleanup()
+  }
+})
+
+test('itemstore: item.new on a repository with neither marker nor .system/items/ writes the marker (0 Items, the tip) and stores the Item', async () => {
+  const s = setup({ 'src/a.ts': 'export const a = 1\n' })
+  try {
+    const tip = git(s.dir, 'rev-parse', 'dev')
+    assert.deepEqual((await readStatus(s.dir, { items: s.store })).items, [])
+    const made = await s.service.writeItem(s.dir, fileOf('a-1', 'First'), 'new', { caller })
+    assert.ok(made.artifact)
+    assert.deepEqual([s.store.marker(identityOf(s.dir, 'origin'))?.commit, s.store.marker(identityOf(s.dir, 'origin'))?.items], [tip, 0])
+    const status = await readStatus(s.dir, { items: s.store })
+    assert.equal(status.source, 'store')
+    assert.deepEqual(
+      status.items.map((i) => i.id),
+      ['a-1'],
+    )
+    assert.equal(git(s.dir, 'status', '--porcelain').trim(), '', 'nothing is written into the checkout')
+  } finally {
+    s.cleanup()
+  }
+})
+
+test('itemstore: item.new and item.update on a repository whose tip has .system/items/ are refused naming system items migrate, and write nothing', async () => {
+  const s = setup()
+  try {
+    for (const mode of ['new', 'update'] as const)
+      await assert.rejects(s.service.writeItem(s.dir, fileOf('a-2', 'Second'), mode, { caller }), /system items migrate/)
+    assert.equal(s.items.rows.size, 0, 'no marker and no row')
+    assert.equal(git(s.dir, 'status', '--porcelain').trim(), '')
+  } finally {
+    s.cleanup()
+  }
+})
+
+test('itemstore: items migrate of a repository whose tip has no .system/items/ writes the marker with 0 Items', async () => {
+  const s = setup({ 'src/a.ts': 'export const a = 1\n' })
+  try {
+    const done = await s.service.migrateItems(s.dir, caller)
+    assert.deepEqual([done.items, done.stored, done.already], [0, 0, false])
+    assert.equal((await readStatus(s.dir, { items: s.store })).source, 'store')
+    assert.equal((await s.service.migrateItems(s.dir, caller)).already, true)
   } finally {
     s.cleanup()
   }

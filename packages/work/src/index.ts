@@ -24,7 +24,7 @@ import { ensureOriginBranch, fetchOrigin, freshBranch, milestoneItems, snapshot 
 import { batchPattern, parseRepositoryConfig } from './repository.ts'
 import { repoRef } from './refs.ts'
 import { OperatorRecords, recordKind, registerRecordKinds } from './operator-records.ts'
-import { readStatus, type ClaimTable, type GateOptions } from './gate.ts'
+import { hasItemsDirAt, readStatus, readTipItemFiles, type ClaimTable, type GateOptions } from './gate.ts'
 import { ItemStore, itemsRowSchema, type ItemVersion, type ItemsTable } from './item-store.ts'
 import { AnchorError, WorkError } from './errors.ts'
 import { doneWhenFileTests, itemFileAnchorProblems } from './anchors.ts'
@@ -315,7 +315,8 @@ export class WorkService {
    * `item.new` and `item.update` (ADR-0033 decision 5, ADR-0049): check `file` against `itemSchema` (the caller did) and its Anchors at the tip of the
    * integration branch. For a migrated repository (its marker row exists) store it as an `item@1` Artifact and point the Item's row at it, in the commit lane
    * (`options.lane`), the Artifact first (decision 6a); `options.base`, the Artifact the caller read, must still be the row's. Nothing is written into the checkout.
-   * For a repository that is not migrated, write `.system/items/<id>.yaml` into its checkout as before; it commits and pushes nothing.
+   * A repository without its marker is migrated by its first `item.new` (0 Items, the tip) when its tip has no `.system/items/`; when it has, both calls are
+   * refused naming `system items migrate` (ADR-0049 settled 5). Nothing is written into a checkout.
    * ADR-0041: `item.new` given an Item without `id` gives it `i-<n>`, one more than the highest the repository has had (see `highestItemNumber`).
    */
   async writeItem(
@@ -339,44 +340,37 @@ export class WorkService {
     mode: 'new' | 'update',
     options: ItemWriteOptions,
   ): Promise<{ path: string; yaml: string; id: string; warnings: string[]; artifact?: string }> {
-    const status = await readStatus(repository, { fetchAfterMs: 0, ...(this.items ? { items: this.items } : {}) })
+    if (!this.items) throw new WorkError('this Host has no Item store')
+    if (!options.caller) throw new WorkError('item.new and item.update need the caller (the producer of the Artifact)')
+    const caller = options.caller
+    const lane = options.lane ?? noLane
+    let status = await readStatus(repository, { fetchAfterMs: 0, items: this.items })
     const key = identityOf(status.repository, (await repoRef(status.repository)).config.remote)
-    const stored = status.source === 'store'
+    if (status.source !== 'store') {
+      // ADR-0049 decision 7 (settled 5): the Items of a repository whose tip has `.system/items/` are imported only by `system items migrate`; a new
+      // repository is migrated, with no Items, by its first item.new.
+      const migrate = `${status.repository} is not migrated and its tip has .system/items/ (system items migrate imports those files)`
+      if (mode === 'update') throw new WorkError(`${migrate}; item.update needs its Items in the store`)
+      if (await hasItemsDirAt(status.repository, status.commit)) throw new WorkError(`${migrate}; item.new needs its Items in the store`)
+      if (options.base !== undefined) throw new WorkError('base is the Artifact of an Item in the store; this repository has none yet')
+      await lane(`items.migrate ${key}`, () => this.items!.migrate(key, new Map(), status.commit, { type: 'operator', ref: caller.operatorId }))
+      status = await readStatus(repository, { fetchAfterMs: 0, items: this.items })
+    }
     const id = given.id ?? `i-${(await this.highestItemNumber(status, key)) + 1}`
     const file = { ...given, id } as ItemFile
-    const path = `.system/items/${id}.yaml`
-    const target = join(status.repository, path)
     const n = Number(AUTO_ID.exec(id)?.[1] ?? 0)
-    const count = async () => {
-      if (mode === 'new' && !this.storage.itemIds.unreadable(key) && n > (this.storage.itemIds.get(key)?.n ?? 0)) await this.storage.itemIds.put(key, { n })
-    }
-    if (stored) {
-      const listed = status.items.some((i) => i.id === id)
-      if (mode === 'new' && listed) throw new WorkError(`Item ${id} exists already in the store; item.update replaces it`)
-      if (mode === 'update' && !listed) throw new WorkError(`Item ${id} has no version in the store; item.new makes one`)
-      const problems = await anchorProblemsAt(status.repository, status.commit, file)
-      if (problems.length) throw new AnchorError(id, problems)
-      if (!options.caller) throw new WorkError('item.new and item.update of a migrated repository need the caller (the producer of the Artifact)')
-      const caller = options.caller
-      const section = async () => {
-        const done = await this.items!.store(key, file, { type: 'operator', ref: caller.operatorId }, mode, options.base)
-        await count()
-        return done
-      }
-      const done = await (options.lane ?? noLane)(`item.${mode} ${id}`, section)
-      return { path: `store:${id}`, yaml: stringifyYaml(file), id, warnings: this.overlapWarnings(status, file), artifact: done.artifact }
-    }
-    if (options.base !== undefined) throw new WorkError('base is the Artifact of an Item in the store; this repository is not migrated (system items migrate)')
     const listed = status.items.some((i) => i.id === id)
-    if (mode === 'new' && (listed || existsSync(target))) throw new WorkError(`Item ${id} exists already (${path} on ${status.ref}); item.update replaces it`)
-    if (mode === 'update' && !status.itemFiles?.has(id) && !existsSync(target)) throw new WorkError(`Item ${id} has no file ${path}; item.new makes one`)
+    if (mode === 'new' && listed) throw new WorkError(`Item ${id} exists already in the store; item.update replaces it`)
+    if (mode === 'update' && !listed) throw new WorkError(`Item ${id} has no version in the store; item.new makes one`)
     const problems = await anchorProblemsAt(status.repository, status.commit, file)
     if (problems.length) throw new AnchorError(id, problems)
-    const yaml = stringifyYaml(file)
-    await mkdir(dirname(target), { recursive: true })
-    await writeFile(target, yaml)
-    await count()
-    return { path, yaml, id, warnings: this.overlapWarnings(status, file) }
+    const section = async () => {
+      const done = await this.items!.store(key, file, { type: 'operator', ref: caller.operatorId }, mode, options.base)
+      if (mode === 'new' && !this.storage.itemIds.unreadable(key) && n > (this.storage.itemIds.get(key)?.n ?? 0)) await this.storage.itemIds.put(key, { n })
+      return done
+    }
+    const done = await lane(`item.${mode} ${id}`, section)
+    return { path: `store:${id}`, yaml: stringifyYaml(file), id, warnings: this.overlapWarnings(status, file), artifact: done.artifact }
   }
 
   /**
@@ -390,12 +384,10 @@ export class WorkService {
   ): Promise<{ repository: string; commit: string; items: number; stored: number; already: boolean }> {
     if (!this.items) throw new WorkError('this Host has no Item store')
     const status = await readStatus(repository, { fetchAfterMs: 0 })
-    if (status.missing) throw new WorkError(`${status.problems[0]?.split(';')[0]}; nothing to migrate`)
-    if (status.fileProblems?.length) throw new WorkError(`${status.fileProblems.join('; ')}; fix or remove the files first, nothing is migrated`)
+    const read = await readTipItemFiles(status.repository, status.commit)
+    if (read.fileProblems.length) throw new WorkError(`${read.fileProblems.join('; ')}; fix or remove the files first, nothing is migrated`)
     const key = identityOf(status.repository, (await repoRef(status.repository)).config.remote)
-    const done = await lane(`items.migrate ${key}`, () =>
-      this.items!.migrate(key, status.itemFiles ?? new Map(), status.commit, { type: 'operator', ref: caller.operatorId }),
-    )
+    const done = await lane(`items.migrate ${key}`, () => this.items!.migrate(key, read.itemFiles, status.commit, { type: 'operator', ref: caller.operatorId }))
     return { repository: status.repository, ...done }
   }
 
@@ -419,29 +411,15 @@ export class WorkService {
 
   /**
    * i-2: one warning for each other not-done Item whose `files` share a path with `file` (after normalising `./`) and that neither comes
-   * before nor after it through `after`. Items are the tip's Item files, replaced by the checkout's file of the same ID, and a file only in the checkout.
+   * before nor after it through `after`. Items are the store's current versions.
    */
   private overlapWarnings(status: Awaited<ReturnType<typeof readStatus>>, file: ItemFile): string[] {
     const known = new Map<string, ItemFile>(status.itemFiles ?? [])
-    const stored = status.source === 'store'
     // done as `status` derives it (a merged Work, Satisfied, no change, or the hand mark), from the same function
     const records = [...this.storage.table.keys()].flatMap((key) => this.storage.table.get(key) ?? [])
     const works = statusContext(status, records).works
     const doneIds = new Set(status.items.filter((i) => isDone(i, works({ id: i.id, repository: status.repository }))).map((i) => i.id))
     for (const id of doneIds) known.delete(id)
-    const dir = join(status.repository, '.system', 'items')
-    // a migrated repository's checkout is never read (ADR-0049)
-    if (!stored && existsSync(dir))
-      for (const name of readdirSync(dir).filter((f) => f.endsWith('.yaml'))) {
-        const id = name.slice(0, -'.yaml'.length)
-        if (doneIds.has(id)) continue
-        try {
-          const parsed = itemSchema.safeParse(parseYaml(readFileSync(join(dir, name), 'utf8')))
-          if (parsed.success && parsed.data.id === id) known.set(id, parsed.data)
-        } catch {
-          // an unreadable file names no files
-        }
-      }
     known.set(file.id, file)
     const afters = (id: string) => known.get(id)?.after ?? status.items.find((i) => i.id === id)?.after ?? []
     const reaches = (from: string, to: string): boolean => {
@@ -539,15 +517,14 @@ export class WorkService {
     const repo = repository ? await repoRef(repository) : undefined
     if (item) {
       // Every Worker is told the Item's line, so an Item without one is refused here.
-      if (!repository) throw new WorkError(`Item ${item} needs a repository: its file is read from .system/items/ of its integration branch`)
+      if (!repository) throw new WorkError(`Item ${item} needs a repository: its Items are in the Host's store`)
       // carrybase-3: a fresh read (the Gate's reuse of a fetch would start the Item without another Item's merge); line and base stay one commit.
       const status = await readStatus(repository, { fetchAfterMs: 0, ...(this.items ? { items: this.items } : {}) })
-      if (status.missing) throw new WorkError(`${status.problems[0]}`)
       const line = status.items.find((i) => i.id === item)
       const itemFile = status.itemFiles?.get(item)
       const storedArtifact = status.itemArtifacts?.get(item)
-      if (!line || !itemFile)
-        throw new WorkError(`Item ${item} has no file .system/items/${item}.yaml on ${status.ref} of ${status.repository}; add the file first`)
+      if (!line || !itemFile || !storedArtifact)
+        throw new WorkError(`Item ${item} has no version in the Host's store for ${status.repository}; item.new makes one`)
       if (line.branch !== undefined) {
         const { batchPrefix } = repo!.config
         // ckt-7: the Item's Work takes its base from, and merges into, a Batch branch of the remote, made from its integration branch when missing.
@@ -582,22 +559,9 @@ export class WorkService {
         intent = found[0]
       }
       if (line.after?.length) carried = this.afterResults(status.items, line.after, status.repository)
-      {
-        // ADR-0033 decision 6: the Task of a file Item carries its `item@1` Artifact (at the commit it was read at) and its YAML in instructions.
-        // ADR-0049: for a migrated repository the Task carries the Artifact the Item's row points at (its base is still the integration tip).
-        itemArtifact =
-          storedArtifact ??
-          (
-            await this.artifacts.put({
-              ...ITEM_KIND,
-              content: itemFile,
-              ...(status.commit ? { subject: { type: 'git-commit', ref: status.commit } } : {}),
-              classification: 'local-private',
-              producer,
-            })
-          ).id
-        instructions = `Carry out Item ${item} (${storedArtifact ? `of the Host's store, ${storedArtifact}` : `.system/items/${item}.yaml`}):\n\n${stringifyYaml(itemFile).trimEnd()}`
-      }
+      // ADR-0033 decision 6, ADR-0049: the Task of an Item carries the Artifact the Item's row points at (its base is still the integration tip) and its YAML in instructions.
+      itemArtifact = storedArtifact
+      instructions = `Carry out Item ${item} (of the Host's store, ${storedArtifact}):\n\n${stringifyYaml(itemFile).trimEnd()}`
       if (carried.length) {
         // i-13: one line for each such Item, so the Worker knows which report belongs to which Item; the Artifacts join `context` below.
         const lines = carried.map((c) => `Item ${c.id} (${c.title}) results: ${c.results.map(([name, id]) => `${name}: ${id}`).join(', ')}`)

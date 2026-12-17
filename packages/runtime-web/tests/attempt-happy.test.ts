@@ -30,7 +30,8 @@ test('one prompt is sent in a temporary chat in Chat mode, each labelled block f
   assert.equal(fake.sent[0]!.temporary, true)
   assert.equal(fake.sent[0]!.mode, 'chat', 'the page started on Work: the driver switched it before anything was typed')
   assert.match(fake.sent[0]!.prompt, /a short note/)
-  assert.deepEqual(result.executor, { ref: 'web/chatgpt/1', account: 'chatgpt/1', command: CHROME, version: 'fake' })
+  // No model asked: none is recorded as asked; the model the page showed is (RES-0064 option a).
+  assert.deepEqual(result.executor, { ref: 'web/chatgpt/1', account: 'chatgpt/1', command: CHROME, version: 'fake', servedModels: ['Latest'] })
   assert.equal(result.usage, undefined, 'the web UI shows no token counts')
   assert.deepEqual(Object.keys(result.partial ?? {}).sort(), ['conversation', 'evidence'])
   const evidence = await evidenceOf(artifacts, result)
@@ -121,6 +122,7 @@ test('a stream error shown after the prompt with no answer turn fails the attemp
   assert.equal(evidence.waitEnded, 'site error')
   assert.equal(fake.retryClicks, 0, 'Retry is never clicked')
   assert.equal(fake.sent.length, 1)
+  assert.equal(result.executor?.servedModels, undefined, 'sent but not answered: no model is recorded as served')
 })
 
 test('login imports cookies into the profile, checks the signed-in state and never prints a value', { skip, timeout: 60_000 }, async () => {

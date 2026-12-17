@@ -982,7 +982,7 @@ test('i-13: an after-Item done by a merge adds nothing, a given Artifact is not 
   const { Artifacts } = await import('@system/artifacts')
   const { memoryBlobStore, memoryRecordTable } = await import('../../testing/support/memory.ts')
   const { makeRepo } = await import('../../testing/support/repo.ts')
-  const { WorkService } = await import('../src/index.ts')
+  const { itemService } = await import('./stored-items.ts')
   const { readStatus } = await import('../src/gate.ts')
   const { GIT_TREE_KIND, TASK_KIND, gitTreeSchema, taskSchema } = await import('../src/kinds.ts')
   const { ITEM_KIND, itemSchema } = await import('../src/item.ts')
@@ -1059,7 +1059,8 @@ test('i-13: an after-Item done by a merge adds nothing, a given Artifact is not 
     effectless('work:r2', 'r-2', { 'investigate.report': c })
     records.set('work:m1', mergedWork('work:m1', { item: { id: 'm-1', repository } }))
     const table = { keys: () => records.keys(), get: (k: string) => records.get(k) }
-    const work = new WorkService(undefined as never, artifacts, { table } as never)
+    const { service: work, migrate } = itemService(artifacts, table)
+    await migrate(local)
     const content = (id: string) => (artifacts.get(id) as { envelope: { content: { instructions: string; context?: string[] } } }).envelope.content
     const who = { type: 'human', operatorId: 'tan' } as const
     // The Item's own item@1 Artifact is in every Task's context (itemf-3); these assertions are about the results added.
@@ -1068,7 +1069,7 @@ test('i-13: an after-Item done by a merge adds nothing, a given Artifact is not 
     // (1), (3): m-1 (a merge) adds nothing and has no line; the Artifact c the caller gave is not added twice.
     const top = content((await work.newTask('x', local, 'origin/dev', who, [c], 't-1')).task)
     assert.deepEqual(withoutItem(top.context), [c])
-    assert.match(top.instructions, /^Carry out Item t-1 \(\.system\/items\/t-1\.yaml\):\n/)
+    assert.match(top.instructions, /^Carry out Item t-1 \(of the Host's store, sha256:[0-9a-f]{64}\):\n/)
     assert.ok(
       top.instructions.endsWith(`\n\nResults of the Items this one comes after:\nItem r-2 (Second report) results: investigate.report: ${c}`),
       top.instructions,

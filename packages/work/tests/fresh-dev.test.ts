@@ -7,6 +7,7 @@ import { Artifacts } from '@system/artifacts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
 import { memoryBlobStore, memoryRecordTable } from '../../testing/support/memory.ts'
 import { readStatus } from '../src/gate.ts'
+import { itemService } from './stored-items.ts'
 import { WorkService } from '../src/index.ts'
 import { ITEM_KIND, itemSchema } from '../src/item.ts'
 import { GIT_TREE_KIND, TASK_KIND, gitTreeSchema, taskSchema } from '../src/kinds.ts'
@@ -28,6 +29,18 @@ const itemFile = (id: string, title: string, branch?: string): Record<string, st
     ...(branch ? [`branch: ${branch}`] : []),
     '',
   ].join('\n'),
+})
+/** The Item `id` as `item.new` takes it. */
+const newItemFile = (id: string, title: string, branch?: string) => ({
+  id,
+  title,
+  goal: `Carry out ${id}`,
+  anchors: [{ path: 'src/a.ts', excerpt: 'export const a = 1' }],
+  files: [],
+  tests: [],
+  entryNone: 'unit only',
+  doneWhen: [],
+  ...(branch ? { branch } : {}),
 })
 const ITEMS_V1 = { 'src/a.ts': 'export const a = 1\n', ...itemFile('a-1', 'First') }
 const ITEMS_V2 = { ...ITEMS_V1, ...itemFile('a-2', 'Second') }
@@ -108,28 +121,17 @@ test('task.new in a repository with no origin is as before', async () => {
 test('status shows a commit that landed on the origin after the fetch, and fetches again only when the last fetch is old', async () => {
   const s = setup()
   try {
-    s.land()
+    const first1 = s.land()
     const first = await readStatus(s.local)
-    assert.deepEqual(
-      first.items.map((i) => i.id),
-      ['a-1', 'a-2'],
-    )
+    assert.equal(first.commit, first1)
     assert.match(first.note, /^read origin\/dev \(.*fetched/)
     assert.doesNotMatch(first.note, /not fetched/)
 
     const landed = s.land({ ...ITEMS_V2, ...itemFile('a-3', 'Third') })
     const recent = await readStatus(s.local)
-    assert.deepEqual(
-      recent.items.map((i) => i.id),
-      ['a-1', 'a-2'],
-      'a fetch a moment ago is not repeated',
-    )
+    assert.equal(recent.commit, first1, 'a fetch a moment ago is not repeated')
     const old = await readStatus(s.local, { fetchAfterMs: 0 })
     assert.equal(old.commit, landed)
-    assert.deepEqual(
-      old.items.map((i) => i.id),
-      ['a-1', 'a-2', 'a-3'],
-    )
   } finally {
     s.cleanup()
   }
@@ -234,14 +236,11 @@ test('task.new with origin/dev goes on with a note when the fetch fails', async 
 test('ckt-7: task.new for an Item with (branch: m/<name>) creates the branch from origin/dev when it is missing, takes the base from it and records it in the Task', async () => {
   const s = setup()
   try {
-    s.land(itemFile('a-1', 'First', 'm/demo'))
-    const artifacts = new Artifacts(memoryRecordTable(), memoryBlobStore())
-    artifacts.registerKind({ ...TASK_KIND, content: taskSchema })
-    artifacts.registerKind({ ...GIT_TREE_KIND, content: gitTreeSchema })
-    artifacts.registerKind({ ...ITEM_KIND, content: itemSchema })
-    const work = new WorkService(undefined as never, artifacts, undefined as never)
+    const { service: work, artifacts, migrate, newItem } = itemService()
+    await migrate(s.local)
+    await newItem(s.local, newItemFile('a-8', 'Eighth', 'm/demo'))
     const dev = git(s.origin, 'rev-parse', 'dev')
-    const made = await work.newTask('x', s.local, 'origin/dev', caller, [], 'a-1')
+    const made = await work.newTask('x', s.local, 'origin/dev', caller, [], 'a-8')
     assert.equal(git(s.origin, 'rev-parse', 'refs/heads/m/demo'), dev, 'created from dev on the origin')
     const task = (artifacts.get(made.task) as { envelope: { content: { branch?: string } } }).envelope.content
     assert.equal(task.branch, 'm/demo')
@@ -253,7 +252,7 @@ test('ckt-7: task.new for an Item with (branch: m/<name>) creates the branch fro
     git(s.other, 'add', '.')
     git(s.other, 'commit', '-qm', 'on demo')
     git(s.other, 'push', '-q', 'origin', 'm/demo')
-    const again = await work.newTask('x', s.local, 'origin/dev', caller, [], 'a-1')
+    const again = await work.newTask('x', s.local, 'origin/dev', caller, [], 'a-8')
     assert.equal((artifacts.get(again.base!) as { envelope: { content: { commit: string } } }).envelope.content.commit, git(s.other, 'rev-parse', 'HEAD'))
     assert.equal(git(s.origin, 'rev-parse', 'refs/heads/dev'), dev)
   } finally {
@@ -264,14 +263,16 @@ test('ckt-7: task.new for an Item with (branch: m/<name>) creates the branch fro
 test('tmo-2: task.new creates a Batch branch on an origin whose push takes 7 s (every git call has its own bound; none shares one budget of a few seconds)', async () => {
   const s = setup()
   try {
-    s.land(itemFile('a-1', 'First', 'm/demo'))
+    const { service: work, migrate, newItem } = itemService()
+    await migrate(s.local)
+    await newItem(s.local, newItemFile('a-8', 'Eighth', 'm/demo'))
     // git's template may be hidden (the Sandbox hides the home of a git built there), so hooks/ is made here.
     mkdirSync(join(s.origin, 'hooks'), { recursive: true })
     const hook = join(s.origin, 'hooks', 'pre-receive')
     writeFileSync(hook, '#!/bin/sh\nsleep 7\n')
     chmodSync(hook, 0o755)
     const dev = git(s.origin, 'rev-parse', 'dev')
-    const made = await service().newTask('x', s.local, 'origin/dev', caller, [], 'a-1')
+    const made = await work.newTask('x', s.local, 'origin/dev', caller, [], 'a-8')
     assert.equal(git(s.origin, 'rev-parse', 'refs/heads/m/demo'), dev, 'created from dev on the origin')
     assert.equal(made.note, undefined)
   } finally {
@@ -282,13 +283,10 @@ test('tmo-2: task.new creates a Batch branch on an origin whose push takes 7 s (
 test("tmo-2: task.new waits for a slow fetch and takes the origin's new tip", async () => {
   const s = setup()
   try {
-    s.land(itemFile('a-1', 'First', 'm/demo'))
-    const artifacts = new Artifacts(memoryRecordTable(), memoryBlobStore())
-    artifacts.registerKind({ ...TASK_KIND, content: taskSchema })
-    artifacts.registerKind({ ...GIT_TREE_KIND, content: gitTreeSchema })
-    artifacts.registerKind({ ...ITEM_KIND, content: itemSchema })
-    const work = new WorkService(undefined as never, artifacts, undefined as never)
-    await work.newTask('x', s.local, 'origin/dev', caller, [], 'a-1') // creates m/demo; the clone has fetched it just now
+    const { service: work, artifacts, migrate, newItem } = itemService()
+    await migrate(s.local)
+    await newItem(s.local, newItemFile('a-8', 'Eighth', 'm/demo'))
+    await work.newTask('x', s.local, 'origin/dev', caller, [], 'a-8') // creates m/demo; the clone has fetched it just now
     git(s.other, 'fetch', '-q', 'origin')
     git(s.other, 'switch', '-q', '-c', 'm/demo', 'origin/m/demo')
     writeFileSync(join(s.other, 'f.txt'), 'x')
@@ -300,7 +298,7 @@ test("tmo-2: task.new waits for a slow fetch and takes the origin's new tip", as
     writeFileSync(slow, '#!/bin/sh\nsleep 4\nexec git-upload-pack "$@"\n')
     chmodSync(slow, 0o755)
     git(s.local, 'config', 'remote.origin.uploadpack', slow)
-    const made = await work.newTask('x', s.local, 'origin/dev', caller, [], 'a-1')
+    const made = await work.newTask('x', s.local, 'origin/dev', caller, [], 'a-8')
     assert.equal((artifacts.get(made.base!) as { envelope: { content: { commit: string } } }).envelope.content.commit, tip)
     assert.equal(made.note, undefined)
   } finally {
@@ -311,15 +309,10 @@ test("tmo-2: task.new waits for a slow fetch and takes the origin's new tip", as
 test('ckt-7: task.new refuses an Item whose (branch: ) is not m/<name>, and creates nothing', async () => {
   const s = setup()
   try {
-    s.land(itemFile('a-1', 'First', 'main'))
-    const artifacts = new Artifacts(memoryRecordTable(), memoryBlobStore())
-    artifacts.registerKind({ ...TASK_KIND, content: taskSchema })
-    artifacts.registerKind({ ...GIT_TREE_KIND, content: gitTreeSchema })
-    artifacts.registerKind({ ...ITEM_KIND, content: itemSchema })
-    await assert.rejects(
-      new WorkService(undefined as never, artifacts, undefined as never).newTask('x', s.local, 'origin/dev', caller, [], 'a-1'),
-      /branch: main.*other than m\/<name>/,
-    )
+    const { service, migrate, newItem } = itemService()
+    await migrate(s.local)
+    await newItem(s.local, newItemFile('a-8', 'Eighth', 'main'))
+    await assert.rejects(service.newTask('x', s.local, 'origin/dev', caller, [], 'a-8'), /branch: main.*other than m\/<name>/)
   } finally {
     s.cleanup()
   }
@@ -329,12 +322,10 @@ test('carrybase-1: task.new with an Item and no ref starts from the remote integ
   const s = setup()
   try {
     const stale = git(s.local, 'rev-parse', 'HEAD')
+    const { service: svc, artifacts, migrate, newItem } = itemService()
+    await migrate(s.local)
     const landed = s.land()
-    const artifacts = new Artifacts(memoryRecordTable(), memoryBlobStore())
-    artifacts.registerKind({ ...TASK_KIND, content: taskSchema })
-    artifacts.registerKind({ ...GIT_TREE_KIND, content: gitTreeSchema })
-    artifacts.registerKind({ ...ITEM_KIND, content: itemSchema })
-    const svc = new WorkService(undefined as never, artifacts, undefined as never)
+    await newItem(s.local, newItemFile('a-2', 'Second'))
     const commitOf = (id: string) => (artifacts.get(id) as { envelope: { content: { commit: string } } }).envelope.content.commit
     // a-2 has a line only on the remote tip: the checkout's HEAD would refuse it.
     assert.equal(commitOf((await svc.newTask('x', s.local, undefined, caller, [], 'a-2')).base!), landed)
@@ -348,23 +339,21 @@ test('carrybase-1: task.new with an Item and no ref starts from the remote integ
 })
 
 function carrySvc() {
-  const artifacts = new Artifacts(memoryRecordTable(), memoryBlobStore())
-  artifacts.registerKind({ ...TASK_KIND, content: taskSchema })
-  artifacts.registerKind({ ...GIT_TREE_KIND, content: gitTreeSchema })
-  artifacts.registerKind({ ...ITEM_KIND, content: itemSchema })
-  const svc = new WorkService(undefined as never, artifacts, undefined as never)
+  const { service: svc, artifacts, migrate, newItem } = itemService()
   const commitOf = (id: string) => (artifacts.get(id) as { envelope: { content: { commit: string } } }).envelope.content.commit
-  return { svc, commitOf }
+  return { svc, commitOf, migrate, newItem }
 }
 
 test('carrybase-3: task.new with an Item and no ref reads fresh: a remote tip that moved after a readStatus is the base, and the note is that read', async () => {
   const s = setup()
   try {
-    const { svc, commitOf } = carrySvc()
+    const { svc, commitOf, migrate, newItem } = carrySvc()
     const atRead = s.land()
+    await migrate(s.local)
+    await newItem(s.local, newItemFile('a-3', 'Third'))
     const read = await readStatus(s.local)
     assert.equal(read.commit, atRead)
-    const moved = s.land({ ...ITEMS_V2, ...itemFile('a-3', 'Third') })
+    const moved = s.land({ ...ITEMS_V2, ...itemFile('a-4', 'Fourth') })
     assert.notEqual(moved, atRead)
     const made = await svc.newTask('x', s.local, undefined, caller, [], 'a-3')
     assert.equal(commitOf(made.base!), moved)
@@ -377,7 +366,8 @@ test('carrybase-3: task.new with an Item and no ref reads fresh: a remote tip th
 test('carrybase-2: task.new with an Item in a repository with no remote keeps its integration branch commit as base', async () => {
   const noRemote = makeRepo({ branch: 'dev', files: ITEMS_V1 })
   try {
-    const { svc, commitOf } = carrySvc()
+    const { svc, commitOf, migrate } = carrySvc()
+    await migrate(noRemote.dir)
     const localDev = git(noRemote.dir, 'rev-parse', 'dev')
     const localMade = await svc.newTask('x', noRemote.dir, undefined, caller, [], 'a-1')
     assert.equal(commitOf(localMade.base!), localDev)
@@ -390,9 +380,11 @@ test('carrybase-2: task.new with an Item in a repository with no remote keeps it
 test('carrybase-2: task.new with an Item on a Batch branch and no ref keeps the Batch branch tip as base', async () => {
   const batch = setup()
   try {
-    const { svc, commitOf } = carrySvc()
-    const batchDev = batch.land(itemFile('a-1', 'First', 'm/demo'))
-    await svc.newTask('x', batch.local, undefined, caller, [], 'a-1')
+    const { svc, commitOf, migrate, newItem } = carrySvc()
+    await migrate(batch.local)
+    await newItem(batch.local, newItemFile('a-8', 'Eighth', 'm/demo'))
+    const batchDev = git(batch.origin, 'rev-parse', 'dev')
+    await svc.newTask('x', batch.local, undefined, caller, [], 'a-8')
     git(batch.other, 'fetch', '-q', 'origin')
     git(batch.other, 'switch', '-q', '-c', 'm/demo', 'origin/m/demo')
     writeFileSync(join(batch.other, 'f.txt'), 'x')
@@ -401,7 +393,7 @@ test('carrybase-2: task.new with an Item on a Batch branch and no ref keeps the 
     git(batch.other, 'push', '-q', 'origin', 'm/demo')
     const onBatch = git(batch.other, 'rev-parse', 'HEAD')
     assert.notEqual(onBatch, batchDev)
-    const batchMade = await svc.newTask('x', batch.local, undefined, caller, [], 'a-1')
+    const batchMade = await svc.newTask('x', batch.local, undefined, caller, [], 'a-8')
     assert.equal(commitOf(batchMade.base!), onBatch)
   } finally {
     batch.cleanup()

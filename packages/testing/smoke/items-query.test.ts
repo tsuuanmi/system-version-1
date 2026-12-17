@@ -53,8 +53,6 @@ const file = (id: string, excerpt: string) =>
 
 before(async () => {
   assert.equal(cli.run(['init']).status, 0)
-  await cli.start()
-  await cli.stop()
   project = realpathSync(mkdtempSync(join(home, 'repo-')))
   const git = (...args: string[]) => gitIn(project, args)
   git('init', '--quiet', '-b', 'dev')
@@ -64,7 +62,10 @@ before(async () => {
   writeFileSync(join(project, '.system', 'items', 'q-2.yaml'), file('q-2', 'second line'))
   git('add', '.')
   git('commit', '--quiet', '-m', 'items')
-  // q-1 has a Work that succeeded (merged); q-2's Anchor is changed on dev afterwards.
+  // The operator migrates the repository (ADR-0049); q-1 has a Work that succeeded (merged); q-2's Anchor is changed on dev afterwards.
+  await cli.start()
+  cli.migrate(project)
+  await cli.stop()
   const db = new DatabaseSync(join(home, 'system', 'state.sqlite'))
   const work = mergedWork('work:q1', { item: { id: 'q-1', repository: project } })
   db.prepare('INSERT OR REPLACE INTO u_system_work_work (key, value) VALUES (?, ?)').run(work.id, JSON.stringify(work))
@@ -119,21 +120,25 @@ test('through a real Host, status flags the todo Item whose Anchor no longer hol
   writeFileSync(join(other, '.system', 'items', 'h-2.yaml'), file('h-2', 'gone line'))
   git('add', '.')
   git('commit', '--quiet', '-m', 'items')
+  cli.migrate(other)
   const status = cli.run(['status', '--repo', other])
   assert.match(status.stdout, /h-2.*todo.*stale.*gone line/)
   assert.doesNotMatch(status.stdout, /h-1.*stale/)
 })
 
-test('through a real Host, status lists every Item file and names the one that is not YAML, read in one batch', () => {
+test('through a real Host, status lists every Item of the store and names a file at the tip that is not YAML', () => {
   const other = realpathSync(mkdtempSync(join(home, 'repo-')))
   const git = (...args: string[]) => gitIn(other, args)
   git('init', '--quiet', '-b', 'dev')
   writeFileSync(join(other, 'README.md'), 'hello world\nsecond line\n')
   mkdirSync(join(other, '.system', 'items'), { recursive: true })
   for (const id of ['b-1', 'b-2', 'b-3']) writeFileSync(join(other, '.system', 'items', `${id}.yaml`), file(id, 'hello world'))
-  writeFileSync(join(other, '.system', 'items', 'bad-1.yaml'), 'id: bad-1\ntitle: [unclosed\n')
   git('add', '.')
   git('commit', '--quiet', '-m', 'items')
+  cli.migrate(other)
+  writeFileSync(join(other, '.system', 'items', 'bad-1.yaml'), 'id: bad-1\ntitle: [unclosed\n')
+  git('add', '.')
+  git('commit', '--quiet', '-m', 'a file that is not YAML')
   const status = cli.run(['status', '--repo', other])
   for (const id of ['b-1', 'b-2', 'b-3']) assert.match(status.stdout + status.stderr, new RegExp(id))
   assert.match(status.stdout + status.stderr, /\.system\/items\/bad-1\.yaml/)
@@ -214,6 +219,7 @@ test('through a real Host, status flags stale the Item that task.new refuses for
   git('commit', '--quiet', '-m', 'items')
   git('rm', '--quiet', 'old.ts')
   git('commit', '--quiet', '-m', 'delete old.ts')
+  cli.migrate(other)
   const status = cli.run(['status', '--repo', other])
   assert.match(status.stdout, /g-1.*todo.*stale.*path `old\.ts` is missing/)
   const queried = await (async () => {

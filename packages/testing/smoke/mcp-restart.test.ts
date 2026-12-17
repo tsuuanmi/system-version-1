@@ -55,6 +55,7 @@ test('status and work.submit succeed at the first call after a Host restart, and
   )
   git('add', '.')
   git('commit', '-qm', 'status')
+  cli.migrate(project)
 
   await tool('status', { repository: project, state: 'todo' })
   const { task } = await tool('task.new', { instructions: 'Carry out Item n-1', repository: project, ref: 'dev', item: 'n-1' })

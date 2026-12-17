@@ -37,14 +37,12 @@ The client loads `system items` and the Schedule commands as an extension from t
 ## The status of a project
 
 A repository lists its planned work as one Item each, with an id such
-as `df-3`, stored in the Host (`item_new`; an `item@1` Artifact per version, ADR-0049; a repository not yet migrated keeps `.system/items/<id>.yaml` files) (Item and Blocked: [GLOSSARY](../../GLOSSARY.md)); `STATUS.md` is never read to decide
+as `df-3`, stored in the Host (`item_new`, read with `items_show`; an `item@1` Artifact per version, ADR-0049; a repository with `.system/items/<id>.yaml` files is imported by `system items migrate`, and a new one is migrated by its first `item_new`) (Item and Blocked: [GLOSSARY](../../GLOSSARY.md)); `STATUS.md` is never read to decide
 a live Item, whatever it holds. Live reads (`status`, `status.items`, `workers.list`, `task new`, `item.claim`, work
-admission, Pass and `bootstrap check`) take the Items from the tip of the integration branch. A
-directory absent at that tip is a missing list with one problem naming `.system/items/` and the ref
-read, and every entry refuses with that one problem (`force` goes past a gate refusal, never past
-a broken Anchor). A tracked `.system/items/.gitkeep` with no YAML is a valid empty list; a merely untracked
-empty directory is absent at the tip. `item.new` creates the first real file in a repository
-with no directory. A stored Task or Work keeps working from its own record and Artifacts, never from
+admission, Pass and `bootstrap check`) take the Items from the Host's store only; a repository that is not migrated has none, and when its tip still has
+`.system/items/`, `status` says in one note that they are not read until `system items migrate` (`force` goes past a gate
+refusal, never past a broken Anchor). `item.new` on a repository with no `.system/items/` migrates it (0 Items) and stores the
+first Item, and is refused naming `system items migrate` when the directory is there. A stored Task or Work keeps working from its own record and Artifacts, never from
 today's Item file or `STATUS.md`. The text below describes the markers of the Item
 list; a file Item holds them as `after`, `released`, `intent`, `workflow` and `branch` fields. A file that
 does not parse is skipped and reported by `system status` as a `note:`. `after` makes the Item Blocked until each named Item is done;
@@ -62,7 +60,7 @@ one stored `intent@1`). For an Item that comes after Items done by a Work that m
 the Item's Work take its base from and merge into that Batch branch instead of `dev`:
 `task new --item` creates the branch from `origin/dev` when the origin has none, and
 records it in the Task; `status` shows it; any other branch name is refused. The check
-`items` fails a change whose `.system/items/*.yaml` has any problem (`node packages/work/bin/check-items.ts`); it does not read `STATUS.md`.
+The Host checks every Item write (`item_new`, `item.update`) against `item@1`; no check reads `STATUS.md` or `.system/items/`.
 
 **A milestone** (ADR-0021 decision 4) is opened by the first Item whose line ends `(branch: m/<name>)`: its `task
 new` cuts `m/<name>` from `origin/dev`, and each Work of such an Item runs its `pull_request` checks and merges

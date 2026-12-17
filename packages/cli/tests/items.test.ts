@@ -1387,17 +1387,6 @@ test('sch-3: pass exits 1 and notifies with cause when a repository status canno
     assert.match(res1.err, /not a git repository/)
     assert.equal(listener.received.length, 1)
     assert.match(listener.received[0]!.body, /cause:.*not a git repository/)
-
-    const hostMissing = fakeHost({
-      'status.items': () => ({ items: [], notes: [`no .system/items/ on dev (abc123456789) in ${repo}`], missing: true as const }),
-      'artifact.put': () => ({ id: 'sha256:report-err2' }),
-    })
-    const res2 = await withNotifyEnv({ url: listener.url }, () => system(['items', 'carry', '--repo', repo], hostMissing, home))
-    assert.equal(res2.code, 1)
-    assert.equal(res2.out.trim(), 'sha256:report-err2')
-    assert.match(res2.err, /no \.system\/items\//)
-    assert.equal(listener.received.length, 2)
-    assert.match(listener.received[1]!.body, /cause:.*no \.system\/items\//)
   } finally {
     await listener.close()
     rmSync(repo, { recursive: true, force: true })

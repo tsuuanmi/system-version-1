@@ -11,7 +11,8 @@ import { WorkController, type SpecStore } from '../src/controller.ts'
 import type { Task } from '../src/kinds.ts'
 import { fold, type WorkEvent, type WorkRecord } from '../src/record.ts'
 import { Capabilities, type WorkerRequest } from '../src/registry.ts'
-import { ItemGate, readStatus } from '../src/gate.ts'
+import { ItemGate } from '../src/gate.ts'
+import { storedItems } from './stored-items.ts'
 import { isChangeFailure } from '../src/failures.ts'
 import { countedFailedWorks, itemLines, itemStates, readyCount, workStatus, type Item } from '../src/status.ts'
 import type { ItemFile } from '../src/item.ts'
@@ -19,6 +20,7 @@ import type { LiveAttempt } from '../src/live.ts'
 import { directTask, type ResolvedSpec } from '../src/workflow.ts'
 import { mergedWork, workRecord } from '../../testing/support/records.ts'
 
+const stored = storedItems()
 const caller = { type: 'human', operatorId: 'tan' } as const
 const id = (text: string) => `sha256:${createHash('sha256').update(text).digest('hex')}`
 
@@ -38,10 +40,12 @@ const itemFile = ({ done: _done, ...i }: Item): ItemFile => ({
   doneWhen: [],
 })
 
-/** A repository whose `dev` tip holds one `.system/items/<id>.yaml` for each of `items`. */
-function repository(items: Item[] = ITEMS): string {
+/** A repository whose `dev` tip held one `.system/items/<id>.yaml` for each of `items`, migrated into the store (ADR-0049). */
+async function repository(items: Item[] = ITEMS): Promise<string> {
   const files = Object.fromEntries(items.map((i) => [`.system/items/${i.id}.yaml`, stringifyYaml(itemFile(i))]))
-  return makeRepo({ branch: 'dev', files }).dir
+  const { dir } = makeRepo({ branch: 'dev', files })
+  await stored.migrate(dir)
+  return dir
 }
 
 /** The Artifact `mergedWork` publishes: the last result its done line names. */
@@ -51,9 +55,9 @@ const DONE_ARTIFACT = `sha256:${'b'.repeat(64)}`
 const doneWork = (id: string, repository: string): WorkRecord => mergedWork(`work:done-${id}`, { item: { id, repository }, at: '2026-11-01T00:00:00.000Z' })
 
 test('.system/items is read from the dev tip, not the working tree', async () => {
-  const dir = repository()
+  const dir = await repository()
   writeFileSync(join(dir, '.system/items/df-5.yaml'), stringifyYaml(itemFile(item('df-5', 'Only in the working tree'))))
-  const read = await readStatus(dir)
+  const read = await stored.read(dir)
   assert.equal(read.repository, dir)
   assert.deepEqual(
     read.items.map((i) => i.id),
@@ -62,28 +66,38 @@ test('.system/items is read from the dev tip, not the working tree', async () =>
   assert.deepEqual(read.problems, [])
 })
 
-test('Item files are read from the dev tip, not the working tree; a repository without them says so', async () => {
-  const dir = repository()
+test('a migrated repository is read from the store, not the working tree; an unmigrated one has no Items and says to migrate', async () => {
+  const dir = await repository()
   writeFileSync(join(dir, '.system/items/df-3.yaml'), 'broken: [\n')
-  const read = await readStatus(dir)
+  const read = await stored.read(dir)
   assert.equal(read.repository, dir)
+  assert.equal(read.source, 'store')
   assert.equal(read.items.find((i) => i.id === 'df-3')!.done, false)
   assert.deepEqual(read.problems, [])
 
+  // ADR-0049 N+1: the files of a repository without its marker are not read; its Items are not an error
+  const unmigrated = makeRepo({ branch: 'dev', files: { '.system/items/df-1.yaml': stringifyYaml(itemFile(item('df-1', 'Drop Goals'))) } })
+  const files = await stored.read(unmigrated.dir)
+  assert.deepEqual(files.items, [])
+  assert.deepEqual(files.problems, [])
+  assert.equal(files.notes?.length, 1)
+  assert.match(files.notes![0]!, /system items migrate/)
+
   const none = makeRepo({ branch: 'dev' })
   none.commit('x')
-  const absent = await readStatus(none.dir)
+  const absent = await stored.read(none.dir)
   assert.deepEqual(absent.items, [])
-  assert.match(absent.problems[0]!, /no \.system\/items\/ on dev/)
+  assert.deepEqual(absent.problems, [])
+  assert.deepEqual(absent.notes, [])
 })
 
 test('.system/items is read from origin/dev when it exists, though the local dev lacks it; the note says which and does not fetch', async () => {
-  const dir = repository()
+  const dir = await repository()
   const remote = git(dir, 'rev-parse', 'HEAD')
   git(dir, 'rm', '-rq', '--cached', '.system/items')
   git(dir, 'commit', '-qm', 'local dev without Items')
   git(dir, 'update-ref', 'refs/remotes/origin/dev', remote)
-  const read = await readStatus(dir)
+  const read = await stored.read(dir)
   assert.equal(read.ref, 'origin/dev')
   assert.equal(read.commit, remote)
   assert.deepEqual(
@@ -93,9 +107,9 @@ test('.system/items is read from origin/dev when it exists, though the local dev
   assert.match(read.note, /^read origin\/dev \(.*not fetched/)
 
   git(dir, 'update-ref', '-d', 'refs/remotes/origin/dev')
-  const local = await readStatus(dir)
+  const local = await stored.read(dir)
   assert.equal(local.ref, 'dev')
-  assert.match(local.problems[0]!, /no \.system\/items\/ on dev/)
+  assert.equal(local.source, 'store', "the Items are the store's whichever ref is read")
   assert.match(local.note, /^read dev \(/)
 })
 
@@ -167,7 +181,7 @@ function setup() {
     },
   })
   const controller = new WorkController(table, specs, capabilities)
-  const itemGate = new ItemGate({ records: () => controller.list(), commitOf: specs.commitOf })
+  const itemGate = new ItemGate({ records: () => controller.list(), commitOf: specs.commitOf, readStatus: stored.read })
   /** A stored Task over `repository`, naming `item` when given: the Tasks stored before Items have none. */
   const task = (repository: string, item?: string, instructions = 'do it'): string => {
     const base = id(`base ${repository}`)
@@ -249,9 +263,9 @@ const settle = async (live?: () => unknown[]) => {
 }
 
 test('each state: done from dev, doing from a running Work with its live progress, todo is nobody', async () => {
-  const dir = repository()
+  const dir = await repository()
   const { controller, task, admit, hold } = setup()
-  const status = await readStatus(dir)
+  const status = await stored.read(dir)
   const dropGoals = doneWork('df-1', dir)
   const DROPPED = `[x] df-1 Drop Goals - done; last ${dropGoals.id}, ${DONE_ARTIFACT}`
   const lines = (filter?: { state?: 'todo' | 'doing' | 'done'; item?: string }) =>
@@ -345,7 +359,7 @@ test('a done Item reports the Outside failures recorded by its merged Work', () 
 })
 
 test('a held Work is doing, with why it is held, and its Account', async () => {
-  const dir = repository()
+  const dir = await repository()
   const { controller, table, task, admit } = setup()
   const work = await admit(task(dir, 'df-3'))
   const events: WorkEvent[] = [
@@ -374,7 +388,7 @@ test('a held Work is doing, with why it is held, and its Account', async () => {
   ]
   const held: WorkRecord = { ...work, events, state: fold(['task'], events) }
   await table.put(work.id, held)
-  const status = await readStatus(dir)
+  const status = await stored.read(dir)
   assert.equal(
     itemLines(status, dir, controller.list(), () => [], { item: 'df-3' })[0],
     `[ ] df-3 The status of a project - doing: ${work.id} step task on fake/claude since ${work.events[0]!.at}; held: step publish awaits an operator decision`,
@@ -386,7 +400,7 @@ test('a held Work is doing, with why it is held, and its Account', async () => {
 })
 
 test('a second Work for an Item with a running Work is refused, naming it and its Account; force allows it', async () => {
-  const dir = repository()
+  const dir = await repository()
   const { controller, task, admit, hold } = setup()
   const release = hold()
   const first = await admit(task(dir, 'df-3'))
@@ -400,7 +414,7 @@ test('a second Work for an Item with a running Work is refused, naming it and it
   // Another Item, another repository, and a Task that names no Item are not affected.
   await admit(task(dir, 'df-4'))
   await admit(task(dir))
-  await admit(task(repository(), 'df-3'))
+  await admit(task(await repository(), 'df-3'))
   const forced = await admit(task(dir, 'df-3', 'again'), true)
   assert.equal(forced.state.status, 'running')
   release()
@@ -411,7 +425,7 @@ test('a second Work for an Item with a running Work is refused, naming it and it
 })
 
 test("the Worker of a step that reads the Task also gets the Item's line and the earlier Works of the Item", async () => {
-  const dir = repository()
+  const dir = await repository()
   const { controller, specs, requests, task, admit, ranWithEffect } = setup()
   const first = await ranWithEffect(task(dir, 'df-3'))
   assert.equal(first.state.status, 'succeeded')
@@ -432,7 +446,7 @@ test("the Worker of a step that reads the Task also gets the Item's line and the
 })
 
 test('a failed earlier Work is named with its reason', async () => {
-  const dir = repository()
+  const dir = await repository()
   const { controller, table, specs, task, admit } = setup()
   const first = await admit(task(dir, 'df-3'))
   const events: WorkEvent[] = [
@@ -446,7 +460,7 @@ test('a failed earlier Work is named with its reason', async () => {
 })
 
 test("an earlier failed Work gives its Task, change and commit, and the failing check's reason and evidence", async () => {
-  const dir = repository()
+  const dir = await repository()
   const { table, specs, task, admit } = setup()
   const first = await admit(task(dir, 'df-3', 'make it'))
   const evidence = id('evidence')
@@ -502,7 +516,7 @@ test("an earlier failed Work gives its Task, change and commit, and the failing 
 })
 
 test('a Task from before Items, and one naming an Item without a readable STATUS.md (with force), are admitted as they are', async () => {
-  const dir = repository()
+  const dir = await repository()
   const { specs, task, admit } = setup()
   const plain = task(dir)
   assert.equal((await admit(plain)).state.input, plain)
@@ -645,9 +659,9 @@ test('a done Item falls back to the last result when the merge has no intended e
 })
 
 test('an Item is done when a Work naming it was merged into dev; an unmerged or failed publish does not', async () => {
-  const dir = repository()
+  const dir = await repository()
   const { controller, table, task, admit } = setup()
-  const status = await readStatus(dir)
+  const status = await stored.read(dir)
   const dropGoals = doneWork('df-1', dir)
   const line = () => itemLines(status, dir, controller.list(), () => [], { item: 'df-3' })[0]
   const work = await admit(task(dir, 'df-3'))
@@ -666,7 +680,7 @@ test('an Item is done when a Work naming it was merged into dev; an unmerged or 
 })
 
 test("the takeover context opens with the Item's line and marks an earlier Work that changed nothing", async () => {
-  const dir = repository()
+  const dir = await repository()
   const { table, specs, task, admit } = setup()
   const first = await admit(task(dir, 'df-3', 'make it'))
   const events: WorkEvent[] = [
@@ -705,9 +719,9 @@ test("the takeover context opens with the Item's line and marks an earlier Work 
 })
 
 test('a session can claim an Item before it submits a Work: status shows who and since when, and a Work for the Item takes the claim over', async () => {
-  const dir = repository()
+  const dir = await repository()
   const { controller, task, admit, itemGate } = setup()
-  const status = await readStatus(dir)
+  const status = await stored.read(dir)
   const line = () => itemLines(status, dir, controller.list(), () => [], { item: 'df-3' }, itemGate.claims())[0]
   const claimed = await itemGate.claim(dir, 'df-3', { type: 'agent', operatorId: 'session-a' })
   assert.equal(claimed.who, 'session-a')
@@ -887,7 +901,7 @@ test('a Blocked Item is shown as todo (blocked by ...), derived from what is don
 })
 
 test('admitting a Work for a Blocked Item is refused naming what blocks it, unless force; a Ready Item is not affected', async () => {
-  const dir = repository([
+  const dir = await repository([
     item('cm-1', 'First'),
     item('cm-2', 'Second', { after: ['cm-1'] }),
     item('cm-3', 'Loop', { after: ['cm-4'] }),
@@ -911,7 +925,7 @@ test('in-2: status shows `intent: <prefix>` for an Item that has one, and nothin
 })
 
 test('admitting a Work whose Task names an Item needs readable Items with a file for it, unless force; no Item, no check', async () => {
-  const dir = repository()
+  const dir = await repository()
   const { task, admit } = setup()
   const gone = realpathSync(mkdtempSync(join(tmpdir(), 'system-nogit-')))
   await assert.rejects(
@@ -921,7 +935,7 @@ test('admitting a Work whose Task names an Item needs readable Items with a file
   assert.equal((await admit(task(gone, 'df-3'), true)).state.status, 'running')
   await assert.rejects(
     admit(task(dir, 'df-9')),
-    (error: Error) => /df-9 has no file \.system\/items\/df-9\.yaml on dev/.test(error.message) && error.message.includes('force'),
+    (error: Error) => /df-9 has no version in the Host's store/.test(error.message) && error.message.includes('force'),
   )
   assert.equal((await admit(task(dir, 'df-9'), true)).state.status, 'running')
   assert.equal((await admit(task(gone))).state.status, 'running')
@@ -929,9 +943,9 @@ test('admitting a Work whose Task names an Item needs readable Items with a file
 })
 
 test('a Work waiting on quota shows the wait and its reset from the record alone', async () => {
-  const dir = repository()
+  const dir = await repository()
   const { controller, task, admit } = setup()
-  const status = await readStatus(dir)
+  const status = await stored.read(dir)
   const work = await admit(task(dir, 'df-3'))
   const waiting = (resetsAt?: string) => {
     const record = controller.get(work.id)!
@@ -958,9 +972,9 @@ test('a Work waiting on quota shows the wait and its reset from the record alone
 })
 
 test('idle: a claimed Item with no Work, or a Work that neither runs nor waits, says idle since; a running, waiting or held Work does not', async () => {
-  const dir = repository()
+  const dir = await repository()
   const { controller, task, admit, hold, itemGate } = setup()
-  const status = await readStatus(dir)
+  const status = await stored.read(dir)
   const line = (live: (id: string) => LiveAttempt[]) => itemLines(status, dir, controller.list(), live, { item: 'df-3' }, itemGate.claims())[0]!
   const claimed = await itemGate.claim(dir, 'df-3', { type: 'agent', operatorId: 'session-a' })
   assert.match(
@@ -1008,9 +1022,9 @@ test('idle: a claimed Item with no Work, or a Work that neither runs nor waits, 
 })
 
 test('idle: a held Work awaits a human and is not reported idle', async () => {
-  const dir = repository()
+  const dir = await repository()
   const { controller, task, admit } = setup()
-  const status = await readStatus(dir)
+  const status = await stored.read(dir)
   const work = await admit(task(dir, 'df-3'))
   const record = controller.get(work.id)!
   const held = { ...record, state: { ...record.state, status: 'held' as const, reason: 'needs a human' } }
@@ -1039,9 +1053,9 @@ test('readyCount does not count an Item a session has claimed', () => {
 })
 
 test("pass-7: readyCount leaves out an Item with two recent failed Works of its own, but not old or Outside failures, and counts a Scheduled session's claim", async () => {
-  const dir = repository()
+  const dir = await repository()
   const { table, task, admit } = setup()
-  const status = await readStatus(dir)
+  const status = await stored.read(dir)
   const dropGoals = doneWork('df-1', dir)
   const fail = async (reason: string, at: string) => {
     const w = await admit(task(dir, 'df-3', reason))
@@ -1185,9 +1199,9 @@ test('itemStates gives each Item as data: state, blocked reason, claim, and the 
 })
 
 test('the two-failed-Works rule is one rule: a Work with a failure of the change counts even when its last failure is Outside', async () => {
-  const dir = repository()
+  const dir = await repository()
   const { table, task, admit } = setup()
-  const status = await readStatus(dir)
+  const status = await stored.read(dir)
   const now = new Date().toISOString()
   const fail = async (label: string, failures: { kind: string; check?: string }[]) => {
     const w = await admit(task(dir, 'df-3', label))
@@ -1220,8 +1234,8 @@ test('the two-failed-Works rule is one rule: a Work with a failure of the change
   assert.equal(readyCount(status, dir, [doneWork('df-1', dir), ...mixed]), 1, 'df-4 only: both Works failed for the change at least once')
 })
 
-test('itemrepo: a Work recorded under a path that no longer exists matches only that path and stays readable', () => {
-  const dir = repository()
+test('itemrepo: a Work recorded under a path that no longer exists matches only that path and stays readable', async () => {
+  const dir = await repository()
   const worktree = join(realpathSync(mkdtempSync(join(tmpdir(), 'itemrepo-'))), 'wt')
   git(dir, 'worktree', 'add', '--quiet', '-b', 'wt', worktree, 'dev')
   const stateOf = (repo: string, works: WorkRecord[]) => itemStates({ items: ITEMS }, repo, works).find((i) => i.id === 'df-1')!.state
@@ -1231,5 +1245,5 @@ test('itemrepo: a Work recorded under a path that no longer exists matches only 
   assert.equal(stateOf(gone, [doneWork('df-1', gone)]), 'done')
   assert.equal(stateOf(dir, [doneWork('df-1', gone)]), 'todo')
   assert.equal(stateOf(gone, [doneWork('df-1', dir)]), 'todo')
-  assert.equal(stateOf(repository(), [doneWork('df-1', dir)]), 'todo')
+  assert.equal(stateOf(await repository(), [doneWork('df-1', dir)]), 'todo')
 })

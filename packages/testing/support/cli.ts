@@ -3,6 +3,7 @@
  * test file, a runner bound to it, and the Host (`system host`) that every
  * Work command talks to.
  */
+import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -70,6 +71,8 @@ export interface SystemCli {
   socket: string
   /** Run `system <args>`; `input` is piped to stdin, or with `terminal` typed at a pseudo-terminal (script(1)), the only way to be a human (ADR-0011). */
   run(args: string[], options?: { input?: string; env?: Record<string, string>; cwd?: string; timeoutMs?: number; terminal?: boolean }): Ran
+  /** `system items migrate --repo <repo>` as the operator (a terminal), which must succeed: a smoke test that built Item files in a scratch repository calls it after its commit (ADR-0049). Returns its stdout. */
+  migrate(repo: string): string
   /** Run `system <args>` without waiting for it; with `terminal` on a pseudo-terminal, as a human (stdin stays open). */
   runAsync(args: string[], options?: { env?: Record<string, string>; terminal?: boolean }): Running
   /**
@@ -110,6 +113,11 @@ export function systemCli(
     home,
     env,
     socket,
+    migrate(repo) {
+      const ran = this.run(['items', 'migrate', '--repo', repo], { terminal: true })
+      assert.equal(ran.status, 0, ran.stdout + ran.stderr)
+      return ran.stdout
+    },
     run(args, options = {}) {
       const [file, argv] = launch(args, options.terminal)
       const ran = spawnSync(file, argv, {

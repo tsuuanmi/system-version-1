@@ -96,12 +96,10 @@ export interface ProjectStatus {
   notes: string[]
   /** The Items as the files lists them, with their markers (`itemList`), whatever `filter` kept. */
   itemList: Item[]
-  /** True when the tip has no `.system/items/`. */
-  missing: boolean
   /** `store` for a repository migrated to the Host's store (its second note says so, ADR-0049 decision 6b), else `tip`. */
   source: 'store' | 'tip'
   problems: string[]
-  /** The Items Ready (todo, nobody on them, not Blocked, not skipped by the two-failed-Works rule); `filter` does not change it. */
+  /** The Items Ready (todo, nobody on them, not Blocked, not awaiting a confirmation when `confirmed` is given, not skipped by the two-failed-Works rule); `filter` does not change it. */
   readyCount: number
 }
 
@@ -121,9 +119,11 @@ export async function projectStatus(repository: string, options: ProjectStatusOp
     items,
     itemList: status.items,
     notes: [status.note, ...(status.notes ?? []), ...newer.map((w) => `${w.id} needs a newer release`), ...status.problems],
-    missing: !!status.missing,
     source: status.source === 'store' ? 'store' : 'tip',
     problems: status.problems,
-    readyCount: readyCount(status, status.repository, records, claims, released, context),
+    readyCount: readyCount(status, status.repository, records, claims, released, context, (id) => {
+      const artifact = status.itemArtifacts?.get(id)
+      return options.confirmed !== undefined && status.source === 'store' && artifact !== undefined && !options.confirmed(artifact)
+    }),
   }
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { makeRepo } from '../../testing/support/repo.ts'
 import { readStatus } from '../src/gate.ts'
+import { storedItems } from './stored-items.ts'
 import { branchRef, parseRepositoryConfig, repositoryConfig } from '../src/repository.ts'
 
 /** An Item file's text, `.system/items/<id>.yaml`. */
@@ -53,7 +54,9 @@ test('integrationBranch: develop reads .system/items/ from origin/develop', asyn
   const s = setup('develop', 'integrationBranch: develop\nreleaseBranch: trunk\n')
   try {
     assert.equal((await repositoryConfig(s.local)).releaseBranch, 'trunk')
-    const status = await readStatus(s.local)
+    const stored = storedItems()
+    await stored.migrate(s.local)
+    const status = await stored.read(s.local)
     assert.equal(status.ref, 'origin/develop')
     assert.deepEqual(
       status.items.map((i) => i.id),
@@ -84,11 +87,16 @@ test('a Batch prefix of batch/ is accepted on an Item file and m/ is then refuse
   const custom = makeRepo({ branch: 'dev', remote: true, files: { ...items, '.system/repository.yaml': 'batchPrefix: batch/\n' } })
   const plain = makeRepo({ branch: 'dev', remote: true, files: items })
   try {
-    const parsed = await readStatus(custom.clone('local').dir)
+    const stored = storedItems()
+    const customDir = custom.clone('local').dir
+    const plainDir = plain.clone('local').dir
+    await stored.migrate(customDir)
+    await stored.migrate(plainDir)
+    const parsed = await stored.read(customDir)
     assert.equal(parsed.items[0]!.branch, 'batch/demo')
     assert.equal(parsed.problems.length, 1)
     assert.match(parsed.problems[0]!, /a-2.*batch\/<name>/)
-    const byDefault = await readStatus(plain.clone('local').dir)
+    const byDefault = await stored.read(plainDir)
     assert.equal(byDefault.problems.length, 1)
     assert.match(byDefault.problems[0]!, /a-1.*m\/<name>/)
   } finally {

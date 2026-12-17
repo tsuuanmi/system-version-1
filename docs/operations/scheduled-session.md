@@ -124,7 +124,7 @@ firing as a Pass fails (stderr, one notifier line, exit 1); a corrupt state file
 
 - the Host does not answer;
 - a repository's status cannot be read;
-- Items are Ready and an Account that can do the Worker steps of a Ready Item's Workflow is not available (for
+- Items are Ready (an Item that waits for a confirmation is not counted, by `workers.list` or here; ADR-0049 decision 6c) and an Account that can do the Worker steps of a Ready Item's Workflow is not available (for
   example signed out) or no Account is free (under its Ceiling, with a slot);
 - an available Account whose sign-in the Runtime says ends within 3 days (`credentialExpiresAt` of the Account, when
   the Host reports it);

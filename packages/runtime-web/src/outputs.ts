@@ -29,6 +29,28 @@ function readBlocks(markdown: string, slots: readonly string[]): { blocks: Recor
   return { blocks, outside: outside.join('\n') }
 }
 
+/**
+ * Every closed fenced block of Markdown, in order, labelled with the whole info string of its opening line (a page headers a
+ * block by it: "Code snippet"), by the same CommonMark rule as above: what a page would render as its code blocks.
+ */
+export function fencedBlocks(markdown: string): Array<{ label: string; code: string }> {
+  const blocks: Array<{ label: string; code: string }> = []
+  let open: { char: string; length: number; label: string; lines: string[] } | undefined
+  for (const line of markdown.split('\n')) {
+    if (!open) {
+      const start = /^ {0,3}(?:(`{3,})([^`]*)|(~{3,})(.*))$/.exec(line)
+      if (start) open = { char: start[1] ? '`' : '~', length: (start[1] ?? start[3])!.length, label: (start[2] ?? start[4])!.trim(), lines: [] }
+      continue
+    }
+    const end = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line)
+    if (end && end[1]![0] === open.char && end[1]!.length >= open.length) {
+      blocks.push({ label: open.label, code: open.lines.join('\n') })
+      open = undefined
+    } else open.lines.push(line)
+  }
+  return blocks
+}
+
 /** The labelled fenced blocks of Markdown that fill `slots`; the first block with a name wins. */
 export function parseBlocks(markdown: string, slots: readonly string[]): { blocks: Record<string, string>; missing: string[] } {
   const { blocks } = readBlocks(markdown, slots)

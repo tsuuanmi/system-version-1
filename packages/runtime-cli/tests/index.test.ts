@@ -393,3 +393,40 @@ test('a CLI Account registers with its Runtime abilities and what its profile gr
   )
   assert.deepEqual([...status[0]!.capabilities].sort(), [...a!.capabilities].sort())
 })
+
+test('a profile cannot grant an Ability its Runtime lacks (RES-0064 F3): a Codex Account listing web.search is refused; a Claude Code one registers', async () => {
+  const { accounts, registered } = await cliMount([
+    codex('codex/x1', fakeCodexHome(undefined, 'acct-ab'), { capabilities: ['web.search', 'critique.finding'] }),
+    claude('claude-code/c1', { claudeHome: tempDir(), capabilities: ['web.search', 'research'] }),
+  ])
+  assert.deepEqual(
+    accounts.map((a) => a.available),
+    [false, true],
+  )
+  assert.equal(
+    accounts[0].reason,
+    'web.search is an Ability that Runtime codex does not have; an Ability is declared by the Runtime, not granted in the profile',
+  )
+  assert.ok(!accounts[0].capabilities.includes('web.search'))
+  assert.ok(accounts[0].capabilities.includes('critique.finding'), 'its Roles are still listed, on an Account that is not routable')
+  assert.deepEqual(registered, ['claude-code/c1'])
+})
+
+test('a runtime named like an Object property (toString, constructor, __proto__) is refused as unknown, not thrown, and never offers an Ability', async () => {
+  const { accounts, registered } = await cliMount([
+    { ref: 'x/1', runtime: 'toString', capabilities: ['research'] },
+    { ref: 'x/2', runtime: 'constructor', capabilities: ['web.search'] },
+    { ref: 'x/3', runtime: '__proto__', capabilities: ['web.search'] },
+    { ref: 'web/chatgpt/1', runtime: 'web', site: 'chatgpt', capabilities: ['research'] },
+  ])
+  assert.deepEqual(
+    accounts.map((a) => [a.available, a.reason]),
+    [
+      [false, 'unknown runtime toString'],
+      [false, 'unknown runtime constructor'],
+      [false, 'unknown runtime __proto__'],
+      [false, 'unknown runtime web'],
+    ],
+  )
+  assert.deepEqual(registered, [])
+})

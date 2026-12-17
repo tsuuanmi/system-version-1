@@ -19,7 +19,7 @@ import { bindsModel, bindsPower, pageDiagnostics, type PageDiagnostics, type Pow
 import { createEvidence, type Evidence } from './evidence.ts'
 import { unavailableWorker, type AccountHealth } from './health.ts'
 import { holderText } from './launch.ts'
-import { fillOutputs } from './outputs.ts'
+import { fencedBlocks, fillOutputs } from './outputs.ts'
 import { webPrompt } from './prompt.ts'
 import { sessionOf, type BrowserSession } from './session.ts'
 import type { Site } from './sites.ts'
@@ -121,11 +121,16 @@ async function webAttempt(
   const { web, site, session } = account
   const { map } = site
   const startedAt = Date.now()
+  // RES-0064 option a: the tier and model asked, known before any page, as the CLI Runtimes record them. Recorded only, never compared.
+  const askedTier = requestedTier(request.capabilities)
+  const askedModel = account.models?.[askedTier ?? 'standard']
   const executor: NonNullable<WorkerResult['executor']> = {
     ref: account.ref,
     account: account.ref.split('/').slice(1).join('/') || account.ref,
     command: account.command,
     version: await account.version(),
+    ...(askedTier ? { tier: askedTier } : {}),
+    ...(askedModel === undefined ? {} : { model: askedModel }),
   }
   const log: string[] = []
   const note = (line: string) => {
@@ -195,6 +200,7 @@ async function webAttempt(
       const prompt = webPrompt(ws, request, map.settings.attachMinChars)
       const tier = requestedTier(request.capabilities)
       const model = account.models?.[tier ?? 'standard']
+      const streamed: { text?: string } = {}
       const response = await ask(
         { site, web, session, label: account.ref },
         {
@@ -205,7 +211,7 @@ async function webAttempt(
           ...(prompt.body === undefined ? { input: prompt.header } : { instructions: prompt.header, input: prompt.body }),
           store: !web.temporaryChat,
         },
-        { signal: ctx.signal, id: request.attemptId, evidence, note, onFailure: capture },
+        { signal: ctx.signal, id: request.attemptId, evidence, note, onFailure: capture, streamed },
       )
       // A cancel or the time limit is the lifecycle's to report; nothing of the page is kept for them.
       if (response.status === 'cancelled') return {}
@@ -213,6 +219,9 @@ async function webAttempt(
         const fields = failureOf(response.error)
         return { failure: response.error.message, partial, ...(fields ? { fields } : {}) }
       }
+      // Only an answer that came back has a served model: the model the page showed for it (`ask`'s read-back), not a provider's
+      // report. A failed, unsent or cancelled request records none (the page's reading stays in web-evidence@1); unreadable is unknown.
+      if (response.model) executor.servedModels = [response.model]
       const links = response.output.flatMap((item) => item.content.flatMap((part) => part.annotations.map((link) => link.url)))
       const conversation = await addConversation(
         artifacts,
@@ -223,6 +232,7 @@ async function webAttempt(
         },
         {
           provider: map.site?.name ?? map.provider,
+          ...(response.model ? { model: response.model } : {}),
           url: response.url ?? web.url,
           context: [`ui-map:${map.uiRevision}`, ...(web.temporaryChat ? ['temporary-chat'] : [])],
         },
@@ -244,6 +254,18 @@ async function webAttempt(
         outsideChars: found.outside,
         ...(Object.keys(found.stripped).length ? { stripped: found.stripped } : {}),
       })
+      // Shadow (ADR-0051): the stream's own Markdown filled the same way; whether it gives the page read's outputs decides nothing.
+      if (streamed.text !== undefined && evidence.data.stream) {
+        const other = fillOutputs({ text: streamed.text, blocks: fencedBlocks(streamed.text) }, request.outputs, map.answer.leakedTokens, {
+          inOrder: map.answer.blocksInOrder === true,
+        })
+        const slots = Object.keys(found.contents)
+        const same =
+          !other.ambiguous &&
+          slots.length === Object.keys(other.contents).length &&
+          slots.every((slot) => other.contents[slot]?.trim() === found.contents[slot]!.trim())
+        evidence.set({ stream: { ...evidence.data.stream, matched: same } })
+      }
       const outputs: Record<string, string> = {}
       for (const [slot, content] of Object.entries(found.contents)) outputs[slot] = await put(Buffer.from(content), mediaTypeOf(Buffer.from(content)))
       const captured = { outputs: { ...outputs, ...kept }, missing: found.missing, empty: found.empty }
