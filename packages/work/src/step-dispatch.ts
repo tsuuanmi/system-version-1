@@ -56,7 +56,7 @@ async function dispatchSteps(
       continue
     }
     if (isWorkerStep(next)) {
-      const dispatched = await dispatchWorker(core, record, next, readings)
+      const dispatched = await dispatchWorker(core, record, spec, next, readings)
       record = dispatched.record
       if (dispatched.blocked) {
         waiting = true

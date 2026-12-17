@@ -62,6 +62,9 @@ Its `Config` ([src/index.ts](src/index.ts)) has two fields:
 - **Specs:** an admitted Workflow is pinned as an Artifact of kind `workflow-spec@1`; the Work records its ID and
   never reads the file again. A spec of the previous release may hold the deleted step field `prefer` on a Worker step;
   reading it drops the field (specprefer-1, removed one release later), while a Workflow file with `prefer` is still refused.
+- **Worker setup:** `WorkerRequest.verificationCriteria` carries the capability and pinned criteria Artifact ID of each
+  verify step in spec order, including on retry. It is absent for Works without verify steps. These references come
+  from the admitted Work, not Task context; they do not change the step's inputs or the stored Work record.
 
 ### Cancel and retry
 

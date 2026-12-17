@@ -144,6 +144,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.provide(
     'attemptSetup',
     attemptSetup({
+      artifacts,
       spawner: subprocessSpawner(ctx.get('subprocess')!),
       checkEnv: config.checkEnv,
       checkWritable: config.checkWritable,
