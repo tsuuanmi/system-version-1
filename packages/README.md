@@ -26,7 +26,7 @@ A package depends only on packages of a lower layer ([ADR-0025](../docs/decision
   off-by-default `runtime-web` row: the `web` Runtime (browser, sign-in and
   remote viewer) and the browser dependencies, depended on by nothing in the core.
 - [verifiers](verifiers/README.md) — `@system/verifiers`, the `verifiers` row:
-  `code.required-checks`, `release.install-check`, `research.citation-check` and `plan.items-check`.
+  `code.required-checks`, `release.install-check`, `research.citation-check`, opt-in `research.citation-check-v10` and `plan.items-check`.
 - [effects](effects/README.md) — `@system/effects`, the `effects` row:
   `git.publish` (a pull request on GitHub, git alone elsewhere); merge targets must be in `mergeInto`.
 - [bootstrap](bootstrap/README.md) — `@system/bootstrap`, a library: `system bootstrap check|plan`.

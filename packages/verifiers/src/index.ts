@@ -1,5 +1,5 @@
 /**
- * The `verifiers` row: registers the four verifier ports and the Artifact kinds of their criteria and
+ * The `verifiers` row: registers verifier ports and the Artifact kinds of their criteria and
  * evidence (ADR-0003 decisions 6-8, ADR-0004 decisions 12-13).
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -24,7 +24,7 @@ import {
 import { attemptSetup } from './attempt-setup.ts'
 import { CHECK_LOAD_KIND, checkLoadSchema } from './load-evidence.ts'
 import { installCheck } from './install-check.ts'
-import { CITATION_CHECK_KIND, CITATION_CRITERIA_KIND, citationCheck, citationCheckSchema, citationCriteriaSchema } from './citations.ts'
+import { CITATION_CHECK_KIND, CITATION_CRITERIA_KIND, citationCheck, citationCheckSchema, citationCheckV10, citationCriteriaSchema } from './citations.ts'
 import { PLAN_ITEMS_CHECK_KIND, PLAN_ITEMS_CRITERIA_KIND, planItemsCheck, planItemsCheckSchema, planItemsCriteriaSchema } from './plan-items.ts'
 
 export * from './checks.ts'
@@ -50,9 +50,9 @@ export interface Config {
   maxConcurrentChecks: number
   /** Seconds a single test named by `satisfied-tests-v1` may run (a backstop for a hang, not a budget). Default 1800. */
   namedTestTimeoutSeconds: number
-  /** Host names or addresses `research.citation-check` may fetch although internal (loopback, private, link-local); empty by default. Only a test profile sets it. */
+  /** Host names or addresses either citation verifier may fetch although internal (loopback, private, link-local); empty by default. Only a test profile sets it. */
   citationInternalHosts: string[]
-  /** `citations-v8`: the PDF-to-text tool (a name on PATH, or a path); default `pdftotext`. */
+  /** From `citations-v8`: the PDF-to-text tool (a name on PATH, or a path); default `pdftotext`. */
   pdfToText: string
   /** Seconds one run of that tool may take (a backstop for a hang). Default 600. */
   pdfToTextTimeoutSeconds: number
@@ -82,10 +82,10 @@ export const Config: Schema<Config> = Schema.object({
     .description('Backstop timeout in seconds for a single test run under satisfied-tests-v1.'),
   citationInternalHosts: Schema.array(Schema.string())
     .default([])
-    .description('Host names or IP addresses that research.citation-check may fetch even when they resolve to internal addresses.'),
+    .description('Host names or IP addresses that either citation verifier may fetch even when they resolve to internal addresses.'),
   pdfToText: Schema.string()
     .default('pdftotext')
-    .description('The PDF-to-text tool research.citation-check runs for citations-v8 on a PDF source: a name found on PATH, or a path.'),
+    .description('The PDF-to-text tool the citation verifiers run on PDF sources from citations-v8 onward: a name found on PATH, or a path.'),
   pdfToTextTimeoutSeconds: Schema.number().min(1).step(1).default(600).description('Backstop timeout in seconds for one run of the PDF-to-text tool.'),
   loadPressureMax: Schema.number().description(
     'Pressure (avg10 of the some line of /proc/pressure/cpu, io and memory) over which a failure that is not the change is load; unset means no failure is load, it is unstable.',
@@ -109,6 +109,11 @@ export function apply(ctx: Context, config: Config): void {
     loadPressureMax: config.loadPressureMax,
     procRoot: config.procRoot,
   })
+  const citationOptions = {
+    internalHosts: config.citationInternalHosts,
+    pdfToText: config.pdfToText,
+    pdfToTextTimeoutMs: config.pdfToTextTimeoutSeconds * 1000,
+  }
   // Cordis owns each registration as it succeeds and unwinds earlier ones if a later one throws.
   ctx.effect(function* () {
     yield artifacts.registerKind({ ...CHECKS_KIND, content: checksSchema })
@@ -124,13 +129,8 @@ export function apply(ctx: Context, config: Config): void {
     yield artifacts.registerKind({ ...PLAN_ITEMS_CHECK_KIND, content: planItemsCheckSchema })
     yield capabilities.registerVerifier(checks)
     yield capabilities.registerVerifier(installCheck(artifacts, spawner))
-    yield capabilities.registerVerifier(
-      citationCheck(artifacts, {
-        internalHosts: config.citationInternalHosts,
-        pdfToText: config.pdfToText,
-        pdfToTextTimeoutMs: config.pdfToTextTimeoutSeconds * 1000,
-      }),
-    )
+    yield capabilities.registerVerifier(citationCheck(artifacts, citationOptions))
+    yield capabilities.registerVerifier(citationCheckV10(artifacts, citationOptions))
     yield capabilities.registerVerifier(planItemsCheck(artifacts))
     // Item i-135: read by a caller when used (not injected, as `sandbox` is).
     yield ctx.provide('attemptSetup', prepare)

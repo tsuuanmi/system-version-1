@@ -62,6 +62,8 @@
  * (`no-quote-words` and `below-ratio` fail, no readable source is `inconclusive` `unreadable`); only where v8 would
  * pass, v9 gives `inconclusive` with cause `partial-answer`, never a pass. `"none"`, a missing `"answered"` and every
  * other problem stay `fail` (`sources-file`).
+ *
+ * `citations-v10` (opt-in verifier `research.citation-check-v10@1`): as v9, but duplicate source IDs fail before any fetch.
  */
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -283,7 +285,8 @@ function decodeCommon(text: string): string {
     .replace(/&#39;|&apos;/g, "'")
 }
 
-const KNOWN_CRITERIA: string[] = ['citations-v7', 'citations-v8', 'citations-v9']
+const KNOWN_CRITERIA = ['citations-v7', 'citations-v8', 'citations-v9']
+const V10_CRITERIA = ['citations-v10']
 const USER_AGENT_V2 = 'System-citation-check/1.0 (+https://github.com/tsuuanmi/System)'
 const MAX_PASSAGE = 300
 
@@ -591,14 +594,23 @@ async function fetchText(
 }
 
 export function citationCheck(artifacts: Artifacts, options: CitationOptions = {}): VerifierPort {
-  const producer = { type: 'verifier' as const, ref: 'research.citation-check' }
+  return citationCheckFor(artifacts, options, 'research.citation-check', '12', KNOWN_CRITERIA)
+}
+
+/** Separate routing keeps Works pinned to research.citation-check@12 on their original verifier. */
+export function citationCheckV10(artifacts: Artifacts, options: CitationOptions = {}): VerifierPort {
+  return citationCheckFor(artifacts, options, 'research.citation-check-v10', '1', V10_CRITERIA)
+}
+
+function citationCheckFor(artifacts: Artifacts, options: CitationOptions, ref: string, version: string, names: readonly string[]): VerifierPort {
+  const producer = { type: 'verifier' as const, ref }
   return {
-    ref: 'research.citation-check',
-    version: '12',
-    capabilities: ['research.citation-check'],
+    ref,
+    version,
+    capabilities: [ref],
     accepts: ['file'],
     async criteria({ name }) {
-      if (!KNOWN_CRITERIA.includes(name)) throw new Error(`unknown criteria ${name} for research.citation-check; known: ${KNOWN_CRITERIA.join(', ')}`)
+      if (!names.includes(name)) throw new Error(`unknown criteria ${name} for ${ref}; known: ${names.join(', ')}`)
       return (await artifacts.put({ ...CITATION_CRITERIA_KIND, content: { name, ...V2_CRITERIA }, classification: 'public', producer })).id
     },
     async verify(request): Promise<VerifyResult> {
@@ -608,19 +620,19 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
         return { verdict: 'error', reason: 'the pinned criteria are not stored', subject: request.subject, criteria: request.criteria, evidence: [] }
       const loose = criteria.minWordMatch
       // A version this verifier no longer knows (citations-v1 to v6 were retired) is never judged by another version's rule.
-      if (!KNOWN_CRITERIA.includes(criteria.name) || loose === undefined)
+      if (!names.includes(criteria.name) || loose === undefined)
         return {
           verdict: 'error',
-          reason: `unknown criteria ${criteria.name} for research.citation-check; known: ${KNOWN_CRITERIA.join(', ')}`,
+          reason: `unknown criteria ${criteria.name} for ${ref}; known: ${names.join(', ')}`,
           subject: request.subject,
           criteria: request.criteria,
           evidence: [],
         }
       const problems: string[] = []
       const results: CheckResult[] = []
-      const isV9 = criteria.name === 'citations-v9'
-      // v8 and v9 read a PDF source as the text its extractor gives.
-      const isV8 = criteria.name === 'citations-v8' || isV9
+      const isV10 = criteria.name === 'citations-v10'
+      const checksPartialAnswers = criteria.name === 'citations-v9' || isV10
+      const extractsPdf = criteria.name === 'citations-v8' || checksPartialAnswers
       let parsed: z.infer<typeof sourcesSchemaV4> | undefined
       try {
         const raw = JSON.parse(Buffer.from(await artifacts.readBytes(request.subject)).toString('utf8')) as unknown
@@ -632,13 +644,20 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
       }
       if (parsed) {
         if (parsed.answered === undefined) problems.push('missing "answered" (must be "full")')
-        else if (parsed.answered !== 'full' && !(isV9 && parsed.answered === 'partial')) problems.push(`"answered" is "${parsed.answered}", not "full"`)
+        else if (parsed.answered !== 'full' && !(checksPartialAnswers && parsed.answered === 'partial'))
+          problems.push(`"answered" is "${parsed.answered}", not "full"`)
       }
       if (parsed) {
         if (parsed.sources.length < criteria.minSources) problems.push(`${parsed.sources.length} source(s); at least ${criteria.minSources} required`)
-        for (const source of parsed.sources)
+        const seen = new Set<string>()
+        for (const source of parsed.sources) {
+          if (isV10) {
+            if (seen.has(source.id)) problems.push(`duplicate source id: ${source.id}`)
+            seen.add(source.id)
+          }
           if (normalize(source.quote, false, true).length < criteria.minQuoteChars)
             problems.push(`source ${source.id}: the quote is shorter than ${criteria.minQuoteChars} characters`)
+        }
       }
       const reportId = request.inputs?.report
       if (parsed && reportId) {
@@ -657,7 +676,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
             const page = await fetchText(source.url, criteria, options)
             // A non-text body or a 3xx without Location is unreadable, not a page with no words.
             // v8: a PDF is read as the text its extractor gives.
-            const pdf = isV8 && page.status < 400 && page.nonText === 'application/pdf' ? await pdfText(page.bytes, options) : undefined
+            const pdf = extractsPdf && page.status < 400 && page.nonText === 'application/pdf' ? await pdfText(page.bytes, options) : undefined
             const unreadableV6 = pdf ? pdf.error : (page.nonText ?? (page.noLocation ? `HTTP ${page.status} without Location` : undefined))
             let readable = page.status < 400 && unreadableV6 === undefined
             const text = pdf?.text ?? page.text
@@ -726,7 +745,7 @@ export function citationCheck(artifacts: Artifacts, options: CitationOptions = {
         )
       if (confirmedRatio === undefined) return result('inconclusive', `no source could be read: ${unreadable.join(', ')}`, 'unreadable')
       if (confirmedRatio < minConfirmedRatio) return result('fail', `${tally}; ${note}`, 'below-ratio')
-      if (isV9 && parsed?.answered === 'partial')
+      if (checksPartialAnswers && parsed?.answered === 'partial')
         return result(
           'inconclusive',
           `the report answers part of the question; ${confirmed} of ${counted.length} readable quote(s) confirmed${note ? `; ${note}` : ''}`,

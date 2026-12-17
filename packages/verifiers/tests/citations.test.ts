@@ -7,7 +7,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import type { Artifacts } from '@system/artifacts/contract'
-import { CITATION_CRITERIA_KIND, citationCheck, type CitationOptions, citationCriteriaSchema, looseMatch, normalize } from '../src/citations.ts'
+import { Capabilities } from '@system/work'
+import {
+  CITATION_CRITERIA_KIND,
+  citationCheck,
+  citationCheckV10,
+  type CitationOptions,
+  citationCriteriaSchema,
+  looseMatch,
+  normalize,
+} from '../src/citations.ts'
 import { RUN, store, producer } from './support.ts'
 
 /** The test listener is on 127.0.0.1, an internal address: the verifier may fetch it only when told so. */
@@ -16,6 +25,7 @@ const LOCAL = { internalHosts: ['127.0.0.1'] }
 let server: Server
 
 let base = ''
+let duplicateFixtureRequests = 0
 
 before(async () => {
   server = createServer((req, res) => {
@@ -38,6 +48,10 @@ before(async () => {
     } else if (req.url === '/amp-lt') {
       res.writeHead(200, { 'content-type': 'text/html' })
       res.end('<p>write &amp;lt; for a less-than sign in html</p>')
+    } else if (req.url === '/duplicate-fixture') {
+      duplicateFixtureRequests++
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end('A measurement was recorded at noon.')
     } else if (req.url === '/france') {
       res.writeHead(200, { 'content-type': 'text/html' })
       res.end('<p>Paris is the capital and most populous city of France.</p>')
@@ -386,8 +400,8 @@ test('a malformed sources file, no sources, or an empty quote fails', async () =
 /** Like `cite`, with the `citations-v7` criteria the verifier pins itself, and the report as a second input when given. */
 async function citeV2(json: unknown, report?: string, name = 'citations-v7') {
   const artifacts = store()
-  const verifier = citationCheck(artifacts, LOCAL)
-  const criteria = await verifier.criteria({ capability: 'research.citation-check', name, operatorId: 't' })
+  const verifier = (name === 'citations-v10' ? citationCheckV10 : citationCheck)(artifacts, LOCAL)
+  const criteria = await verifier.criteria({ capability: verifier.ref, name, operatorId: 't' })
   const subject = await sources(artifacts, json)
   const reportId =
     report === undefined
@@ -406,7 +420,7 @@ async function citeV2(json: unknown, report?: string, name = 'citations-v7') {
     workId: 'w',
     attemptId: `${RUN}-a`,
     stepId: 'citations',
-    capability: 'research.citation-check',
+    capability: verifier.ref,
     subject,
     criteria,
     ...(reportId ? { inputs: { report: reportId } } : {}),
@@ -1086,4 +1100,66 @@ test('citations-v9: none, a missing answered and a value outside the enum fail a
     assert.equal(result.failure?.cause, 'sources-file', name)
     assert.deepEqual(content?.results, [], name)
   }
+})
+
+test('citations-v10: duplicate source IDs fail before requesting a page', async () => {
+  const hit = { id: 's1', url: `${base}/duplicate-fixture`, quote: 'A measurement was recorded at noon.', claims: ['measurement time'] }
+  const part = (id: string) => ({
+    id,
+    url: `${base}/france`,
+    quote: 'Paris is the zebra quartz mango violin',
+    claims: ['a claim'],
+  })
+  const report = 'Time [s1]. A [s2]. B [s3].'
+  const duplicate = { answered: 'full', sources: [hit, part('s2'), part('s3'), hit] }
+  const checked = await citeV2(duplicate, report, 'citations-v10')
+  assert.equal(checked.result.verdict, 'fail', checked.result.reason)
+  assert.deepEqual(checked.result.failure, { kind: 'check', check: 'citations', cause: 'sources-file' })
+  assert.deepEqual(checked.evidence?.problems, ['duplicate source id: s1'])
+  assert.deepEqual(checked.evidence?.results, [])
+  assert.equal(duplicateFixtureRequests, 0)
+
+  const unpadded = await citeV2({ answered: 'full', sources: [hit, part('s2'), part('s3')] }, report, 'citations-v9')
+  assert.equal(unpadded.result.verdict, 'fail')
+  assert.equal(unpadded.evidence?.confirmedRatio, 1 / 3)
+  const legacy = await citeV2(duplicate, report, 'citations-v9')
+  assert.equal(legacy.result.verdict, 'pass', legacy.result.reason)
+  assert.equal(legacy.evidence?.confirmedRatio, 0.5)
+  assert.equal(duplicateFixtureRequests, 3)
+})
+
+test('citations-v10: repeated report references and distinct quotes at one source URL are still allowed', async () => {
+  const checked = await citeV2(
+    {
+      sources: [
+        { id: 's1', url: `${base}/article`, quote: 'system verifies citations', claims: ['verification'] },
+        { id: 's2', url: `${base}/article`, quote: 'exactly & carefully', claims: ['use of verification'] },
+      ],
+    },
+    'A [s1]. B [s1][s2].',
+    'citations-v10',
+  )
+  assert.equal(checked.result.verdict, 'pass', checked.result.reason)
+  assert.equal(checked.evidence?.confirmedRatio, 1)
+})
+
+test('citations-v10: separate capability does not take old pins, and verifier rejects criteria of the other capability', async () => {
+  const artifacts = store()
+  const legacy = citationCheck(artifacts, LOCAL)
+  const next = citationCheckV10(artifacts, LOCAL)
+  const capabilities = new Capabilities()
+  capabilities.registerVerifier(next)
+  capabilities.registerVerifier(legacy)
+  assert.equal(capabilities.routeVerifier(legacy.ref).selected, legacy)
+  assert.equal(legacy.version, '12')
+  assert.equal(capabilities.routeVerifier(next.ref).selected, next)
+  assert.equal(next.version, '1')
+  const oldPin = await legacy.criteria({ capability: legacy.ref, name: 'citations-v9', operatorId: 't' })
+  const nextPin = await next.criteria({ capability: next.ref, name: 'citations-v10', operatorId: 't' })
+  const subject = await sources(artifacts, { sources: [] })
+  const request = { workId: 'w', attemptId: `${RUN}-a`, stepId: 'citations', subject }
+  await assert.rejects(legacy.criteria({ capability: legacy.ref, name: 'citations-v10', operatorId: 't' }), /unknown criteria citations-v10/)
+  await assert.rejects(next.criteria({ capability: next.ref, name: 'citations-v9', operatorId: 't' }), /unknown criteria citations-v9/)
+  assert.equal((await legacy.verify({ ...request, capability: legacy.ref, criteria: nextPin })).verdict, 'error')
+  assert.equal((await next.verify({ ...request, capability: next.ref, criteria: oldPin })).verdict, 'error')
 })

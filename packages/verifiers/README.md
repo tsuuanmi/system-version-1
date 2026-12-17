@@ -1,5 +1,5 @@
 ---
-description: "Reference for the verifiers row: the code.required-checks, release.install-check, research.citation-check and plan.items-check verifier capabilities, for operators, repository authors and maintainers."
+description: "Reference for the verifiers row: the code.required-checks, release.install-check, research.citation-check, research.citation-check-v10 and plan.items-check verifier capabilities, for operators, repository authors and maintainers."
 kind: "package-reference"
 ---
 
@@ -7,8 +7,8 @@ kind: "package-reference"
 
 ## Summary
 
-The `verifiers` Cordis row. It registers four verifier capabilities with `capabilities`
-(`code.required-checks`, `release.install-check`, `research.citation-check`, `plan.items-check`) and the Artifact kinds of their criteria
+The `verifiers` Cordis row. It registers verifier capabilities with `capabilities`
+(`code.required-checks`, `release.install-check`, `research.citation-check`, `research.citation-check-v10`, `plan.items-check`) and the Artifact kinds of their criteria
 and evidence (`checks@1`, `checks@2`, `check-run@1`, `check-run@2`, `check-output@1`, `check-load@1`, `citation-criteria@1`, `citation-check@1`, `plan-items-criteria@1`, `plan-items-check@1`), on the contract of
 [ADR-0003](../../docs/decisions/ADR-0003-artifact-ids-and-verification-contracts.md) decisions 6-8 and
 [ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md) decisions 12-13. **Injects:** `capabilities`,
@@ -52,6 +52,7 @@ the stored config; `system update` runs `release.install-check` itself.
 | `code.required-checks` | a `git-tree`, or a `task` | a Work's checks step, the merge queue's re-check, `satisfied-check` |
 | `release.install-check` | a release commit | `system update` (`bin/update.mjs`) |
 | `research.citation-check` | a `file` (the Worker's `sources` output) | the Research Workflows |
+| `research.citation-check-v10` | the same `sources` output | opt-in; not pinned by a bundled Workflow |
 | `plan.items-check` | a `file` (the Worker's `items` output) | `plan.yaml` |
 
 ### Composition
@@ -85,7 +86,7 @@ The row in [`packages/bundle/cordis.patch.yml`](../bundle/cordis.patch.yml); the
   it. A slot lost with its Host is kept until no process has its throwaway `HOME`.
 - `namedTestTimeoutSeconds` (default 1800): the bound of each test of `satisfied-tests-v1`, a backstop for a hang.
 - `citationInternalHosts` (host names or addresses, empty by default, never set in the Operator's profile): hosts
-  `research.citation-check` may fetch although internal (see Internal addresses below).
+  either citation verifier may fetch although internal (see Internal addresses below).
 
 ### The contract (in `@system/work`)
 
@@ -325,7 +326,7 @@ A named path, a credential included, is readable by every check, and checks have
 approved, and they read the install's `current` link and ask the Host on its socket, which the Sandbox hides. Its `HOME`
 is its scratch directory.
 
-### `research.citation-check` (version 11)
+### `research.citation-check` (version 12)
 
 - **Accepts:** `file` (the Worker's `sources` output).
 - **Criteria:** `citation-criteria@1`: at least 1 source, quotes of at least 8 characters, 20 s fetch timeout, 2 MiB per
@@ -387,13 +388,24 @@ is its scratch directory.
   when its response media type is present, parsed and not text-like (`text/*`, `application/xhtml+xml`,
   `application/json`, `application/xml`, any `+xml` or `+json`; a PDF is not read), or when its status is 300 to 399
   and it has no `Location`. A missing or unparseable Content-Type stays readable. A body longer than `maxBytes` is cut there, and a source whose quote is not confirmed in the part read is unreadable (`error`: `page cut at <maxBytes> bytes`); a quote confirmed in the part read stays confirmed. The page text is decoded with the charset the response names (a byte order mark, else the `charset` of Content-Type, else for HTML a `<meta>` charset in the first 1024 bytes, else UTF-8; an unknown label reads as UTF-8), and `contentHash` stays the hash of the raw bytes. Entities decode in one pass (numeric ones and the common named ones), and a quote is normalised as text, never as markup: its `<...>` is kept, for the minimum length and for matching.
-- **`citations-v7`** (verifier version 10; `research.yaml` and so `canary.yaml` pin it): v6, except that with at least one readable source and a confirmed ratio below `minConfirmedRatio` the verdict is `fail` (cause `below-ratio`, same reason) instead of `inconclusive`, so the Workflow's retry reopens the Worker. With no readable source it stays `inconclusive` (`unreadable`).
-- **`citations-v8`** (verifier version 11; no bundled Workflow pins it yet, by the Q0 rule: citepdf-pin): v7, except that a source whose response media type is `application/pdf` has its text extracted by a PDF-to-text tool and its quote matched on that text by v7's rule. The tool is the verifiers Config `pdfToText` (default `pdftotext`, found on PATH; poppler-utils) run with no shell on the bytes already fetched (so within `maxBytes`), under the Config backstop `pdfToTextTimeoutSeconds` (default 600). A missing tool, a non-zero exit, a timeout or no text makes the source unreadable with an `error` (`pdf: pdftotext not found`, `pdf: pdftotext exited 1`), never a fail. The result's `extractor` records the first line `<tool> -v` printed.
-- **`citations-v9`** (verifier version 12; no bundled Workflow pins it yet, by the Q0 rule: partialhold-pin): v8, except that `"answered": "partial"` is not a problem of the sources file, so the quotes are read and checked by v8's rule and every result is recorded. The checks keep v8's order and outcome; only where v8 would pass, v9 is `inconclusive` with failure cause `partial-answer` (the reason says how many quotes were confirmed), so the Work is held for the operator and not retried. `none`, a missing `answered` and every other problem stay `fail` (`sources-file`).
+- **`citations-v7`** (introduced with verifier version 10): v6, except that with at least one readable source and a confirmed ratio below `minConfirmedRatio` the verdict is `fail` (cause `below-ratio`, same reason) instead of `inconclusive`, so the Workflow's retry reopens the Worker. With no readable source it stays `inconclusive` (`unreadable`).
+- **`citations-v8`** (introduced with verifier version 11; `research-lanes.yaml` and `synthesise.yaml` pin it): v7, except that a source whose response media type is `application/pdf` has its text extracted by a PDF-to-text tool and its quote matched on that text by v7's rule. The tool is the verifiers Config `pdfToText` (default `pdftotext`, found on PATH; poppler-utils) run with no shell on the bytes already fetched (so within `maxBytes`), under the Config backstop `pdfToTextTimeoutSeconds` (default 600). A missing tool, a non-zero exit, a timeout or no text makes the source unreadable with an `error` (`pdf: pdftotext not found`, `pdf: pdftotext exited 1`), never a fail. The result's `extractor` records the first line `<tool> -v` printed.
+- **`citations-v9`** (introduced with verifier version 12; `research.yaml` and so `canary.yaml` pin it): v8, except that `"answered": "partial"` is not a problem of the sources file, so the quotes are read and checked by v8's rule and every result is recorded. The checks keep v8's order and outcome; only where v8 would pass, v9 is `inconclusive` with failure cause `partial-answer` (the reason says how many quotes were confirmed), so the Work is held for the operator and not retried. `none`, a missing `answered` and every other problem stay `fail` (`sources-file`).
   - HTTP 4xx/5xx or a fetch error makes a source unreadable: neither confirmed nor wrong. The ratio is over the readable
     sources; with none readable the verdict is `inconclusive`.
   - **Verdicts:** `fail` for a malformed file or an incomplete report; `pass` when the confirmed ratio of the readable
     sources is at least `minConfirmedRatio`; else `inconclusive` (`fail` below the ratio from `citations-v7`).
+
+### `research.citation-check-v10` (version 1)
+
+Opt-in only: no bundled Workflow pins `citations-v10`. Keep existing Works on their pinned verifier
+`research.citation-check@12`; this capability accepts only `citations-v10`. Ship the capability before a later
+release pins it in a Workflow ([Q0](../workflows/README.md#understand-the-implementation)).
+
+Same `sources` format, evidence and rules as v9, with one change: any duplicate source ID fails as `sources-file`
+before fetching any source. A report may cite the same ID more than once. Distinct IDs may name different passages
+of the same publication; the quote count does not show source independence, nor does a quote match show that a
+claim follows from its source.
 
 ### `plan.items-check` (version 2)
 
@@ -436,7 +448,7 @@ start). A check that wrote a JUnit report to `$SYSTEM_CHECK_REPORT` has a `test`
 | [`src/check-run.ts`](src/check-run.ts) | `runCheck`: one check run, the leftovers sweep, the dependency order, the throwaway directory of an attempt. |
 | [`src/satisfied-tests.ts`](src/satisfied-tests.ts) | `satisfied-tests-v1`. |
 | [`src/install-check.ts`](src/install-check.ts) | `release.install-check`. |
-| [`src/citations.ts`](src/citations.ts) | `research.citation-check`: fetch, loose match, completeness, the internal-address refusal. |
+| [`src/citations.ts`](src/citations.ts) | both citation verifiers: fetch, loose match, completeness, the internal-address refusal. |
 | [`src/plan-items.ts`](src/plan-items.ts) | `plan.items-check`: parse and validate `plan.yaml`'s `items` output (`item@1` YAML stream; stored `status-lines` criteria still verify). |
 | [`src/confine.ts`](src/confine.ts) | A check in DSH's Sandbox (`confine`, `SandboxRefused`). |
 | [`src/checkout.ts`](src/checkout.ts) | The scratch directory and worktree of one verification, shared by the two code verifiers. |
@@ -484,7 +496,7 @@ reason as input; `@system/work` and [workflows](../workflows/README.md) own that
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- **Web as it is now** — `research.citation-check` reads the web at verification time. It never proves what the Worker
+- **Web as it is now** — both citation verifiers read the web at verification time. Neither proves what the Worker
   read (that needs the System `fetch` tool, MVP-1) and does not check claims against quotes.
 - **DNS rebinding** — a host that changes its answer between the lookup and the request is not covered by the
   internal-address refusal.

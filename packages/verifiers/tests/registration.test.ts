@@ -29,6 +29,8 @@ test('failed verifier registrations roll back only their own kinds and ports; co
 
     apply(ctx, config)
     assert.ok(capabilities.available().verifiers.has('code.required-checks'))
+    assert.equal(capabilities.routeVerifier('research.citation-check').selected?.version, '12')
+    assert.equal(capabilities.routeVerifier('research.citation-check-v10').selected?.version, '1')
   } finally {
     await ctx.fiber.dispose()
   }

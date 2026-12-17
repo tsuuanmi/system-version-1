@@ -92,7 +92,7 @@ Anchor links to ADRs use their file names at `59c047c`; `python3 scripts/docs.py
    sidecar. Where a need above is *partial* or *missing*, its gap is either deferred by the frozen scope or waits for a
    measurement, and no row records a need that one of the five meets and an existing package cannot.
 2. **Zero-code reuse paths**, for the operator to try only if a need shows up in use:
-   - a push service behind the existing `SYSTEM_SCHEDULE_NOTIFY_URL` (N2);
+   - a push service behind the existing `SYSTEM_SCHEDULE_NOTIFY_URL` (N2), if measured and authorized; the notifier is pass-level and a held-only pass currently does not trigger it (RES-0066);
    - `system mcp` as an MCP server inside another client (T3 Code, Paseo or Paradev agents speak MCP), if the
      operator ever prefers that client to Claude's: System's authority stays on the Host's socket (RES-0058).
 3. **Build** (already decided): checks and CLI attempts on another Machine under ADR-0040, after the stable release.
@@ -374,12 +374,45 @@ gate G1 (i-224, pull request #1426) are on `dev`. They are **not released**, and
 migrated. Every Item named here (i-10, i-225, i-226) was written as a file in `.system/items/`, which stays until the
 migration stage ADR-0049 sets.
 
+
+## Follow-up (2026-12-17): operator attention, feedback and recovery
+
+The detailed, source-anchored comparison is now
+[RES-0066 — Agent operator attention, feedback and recovery](RES-0066-agent-operator-attention-and-feedback.md).
+It re-reads Orca, T3 Code, Paradev, Paseo and Herdr, with Orchestrator.inc,
+Symphony and Zeroshot as narrowly relevant comparators, against System's
+`dev` at `59f2e04e`. It does **not** supersede this needs matrix or the
+older source studies. No upstream product or System Host was run in that
+follow-up.
+
+**Finding added since N2:** System's scheduled pass can list `held` Works in
+its report without emitting a notification when *only* held Works are seen:
+[`schedule/pass.ts`](https://github.com/tsuuanmi/System/blob/59f2e04ec403016266fa1a9259a9824cc7735380/packages/schedule/src/pass.ts#L375-L414)
+calls its notifier only for `tookAny || passFailed`. System's
+[`work.show`](https://github.com/tsuuanmi/System/blob/59f2e04ec403016266fa1a9259a9824cc7735380/packages/host-protocol/src/operations.ts#L330-L345)
+already provides live attempt progress; the improvement hypothesis is
+**operator attention and exception explanation**, not a new activity logger.
+
+**Candidate order (not approved Items):** A0 measure held-to-decision episodes
+and aged undecided holds from real Host records; only if N2's existing trigger
+is crossed, A1 test a redacted notification through existing transport.
+Separately, A2 is an exception-oriented read-only work digest and A3 is
+commit-pinned untrusted PR/CI feedback in an authorized repair Task, only
+on measured need. A4 is client-side MCP interoperability **to test**, not
+a ready-made mobile System UI: T3 is an MCP server to external clients *and*
+configures MCP servers for its own provider agents, different boundaries.
+Full daemon/IDE imports and a second control plane remain rejected.
+
+**Authority:** no research changes a Work, Item, Approval or stable-release
+scope. [RES-0066](RES-0066-agent-operator-attention-and-feedback.md#6-reproducible-future-test-matrix-and-passfail-gates)
+has 19 proposed negative cases, cohort definitions, stop conditions and
+source links; the cases have not been executed.
+
 ## Not verified
 
 - Every external statement beyond each tool's README, docs pages, package manifests and the source paths named in
   "Smallest reusable capability per tool"; no tool was installed, built or run.
-- Whether a Work's own held or failed state notifies anything today beyond the scheduled pass line (a search of
-  `packages/` found only `notify.ts`).
+- A real-Host execution of the held-only scheduled-pass case (source shows it will not notify when nothing else happened), and any Work-level notification delivery beyond the scheduled-pass notifier.
 - The N2 measurement: it needs the Host's store.
 - The E2E metrics in "Verified outcomes" are Thread B's, from the Host; not re-run here. D-06's cause was reproduced in a cloud container (#1410), not on the Host.
 - Use of N3 on a real Machine: the tests above run with stand-ins, not on a second computer.
