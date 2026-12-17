@@ -147,7 +147,8 @@ checks:
 - **One re-run first** (sc-13): before that verdict, the failing checks run once more, on the change and then on the
   base (the base again with its prerequisites), because load, not the change, often fails a check. The change passing
   now gives `pass` (the result carries `flaky: { checks }`, the one encoding the record's readers use; the reason also
-  names the first failure, for people); the base passing now while the change still fails gives `fail`. A check
+  names the first failure, for people); the base passing now while the change still fails gives `fail`.
+  If only some checks recover on the base, the reason names those checks and `failure.check` identifies the first of them. A check
   still failing on both is `inconclusive` (`also on a re-run once`). If the second base checkout is unavailable,
   the verdict stays `inconclusive` and says so without claiming a second base failure. Evidence holds each
   completed run in order: change, base, change, base. When all four runs of every such check have the same exit code and signal, none timed out, and the same

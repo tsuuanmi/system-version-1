@@ -70,6 +70,7 @@ function parse(stdout: string, options?: ParseOptions): Parsed {
     } catch {
       continue
     }
+    if (!event || typeof event !== 'object') continue
     if (event.type === 'turn.completed') {
       turns += 1
       // An `error` event the stream recovers from (a reconnect) is not a failure; `turn.failed` always is.

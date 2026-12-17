@@ -305,6 +305,8 @@ test('Codex parse reads structured done and blocked outcomes from fixtures and f
   assert.equal(done.message, 'implemented the change')
   assert.deepEqual(done.finalResult, { status: 'done', reason: 'implemented the change' })
   assert.equal(done.usage?.inputTokens, 1500)
+  // A non-event JSON line must not discard the final result or its token counts.
+  assert.deepEqual(parseCodex([codexFixture('stream-done.jsonl'), 'null'].join('\n')), done)
 
   const blocked = parseCodex(codexFixture('stream-blocked.jsonl'))
   assert.equal(blocked.ok, false)

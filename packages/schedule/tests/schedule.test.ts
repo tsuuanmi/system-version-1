@@ -11,6 +11,7 @@ import { runAndMaybeRetry } from '../src/carry.ts'
 import { carryCheck } from '../src/check.ts'
 import { carryPass } from '../src/pass.ts'
 import { parseSchedule, readSchedule } from '../src/schedule.ts'
+import { capableAccounts } from '../src/workflow-choice.ts'
 
 const ok = () => undefined
 
@@ -292,6 +293,13 @@ test('a deferred Item rechecks tracked paths after a merge unblocks another Item
 
 const selection = { artifact: `sha256:${'b'.repeat(64)}`, workflow: 'review', paths: ['new file.ts'] }
 const storedItem = { id: 'a-1', listed: true, title: 'One', line: 'a-1 (workflow: develop) - todo', state: 'todo', selection }
+
+test('the Account check counts Worker steps in a Sub-workflow even when its caller has none', () => {
+  const web = { capabilities: ['web.search', 'tier.standard'] }
+  const other = { capabilities: ['repo.read'] }
+  const canary = { repository: '/r', itemLine: storedItem.line, selection: { ...selection, workflow: 'canary' } }
+  assert.deepEqual(capableAccounts([web, other], [canary]), [web])
+})
 
 test('stored Pass pins Task and admission on a resumed Claim and retry; two Items naming a new path wait their turn', async (t) => {
   const repo = mkdtempSync(join(tmpdir(), 'sched-store-'))

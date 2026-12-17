@@ -119,8 +119,9 @@ that holds the base's tip goes in as it is. Any other is merged with the tip by 
   is the approved one and the `gates:` list at the new tip selects no file of it that the list the Approval was given
   under did not; another commit, or a list widened over the change, holds again.
 - **Push:** the commit goes to `system/<work>`, the pull request is opened ready, and the base moves to exactly that
-  commit by a push with a lease on the checked tip; if the base moved, the change is merged and checked again (three
-  rounds at most). GitHub's merge endpoint is not used. A branch protection requiring pull requests refuses the push,
+  commit by a push with a lease on the checked tip. If the reply is lost but the base now names that exact commit,
+  the outcome keeps the pull request and that round's check details. A competing update requires another round,
+  bounded by `mergeRounds`. GitHub's merge endpoint is not used. A branch protection requiring pull requests refuses the push,
   which is `failed` with git's message.
 - **Rejections:** a conflict and a failing check on the merge return `rejected: 'conflict' | 'merge-check'` and
   `detail.base`, the `git-tree@1` Artifact of the tip (sc-7): a Worker step that lists the publish step in

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { operations, type Services } from '../src/operations.ts'
@@ -23,6 +24,22 @@ test('following a Work reconnects once when the Host closes the connection for a
   const followed = await hostClient({ open, err: () => {} }).wait('work:x')
   assert.equal(opened, 2)
   assert.equal((followed as { id: string }).id, 'work:x')
+})
+
+test('a patient follower releases its abort listeners after reconnecting and finishing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { signal } = new AbortController()
+  let opened = 0
+  const open = async () => {
+    if (++opened === 1) throw new NotRunning('Host restarted')
+    return client(async (method) => (method === 'work.events' ? { status: 'succeeded', events: [] } : { id: 'work:x' }))
+  }
+  const pending = hostClient({ open, err: () => {}, retryMs: 10 }).wait('work:x', { patient: true, signal })
+  await new Promise<void>((done) => setImmediate(done))
+  t.mock.timers.tick(10)
+  assert.deepEqual(await pending, { id: 'work:x' })
+  assert.equal(opened, 2)
+  assert.equal(getEventListeners(signal, 'abort').length, 0)
 })
 
 test('work wait keeps its timeout through an outage on the final snapshot', async (t) => {

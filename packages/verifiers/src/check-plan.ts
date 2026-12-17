@@ -132,7 +132,8 @@ export async function decide({ failedOnChange, base, runBase, rerunChange, facts
       flaky = { checks: failedNames, note: verifierRerunReason(failedNames, firstFailed) }
     } else {
       const baseAgain = await runBase(still)
-      if (!baseAgain || still.every((name) => baseAgain.has(name))) {
+      const passedOnBase = baseAgain ? still.filter((name) => !baseAgain.has(name)) : []
+      if (!passedOnBase.length) {
         const retry = baseAgain ? ', also on a re-run once' : '; the base could not be checked out for the re-run'
         return {
           kind: 'settled',
@@ -142,11 +143,12 @@ export async function decide({ failedOnChange, base, runBase, rerunChange, facts
           check: still[0]!,
         }
       }
+      const which = passedOnBase.length === still.length ? '' : ` for ${passedOnBase.join(', ')}`
       return {
         kind: 'settled',
         verdict: 'fail',
-        reason: `failed: ${failed.join('; ')} (the base passed on re-run once; the first run failed on both: ${firstFailed})`,
-        check: still[0]!,
+        reason: `failed: ${failed.join('; ')} (the base passed on re-run once${which}; the first run failed on both: ${firstFailed})`,
+        check: passedOnBase[0]!,
       }
     }
   }

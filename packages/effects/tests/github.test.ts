@@ -834,13 +834,20 @@ test('merge: a push that landed but reported an error in the last round is appli
   }
   const publisher = githubPublisher(
     artifacts,
-    { token: async () => undefined, git: wrapped, check: async () => ({ verdict: 'pass', reason: 'all checks passed', evidence: [] }) },
-    mergeConfig(),
+    {
+      token: async () => undefined,
+      git: wrapped,
+      check: async () => ({ verdict: 'pass', reason: 'all checks passed', evidence: [], verdicts: [`verdict-${pushes}`] }),
+    },
+    mergeConfig({ mergeRounds: 3 }),
   )
   const outcome = await publisher.apply(intent(mine, merging))
   assert.equal(pushes, 3)
   assert.equal(outcome.state, 'applied', outcome.reason)
   assert.equal(remoteRef('main'), outcome.detail.mergeCommit)
+  assert.equal(outcome.detail.verdicts, 'verdict-2', 'the recorded verdict belongs to the exact merge that landed')
+  assert.equal(outcome.detail.checkedOn, git(other, 'rev-parse', 'HEAD').trim())
+  assert.equal(outcome.detail.pullRequest, '1')
 })
 
 test('reconcile with merge: true is applied once main holds the change, absent before, unknown when unreadable', async () => {

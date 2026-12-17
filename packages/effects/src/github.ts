@@ -274,8 +274,8 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
     return [...named, ...ignored].sort()
   }
 
-  async function remoteCommit(t: Awaited<ReturnType<typeof target>>): Promise<string> {
-    const listed = await git(t.tree.repository, ['ls-remote', t.url, localRef(t.branch)], t.env)
+  async function remoteCommit(t: Awaited<ReturnType<typeof target>>, branch = t.branch): Promise<string> {
+    const listed = await git(t.tree.repository, ['ls-remote', t.url, localRef(branch)], t.env)
     return listed.trim().split(/\s+/)[0] ?? ''
   }
 
@@ -316,7 +316,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
 
   /** The base's tip on the remote, fetched so it can be merged with; '' when the base does not exist. */
   async function baseTip(t: Awaited<ReturnType<typeof target>>): Promise<string> {
-    const tip = (await git(t.tree.repository, ['ls-remote', t.url, localRef(t.base)], t.env)).trim().split(/\s+/)[0] ?? ''
+    const tip = await remoteCommit(t, t.base)
     if (tip) await git(t.tree.repository, ['fetch', '--quiet', t.url, localRef(t.base)], t.env)
     return tip
   }
@@ -578,9 +578,10 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       try {
         await git(t.tree.repository, ['push', '--quiet', t.url, `${commit}:${localRef(t.base)}`, `--force-with-lease=${localRef(t.base)}:${tip}`], t.env)
       } catch (error) {
-        // The lease failed only if the base moved: merge again with the new tip.
-        if ((await git(t.tree.repository, ['ls-remote', t.url, localRef(t.base)], t.env)).startsWith(tip)) throw error
-        continue
+        // A lost reply can hide a successful push. Keep this round's evidence only for its exact commit.
+        const observed = await remoteCommit(t, t.base)
+        if (observed === tip) throw error
+        if (observed !== commit) continue
       }
       return {
         state: 'applied',

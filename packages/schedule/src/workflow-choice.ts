@@ -1,6 +1,6 @@
 /** Which Workflow an Item names, and which Accounts can run the Worker steps of those Workflows. */
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { parseWorkflow } from '@system/work/contract'
 import { bundledWorkflowPath, isWorkflowName } from '@system/workflows'
 import type { ParsedStatusItem } from './candidates.ts'
@@ -34,7 +34,16 @@ export function workflowPathFor({ repository, itemLine, selection }: WorkflowCho
 /** The capabilities of each Worker step of the Workflow an Item names; undefined when the Workflow cannot be read (then nothing is known and every Account counts). */
 function workerStepNeeds(item: WorkflowChoice): string[][] | undefined {
   try {
-    return parseWorkflow(readFileSync(workflowPathFor(item), 'utf8')).steps.flatMap((s) => ('capabilities' in s ? [s.capabilities] : []))
+    const needs: string[][] = []
+    // Follow each sibling Workflow once. If only the Host can supply one, the needs are unknown.
+    const files = new Set([workflowPathFor(item)])
+    for (const file of files) {
+      for (const step of parseWorkflow(readFileSync(file, 'utf8')).steps) {
+        if ('capabilities' in step) needs.push(step.capabilities)
+        else if ('uses' in step) files.add(join(dirname(file), step.uses))
+      }
+    }
+    return needs
   } catch {
     return undefined
   }

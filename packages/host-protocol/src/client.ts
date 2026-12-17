@@ -298,16 +298,14 @@ export function hostClient(remote: Remote): HostClient {
         session = undefined
         reading = undefined
         if (patient) {
-          await new Promise<void>((done) => {
+          await new Promise<void>((resolve) => {
+            const done = () => {
+              clearTimeout(timer)
+              signal?.removeEventListener('abort', done)
+              resolve()
+            }
             const timer = setTimeout(done, delay)
-            signal?.addEventListener(
-              'abort',
-              () => {
-                clearTimeout(timer)
-                done()
-              },
-              { once: true },
-            )
+            signal?.addEventListener('abort', done, { once: true })
           })
           if (signal?.aborted) throw error
           delay = Math.min(delay * 2, Math.max(BACKOFF_CAP_MS, remote.retryMs ?? 0))
@@ -347,10 +345,10 @@ export function hostClient(remote: Remote): HostClient {
       interrupt = () => resolve('interrupted')
     })
     // `signal` ends the following quietly: the caller has what it came for.
-    const stopped = new Promise<'stopped'>((resolve) => {
-      if (options.signal?.aborted) resolve('stopped')
-      else options.signal?.addEventListener('abort', () => resolve('stopped'), { once: true })
-    })
+    const { promise: stopped, resolve } = Promise.withResolvers<'stopped'>()
+    const onStop = () => resolve('stopped')
+    if (options.signal?.aborted) onStop()
+    else options.signal?.addEventListener('abort', onStop, { once: true })
     const onInterrupt = () => {
       if (options.cancelOnInterrupt && !cancelling) {
         cancelling = call('work.cancel', { workId, reason: 'cancelled by the operator: interrupted' })
@@ -389,6 +387,7 @@ export function hostClient(remote: Remote): HostClient {
       }
     } finally {
       process.off('SIGINT', onInterrupt)
+      options.signal?.removeEventListener('abort', onStop)
     }
   }
 

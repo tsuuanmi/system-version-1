@@ -88,9 +88,11 @@ export const updateAlive = (record, alive = isAlive) => typeof record.updatePid 
 
 /** The hold: `{}` (none), `{ hold }` or `{ invalid }`. */
 export function readHold(io, install) {
-  const loaded = load(io.read, join(install, HOLD), HOLD, (hold) =>
-    isObject(hold) && typeof hold.commit === 'string' && typeof hold.pid === 'number' ? undefined : 'has no `commit` and `pid`',
-  )
+  const loaded = load(io.read, join(install, HOLD), HOLD, (hold) => {
+    if (!isObject(hold) || typeof hold.commit !== 'string' || typeof hold.pid !== 'number') return 'has no `commit` and `pid`'
+    // The Host uses this timestamp to remember that it must lift the hold when the update ends.
+    if (typeof hold.since !== 'string' || !Number.isFinite(Date.parse(hold.since))) return 'has no valid `since` timestamp'
+  })
   return loaded.record ? { hold: loaded.record } : loaded
 }
 export function writeHold(io, install, hold) {
