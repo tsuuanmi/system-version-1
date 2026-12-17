@@ -2,8 +2,8 @@
  * `code.required-checks`: run a repository's required check commands on a
  * fresh worktree of the exact commit under judgment.
  *
- * Criteria are pinned at admission from `.system/checks.yaml` **at the task's
- * base commit** (the format is `@system/work`'s `checks-file.ts`), so a Worker cannot weaken them by editing that file. Each
+ * Criteria are pinned at admission from the approved repository config, or without a row from `.system/checks.yaml`
+ * **at the task's base commit**, so a Worker cannot weaken them by editing that file. Each
  * check runs `sh -c <run>` in the worktree with a minimal environment and its
  * own timeout; its exit, duration and output tails are one evidence Artifact.
  * The change is what differs from the task's base (and from the subject's parent); a check that failed in an earlier verdict of the same step in the Work runs again.
@@ -32,6 +32,7 @@ import {
   parseChecksFile,
   withSetup,
   approvedOf,
+  REPO_CONFIG_KIND,
   RepoConfigRequired,
   storedConfig,
   TASK_KIND,
@@ -635,6 +636,16 @@ export function requiredChecks({
   }
 }
 
+/** ADR-0052: Task context supplies the Worker's SYSTEM_CHECKS, never authority to choose the checks. Compare IDs even for a settings-only edit. */
+function checkTaskConfig(artifacts: Artifacts, task: Task, approved: string | undefined): void {
+  const configs = (task.context ?? []).filter((id) => {
+    const read = artifacts.get(id)
+    return read.state === 'stored' && read.envelope.kind === REPO_CONFIG_KIND.kind && read.envelope.schemaVersion === REPO_CONFIG_KIND.schemaVersion
+  })
+  if (configs.length > 1 || configs[0] !== approved)
+    throw new Error('Task repo-config@1 does not match the approved repository config; create a new Task without extra config references')
+}
+
 /**
  * Pin the criteria of a check list: the approved config of the repository in the Host's store as `checks@2` when it has a row, else `.system/checks.yaml` at the base of `input` (a Task, or a change's tree: a change that already exists has no Task and is checked
  * against its parent commit), never from the change itself, parsed and stored as `checks@1`. `pick` names the list: `checks`, or `afterInstall` (refused when the file has none).
@@ -645,6 +656,7 @@ export async function pinChecks(artifacts: Artifacts, input: string, { name, pic
   if (read.state !== 'stored') throw new Error(`${input} is not a stored Artifact`)
   let baseId: string
   let base: GitTreeContent
+  let task: Task | undefined
   if (read.envelope.kind === GIT_TREE_KIND.kind) {
     const change = artifacts.requireContent<GitTreeContent>(input, GIT_TREE_KIND.kind)
     if (!change.parent) throw new Error('the change has no parent commit to pin the checks from (system task new --repo)')
@@ -657,15 +669,16 @@ export async function pinChecks(artifacts: Artifacts, input: string, { name, pic
   } else {
     if (read.envelope.kind !== TASK_KIND.kind)
       throw new Error('the checks are pinned from a task with a base commit (system task new --repo), not from the change itself')
-    const task = artifacts.requireContent<Task>(input, TASK_KIND.kind)
+    task = artifacts.requireContent<Task>(input, TASK_KIND.kind)
     if (!task.base) throw new Error('the input task has no base commit (system task new --repo)')
     baseId = task.base
     base = artifacts.requireContent<GitTreeContent>(task.base, GIT_TREE_KIND.kind)
   }
   // ADR-0052: a repository with a row is pinned from the store's approved version and its files are never read (N-1: the file path below stays until release N+1).
   const stored = await storedConfig(base.repository)
-  if (stored) {
-    const approved = approvedOf(stored, base.repository)
+  const approved = stored && approvedOf(stored, base.repository)
+  if (task && pick === 'checks') checkTaskConfig(artifacts, task, approved?.artifact)
+  if (approved) {
     if (pick === 'afterInstall' && !approved.config.afterInstall)
       throw new Error(`no afterInstall checks in the config ${approved.artifact} of ${base.repository}`)
     const source = { repository: base.repository, config: approved.artifact }

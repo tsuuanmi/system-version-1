@@ -18,7 +18,7 @@ the `verdict@1`; the format is its [checks-file.ts](../work/src/checks-file.ts))
 [effects](../effects/README.md) merge queue calls it.
 
 It also provides the service `attemptSetup(worktree, { base, signal, activity })` (read by a caller when used, not injected): it runs the
-`setup` checks of `.system/checks.yaml` at the Attempt's `base` commit (`{ repository, commit }`, not the worktree's file, which a reopen has changed) in the worktree (every setup check `withSetup` and `isSetup` select, whatever its `paths` and `on` say, through `runCheck` as a verify runs it, with the row's `checkEnv`,
+`setup` checks from the config approved **when setup runs** (which can differ from the admission pin after another approval), or without a row from `.system/checks.yaml` at the Attempt's `base` commit, not the reopened worktree's file. It runs every setup check `withSetup` and `isSetup` select, whatever its `paths` and `on` say, through `runCheck` as a verify runs it (with the row's `checkEnv`,
 `checkWritable` and Sandbox) and returns `{ ran }` or the first `{ failed: { check, reason, fields } }`: a check that fails, a stop (`<check> (stopped)`) and an error thrown while a check starts all give `failed`; it stores no Artifact. `signal` stops it, and `activity` is called while a check's output grows.
 
 ## Table of Contents
@@ -96,6 +96,9 @@ verdict about a subject that has since been replaced counts as `stale`, never as
 ### `code.required-checks` (version 1)
 
 - **Accepts:** `git-tree`, and a `task` (`verify.yaml` on its own), whose base commit is checked as it is.
+- **Task admission:** the Task must carry exactly the approved `repo-config@1` ID, or none without a store row. Task context does not authorize checks.
+  A pending change leaves the previous approval usable. After migration or a new approval (even a settings-only edit), recreate a stale Task without extra config references.
+  This check does not apply to a direct `git-tree` input or `release.install-check`.
 - **Criteria:** for a repository with a row in the Host's store (ADR-0052), the `checks` of its approved `repo-config@1` version, stored as `checks@2` (`source` is `{ repository, config }`, `base` the task's base
   commit); no file is read and the `chkparse-1` rule below does not apply. For one without a row (N-1, release N+1 removes it), `.system/checks.yaml` read **from the task's base commit** at admission, stored as `checks@1`; a Worker
   editing that file cannot change the pinned checks. Neither a row nor a file refuses admission naming `system repo add`; so does a file that is invalid. A file holds up to
