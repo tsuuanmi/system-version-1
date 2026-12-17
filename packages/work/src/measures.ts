@@ -35,7 +35,7 @@ interface RangeOptions {
   /** relgate-1: the caller's releases that touched what PLAN does not delegate (`releasesBy`); those in the range are `releaseViolations`. */
   violations?: readonly { merge: string; paths: string[]; at: string }[]
   /** meas-1: merges into an Item's branch that no Work made (from git: a commit of the Item's branch not in any Work's merge effect); each is an assisting act of its Item. */
-  handMerges?: readonly { item: string; commit: string; at: string }[]
+  handMerges?: readonly { repository: string; item: string; commit: string; at: string }[]
   /** The active core's lines at the range's start and end (`activeCoreLines`, from git); a trend, never a gate (ADR-0015). */
   activeCoreLines?: CoreLines
   /** ct-2 (ADR-0014): the names of the checks whose `on:` lacks `pull_request` (a Work's checks step skips them); a failed `release` verdict on one is a late-caught defect. Without it none is counted. */
@@ -174,12 +174,13 @@ export function rangeReport(
   const failedAfterCap: string[] = []
   const shares: number[] = []
   const late: string[] = []
+  const itemKey = (repository: string | undefined, id: string) => `${repositoryKey(repository)}\0${id}`
   const itemWorks = new Map<string, { item: string; works: string[]; acts: string[]; open: boolean }>()
   for (const record of inRange) {
     const facts = factsOf(record)
     const { item } = facts
     if (item) {
-      const key = `${repositoryKey(item.repository)}\0${item.id}`
+      const key = itemKey(item.repository, item.id)
       const entry = itemWorks.get(key) ?? { item: item.id, works: [], acts: [], open: false }
       entry.works.push(record.id)
       entry.acts.push(...assistingActs(record))
@@ -193,7 +194,7 @@ export function rangeReport(
       resolution.push(ms(facts.lastEventAt) - ms(facts.admittedAt))
     }
     if (facts.merged) {
-      merged.add(item ? `${repositoryKey(item.repository)}\0${item.id}` : record.id)
+      merged.add(item ? itemKey(item.repository, item.id) : record.id)
       if (item) mergedItems.add(item.id)
       if (facts.mergeCommit) mergedCommits.push(facts.mergeCommit)
     }
@@ -252,8 +253,8 @@ export function rangeReport(
       if (status === 'succeeded') acceptedWithKnownCost += 1
     }
   }
+  for (const h of handMerges ?? []) itemWorks.get(itemKey(h.repository, h.item))?.acts.push('hand-merge')
   const endedItems = [...itemWorks.values()].filter((i) => !i.open)
-  for (const h of handMerges ?? []) endedItems.find((i) => i.item === h.item)?.acts.push('hand-merge')
   const assisted = endedItems.filter((i) => i.acts.length > 0).map(({ item, works, acts }) => ({ item, works, acts }))
   const inRangeAt = (at: string) => at >= since && (until === undefined || at < until)
   const parts = {

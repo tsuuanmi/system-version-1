@@ -7,6 +7,7 @@ import { git } from '@system/git'
 import { ITEM_ID, localRef, remoteRef, repoRef } from '@system/work/contract'
 
 interface HandMerge {
+  repository: string
   item: string
   commit: string
   at: string
@@ -58,7 +59,7 @@ export async function handMerges(
           const brought = (await git(repository, ['log', '--format=%H', range])).split('\n').filter((h) => h && recorded.has(h))
           const subjects = (await git(repository, ['log', '--format=%s', range, ...brought.map((h) => `^${h}`)])).split('\n')
           const item = subjects.map((s) => SUBJECT_ITEM.exec(s)?.[1]).find((i) => i !== undefined && ITEM_ID.test(i))
-          if (item) found.push({ item, commit, at })
+          if (item) found.push({ repository, item, commit, at })
         }
       }
     } catch {
