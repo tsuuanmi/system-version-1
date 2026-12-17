@@ -25,7 +25,7 @@ import {
 import { attemptSetup } from './attempt-setup.ts'
 import { CHECK_LOAD_KIND, checkLoadSchema } from './load-evidence.ts'
 import { installCheck } from './install-check.ts'
-import { CITATION_CHECK_KIND, CITATION_CRITERIA_KIND, citationCheck, citationCheckSchema, citationCriteriaSchema } from './citations.ts'
+import { CITATION_CHECK_KIND, CITATION_CRITERIA_KIND, citationCheck, citationCheckSchema, citationCheckV10, citationCriteriaSchema } from './citations.ts'
 import { PLAN_ITEMS_CHECK_KIND, PLAN_ITEMS_CRITERIA_KIND, planItemsCheck, planItemsCheckSchema, planItemsCriteriaSchema } from './plan-items.ts'
 
 export * from './checks.ts'
@@ -99,6 +99,11 @@ export function apply(ctx: Context, config: Config): void {
   const artifacts = ctx.get('artifacts') as Artifacts
   // `ctx.sandbox` is DSH's (the `sandbox-local` row); read when a check runs, so a check with none mounted is refused, never run unconfined.
   const sandbox = () => ctx.get('sandbox') as Confiner | undefined
+  const citationOptions = {
+    internalHosts: config.citationInternalHosts,
+    pdfToText: config.pdfToText,
+    pdfToTextTimeoutMs: config.pdfToTextTimeoutSeconds * 1000,
+  }
   const dispose = [
     artifacts.registerKind({ ...CHECKS_KIND, content: checksSchema }),
     artifacts.registerKind({ ...CHECKS_V2_KIND, content: checksV2Schema }),
@@ -125,13 +130,8 @@ export function apply(ctx: Context, config: Config): void {
       }),
     ),
     capabilities.registerVerifier(installCheck(artifacts, subprocessSpawner(ctx.get('subprocess')!))),
-    capabilities.registerVerifier(
-      citationCheck(artifacts, {
-        internalHosts: config.citationInternalHosts,
-        pdfToText: config.pdfToText,
-        pdfToTextTimeoutMs: config.pdfToTextTimeoutSeconds * 1000,
-      }),
-    ),
+    capabilities.registerVerifier(citationCheck(artifacts, citationOptions)),
+    capabilities.registerVerifier(citationCheckV10(artifacts, citationOptions)),
     capabilities.registerVerifier(planItemsCheck(artifacts)),
   ]
   ctx.effect(
