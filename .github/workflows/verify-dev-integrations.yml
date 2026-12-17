@@ -1,0 +1,108 @@
+name: Verify exact dev integration candidates
+on:
+  push:
+    branches: [review/verify-dev-1455-1458-20261217]
+permissions:
+  contents: read
+jobs:
+  gate:
+    name: '#${{ matrix.pr }} ${{ matrix.part }}'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {pr: 1456, sha: 59f2e04ec403016266fa1a9259a9824cc7735380, base: 5d8cdb26a95b5f746fd58331a59d257d0779dcdd, part: core, code: false}
+          - {pr: 1457, sha: cd1f8c974f1feb91c592711ea5e80c6ca7e71db6, base: 59f2e04ec403016266fa1a9259a9824cc7735380, part: core, code: true}
+          - {pr: 1458, sha: 3e38ea9ee4505c5c29e0f03d78874b58cec6185c, base: cd1f8c974f1feb91c592711ea5e80c6ca7e71db6, part: core, code: true}
+          - {pr: 1455, sha: 9592f6d64e885718e57236e6c8a88199818fff68, base: 3e38ea9ee4505c5c29e0f03d78874b58cec6185c, part: core, code: true}
+          - {pr: 1457, sha: cd1f8c974f1feb91c592711ea5e80c6ca7e71db6, base: 59f2e04ec403016266fa1a9259a9824cc7735380, part: unit, code: true}
+          - {pr: 1457, sha: cd1f8c974f1feb91c592711ea5e80c6ca7e71db6, base: 59f2e04ec403016266fa1a9259a9824cc7735380, part: smoke, code: true}
+          - {pr: 1457, sha: cd1f8c974f1feb91c592711ea5e80c6ca7e71db6, base: 59f2e04ec403016266fa1a9259a9824cc7735380, part: smoke-full, code: true}
+          - {pr: 1458, sha: 3e38ea9ee4505c5c29e0f03d78874b58cec6185c, base: cd1f8c974f1feb91c592711ea5e80c6ca7e71db6, part: unit, code: true}
+          - {pr: 1458, sha: 3e38ea9ee4505c5c29e0f03d78874b58cec6185c, base: cd1f8c974f1feb91c592711ea5e80c6ca7e71db6, part: smoke, code: true}
+          - {pr: 1458, sha: 3e38ea9ee4505c5c29e0f03d78874b58cec6185c, base: cd1f8c974f1feb91c592711ea5e80c6ca7e71db6, part: smoke-full, code: true}
+          - {pr: 1455, sha: 9592f6d64e885718e57236e6c8a88199818fff68, base: 3e38ea9ee4505c5c29e0f03d78874b58cec6185c, part: unit, code: true}
+          - {pr: 1455, sha: 9592f6d64e885718e57236e6c8a88199818fff68, base: 3e38ea9ee4505c5c29e0f03d78874b58cec6185c, part: smoke, code: true}
+          - {pr: 1455, sha: 9592f6d64e885718e57236e6c8a88199818fff68, base: 3e38ea9ee4505c5c29e0f03d78874b58cec6185c, part: smoke-full, code: true}
+          - {pr: 1458, sha: 3e38ea9ee4505c5c29e0f03d78874b58cec6185c, base: cd1f8c974f1feb91c592711ea5e80c6ca7e71db6, part: web, code: true}
+          - {pr: 1455, sha: 9592f6d64e885718e57236e6c8a88199818fff68, base: 3e38ea9ee4505c5c29e0f03d78874b58cec6185c, part: web, code: true}
+          - {pr: 1455, sha: 9592f6d64e885718e57236e6c8a88199818fff68, base: 3e38ea9ee4505c5c29e0f03d78874b58cec6185c, part: upgrade, code: true}
+          - {pr: 1455, sha: 9592f6d64e885718e57236e6c8a88199818fff68, base: 3e38ea9ee4505c5c29e0f03d78874b58cec6185c, part: install-guide, code: true}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SYSTEM_CHECK_BASE: ${{ matrix.base }}
+      SYSTEM_REQUIRE_SANDBOX: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify exact checkout
+        run: |
+          test "$(git rev-parse HEAD)" = '${{ matrix.sha }}'
+          test "$(git rev-parse HEAD^1)" = '${{ matrix.base }}'
+          if [ '${{ matrix.part }}' = upgrade ]; then
+            test "$(git rev-parse origin/main)" = 10e562c2b1298d074409a0f3f22874b96ffbb00b
+          fi
+      - name: Install and build
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          pnpm build
+      - name: Run docs, tools and secrets checks
+        if: matrix.part == 'core'
+        run: |
+          python3 scripts/docs.py check
+          python3 scripts/docs.py sync --check
+          bash scripts/smoke_bootstrap.sh
+          python3 scripts/docs.py impact "$SYSTEM_CHECK_BASE"
+          pnpm test:tools
+          v=8.30.1
+          dl="$(mktemp -d)"
+          (
+            cd "$dl"
+            curl -fsSLO "https://github.com/gitleaks/gitleaks/releases/download/v$v/gitleaks_${v}_linux_x64.tar.gz"
+            curl -fsSLO "https://github.com/gitleaks/gitleaks/releases/download/v$v/gitleaks_${v}_checksums.txt"
+            grep " gitleaks_${v}_linux_x64.tar.gz$" "gitleaks_${v}_checksums.txt" | sha256sum -c -
+            tar -xzf "gitleaks_${v}_linux_x64.tar.gz" gitleaks
+          )
+          GITLEAKS_BIN="$dl/gitleaks" sh scripts/secrets-check.sh
+      - name: Run static checks
+        if: matrix.part == 'core' && matrix.code
+        run: |
+          pnpm typecheck
+          node scripts/lint-affected.ts
+          pnpm format:check
+      - name: PDF tools
+        if: contains(fromJSON('["unit","smoke","smoke-full"]'), matrix.part)
+        run: |
+          command -v pdftotext >/dev/null && exit 0
+          grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | xargs -0r sudo rm -f
+          sudo apt-get update -q && sudo apt-get install -y poppler-utils
+      - name: Install headed Chromium
+        if: matrix.part == 'web'
+        run: |
+          command -v chromium >/dev/null || sudo snap install chromium
+          command -v xvfb-run >/dev/null || sudo apt-get install -y xvfb
+      - name: Run selected behavioral gate
+        if: matrix.part != 'core'
+        run: |
+          case '${{ matrix.part }}' in
+            unit) node scripts/unit-affected.ts ;;
+            smoke) pnpm smoke ;;
+            smoke-full) pnpm smoke:full ;;
+            web) pnpm test:web ;;
+            upgrade) node --test --test-timeout=2350000 packages/install/tests/upgrade-rehearsal.test.ts ;;
+            install-guide) node --test --test-timeout=2340000 packages/testing/smoke/install-guide.test.ts ;;
+            *) exit 2 ;;
+          esac
