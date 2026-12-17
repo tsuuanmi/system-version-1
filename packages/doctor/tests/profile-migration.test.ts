@@ -67,7 +67,9 @@ test('a web-only patch turns the web row on without clearing inherited CLI Accou
   assert.deepEqual(rows[1]!.config!.accounts, [web])
 })
 
-test('an explicit empty list or config replacement still clears inherited CLI Accounts', () => {
+test('an explicit patch still removes inherited CLI Accounts', () => {
+  const [removed] = printed(profileMigration([{ id: 'agents', config: { accounts: null } }])!)
+  assert.deepEqual(removed!.config, { accounts: null })
   for (const config of [{ accounts: [] }, { $patch: 'replace', accounts: [web] }]) {
     const [row] = printed(profileMigration([{ id: 'agents', config }])!)
     assert.deepEqual(row!.config, { ...config, accounts: [] })

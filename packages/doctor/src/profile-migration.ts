@@ -60,6 +60,8 @@ export function profileMigration(patches: readonly unknown[]): string | undefine
     }
     // `webWorkerWaitSeconds` waited for the web row's service: gone.
     const { webWorkerWaitSeconds: _wait, accounts, ...kept } = config
+    // In a merge patch, null removes the inherited list; omitting the key would keep it.
+    if (accounts === null) kept.accounts = null
     if (Array.isArray(accounts)) {
       const remaining = accounts.filter((a) => !(isRecord(a) && isWebAccount(a)))
       // DSH merges keyed lists but replaces them with []. Moving only web Accounts must not clear inherited CLI Accounts.

@@ -515,6 +515,27 @@ test('an attempt that prints nothing for its stall limit is stopped and fails "s
   assert.equal(result.reason, 'attempt stalled: no output for 0.05 minutes')
 })
 
+test('a synchronous spawn failure leaves no budget timer to abort the settled attempt', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { artifacts } = memory()
+  const failure = new Error('spawn failed')
+  let signal: AbortSignal | undefined
+  const worker = agentWorker(
+    account('claude-code', { attemptBudget: { minutes: 1 } }),
+    artifacts,
+    {
+      spawn(spec) {
+        signal = spec.signal
+        throw failure
+      },
+    },
+    join(root, 'attempts-spawn-failure'),
+  )
+  await assert.rejects(worker.run(request({ task: await task(artifacts, 'unused') }, [])), failure)
+  t.mock.timers.tick(60_000)
+  assert.equal(signal?.aborted, false)
+})
+
 test('an attempt over its budget is stopped and fails "over budget", its partial output kept', { timeout: 120_000 }, async () => {
   const { artifacts } = memory()
   const tokens = agentWorker(account('claude-code', { attemptBudget: { inputTokens: 100 } }), artifacts, processSpawner, join(root, 'attempts-budget'))

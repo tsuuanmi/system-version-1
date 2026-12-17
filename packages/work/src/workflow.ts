@@ -246,6 +246,14 @@ function ancestors(steps: readonly Step[]): Map<string, Set<string>> {
   return memo
 }
 
+/** Check each Workflow before composition drops its accept step, as well as the final spec. */
+function singleAccept(steps: Step[], problems: string[], context = ''): AcceptStep | undefined {
+  const accepts = steps.filter(isAcceptStep)
+  if (accepts.length <= 1) return accepts[0]
+  problems.push(`${context}a workflow has at most one accept step; found ${accepts.map((s) => s.id).join(', ')}`)
+  return undefined
+}
+
 /**
  * Check the structure and capabilities; returns the steps in a dependency
  * order (stable: file order among ready steps). Throws `WorkflowError` with
@@ -366,10 +374,9 @@ export function preflight(workflow: { steps: Step[] }, available: AvailableCapab
       }
     }
   }
-  const accepts = workflow.steps.filter(isAcceptStep)
-  if (accepts.length > 1) problems.push(`a workflow has at most one accept step; found ${accepts.map((s) => s.id).join(', ')}`)
+  const accept = singleAccept(workflow.steps, problems)
   const used = new Set(workflow.steps.flatMap((s) => s.dependsOn ?? []))
-  if (accepts.length === 1 && used.has(accepts[0]!.id)) problems.push(`accept step ${accepts[0]!.id} must be last: other steps depend on it`)
+  if (accept && used.has(accept.id)) problems.push(`accept step ${accept.id} must be last: other steps depend on it`)
   if (problems.length) throw new WorkflowError(problems)
   return order
 }
@@ -521,7 +528,8 @@ function join(workflow: Workflow, files: WorkflowFiles | undefined, chain: strin
     if (problems.length) continue
     const joinedInner = join({ ...inner, steps: filled.steps }, files, [...chain, inner.id])
     // The using Workflow accepts: the used file's accept step is dropped, unless it holds an Approval.
-    const accept = joinedInner.find(isAcceptStep)
+    const accept = singleAccept(joinedInner, problems, `step ${s.id} uses ${s.uses}: `)
+    if (problems.length) continue
     if (accept?.accept.approval) {
       problems.push(
         `step ${s.id} uses ${s.uses}, whose accept step ${accept.id} requires approval: ${accept.accept.approval}; an Approval is not dropped by composition`,

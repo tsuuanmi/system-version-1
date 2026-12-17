@@ -261,6 +261,8 @@ export class Artifacts {
     if (!matchesId(read.envelope, id)) throw new ArtifactError('invalid-content', `stored Artifact does not match its ID: ${id}`)
     const data = await this.blobs.read(blob)
     if (data === undefined) throw new ArtifactError('unavailable', `the bytes of Artifact ${id} (${blob.attachmentId}) are no longer stored`)
+    // The length is not hashed, and a provider may look up the bytes by attachment ID alone.
+    if (data.byteLength !== blob.bytes) throw new ArtifactError('invalid-content', `stored byte count does not match the attachment: ${id}`)
     return data
   }
 

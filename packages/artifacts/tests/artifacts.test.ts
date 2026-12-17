@@ -90,7 +90,7 @@ test('invalid provenance cannot make an existing Artifact unreadable on reopen',
   assert.equal(recordSchema.parse(records.rows.get(first.id)).occurrences.length, 1)
 })
 
-test('deduplication refuses a mismatched payload or byte count without appending provenance', async () => {
+test('deduplication refuses mismatched content; byte counts must also agree on read', async () => {
   const { artifacts, records } = store()
   const first = await artifacts.put(note('original'))
   const row = records.rows.get(first.id)!
@@ -110,6 +110,7 @@ test('deduplication refuses a mismatched payload or byte count without appending
   const stored = await artifacts.putBytes(file)
   const bytesRow = records.rows.get(stored.id)!
   await records.put(stored.id, { ...bytesRow, envelope: { ...stored, blob: { ...stored.blob!, bytes: 0 } } })
+  await refusedWith('invalid-content', () => artifacts.readBytes(stored.id))
   await refusedWith('invalid-content', () => artifacts.putBytes(file))
   assert.equal(records.rows.get(stored.id)?.occurrences.length, 1)
 })

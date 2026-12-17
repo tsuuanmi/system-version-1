@@ -29,6 +29,10 @@ test('i-40: pressure readings come from a fake /proc root, a missing /proc/press
     assert.equal(overBound(reading, 12.25), false)
     assert.equal(overBound(reading, 12), true)
     assert.equal(overBound(undefined, 0), false)
+    writeFileSync(join(root, 'pressure', 'memory'), psi('99.00%'))
+    const partial = readPressure(root)
+    assert.deepEqual(partial, { cpu: 1.5, io: 0 })
+    assert.equal(overBound(partial, 12), false)
     const content = { bound: 12, start: reading ?? null, decision: null, loadAverage1m: 99.5 }
     assert.deepEqual(checkLoadSchema.parse(content), content)
     assert.equal(CHECK_LOAD_KIND.kind, 'check-load')

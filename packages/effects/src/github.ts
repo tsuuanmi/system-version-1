@@ -415,7 +415,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
   /** The merge queue for one change: see the module comment. */
   async function mergeIn(t: Awaited<ReturnType<typeof target>>, intent: EffectIntent, open: Pull | undefined): Promise<EffectOutcome> {
     const change = t.tree.commit
-    const failed = (reason: string): EffectOutcome => ({ state: 'failed', reason, detail: { repository: t.slug, branch: t.branch, commit: change } })
+    const failed = (reason: string): EffectOutcome => ({ state: 'failed', reason, detail: detail(t) })
     /** A refusal a new change on the newer base can fix: `detail.base` is the Artifact of the tip, handed to the Worker as its starting point (sc-7). */
     const rejected = async (kind: 'conflict' | 'merge-check', tip: string, reason: string, failure?: FailureFields): Promise<EffectOutcome> => {
       const tree = await resolve(t.tree.repository, tip, 'tree')
@@ -436,7 +436,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         ...(kind === 'conflict' ? { cause: 'conflict' as const } : {}),
         ...(failure ? { failure } : {}),
         reason,
-        detail: { repository: t.slug, branch: t.branch, commit: change, baseCommit: tip, base },
+        detail: { ...detail(t), baseCommit: tip, base },
       }
     }
     /** The commit of the approved merge Artifact, if it was made on `tip`. */
@@ -500,7 +500,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         return {
           state: 'applied',
           reason: `${t.base} already holds ${change}`,
-          detail: { ...detail(t, undefined, false, tip), ...(await deleteBranch(t, tip)) },
+          detail: { ...detail(t, undefined, tip), ...(await deleteBranch(t, tip)) },
         }
       let commit = change
       let checkedOn: string | undefined
@@ -594,7 +594,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       return {
         state: 'applied',
         reason: `merged ${change} into ${t.base} as ${commit}${checkedOn ? `, checked on its merge with ${checkedOn.slice(0, 12)}` : ''}${skippedChecks ? `, re-check skipped: disjoint (${skippedChecks.join(', ')})` : ''}${approvedMerge ? ', approved by the operator' : ''}${pushedChecked ? `, pushed the checked merge with ${tip.slice(0, 12)}` : ''}`,
-        detail: { ...detail(t, pull, false, commit), ...(await deleteBranch(t, commit)), ...(checkedOn ? { checkedOn } : {}), ...named(verdicts) },
+        detail: { ...detail(t, pull, commit), ...(await deleteBranch(t, commit)), ...(checkedOn ? { checkedOn } : {}), ...named(verdicts) },
       }
     }
     // A push of the last round may have landed although git reported an error: read the base once more (a failed read propagates) before concluding it kept moving.
@@ -603,18 +603,18 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       return {
         state: 'applied',
         reason: `${t.base} already holds ${change}`,
-        detail: { ...detail(t, undefined, false, last), ...(await deleteBranch(t, last)) },
+        detail: { ...detail(t, undefined, last), ...(await deleteBranch(t, last)) },
       }
     return failed(`${t.base} kept moving during ${rounds} merges; run the step again`)
   }
 
-  const detail = (t: Awaited<ReturnType<typeof target>>, pull: Pull | undefined, draft: boolean, merge?: string): Record<string, string> => ({
+  const detail = (t: Awaited<ReturnType<typeof target>>, pull?: Pull, merge?: string): Record<string, string> => ({
     repository: t.slug,
     branch: t.branch,
     commit: t.tree.commit,
     // A recovered GitHub merge needs no pull lookup; only git-only remotes report no forge.
     ...(t.forge === 'none' ? { forge: 'none' } : {}),
-    ...(pull ? { pullRequest: String(pull.number), url: pull.html_url, draft: String(draft) } : {}),
+    ...(pull ? { pullRequest: String(pull.number), url: pull.html_url, draft: String(pull.draft) } : {}),
     ...(merge ? { merged: 'true', mergeCommit: merge } : {}),
   })
 
@@ -624,7 +624,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
     return {
       state: 'applied' as const,
       reason: `branch ${t.branch} holds ${t.tree.commit}; ${status}`,
-      detail: detail(t, pull, pull?.draft ?? false),
+      detail: detail(t, pull),
     }
   }
 
@@ -656,7 +656,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
           state: 'failed',
           rejected: 'build-output',
           reason: `the change adds build or cache output, which is never published; remove ${output.join(', ')} from it (and keep it out of the commit)`,
-          detail: { repository: t.slug, branch: t.branch, commit: t.tree.commit },
+          detail: detail(t),
         }
       }
       // ADR-0008 decision 2: a pull request for the branch aimed elsewhere is never merged or retargeted.
@@ -667,7 +667,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         return {
           state: 'failed',
           reason: `pull request #${elsewhere.number} for ${t.branch} targets ${elsewhere.base?.ref ?? 'an unknown base'}, not ${t.base}; resolve it by hand`,
-          detail: detail(t, elsewhere, elsewhere.draft),
+          detail: detail(t, elsewhere),
         }
       }
       if (merge) return inQueue(`${t.url}#${t.base}`, () => mergeIn(t, intent, pull))
@@ -685,7 +685,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
             return {
               state: 'applied',
               reason: `${t.base} holds ${t.tree.commit}`,
-              detail: { ...detail(t, undefined, false, tip), ...(await deleteBranch(t, tip)) },
+              detail: { ...detail(t, undefined, tip), ...(await deleteBranch(t, tip)) },
             }
           return { state: 'absent', reason: `${t.base} does not hold ${t.tree.commit}` }
         }

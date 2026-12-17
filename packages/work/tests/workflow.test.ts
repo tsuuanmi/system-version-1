@@ -529,6 +529,12 @@ ${tail}`
   }
   assert.match(refusal(using('top', 'acc.yaml'), { 'acc.yaml': acc(', approval: operator') }), /step inner uses acc\.yaml.*accept.*approval/)
   assert.match(refusal(using('top', 'l1.yaml'), { 'l1.yaml': using('l1', 'acc.yaml'), 'acc.yaml': acc(', approval: operator') }), /acc\.yaml.*accept/)
+  // Joining must not hide an invalid second accept by dropping both.
+  const twice = `${acc()}  - id: another\n    dependsOn: [check]\n    accept: { requires: [check] }\n`
+  assert.equal(
+    refusal(using('top', 'acc.yaml'), { 'acc.yaml': twice }),
+    'step inner uses acc.yaml: a workflow has at most one accept step; found accept, another',
+  )
   // On its own the file keeps its accept step.
   assert.deepEqual(ids(acc(), {}), ['write', 'check', 'accept'])
 })

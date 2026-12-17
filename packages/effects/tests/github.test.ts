@@ -1242,6 +1242,32 @@ test('no forge: apply pushes the exact commit to system/<work> and opens nothing
   assert.deepEqual([ours(), pulls], [[], []], 'no forge API is called')
 })
 
+test('no forge: a held merge, failed merge check and rejected build output still identify a git-only remote', async () => {
+  fresh()
+  const artifacts = store()
+  const { work, run, subject, required, remoteRef, tip } = await gatedChange(artifacts, { 'packages/effects/a.ts': 'x' })
+  const i = { ...intent(subject, merging), required }
+  const publisher = (verdict: 'pass' | 'fail') =>
+    githubPublisher(
+      artifacts,
+      { token: async () => undefined, check: async () => ({ verdict, reason: verdict, evidence: [] }) },
+      mergeConfig({ repository: undefined }),
+    )
+  const held = await publisher('pass').apply(i)
+  const rejected = await publisher('fail').apply(i)
+  commitFiles(run, work, { 'cache.pyc': 'x' })
+  const output = await publisher('pass').apply(intent(await subjectOf(artifacts, work)))
+  assert.ok(held.held)
+  assert.equal(rejected.rejected, 'merge-check')
+  assert.equal(output.rejected, 'build-output')
+  assert.deepEqual(
+    [held, rejected, output].map((o) => o.detail.forge),
+    ['none', 'none', 'none'],
+  )
+  assert.equal(remoteRef('main'), tip)
+  assert.deepEqual(ours(), [])
+})
+
 test('no forge: merge: true merges into the base over git, deletes the branch and calls no API', async () => {
   fresh()
   const artifacts = store()
