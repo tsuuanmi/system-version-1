@@ -238,7 +238,8 @@ test('R9 B3: a Pass does not retry a failed Work of an Item whose current versio
         throw new Error(`unexpected method: ${method}`)
       },
     } as unknown as HostClient
-    return { asked, result: runAndMaybeRetry(host, { repository: '/r', id: 'a-1', itemLine: '[ ] a-1 One - todo: nobody' }, 'work:1', 0, { works: [] }) }
+    const pass = { works: [], who: 'scheduled/pass' }
+    return { asked, result: runAndMaybeRetry(host, { repository: '/r', id: 'a-1', itemLine: '[ ] a-1 One - todo: nobody' }, 'work:1', 0, pass) }
   }
   const waiting = await run(true)
   const result = await waiting.result
@@ -326,8 +327,13 @@ test('stored Pass pins Task and admission on a resumed Claim and retry; two Item
   assert.equal(code, 0)
 })
 
-test('a Pass never retries a missing or replaced stored version, even when the replacement is already confirmed', async () => {
-  for (const items of [[], [{ ...storedItem, selection: undefined }], [{ ...storedItem, selection: { ...selection, artifact: `sha256:${'d'.repeat(64)}` } }]]) {
+test('a Pass does not retry a missing, replaced (even confirmed) or separately claimed stored Item', async () => {
+  for (const items of [
+    [],
+    [{ ...storedItem, selection: undefined }],
+    [{ ...storedItem, selection: { ...selection, artifact: `sha256:${'d'.repeat(64)}` } }],
+    [{ ...storedItem, state: 'doing', claimedBy: 'another' }],
+  ]) {
     const host = {
       wait: async (workId: string) => failedWork(workId, { item: { id: 'a-1', repository: '/r' } }),
       async call(method: string) {
@@ -335,7 +341,8 @@ test('a Pass never retries a missing or replaced stored version, even when the r
         return { source: 'store', items }
       },
     } as unknown as HostClient
-    const result = await runAndMaybeRetry(host, { repository: '/r', id: 'a-1', itemLine: storedItem.line, selection }, 'work:1', 0, { works: [] })
+    const pass = { works: [], who: 'scheduled/daily' }
+    const result = await runAndMaybeRetry(host, { repository: '/r', id: 'a-1', itemLine: storedItem.line, selection }, 'work:1', 0, pass)
     assert.deepEqual(result.works, ['work:1'])
     assert.match(result.reason ?? '', /not retried/)
   }

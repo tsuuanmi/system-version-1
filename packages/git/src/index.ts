@@ -306,14 +306,17 @@ function verifySync(repo: string, spec: string): string | undefined {
   }
 }
 
+// Remove only the LF written by rev-parse: trailing whitespace may distinguish two sibling repositories.
+const topPath = (output: string): string => realpathSync(output.endsWith('\n') ? output.slice(0, -1) : output)
+
 /** The top directory of the repository or worktree holding `path`, with symlinks resolved. Not inside one is a GitError. */
 export async function toplevel(path: string): Promise<string> {
-  return realpathSync((await git(path, ['rev-parse', '--show-toplevel'])).trim())
+  return topPath(await git(path, ['rev-parse', '--show-toplevel']))
 }
 
 /** `toplevel`, blocking: for a synchronous interface. */
 export function toplevelSync(path: string): string {
-  return realpathSync(gitSync(path, ['rev-parse', '--show-toplevel']).trim())
+  return topPath(gitSync(path, ['rev-parse', '--show-toplevel']))
 }
 
 /** Whether `a` is an ancestor of `b` (or the same commit): `merge-base --is-ancestor` exits 0 for yes and 1 for no; any other status (an unknown rev, not a repository) is a GitError. */

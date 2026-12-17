@@ -45,7 +45,8 @@ A pass applies fixed rules:
    Git-backed Items use words of the line tracked by `git ls-files`. After a merge, recheck waiting and newly unblocked
    Items against the updated paths; running Works keep their original snapshot.
 4. Retry a change failure once with the failed Work's verdict Artifact in context. Read `status.items` again first:
-   a missing, stale, replaced or unconfirmed stored version is not retried, even if its replacement was confirmed.
+   if another caller now holds the Claim, leave the Item to it. A missing, stale, replaced or unconfirmed stored
+   version is not retried, even if its replacement was confirmed.
    A retry the Host refuses, or a follow that rejects for another reason than a Host that is down, is that Item's `failed` result with the cause (the Works it had submitted stay listed); the pass goes on with the other Items. An Item that already
    has two failed Works, is blocked, has a running or held Work, or whose line breaks the Anchor rule (`task_new` refuses it; the reason is `needs Anchors: <problems>`, ADR-0029), or whose ID a merged Work already finished (`task_new` refuses it), or whose Work a newer release wrote (`<workId> needs a newer release`; the Pass does not read it) is skipped with the reason recorded. A read of one Item's Works or tracked files that fails (a Host that is down aside) is that Item's `failed` result, and the Pass goes on. Only a
    Work admitted in the last 7 days that failed for a cause of the change itself counts: one whose failures are all

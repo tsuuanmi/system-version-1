@@ -92,7 +92,7 @@ export async function runAndMaybeRetry(
   firstWorkId: string,
   priorFailedCount: number,
   /** ADR-0049 decision 6c: a Pass retries only the same confirmed version and keeps submitted IDs even if following fails. */
-  pass?: { works: string[] },
+  pass?: { works: string[]; who: string },
 ): Promise<ItemCarryResult> {
   const { repository, id, selection } = target
   const works = pass?.works ?? []
@@ -124,6 +124,10 @@ export async function runAndMaybeRetry(
     if (pass) {
       const status = await host.call('status.items', { repository, item: id })
       const row = status.items.find((i) => i.id === id)
+      if (row?.claimedBy && row.claimedBy !== pass.who) {
+        reason = `not retried: Item ${id} is claimed by ${row.claimedBy}`
+        break
+      }
       if (row?.awaitsConfirmation) {
         reason = `not retried: Item ${id} waits for a confirmation of its current version (artifact.confirm); a Pass takes only a confirmed version`
         break

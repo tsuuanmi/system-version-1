@@ -51,10 +51,12 @@ function namedArtifacts(record: WorkRecord): { id: string; role: string }[] {
         addAll(`${at} output`, event.outputs)
         addAll(`${at} partial`, event.partial)
         add(`${at} log`, event.log)
+        add(`${at} prompt`, event.prompt)
         add(`${at} unchangedAfter`, event.unchangedAfter)
         break
       case 'verified':
         add(`${at} subject`, event.subject)
+        add(`${at} base`, event.base)
         add(`${at} verdict`, event.verdictId)
         addAll(`${at} evidence`, event.evidence)
         add(`${at} rerunOf`, event.rerunOf)

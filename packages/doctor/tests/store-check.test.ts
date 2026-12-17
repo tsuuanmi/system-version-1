@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { z } from 'zod'
 import type { WorkRecord } from '@system/work'
+import { fold } from '@system/work/contract'
 import { memoryArtifacts, memoryWorkTable } from '../../testing/support/memory.ts'
 import { checkStore, formatStoreReport } from '../src/store-check.ts'
 
@@ -38,6 +39,35 @@ test('an event naming an Artifact that is not stored is reported with its Work I
     report.problems.join('\n'),
   )
   assert.match(formatStoreReport(report), /problem: Work work:two: .*not stored/)
+})
+
+test('the store walk checks a prompt and a merge base even when no later event uses them', async () => {
+  const { artifacts } = memoryArtifacts(NOTE)
+  const { id } = await artifacts.put({ kind: 'note', schemaVersion: 1, content: { text: 'stored' }, classification: 'public', producer: operator })
+  const base = `sha256:${'1'.repeat(64)}`
+  const works = memoryWorkTable()
+  const events: WorkRecord['events'] = [
+    { type: 'admitted', seq: 0, at: 'now', caller: { type: 'human', operatorId: 'tester' }, specId: id, source: { kind: 'direct-task' } },
+    {
+      type: 'observed',
+      seq: 1,
+      at: 'now',
+      stepId: 'write',
+      attemptId: 'a',
+      status: 'succeeded',
+      outputs: { change: id },
+      usage: { state: 'unknown' },
+      prompt: GONE,
+    },
+    { type: 'verified', seq: 2, at: 'now', stepId: 'verify', attemptId: 'b', subject: id, criteria: id, verdict: 'fail', reason: 'conflict', base },
+  ]
+  works.rows.set('work:audit', { id: 'work:audit', events, state: fold(['write', 'verify'], events) })
+  const report = await checkStore({ works, artifacts })
+  assert.deepEqual(report.problems, [
+    `Work work:audit: Artifact ${GONE} (event 1 (observed) prompt) is not stored`,
+    `Work work:audit: Artifact ${base} (event 2 (verified) base) is not stored`,
+  ])
+  assert.equal(report.ok, false)
 })
 
 test('a blob whose bytes are gone, and an inline Artifact whose ID is not its hash, are reported', async () => {

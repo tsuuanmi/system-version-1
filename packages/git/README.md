@@ -59,7 +59,7 @@ Reads that tell "absent" from a failure by git's own exit status, never by messa
 - `resolve(repo, rev, kind?)` is the full id of a `commit` (default) or `tree`, `undefined` on exit 1;
 - `listTree(repo, rev)` lists every file (`ls-tree -r -z`);
 - `listRefs(repo, prefix?)` lists refs under `prefix` (or all refs) as `{ ref, oid }[]` (`for-each-ref`);
-- `toplevel(path)` is the repository top, realpath'd;
+- `toplevel(path)` is the repository top, realpath'd with trailing whitespace in the directory name preserved;
 - `isAncestor(repo, a, b)` is exit 0 true, 1 false.
 
 `readAtSync` and `toplevelSync` are the blocking forms for synchronous callers (the Host).

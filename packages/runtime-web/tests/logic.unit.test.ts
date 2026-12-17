@@ -475,6 +475,16 @@ test('fillOutputs: a fence inside a rendered block’s content is content, not a
   assert.deepEqual(bare.ambiguous, { slot: 'report', blocks: 2 })
 })
 
+test('fillOutputs: a fence with a multiword info string keeps an example from filling another slot', () => {
+  const example = '~~~~markdown example\n```sources\n[123]\n```\n~~~~'
+  const read = (tail: string) => fillOutputs({ text: example + tail, blocks: [] }, ['sources'], [])
+  assert.deepEqual(read('').missing, ['sources'])
+  assert.deepEqual(fillOutputs({ text: example.replaceAll('\n', '\r\n'), blocks: [] }, ['sources'], []).missing, ['sources'])
+  const result = read('\n```sources\n[456]\n```')
+  assert.deepEqual(result.contents, { sources: '[456]' })
+  assert.equal(result.outside, example.replace(/\s/g, '').length)
+})
+
 test('fillOutputs: a block’s code that is part of a real second fenced claim’s fence line stays ambiguous', () => {
   const text = 'report\nCopy code\nreport\n~~~~report\nsecond\n~~~~'
   for (const code of ['report', 'p']) {

@@ -170,6 +170,8 @@ function workParts(record: WorkRecord) {
       effectStarts.set(event.operationId, Date.parse(event.at))
     } else if (event.type === 'effect-observed') {
       const start = effectStarts.get(event.operationId)
+      // A reconciliation can observe the operation again without a new intent. Time each intent only once.
+      effectStarts.delete(event.operationId)
       if (start !== undefined) effectMs += Math.max(0, Date.parse(event.at) - start)
     }
   }

@@ -7,25 +7,17 @@
  * name wins), and `outside`: the text of every other line, an unclosed fence included.
  */
 function readBlocks(markdown: string, slots: readonly string[]): { blocks: Record<string, string>; outside: string } {
+  const lines = markdown.split('\n')
   const blocks: Record<string, string> = {}
   const outside: string[] = []
-  let open: { char: string; length: number; label: string; lines: string[] } | undefined
-  for (const line of markdown.split('\n')) {
-    if (!open) {
-      const start = /^ {0,3}(?:(`{3,})\s*([^`\s]*)|(~{3,})\s*(\S*))\s*$/.exec(line)
-      if (start) open = { char: start[1] ? '`' : '~', length: (start[1] ?? start[3])!.length, label: (start[2] ?? start[4])!, lines: [line] }
-      else outside.push(line)
-      continue
-    }
-    open.lines.push(line)
-    const end = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line)
-    if (end && end[1]![0] === open.char && end[1]!.length >= open.length) {
-      if (slots.includes(open.label) && !(open.label in blocks)) blocks[open.label] = open.lines.slice(1, -1).join('\n')
-      else outside.push(...open.lines)
-      open = undefined
-    }
+  let cursor = 0
+  for (const block of fencedBlocks(lines)) {
+    if (!slots.includes(block.label) || block.label in blocks) continue
+    blocks[block.label] = block.code
+    if (cursor < block.start) outside.push(lines.slice(cursor, block.start).join('\n'))
+    cursor = block.end + 1
   }
-  if (open) outside.push(...open.lines)
+  if (cursor < lines.length) outside.push(lines.slice(cursor).join('\n'))
   return { blocks, outside: outside.join('\n') }
 }
 
@@ -38,7 +30,7 @@ function fencedBlocks(lines: readonly string[]): Array<{ label: string; code: st
   let open: { char: string; length: number; label: string; start: number } | undefined
   for (const [index, line] of lines.entries()) {
     if (!open) {
-      const start = /^ {0,3}(?:(`{3,})([^`]*)|(~{3,})(.*))$/.exec(line)
+      const start = /^ {0,3}(?:(`{3,})([^`]*)|(~{3,})([^\n]*))$/.exec(line)
       if (start) open = { char: start[1] ? '`' : '~', length: (start[1] ?? start[3])!.length, label: (start[2] ?? start[4])!.trim(), start: index }
       continue
     }

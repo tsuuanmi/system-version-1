@@ -289,7 +289,8 @@ in a turn (`reloaded` in the evidence): a load does not always finish.
   `attachMinChars` stay in one part.
 - **Outputs.** Each slot is a block labelled with its name, filled from the rendered code block that carries the name,
   else from a labelled fence outside the named blocks (CommonMark fences; the first of a name wins). An example
-  inside a named block cannot fill another slot. When that leaves an output missing, a fence line the page joined
+  inside another fenced block cannot fill a slot, even if the outer fence has a multiword header.
+  When that leaves an output missing, a fence line the page joined
   to the line next to it is taken apart and the text read once more
   (`joined` in the evidence). Two rendered blocks of one name are ambiguous and fail, as does more than `maxOutsideChars` outside the
   blocks; a missing or empty block ends `adapter`/`no-output`. The map's `answer.leakedTokens` are removed from an output's edges only.

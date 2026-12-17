@@ -370,18 +370,17 @@ test('resolve gives an id or undefined, and throws on a real failure', async () 
   }
 })
 
-test('toplevel is the realpath of the repository top; outside one it throws', async () => {
-  const { dir } = repo()
-  const link = `${dir}-link`
-  const outside = mkdtempSync(join(tmpdir(), 'system-notrepo-'))
+test('toplevel resolves symlinks without trimming the repository name; outside one it throws', async () => {
+  const source = makeRepo({ files: { 'deep/a.txt': 'one\n' } })
   try {
-    mkdirSync(join(dir, 'deep'))
+    const { dir } = source.clone('repo ') // Trimming the last space would select the sibling repo instead.
+    const link = join(source.root, 'link')
     symlinkSync(dir, link)
     assert.equal(await toplevel(join(link, 'deep')), realpathSync(dir))
     assert.equal(toplevelSync(join(link, 'deep')), realpathSync(dir))
-    await assert.rejects(toplevel(outside), GitError)
+    await assert.rejects(toplevel(source.root), GitError)
   } finally {
-    rm(dirname(dir), link, outside)
+    source.cleanup()
   }
 })
 
