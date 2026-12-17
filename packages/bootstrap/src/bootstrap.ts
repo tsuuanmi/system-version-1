@@ -1,6 +1,6 @@
 /**
- * `system bootstrap check --repo <path>` (Item bs-2): whether a repository is ready for System, read from git only.
- * It needs no Host and writes nothing, not even to the working tree; the one thing it runs, `scripts/docs.py check`,
+ * `system bootstrap check --repo <path>` (Item bs-2): whether a repository is ready for System, read from git, and from the Host's store when the repository has a
+ * config there (ADR-0052 decision 7: its `checks` and `guard` items read the store, and `.system/` is not read). It needs no Host (without one every repository is read from git) and writes nothing, not even to the working tree; the one thing it runs, `scripts/docs.py check`,
  * runs in a temporary worktree of dev.
  */
 import { spawn } from 'node:child_process'
@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Command } from 'commander'
 import { addWorktree, git, readAt, removeWorktree, resolve, toplevel } from '@system/git'
-import { branchRef, CHECKS_FILE, CLOCKS, parseChecksFile, repositoryConfig } from '@system/work/contract'
+import { branchRef, CHECKS_FILE, CLOCKS, parseChecksFile, repositoryConfig, settingsOf, type RepoConfigFile } from '@system/work/contract'
 
 interface BootstrapResult {
   name: string
@@ -23,7 +23,14 @@ const DOCS_ONLY = /^(?:docs\/.*|(?:\*\*\/)?[^/]*\.md)$/
 const message = (error: unknown): string => (error as Error).message
 
 /** Run every check on the repository that contains `path`, in the order of the items. */
-export async function bootstrapCheck(path: string, options: { docsBackstopMs?: number } = {}): Promise<BootstrapResult[]> {
+export async function bootstrapCheck(
+  path: string,
+  options: {
+    docsBackstopMs?: number
+    /** The repository's config in the Host's store (undefined: it has none, or there is no Host to ask); the CLI asks the Host. */
+    stored?: (top: string) => Promise<RepoConfigFile | undefined>
+  } = {},
+): Promise<BootstrapResult[]> {
   const top = await toplevel(path)
   const results: BootstrapResult[] = []
   const item = async (name: string, check: () => Promise<string | undefined>): Promise<string | undefined> => {
@@ -38,7 +45,8 @@ export async function bootstrapCheck(path: string, options: { docsBackstopMs?: n
     return problem
   }
 
-  const { integrationBranch, remote } = await repositoryConfig(top)
+  const stored = await options.stored?.(top)
+  const { integrationBranch, remote } = stored ? settingsOf(stored) : await repositoryConfig(top)
   await item('origin', async () => {
     const url = (await git(top, ['remote', 'get-url', remote]).catch(() => '')).trim()
     // ADR-0043: any git host will do; a remote off GitHub is published over git alone.
@@ -54,6 +62,11 @@ export async function bootstrapCheck(path: string, options: { docsBackstopMs?: n
 
   let checks: { name: string; paths?: string[] }[] | undefined
   await item('checks', async () => {
+    if (stored) {
+      checks = stored.checks
+      return undefined
+    }
+    // N-1: a repository with no row in the store is read from its file; release N+1 removes this path (ADR-0052 decision 9).
     const text = await show(CHECKS_FILE)
     if (text === undefined) return missing(CHECKS_FILE)
     const parsed = parseChecksFile(text)
@@ -215,7 +228,11 @@ export function formatBootstrap(results: BootstrapResult[]): string {
 }
 
 /** `system bootstrap ...`: the exit code is 1 when any item fails. */
-export async function bootstrapMain(args: string[], out: (text: string) => void): Promise<number> {
+export async function bootstrapMain(
+  args: string[],
+  out: (text: string) => void,
+  bootstrapOptions: { stored?: (top: string) => Promise<RepoConfigFile | undefined> } = {},
+): Promise<number> {
   let run: (() => Promise<number>) | undefined
   const program = new Command('system').exitOverride()
   const bootstrap = program.command('bootstrap').description('check that a repository is ready for System')
@@ -224,8 +241,9 @@ export async function bootstrapMain(args: string[], out: (text: string) => void)
     .description('read-only: origin remote, dev branch, checks file, false-green guard, Item files, docs check; one line per item, non-zero exit if any fails')
     .option('--repo <path>', 'a git repository', '.')
     .action((options: { repo: string }) => {
+      const stored = bootstrapOptions.stored
       run = async () => {
-        const results = await bootstrapCheck(options.repo).catch((error: unknown) => {
+        const results = await bootstrapCheck(options.repo, { ...(stored ? { stored } : {}) }).catch((error: unknown) => {
           if (!(error instanceof Interrupted)) throw error
           out(formatBootstrap(error.results))
           return error.signal

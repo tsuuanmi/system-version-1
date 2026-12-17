@@ -31,6 +31,9 @@ import {
   isSetup,
   parseChecksFile,
   withSetup,
+  approvedOf,
+  RepoConfigRequired,
+  storedConfig,
   TASK_KIND,
   GIT_TREE_KIND,
   type CheckEvent,
@@ -82,6 +85,32 @@ export const checksSchema = z
   .strict()
 export type Checks = z.infer<typeof checksSchema>
 export type Check = Checks['checks'][number]
+
+/**
+ * `checks@2` (ADR-0052 decision 3): the criteria of a repository whose config is in the Host's store. `source` names the approved `repo-config@1` Artifact the
+ * checks were read from instead of a file at a commit; `base` is the Task's base commit the change is compared with (what `source.commit` is in `checks@1`).
+ * A `checks@1` Artifact stays readable, for as long as it is stored.
+ */
+export const CHECKS_V2_KIND = { kind: 'checks', schemaVersion: 2 } as const
+export const checksV2Schema = z
+  .object({
+    name: z.string(),
+    source: z.object({ repository: z.string(), config: z.string() }).strict(),
+    base: z.string(),
+    checks: checksFileSchema.shape.checks,
+    parallel: checksFileSchema.shape.parallel,
+  })
+  .strict()
+export type ChecksV2 = z.infer<typeof checksV2Schema>
+
+/** A stored criteria Artifact of either version, as the verifiers read it: the `checks@1` shape, whose `source.commit` of a `checks@2` is its `base`; `stored` says it came from the store. */
+export function readChecks(artifacts: Artifacts, id: string): (Checks & { stored: boolean }) | undefined {
+  const content = artifacts.content<Checks | ChecksV2>(id, CHECKS_KIND.kind)
+  if (!content) return undefined
+  if (!('config' in content.source)) return { ...(content as Checks), stored: false }
+  const { name, source, base, checks, parallel } = content as ChecksV2
+  return { name, source: { repository: source.repository, commit: base, path: CHECKS_FILE }, checks, ...(parallel ? { parallel } : {}), stored: true }
+}
 
 export const CHECK_RUN_KIND = { kind: 'check-run', schemaVersion: 1 } as const
 /** The fields `check-run@1` and `check-run@2` share (everything but how the output tails are held). */
@@ -294,7 +323,9 @@ export function requiredChecks({
       ? (artifacts.requireContent<Task>(request.subject, TASK_KIND.kind).base ?? '')
       : request.subject
     const subjectTree = artifacts.requireContent<GitTreeContent>(treeId, GIT_TREE_KIND.kind)
-    const checks = resolveSetup(artifacts.requireContent<Checks>(request.criteria, CHECKS_KIND.kind))
+    const pinned = readChecks(artifacts, request.criteria)
+    if (!pinned) throw new Error(`${request.criteria} is not a stored checks Artifact`)
+    const checks = resolveSetup(pinned)
     // ADR-0027 decision 1: a `merge` step checks the change merged with the base's current tip; the tree below is then the merge commit (parent: the tip).
     const toMerge = request.merge === true && checks.name !== SATISFIED_TESTS && treeId === request.subject
     const merged: Merged = toMerge ? await mergeWithBase(artifacts, subjectTree, request.base) : { kind: 'alone' }
@@ -443,7 +474,8 @@ export function requiredChecks({
             ]),
           ]
       // Item chkparse-1: a change to the checks file must leave one the Host can read, or no later Work is admitted from it. The criteria stay the base's.
-      if (touched.includes(CHECKS_FILE)) {
+      // Not for a repository whose config is in the store (ADR-0052 decision 3): no file there decides what later Works are admitted with.
+      if (!pinned.stored && touched.includes(CHECKS_FILE)) {
         const text = await readAt(tree.repository, tree.commit, CHECKS_FILE)
         let problem: string | undefined
         if (text === undefined) problem = 'the file is deleted'
@@ -604,7 +636,7 @@ export function requiredChecks({
 }
 
 /**
- * Pin the criteria of a check list: `.system/checks.yaml` at the base of `input` (a Task, or a change's tree: a change that already exists has no Task and is checked
+ * Pin the criteria of a check list: the approved config of the repository in the Host's store as `checks@2` when it has a row, else `.system/checks.yaml` at the base of `input` (a Task, or a change's tree: a change that already exists has no Task and is checked
  * against its parent commit), never from the change itself, parsed and stored as `checks@1`. `pick` names the list: `checks`, or `afterInstall` (refused when the file has none).
  */
 export async function pinChecks(artifacts: Artifacts, input: string, { name, pick }: { name: string; pick: 'checks' | 'afterInstall' }): Promise<string> {
@@ -630,8 +662,21 @@ export async function pinChecks(artifacts: Artifacts, input: string, { name, pic
     baseId = task.base
     base = artifacts.requireContent<GitTreeContent>(task.base, GIT_TREE_KIND.kind)
   }
+  // ADR-0052: a repository with a row is pinned from the store's approved version and its files are never read (N-1: the file path below stays until release N+1).
+  const stored = await storedConfig(base.repository)
+  if (stored) {
+    const approved = approvedOf(stored, base.repository)
+    if (pick === 'afterInstall' && !approved.config.afterInstall)
+      throw new Error(`no afterInstall checks in the config ${approved.artifact} of ${base.repository}`)
+    const source = { repository: base.repository, config: approved.artifact }
+    const content: ChecksV2 =
+      pick === 'checks'
+        ? { name, source, base: base.commit, checks: approved.config.checks, ...(approved.config.parallel ? { parallel: approved.config.parallel } : {}) }
+        : { name, source, base: base.commit, checks: approved.config.afterInstall! }
+    return (await artifacts.put({ ...CHECKS_V2_KIND, content, inputs: [baseId, approved.artifact], classification: 'operator-shared', producer })).id
+  }
   const text = await readAt(base.repository, base.commit, CHECKS_FILE)
-  if (text === undefined) throw new Error(`no ${CHECKS_FILE} at commit ${base.commit} of ${base.repository}`)
+  if (text === undefined) throw new RepoConfigRequired(base.repository, base.commit)
   const parsed = parseChecksFile(text)
   if ('problem' in parsed) throw new Error(`${CHECKS_FILE} at ${base.commit} is invalid: ${parsed.problem}`)
   if (pick === 'afterInstall' && !parsed.afterInstall) throw new Error(`no afterInstall checks in ${CHECKS_FILE} at ${base.commit}`)

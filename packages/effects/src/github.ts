@@ -60,7 +60,7 @@ import {
   type EffectPort,
 } from '@system/work/contract'
 import type { EffectIntent, EffectOutcome, FailureFields, GitTreeContent, Reconciled } from '@system/work'
-import { gatedFiles, gatesOf } from './gates.ts'
+import { gatedFiles, gatesOf, pinnedGates } from './gates.ts'
 
 /** What the merge queue's re-check says of a merge commit: `pass` merges, `hold` waits for an operator's Approval of that commit, anything else is refused. `verdicts` are the stored verdict Artifacts. */
 export interface MergeCheck {
@@ -435,9 +435,14 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
      * gates (refused by the format's parser, or git failing to read it), every file of the change is gated: a merge is held, never let through (fail closed).
      */
     const gatedPaths = async (t2: typeof t, tip: string, commit: string, gatesAt = tip): Promise<{ files: string[]; unreadable: boolean }> => {
+      // ADR-0052 decision 4: the gates of the config version the checks were pinned from; a Work pinned from a file (checks@1) reads the base's file.
       // No file at all is no gates (admission refuses a repository without one); a file the format refuses, or a git failure, is unreadable.
-      const file = await readAt(t2.tree.repository, gatesAt, CHECKS_FILE).catch(() => '')
-      const gates = file === undefined ? [] : gatesOf(file)
+      const pinned = pinnedGates(
+        artifacts,
+        (intent.required ?? []).map((r) => r.criteria),
+      )
+      const file = pinned === undefined ? await readAt(t2.tree.repository, gatesAt, CHECKS_FILE).catch(() => '') : undefined
+      const gates = pinned === undefined ? (file === undefined ? [] : gatesOf(file)) : pinned === 'unreadable' ? undefined : pinned
       if (gates !== undefined && !gates.length) return { files: [], unreadable: false }
       const changed = (await git(t2.tree.repository, ['diff', '--name-only', '-z', `${tip}...${commit}`])).split('\0').filter(Boolean)
       return gates === undefined ? { files: changed, unreadable: true } : { files: gatedFiles(changed, gates), unreadable: false }
@@ -561,7 +566,14 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         ).id
         const why = gates.unreadable
           ? `cannot read the gates of ${CHECKS_FILE} at ${tip.slice(0, 12)}, so every file of the change is held: ${gated.join(', ')}; \`system approve ${intent.workId}\` approves commit ${commit}`
-          : `the change touches gate paths ${gated.join(', ')} (gates of ${CHECKS_FILE} at ${tip.slice(0, 12)}); \`system approve ${intent.workId}\` approves commit ${commit}`
+          : `the change touches gate paths ${gated.join(', ')} (gates of ${
+              pinnedGates(
+                artifacts,
+                (intent.required ?? []).map((r) => r.criteria),
+              ) === undefined
+                ? `${CHECKS_FILE} at ${tip.slice(0, 12)}`
+                : 'the pinned config'
+            }); \`system approve ${intent.workId}\` approves commit ${commit}`
         return { ...failed(why), held: mergeSubject, detail: { ...failed(why).detail, mergeCommit: commit, gated: gated.join(',') } }
       }
       const { pull } = await publishBranch(t, intent, commit, open, true)

@@ -50,7 +50,18 @@ export async function main(args: string[], home: string, runMcp?: RunMcp, extens
     try {
       // Loaded only here: the check reaches the verifiers, and through them modules of DSH that every other command does not need.
       const { bootstrapMain } = await import('@system/bootstrap')
-      return await bootstrapMain(args, out)
+      // The repository's config in the Host's store, when a Host runs and the repository has one (ADR-0052); otherwise the check reads git alone.
+      const stored = async (top: string) => {
+        try {
+          const shown = await hostClient({ open: (who, opts) => open(who, { ...opts, retry: 0 }), err: () => undefined }).call('repo.config.show', {
+            repository: top,
+          })
+          return shown.config
+        } catch {
+          return undefined
+        }
+      }
+      return await bootstrapMain(args, out, { stored })
     } catch (error) {
       err(errorLine(error))
       return 1

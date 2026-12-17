@@ -5,6 +5,7 @@
  */
 import { listTree, readManyAt } from '@system/git'
 import { itemFileAnchorProblems, type AnchorFileItem } from './anchors.ts'
+import { storedConfig } from './repo-config-source.ts'
 import { parseRepositoryConfig } from './repository.ts'
 
 const REPOSITORY_FILE = '.system/repository.yaml'
@@ -24,13 +25,15 @@ export async function anchorProblemsOfFiles(
 ): Promise<string[][]> {
   const blobs = new Set((await readers.listTree(top, commit)).filter((e) => e.type === 'blob').map((e) => e.path))
   const paths = [...new Set(items.flatMap((i) => i.anchors.map((a) => a.path)))]
-  const all = paths.includes(REPOSITORY_FILE) ? paths : [...paths, REPOSITORY_FILE]
+  // ADR-0052: a repository with a row in the store takes its entryTests from it and has its file ignored (N-1: the file is read otherwise, release N+1 removes that)
+  const stored = await storedConfig(top)
+  const all = stored || paths.includes(REPOSITORY_FILE) ? paths : [...paths, REPOSITORY_FILE]
   const read = await readers.readManyAt(top, commit, all)
   const texts = new Map(all.map((path, i) => [path, read[i]]))
-  let entryTests: string[] = []
-  const entryText = texts.get(REPOSITORY_FILE)
+  let entryTests: string[] = stored?.config.entryTests ?? []
+  const entryText = stored ? undefined : texts.get(REPOSITORY_FILE)
   try {
-    entryTests = entryText === undefined ? [] : parseRepositoryConfig(entryText).entryTests
+    entryTests = entryText === undefined ? entryTests : parseRepositoryConfig(entryText).entryTests
   } catch {
     // a file this release cannot read turns rule 4 off; the repository's own config read has already refused an invalid one
   }

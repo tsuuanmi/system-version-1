@@ -4,7 +4,7 @@
  * keeping its own parser. A table `repo_config` of the `system_work` domain, keyed by `repositoryKey`, holds a row `{ artifact, versions, approved? }`
  * the way `items` does (item-store.ts): the current version, every version oldest first, and the newest version whose `checks`, `gates` and
  * `afterInstall` the operator approved. A version that changes those keys stays unapproved until `approve`; every other key takes effect at once.
- * The Artifact is stored before the row, and a caller holds the commit lane while it writes. Nothing reads the row yet (Item repoconfig-read).
+ * The Artifact is stored before the row, and a caller holds the commit lane while it writes. The readers of the row are in `repo-config-source.ts` (Item repoconfig-read).
  */
 import { isDeepStrictEqual } from 'node:util'
 import { parse } from 'yaml'
@@ -14,6 +14,7 @@ import { describeIssues } from '@system/artifacts/contract'
 import { CHECKS_FILE, checksFileSchema, parseChecksFile } from './checks-file.ts'
 import { WorkError } from './errors.ts'
 import { REPOSITORY_FILE, repositorySchema } from './repository.ts'
+import type { StoredConfig } from './repo-config-source.ts'
 
 export const REPO_CONFIG_KIND = { kind: 'repo-config', schemaVersion: 1 } as const
 
@@ -95,6 +96,17 @@ export class RepoConfigStore {
       pending: row.approved !== row.artifact,
       versions: row.versions.length,
       config: this.content(row.artifact),
+    }
+  }
+
+  /** What the readers see of `key`: the current version, and the approved one's config (undefined without a row). */
+  stored(key: string): StoredConfig | undefined {
+    const row = this.row(key)
+    if (!row) return undefined
+    return {
+      artifact: row.artifact,
+      config: this.content(row.artifact),
+      ...(row.approved ? { approved: { artifact: row.approved, config: this.content(row.approved) } } : {}),
     }
   }
 

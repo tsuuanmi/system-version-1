@@ -26,6 +26,7 @@ import { repoRef } from './refs.ts'
 import { OperatorRecords, recordKind, registerRecordKinds } from './operator-records.ts'
 import { hasItemsDirAt, readStatus, readTipItemFiles, type ClaimTable, type GateOptions } from './gate.ts'
 import { REPOSITORY_FILE } from './repository.ts'
+import { installRepoConfigSource } from './repo-config-source.ts'
 import { CHECKS_FILE } from './checks-file.ts'
 import { draftChecks } from './draft-checks.ts'
 import {
@@ -272,6 +273,11 @@ export class WorkService {
     this.config = config
     this.items = storage?.items ? new ItemStore(storage.items, artifacts) : undefined
     this.repoConfigs = storage?.repoConfig ? new RepoConfigStore(storage.repoConfig, artifacts) : undefined
+    // the readers of a repository's config (verifiers, effects, the report) in this process read the row through the store (ADR-0052)
+    if (this.repoConfigs) {
+      const store = this.repoConfigs
+      installRepoConfigSource((key) => store.stored(key))
+    }
     this.operatorRecords = new OperatorRecords(artifacts)
   }
 

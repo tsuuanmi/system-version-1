@@ -20,6 +20,7 @@ export {
   DEFAULTS as REPOSITORY_DEFAULTS,
   parseRepositoryConfig,
   repositoryConfig,
+  settingsOf,
   type RepositoryConfig,
 } from './repository.ts'
 export { CONVERSATION_KIND } from './conversation.ts'
@@ -82,6 +83,7 @@ export {
   type ParsedChecksFile,
 } from './checks-file.ts'
 export { draftChecks, type DraftChecks, type WorkflowFile } from './draft-checks.ts'
+export { installRepoConfigSource, storedConfig, approvedOf, RepoConfigRequired, type StoredConfig } from './repo-config-source.ts'
 export { REPO_CONFIG_KIND, repoConfigSchema, repoConfigInputSchema, type RepoConfigFile, type RepoConfigInput } from './repo-config.ts'
 export { readStatus } from './gate.ts'
 export { factsOf, type WorkFacts, type WorkUsage, type ItemRef } from './facts.ts'
