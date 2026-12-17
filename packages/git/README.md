@@ -40,7 +40,7 @@ Import `git`, `gitSync` and the helpers below from `@system/git`. Every git call
   stopped by git (`GIT_HTTP_LOW_SPEED_LIMIT` 1000 B/s for `GIT_HTTP_LOW_SPEED_TIME` 60 s) and by ssh
   (`GIT_SSH_COMMAND` with `ServerAliveInterval=15 ServerAliveCountMax=4`); the caller's `env` wins,
   and a caller's `GIT_SSH` or `GIT_SSH_COMMAND` is left as it is. `options.timeoutMs` is an optional
-  backstop for a caller that wants one; `options.maxBuffer` raises the output limit (16 MiB) and
+  backstop for a caller that wants one; `options.maxBuffer` sets an optional output limit in bytes and
   `options.input` is written to git's standard input.
 - The commit identity is the product's own: `System <system@localhost>` as author and committer, whatever
   the repository or the user configures.
@@ -66,7 +66,7 @@ Reads that tell "absent" from a failure by git's own exit status, never by messa
 
 ### Worktrees and capture
 
-- `addWorktree` checks a commit out, detached, into a new worktree, locked (`git worktree add --detach --lock`): a `git worktree prune` run where the worktree's directory is not visible would otherwise drop its registration, and git never prunes a locked worktree. `removeWorktree` removes the worktree and its registration, locked or not and its directory present or not, and never runs a repository-wide `git worktree prune`: from a Sandbox that hides other worktrees, that would drop theirs.
+- `addWorktree` checks a commit out, detached, into a new worktree, locked (`git worktree add --detach --lock`): a `git worktree prune` run where the worktree's directory is not visible would otherwise drop its registration, and git never prunes a locked worktree. `removeWorktree` removes the worktree and its registration, locked or not and its directory present or not, and never runs a repository-wide `git worktree prune`: from a Sandbox that hides other worktrees, that would drop theirs. Cleanup is best-effort and never falls back to deleting an unregistered directory.
 - `captureTree` records everything in a worktree (ignored files excepted) as one commit on a base;
   an unchanged worktree is the base itself, unless the attempt committed `Docs-Unchanged:` trailers, which a new commit
   of the same tree keeps. A worktree with `MERGE_HEAD` (`git merge --no-commit --no-ff`, the integration Work of a Batch branch)

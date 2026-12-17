@@ -96,8 +96,10 @@ inconclusive verdict, sc-13, is separate). See
 An effect step runs only after every required verdict on its exact subject is `pass`; no decision overrides that
 (ADR-0004 decision 12). Verifiers are pinned at admission with their version; another version at run time gives an
 `error` verdict. `system work retry --step <effect step>` redoes only the effect. The controller records
-`effect-intended` (a stable `op:<sha256>` for the Work, step and subject) before calling the provider and
-`effect-observed` after. On restart, or after `apply` throws, it calls the provider's read-only `reconcile`:
+`effect-intended` (a stable `op:<sha256>` for the Work, step and subject) before **each** apply and
+`effect-observed` after. Recovery rechecks the remote even after a recorded absence, then, in the commit lane,
+checks for cancellation before recording another intent with the same operation ID. A run is not approval of a held
+merge. Recovery and a thrown `apply` use the provider's `reconcile`:
 
 - `applied` is recorded;
 - `absent` is applied again (or, after a throw, fails the Work);

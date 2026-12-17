@@ -110,7 +110,8 @@ ADR-0038): each does what an operator command does after its terminal confirmati
 
 A `tools/call` of `work.submit` whose request offers `io.modelcontextprotocol/tasks` is answered with an MCP task
 ([ADR-0037](../../docs/decisions/ADR-0037-a-submitted-work-is-an-mcp-task.md)); `server/discover` lists the extension.
-Nothing is kept in the process: each answer is read from the Host.
+Nothing is kept in the process: each answer is read from the Host. Both submit and poll use the first and last Work
+event times for `createdAt` and `lastUpdatedAt`, before any trimming for display.
 
 | Request | Answer |
 |---|---|

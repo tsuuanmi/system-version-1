@@ -856,27 +856,27 @@ export function specStore(artifacts: Artifacts, dispose?: (() => void)[]): SpecS
 
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const domains = ctx.get('storageDomain')!
-  const domain = await domains.open(workDomain)
   const logger = ctx.logger(name)
-  ctx.effect(
-    () => () => {
-      // A failed close (an I/O error while draining) is logged, never left unhandled: that would end the Host.
-      domain.close().catch((error: unknown) => {
-        logger.warn('closing the system_work domain failed: %s', error instanceof Error ? error.message : String(error))
-      })
-    },
-    'system_work domain',
-  )
+  const domain = await domains.open(workDomain)
+  const dispose: (() => void)[] = []
+  const close = () => {
+    for (const unregister of dispose) unregister()
+    // A failed close (an I/O error while draining) is logged, never left unhandled: that would end the Host.
+    return domain.close().catch((error: unknown) => {
+      logger.warn('closing the system_work domain failed: %s', error instanceof Error ? error.message : String(error))
+    })
+  }
+  if (ctx.fiber?.uid === null) return close()
+  // Collect each registration as it succeeds, even inside a batch that may fail halfway.
+  ctx.effect(() => close, 'work kinds and system_work domain')
   const artifacts = ctx.get('artifacts') as Artifacts
-  const dispose = [
-    artifacts.registerKind({ ...TASK_KIND, content: taskSchema }),
-    artifacts.registerKind({ ...ITEM_KIND, content: itemSchema }),
-    artifacts.registerKind({ ...REPO_CONFIG_KIND, content: repoConfigSchema }),
-    ...registerRecordKinds(artifacts),
-    artifacts.registerKind({ ...GIT_TREE_KIND, content: gitTreeSchema }),
-    artifacts.registerKind({ ...VERDICT_KIND, content: verdictSchema }),
-    artifacts.registerKind({ ...CONVERSATION_KIND, content: conversationSchema }),
-  ]
+  dispose.push(artifacts.registerKind({ ...TASK_KIND, content: taskSchema }))
+  dispose.push(artifacts.registerKind({ ...ITEM_KIND, content: itemSchema }))
+  dispose.push(artifacts.registerKind({ ...REPO_CONFIG_KIND, content: repoConfigSchema }))
+  registerRecordKinds(artifacts, dispose)
+  dispose.push(artifacts.registerKind({ ...GIT_TREE_KIND, content: gitTreeSchema }))
+  dispose.push(artifacts.registerKind({ ...VERDICT_KIND, content: verdictSchema }))
+  dispose.push(artifacts.registerKind({ ...CONVERSATION_KIND, content: conversationSchema }))
   const capabilities = new Capabilities()
   const table = guardedWorkTable(domain.table('work') as unknown as RawWorkTable)
   const claims = readable(domain.table('claims') as never) as unknown as ClaimTable
@@ -885,12 +885,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const items = readable(domain.table('items') as never) as unknown as ItemsTable
   const repoConfig = readable(domain.table('repo_config') as never) as unknown as RepoConfigTable
   const specs = specStore(artifacts, dispose)
-  ctx.effect(
-    () => () => {
-      for (const d of dispose) d()
-    },
-    'work kinds',
-  )
   ctx.provide('capabilities', capabilities)
   ctx.provide('work', new WorkService(capabilities, artifacts, { table, claims, itemIds, commands, items, repoConfig, specs }, config))
 }

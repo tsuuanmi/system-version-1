@@ -51,17 +51,16 @@ export const Config: Schema<Config> = Schema.object({})
 
 export async function apply(ctx: Context, _config: Config): Promise<void> {
   const domains = ctx.get('storageDomain')!
-  const domain = await domains.open(artifactsDomain)
   const logger = ctx.logger(name)
-  ctx.effect(
-    () => () => {
-      // A failed close (an I/O error while draining) is logged, never left unhandled: that would end the Host.
-      domain.close().catch((error: unknown) => {
-        logger.warn('closing the system_artifacts domain failed: %s', error instanceof Error ? error.message : String(error))
-      })
-    },
-    'system_artifacts domain',
-  )
+  const domain = await domains.open(artifactsDomain)
+  // Cordis waits for the returned promise; DSH reserves the name until close completes.
+  const close = () =>
+    domain.close().catch((error: unknown) => {
+      logger.warn('closing the system_artifacts domain failed: %s', error instanceof Error ? error.message : String(error))
+    })
+  // A dispose requested during open has already disabled new effects on this fiber.
+  if (ctx.fiber.uid === null) return close()
+  ctx.effect(() => close, 'system_artifacts domain')
   const records = domain.table('artifacts') as unknown as RecordTable
   ctx.provide('artifacts', new Artifacts(records, blobStore(ctx.get('attachments')!)))
 }

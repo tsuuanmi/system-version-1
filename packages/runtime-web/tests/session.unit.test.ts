@@ -606,6 +606,13 @@ test('disposing a session whose Chrome is still starting leaves no browser behin
   await held.session.dispose()
   release()
   assert.ok(held.session.busy(), 'a disposed session stays refused')
+  // Unload between asking for the profile and getting the reservation.
+  const pending = session().session
+  const reservation = pending.reserve('a sign-in is starting')
+  const disposingReservation = pending.dispose()
+  await assert.rejects(reservation, /session ended with its row/)
+  await disposingReservation
+  assert.equal(pending.hold(), undefined, 'the next row must not inherit a sign-in that never started')
 })
 
 test('a dispose does not wait for a Chrome that never answers: its process is killed and the display is stopped', async () => {

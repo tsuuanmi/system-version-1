@@ -129,7 +129,8 @@ that holds the base's tip goes in as it is. Any other is merged with the tip by 
   unknown outcome is never retried. The outcome detail adds `merged: "true"`, `mergeCommit` and, after a merge,
   `checkedOn` (the tip it was checked with).
 - **The branch is deleted after the merge:** once the base holds the change (in `apply`, or in `reconcile` after a
-  restart), `system/<work>` is deleted on the remote with `git push --delete`, best effort: `detail.branchDeleted` is
+  restart), cleanup deletes `system/<work>` only at the change itself or a pinned merge of it already in the base.
+  A lease protects newer pushes to that branch. Cleanup is best effort: `detail.branchDeleted` is
   `"true"` (also when it was already gone) or `"false"` with `branchDeleteReason`, and the outcome never changes. A
   publish without merge, a refused one and a reopened Work keep the branch.
 - **Required checks (ADR-0008):** the [pinned checks](../verifiers/README.md) govern the merge, not GitHub's CI.

@@ -144,7 +144,6 @@ async function runHost(ctx: Context, mounted: Mounted): Promise<number> {
     for (const listener of launcher) process.off(signal, listener)
   }
   const host = await work.startHost(home, { releaseHolds, logger })
-  const credentials = credentialCommands(mounted)
   const pollOverride = Number(process.env.SYSTEM_UPGRADE_POLL_MS)
   const upgradePoll = Number.isFinite(pollOverride) && pollOverride > 0 ? pollOverride : undefined
   serving = await serveHost({
@@ -180,7 +179,9 @@ async function runHost(ctx: Context, mounted: Mounted): Promise<number> {
       operatorRecords: work.operatorRecords,
       approvalPolicy: () => work.approvalPolicy(),
       workflowFile: (name, input) => workflowFile(artifacts, name, input),
-      credentials,
+      get credentials() {
+        return credentialCommands(mounted)
+      },
       workers: () => workersView(mounted),
       releaseHolds,
     },

@@ -38,35 +38,36 @@ export async function probeStorage(ctx: Pick<Context, 'get'>): Promise<StorageSt
     return { ok: false, backend: REQUIRED_BACKEND, detail: `backend not registered: ${(error as Error).message}` }
   }
   let domain: Awaited<ReturnType<DomainFacility['open']>> | undefined
-  let failure: string | undefined
+  const failures: string[] = []
+  const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
   try {
     domain = await domains.open(doctorDomain)
     const table = domain.table('probe')
     const at = new Date().toISOString()
     const key = `probe-${process.pid}-${randomUUID()}`
     await table.put(key, { at })
-    let read: unknown
     try {
-      read = table.get(key)
-    } finally {
-      // The row was written: delete it also when the read threw; a failed delete is added to the detail, never replaces it.
-      try {
-        await table.delete(key)
-      } catch (error) {
-        failure = `probe row not deleted: ${(error as Error).message}`
-      }
+      const read = table.get(key) as { at?: string } | undefined
+      if (read?.at !== at) failures.push('read back a different record')
+    } catch (error) {
+      failures.push(reason(error))
     }
-    if (!failure) {
-      return (read as { at?: string } | undefined)?.at === at
-        ? { ok: true, backend: REQUIRED_BACKEND, detail: 'durable write and read back' }
-        : { ok: false, backend: REQUIRED_BACKEND, detail: 'read back a different record' }
+    // A successful write always needs cleanup. Neither cleanup error should hide the original failure.
+    try {
+      await table.delete(key)
+    } catch (error) {
+      failures.push(`probe row not deleted: ${reason(error)}`)
     }
   } catch (error) {
-    failure = failure ? `${(error as Error).message}; ${failure}` : (error as Error).message
+    failures.push(reason(error))
   } finally {
-    await domain?.close().catch(() => undefined)
+    try {
+      await domain?.close()
+    } catch (error) {
+      failures.push(`probe domain not closed: ${reason(error)}`)
+    }
   }
-  return { ok: false, backend: REQUIRED_BACKEND, detail: failure ?? 'storage probe failed' }
+  return { ok: failures.length === 0, backend: REQUIRED_BACKEND, detail: failures.length ? failures.join('; ') : 'durable write and read back' }
 }
 
 /** Item rt-4: a profile that patches the old rows, or lists a web Account under the CLI row, does not start (ADR-0018 decision 5). Read from the patch files dsh read, never rewritten. */

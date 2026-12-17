@@ -5,10 +5,9 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { Command } from 'commander'
 import { CLASSIFICATIONS, CONTENT_ID_RE, type Envelope, type ReadResult } from '@system/artifacts/contract'
-import { TERMINAL } from '@system/work/contract'
+import { type AccountView, TERMINAL } from '@system/work/contract'
 import type { WorkRecord } from '@system/work'
 import { readWorkflowFile } from '@system/work/workflow-files'
-import type { QuotaReport } from '@system/runtime-cli/contract'
 import { MAX_FRAME, fitsFrame, schemaOf, tableOf, type WorkTrace } from '@system/host-protocol'
 import { hostDidNotAnswer, type Followed, type HostClient } from '@system/host-protocol/client'
 import { operations, type Services } from '@system/host-protocol/operations'
@@ -97,8 +96,11 @@ function roomLine(room: NonNullable<WorkersView['room']>): string {
   return `room: ${room.free} of ${room.accounts} Accounts free (slot and Headroom under Ceiling)${unknown}${ready ? `; Ready Items: ${ready}` : ''}`
 }
 
+/** Worker quota metadata is optional; runtimes may report just the measured windows. */
+type QuotaView = AccountView['quota'] & { observedAt?: string; source?: string }
+
 /** `quota: 5h 18% (resets 23:03), 7d 10%, read 2 min ago`, ending ` (from the last attempt)` for a reading told by an attempt's rate-limit event, or why it is unreadable. Reset times are local. */
-export function quotaLine(quota: QuotaReport, now: number): string {
+export function quotaLine(quota: QuotaView, now: number): string {
   if ('unreadable' in quota) return `quota: unreadable - ${quota.unreadable}`
   const at = (iso: string): string => {
     const d = new Date(iso)
@@ -113,8 +115,12 @@ export function quotaLine(quota: QuotaReport, now: number): string {
     const w = quota.windows[name]
     if (w) parts.push(`${label} ${Math.round(w.percentUsed)}%${w.resetsAt && !Number.isNaN(Date.parse(w.resetsAt)) ? ` (resets ${at(w.resetsAt)})` : ''}`)
   }
-  const minutes = Math.max(0, Math.floor((now - Date.parse(quota.observedAt)) / 60_000))
-  parts.push(`read ${minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ago`}`)
+  const observed = Date.parse(quota.observedAt ?? '')
+  if (Number.isNaN(observed)) parts.push('read time unknown')
+  else {
+    const minutes = Math.max(0, Math.floor((now - observed) / 60_000))
+    parts.push(`read ${minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ago`}`)
+  }
   return `quota: ${parts.join(', ')}${quota.source === 'rate_limit_event' ? ' (from the last attempt)' : ''}`
 }
 
@@ -146,7 +152,7 @@ interface WorkersView {
     version?: string
     capabilities?: string[]
     models?: Record<string, string>
-    quota?: QuotaReport
+    quota?: QuotaView
   }[]
 }
 

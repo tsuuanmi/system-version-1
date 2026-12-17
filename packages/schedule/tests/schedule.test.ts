@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { git } from '@system/git'
 import { ANCHORS_REQUIRED, RpcError } from '@system/host-protocol'
 import type { HostClient } from '@system/host-protocol/client'
-import { failedWork } from '../../testing/support/records.ts'
+import { failedWork, mergedWork } from '../../testing/support/records.ts'
 import { runAndMaybeRetry } from '../src/carry.ts'
 import { carryPass } from '../src/pass.ts'
 import { parseSchedule, readSchedule } from '../src/schedule.ts'
@@ -243,4 +243,42 @@ test('R9 B3: a Pass does not retry a failed Work of an Item whose current versio
   assert.ok(!waiting.asked.includes('task.new'))
   const confirmed = await run(false)
   await assert.rejects(confirmed.result, /retry submitted/)
+})
+
+test('a deferred Item rechecks tracked paths after a merge unblocks another Item naming the new file', async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'sched-paths-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  await git(repo, ['init', '--quiet'])
+  const submissions: [number, string][] = []
+  let iteration = 0
+  const host = {
+    async call(method: string, p: { item: string; input: string }) {
+      if (method === 'status.items') {
+        iteration++
+        const item = (id: string) => ({ id, listed: true, title: id, state: 'todo', line: id === 'i-1' ? 'prepare' : 'edit shared.ts' })
+        if (iteration === 2) {
+          writeFileSync(join(repo, 'shared.ts'), '')
+          await git(repo, ['add', 'shared.ts'])
+        }
+        return { items: [item(iteration === 1 ? 'i-1' : 'i-2'), item('i-3')] }
+      }
+      if (method === 'work.list') return []
+      if (method === 'workers.list') return { registered: ['a', 'b'], accounts: [], room: { accounts: 2, free: iteration === 1 ? 1 : 2 } }
+      if (method === 'task.new') return { task: p.item }
+      if (method === 'item.claim') return {}
+      if (method === 'work.submit') {
+        submissions.push([iteration, p.input])
+        return { id: p.input }
+      }
+      if (method === 'artifact.put') return { id: 'sha256:report' }
+      throw new Error(`unexpected method: ${method}`)
+    },
+    wait: async (id: string) => mergedWork(id, { item: { id, repository: repo } }),
+  } as unknown as HostClient
+  assert.equal(await carryPass(host, [repo], { home: repo }, { out: ok, err: ok }), 0)
+  assert.deepEqual(submissions, [
+    [1, 'i-1'],
+    [2, 'i-2'],
+    [3, 'i-3'],
+  ])
 })

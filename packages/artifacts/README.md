@@ -32,7 +32,8 @@ schemas, types and `Context.artifacts`. The row is mounted by the [System bundle
 ### Composition
 
 - **Injects:** `storageDomain` and `attachments`. It opens the DSH storage domain `system_artifacts` (version 1,
-  SQLite) with one table, `artifacts`; it adds no database of its own.
+  SQLite) with one table, `artifacts`. Unload waits for the domain to close, even when the row is disposed during
+  startup. A close failure is logged; it does not guarantee the domain can reopen.
 - **Record:** one key per Artifact ID, holding the envelope and every occurrence. A new Artifact is one `put`; equal
   content produced again is one atomic `update` that appends an occurrence.
 - **Bytes:** a blob Artifact's bytes go to the DSH attachment store, addressed by their own sha256 and verified on

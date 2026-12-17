@@ -18,14 +18,14 @@ function record(name: string, status: WorkRecord['state']['status'], events: Unn
     state: { status, specId: id('a'), criteria: {}, steps: {}, effects: {}, results: {} },
   }
 }
-const admitted = (at: string, item?: string): Unnumbered =>
+const admitted = (at: string, item?: string, repository = '/r'): Unnumbered =>
   ({
     type: 'admitted',
     at,
     caller: agent,
     specId: id('a'),
     source: { kind: 'direct-task' },
-    ...(item ? { item: { id: item, repository: '/r' } } : {}),
+    ...(item ? { item: { id: item, repository } } : {}),
   }) as Unnumbered
 const dispatch = (at: string, n: number): Unnumbered => ({
   type: 'dispatched',
@@ -713,9 +713,13 @@ test('unassistedRate: cancel, forced admission, a pinned Worker, a Land Work and
     ]),
   )
   const hand = merged(record('u10', 'succeeded', [admitted(T('20'), 'u-10'), terminal(T('20', '00:10:00'), 'succeeded')]))
-  const r = rangeReport([cancelled, forced, pinned, land, integrate, hand], {
+  const other = merged(record('other', 'succeeded', [admitted(T('20'), 'u-10', '/other'), terminal(T('20', '00:10:00'), 'succeeded')]))
+  const r = rangeReport([cancelled, forced, pinned, land, integrate, hand, other], {
     since: '2026-11-20',
-    handMerges: [{ item: 'u-10', commit: 'abc', at: T('20', '05:00:00') }],
+    handMerges: [
+      { repository: '/other', item: 'u-10', commit: 'xyz', at: T('20', '06:00:00') },
+      { repository: '/r', item: 'u-10', commit: 'abc', at: T('20', '05:00:00') },
+    ],
   })
   assert.equal(r.unassistedRate.rate, 0)
   assert.deepEqual(
@@ -726,6 +730,7 @@ test('unassistedRate: cancel, forced admission, a pinned Worker, a Land Work and
       ['u-8', ['worker claude/a']],
       ['u-9', ['land']],
       ['u-11', ['land']],
+      ['u-10', ['hand-merge']],
       ['u-10', ['hand-merge']],
     ],
   )

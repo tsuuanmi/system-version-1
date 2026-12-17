@@ -195,6 +195,8 @@ export const AUTHORITIES = ['operator', 'caller', 'worker'] as const
 export type Authority = (typeof AUTHORITIES)[number]
 
 export interface Method {
+  /** A row supplied by an optional service is unknown while that service is absent. Checked on each call. */
+  available?: () => boolean
   /** One line for the API reference: what it does and returns. */
   summary?: string
   /** The shape of `params`; a call that does not fit is refused with -32602 (by `row`), and the handler gets the parsed value. */
@@ -452,7 +454,7 @@ export async function serve(host: Host, options: ServeOptions): Promise<Served> 
             return send({ jsonrpc: '2.0', id, result: { version, packageVersion: PACKAGE_VERSION } })
           }
           const method = Object.hasOwn(methods, request.method) ? methods[request.method] : undefined
-          if (!method) throw new RpcError(METHOD_NOT_FOUND, `unknown method ${request.method}`)
+          if (!method || method.available?.() === false) throw new RpcError(METHOD_NOT_FOUND, `unknown method ${request.method}`)
           if (!caller) throw new RpcError(REFUSED, `say host.hello first: ${request.method} needs a version and a caller`)
           if (upgradingTo && !method.read)
             throw new RpcError(

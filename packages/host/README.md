@@ -67,7 +67,7 @@ In `src/index.ts` (`runHost`) and `src/serve.ts` (`serveHost`); the architecture
 ### Serving rules
 
 - The `credentials.*` operations are served only while the `credentials` row is mounted (`servedOperations` in
-  `src/serve.ts`); with it disabled the Host boots and answers them as unknown methods.
+  `src/serve.ts`); each call uses the current row, even on an existing connection. Without it the Host answers unknown method.
 - `workflowFile`, `workersView` and `releaseHolds` are the services the operation table reads. A Workflow file comes
   from `workflows/<name>` at the input Task's base commit, else from [`packages/workflows`](../workflows).
   `workersView` reads the registrations of `capabilities`; no Runtime's own service.

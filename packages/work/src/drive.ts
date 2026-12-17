@@ -67,7 +67,7 @@ export async function drive(core: Core, workId: string): Promise<WorkRecord> {
 }
 
 export async function advanceToEnd(core: Core, workId: string): Promise<WorkRecord> {
-  // An effect left unsettled is reconciled and applied outside the lane (settleEffect): only its observations enter it.
+  // An effect left unsettled is reconciled and applied outside the lane (settleEffect): its intent and observations enter it.
   // It counts as an attempt, counted in the lane, so a drain waits for it as it did while it ran in the lane.
   const pending = await core.lane(`drive:recover ${workId}`, async () => {
     const found = await recoverToRun(core, core.require(workId))
