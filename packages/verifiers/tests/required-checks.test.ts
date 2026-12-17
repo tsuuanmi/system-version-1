@@ -151,10 +151,15 @@ test("a base that passes on re-run makes the change's failure count", async () =
 })
 
 test('still inconclusive after the re-run is held with all four runs as evidence', async () => {
-  const { result, runs, commits, base } = await verifyChange('checks:\n  - name: ok\n    run: "true"\n  - name: broken\n    run: "false"\n', {
+  const { result, runs, commits, base, repository } = await verifyChange('checks:\n  - name: ok\n    run: "true"\n  - name: broken\n    run: "false"\n', {
     'NOTES.md': 'x\n',
   })
   assert.equal(result.verdict, 'inconclusive', result.reason)
+  assert.match(result.reason, /broken/)
+  assert.match(result.reason, /the base fails it too/)
+  // i-38: all four failing runs agree, so this is base-broken, not load.
+  assert.equal(result.cause, undefined)
+  assert.deepEqual(result.failure, { kind: 'check', check: 'broken', cause: 'base-broken' })
   assert.match(result.reason, /also on a re-run/)
   assert.equal(result.evidence.length, 7)
   assert.notEqual(commits[0], base)
@@ -167,6 +172,7 @@ test('still inconclusive after the re-run is held with all four runs as evidence
     runs.map((run) => run.exitCode),
     [0, 1, 0, 1, 1, 0, 1],
   )
+  assert.equal(git(repository, 'worktree', 'list').trim().split('\n').length, 1, 'both worktrees are removed')
 })
 
 test('the re-run is bounded to one', async () => {
@@ -186,30 +192,6 @@ test("a red: key of DNA's checks.yaml still parses and changes nothing, in a pas
   assert.doesNotMatch(failing.result.reason, /red:/)
 })
 
-test('a check the base fails too is inconclusive, with the evidence of both runs', async () => {
-  const { result, commits, base, repository } = await verifyChange('checks:\n  - name: ok\n    run: "true"\n  - name: broken\n    run: "false"\n', {
-    'NOTES.md': 'x\n',
-  })
-  assert.equal(result.verdict, 'inconclusive')
-  assert.match(result.reason, /broken/)
-  assert.match(result.reason, /the base fails it too/)
-  // i-38: `false` fails the same way in all four runs, so it is base-broken (a `check` failure with that cause), not `load`.
-  assert.equal(result.cause, undefined)
-  assert.deepEqual(result.failure, { kind: 'check', check: 'broken', cause: 'base-broken' })
-  assert.match(result.reason, /also on a re-run/)
-  assert.equal(result.evidence.length, 7)
-  assert.notEqual(commits[0], base)
-  assert.deepEqual(commits, [commits[0], commits[0], base, base, commits[0], base, base])
-  assert.equal(git(repository, 'worktree', 'list').trim().split('\n').length, 1, 'both worktrees are removed')
-})
-
-test('a check that passes on the base keeps the fail verdict, and the base was run', async () => {
-  const { result } = await verifyChange('checks:\n  - name: value-is-good\n    run: grep -qx good value.txt\n', { 'value.txt': 'bad\n' })
-  assert.equal(result.verdict, 'fail')
-  assert.match(result.reason, /value-is-good \(exit 1\)/)
-  assert.equal(result.evidence.length, 3, 'change, base, and the one re-run of the change')
-})
-
 test('i-43: a check that fails once on the change and passes on the base and on a re-run passes with flaky, three runs in the evidence; failing again it fails', async () => {
   const { result, runs, commits, base } = await verifyChange(flakyChecks(1), { 'NOTES.md': 'x\n' })
   assert.equal(result.verdict, 'pass', result.reason)
@@ -222,6 +204,8 @@ test('i-43: a check that fails once on the change and passes on the base and on 
   )
   const again = await verifyChange('checks:\n  - name: value-is-good\n    run: grep -qx good value.txt\n', { 'value.txt': 'bad\n' })
   assert.equal(again.result.verdict, 'fail')
+  assert.match(again.result.reason, /value-is-good \(exit 1\)/)
+  assert.equal(again.result.evidence.length, 3, 'change, base, and the one re-run of the change')
   assert.equal(again.result.flaky, undefined)
   assert.deepEqual(
     again.runs.map((run) => run.exitCode),
