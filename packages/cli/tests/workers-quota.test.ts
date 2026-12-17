@@ -48,8 +48,11 @@ test('quotaLine formats both windows, a local reset time and the reading age', (
   )
 })
 
-test('quotaLine omits an unreported five-hour window', () => {
-  assert.equal(quotaLine({ observedAt, windows: { seven_day: { percentUsed: 10 } } }, now), 'quota: 7d 10%, read 2 min ago')
+test('quotaLine only reports known windows and marks an unknown reading time', () => {
+  const windows = { seven_day: { percentUsed: 10 } }
+  assert.equal(quotaLine({ observedAt, windows }, now), 'quota: 7d 10%, read 2 min ago')
+  assert.equal(quotaLine({ windows }, now), 'quota: 7d 10%, read time unknown')
+  assert.equal(quotaLine({ observedAt: 'invalid', windows }, now), 'quota: 7d 10%, read time unknown')
 })
 
 test('quotaLine shows why a reading is unreadable', () => {
