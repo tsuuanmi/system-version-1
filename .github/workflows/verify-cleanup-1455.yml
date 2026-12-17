@@ -1,0 +1,33 @@
+name: Verify cleanup merge gates
+on:
+  push:
+    branches: [review/verify-1455-merge-gates-20261217]
+permissions:
+  contents: read
+jobs:
+  merge-gates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1f8854077c8cf8934b1a2848ec8ef3ebd3a73b99
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - name: Verify exact candidate and predecessor
+        run: |
+          test "$(git rev-parse HEAD)" = 1f8854077c8cf8934b1a2848ec8ef3ebd3a73b99
+          test "$(git rev-parse origin/main)" = 10e562c2b1298d074409a0f3f22874b96ffbb00b
+      - name: Install dependencies and enable sandbox
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Required upgrade and install-guide checks
+        env:
+          SYSTEM_REQUIRE_SANDBOX: '1'
+        run: node --test --test-timeout=2340000 packages/install/tests/upgrade-rehearsal.test.ts packages/testing/smoke/install-guide.test.ts
