@@ -14,7 +14,7 @@ import { ProviderError, type ProviderErrorKind } from '../src/driver/index.ts'
 import { TimedOut, webDefaults } from '../src/config.ts'
 import { Failure } from '../src/failure.ts'
 import { CHROME_ARGS, IGNORED_DEFAULT_ARGS, prepareProfile, profileLockPid } from '../src/launch.ts'
-import { fillOutputs, parseBlocks, stripLanguageLabel, stripLeaked, unblocked } from '../src/outputs.ts'
+import { fillMarkdownOutputs, fillOutputs, parseBlocks, stripLanguageLabel, stripLeaked, unblocked } from '../src/outputs.ts'
 import { webPrompt } from '../src/prompt.ts'
 import { parseCookies } from '../src/login.ts'
 import { failureOf } from '../src/worker.ts'
@@ -538,4 +538,17 @@ test('webstream-2: length-prefixed frames of base64 protobuf give the value at a
   const broken = `${bad.length + 1}\n${bad}\n`
   assert.match(decodeStream(broken, section).error ?? '', /protobuf/)
   assert.deepEqual(decodeStream(broken + body, section), { answer: 'Hello — wörld\n```a\nx\n```', conversation: 'c_42' })
+})
+
+test('stream Markdown counts each fence once and retains unclaimed blocks and prose', () => {
+  const text = 'intro\n~~~~report\nAlpha\n~~~~\n```other\nBeta\n```'
+  const result = fillMarkdownOutputs(text, ['report'], [])
+  assert.equal(result.ambiguous, undefined)
+  assert.deepEqual(result.contents, { report: 'Alpha' })
+  assert.equal(result.outside, 'intro```otherBeta```'.length)
+  assert.deepEqual(fillMarkdownOutputs(text + '\n~~~~report\nGamma\n~~~~', ['report'], []).ambiguous, { slot: 'report', blocks: 2 })
+  assert.deepEqual(fillMarkdownOutputs('~~~~report\nAlpha', ['report'], []).missing, ['report'])
+  const ordered = fillMarkdownOutputs('intro\n~~~~\nAlpha\n~~~~', ['report'], [], { inOrder: true })
+  assert.deepEqual(ordered.contents, { report: 'Alpha' })
+  assert.equal(ordered.outside, 'intro'.length)
 })

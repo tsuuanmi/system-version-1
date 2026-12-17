@@ -19,7 +19,7 @@ import { bindsModel, bindsPower, pageDiagnostics, type PageDiagnostics, type Pow
 import { createEvidence, type Evidence } from './evidence.ts'
 import { unavailableWorker, type AccountHealth } from './health.ts'
 import { holderText } from './launch.ts'
-import { fencedBlocks, fillOutputs } from './outputs.ts'
+import { fillMarkdownOutputs, fillOutputs } from './outputs.ts'
 import { webPrompt } from './prompt.ts'
 import { sessionOf, type BrowserSession } from './session.ts'
 import type { Site } from './sites.ts'
@@ -256,14 +256,14 @@ async function webAttempt(
       })
       // Shadow (ADR-0051): the stream's own Markdown filled the same way; whether it gives the page read's outputs decides nothing.
       if (streamed.text !== undefined && evidence.data.stream) {
-        const other = fillOutputs({ text: streamed.text, blocks: fencedBlocks(streamed.text) }, request.outputs, map.answer.leakedTokens, {
+        const other = fillMarkdownOutputs(streamed.text, request.outputs, map.answer.leakedTokens, {
           inOrder: map.answer.blocksInOrder === true,
         })
-        const slots = Object.keys(found.contents)
         const same =
           !other.ambiguous &&
-          slots.length === Object.keys(other.contents).length &&
-          slots.every((slot) => other.contents[slot]?.trim() === found.contents[slot]!.trim())
+          found.outside <= web.maxOutsideChars &&
+          other.outside <= web.maxOutsideChars &&
+          request.outputs.every((slot) => found.contents[slot] !== undefined && other.contents[slot]?.trim() === found.contents[slot]!.trim())
         evidence.set({ stream: { ...evidence.data.stream, matched: same } })
       }
       const outputs: Record<string, string> = {}
