@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -58,4 +58,28 @@ test('a refused submit leaves the position; a corrupt state file fails the firin
   assert.equal(readFileSync(s.state, 'utf8'), '{ not json')
   assert.deepEqual(again.calls, [])
   assert.match(s.err.join(''), /not JSON/)
+})
+
+test('an abstract socket error reaches the notifier and its own command failure does not replace the cause', async (t) => {
+  const s = setup()
+  const env = process.env
+  t.after(() => {
+    process.env = env
+    rmSync(s.dir, { recursive: true, force: true })
+  })
+  writeFileSync(s.file, 'kind: items\nrepositories: [/r]\nat: daily\n')
+  process.env = {
+    ...env,
+    SYSTEM_SCHEDULE_NOTIFY_URL: '',
+    SYSTEM_SCHEDULE_NOTIFY_COMMAND: 'printf "%s" "$1" >&2; exit 1',
+  }
+  const host = {
+    call: async () => {
+      throw new Error('listen EPERM: \0system-carry:test')
+    },
+  } as unknown as HostClient
+  assert.equal(await carrySchedule(host, s.file, { home: s.dir, check: true }, s.io), 1)
+  assert.match(s.err[0]!, /listen EPERM/)
+  assert.match(s.err[1]!, /^notifier command failed: .*listen EPERM: \\0system-carry:test/)
+  assert.equal(s.err.length, 2)
 })
