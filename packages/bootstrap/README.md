@@ -34,7 +34,7 @@ The importer is `@system/cli` (`lib/client.js` runs `bootstrapMain(args, out)`; 
   The items, in order:
   - `origin`: the repository's remote (`origin`, or the `remote` of the stored config) exists, on any git host (ADR-0043);
   - `dev`: the configured integration branch exists, remote first, then local (defaults: `origin/dev`, then `dev`);
-  - `checks`: the repository has a config in the Host's store (asked of the Host; with no Host or no row it says so and names `system repo add`);
+  - `checks`: the repository has a config in the Host's store (asked of the Host; with no Host or no row it prints `system repo add` with the repository path quoted as needed);
   - `guard`: at least one non-setup check has no `paths` or includes a positive pattern beyond `docs/**` and Markdown files (`.md` at any depth).
     Exclusions do not select files. This is a readiness check, not proof that every change will run a check;
   - `docs`: when the branch has `scripts/docs.py` (or, N-1, `tools/docs.py`), its `check` runs in a temporary

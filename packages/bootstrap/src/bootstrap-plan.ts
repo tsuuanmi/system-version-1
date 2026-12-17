@@ -11,6 +11,7 @@ import { promisify } from 'node:util'
 import { toplevel } from '@system/git'
 import { draftChecks, settingsOf, storedConfig, type DraftChecks, type RepoConfigFile } from '@system/work/contract'
 import { bootstrapCheck, formatBootstrap } from './bootstrap.ts'
+import { shell } from './shell.ts'
 
 /** The System checkout or release this file runs from (`packages/bootstrap/{src,lib}`). */
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
@@ -18,8 +19,6 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 interface BootstrapPlan extends DraftChecks {
   text: string
 }
-
-const shell = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
 
 export async function bootstrapPlan(path: string, readConfig?: (top: string) => Promise<RepoConfigFile | undefined>): Promise<BootstrapPlan> {
   const top = await toplevel(path)

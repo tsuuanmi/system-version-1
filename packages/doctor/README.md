@@ -74,7 +74,7 @@ failure of the doctor.
 | [`src/contract.ts`](src/contract.ts) | What other rows and the app read: the report, its formats and `DoctorService` (ADR-0017); exported as `@system/doctor/contract` |
 | [`src/doctor.ts`](src/doctor.ts) | `RowStatus`, `REQUIRED_ROWS`, `REQUIRED_BACKEND`, `runDoctor`, `formatReport` |
 | [`src/store-check.ts`](src/store-check.ts) | `checkStore`: reading a Work through its record schema re-folds its state; each Artifact ID its events name (including Attempt prompts and verifier base trees) must be stored; each stored Artifact is verified |
-| [`src/profile-migration.ts`](src/profile-migration.ts) | rt-4 (ADR-0018): `profileMigration` reads a profile's patches and, when one still patches the rows `agents` or `web-worker` or lists a `runtime: web` Account under `runtime-cli`, prints replacement rows with matching package `name` fields when present, without editing the profile; `profileProblem` of the `doctor` service, which `system host` and `system doctor` call. The how-to is in the [runbook](../../docs/operations/accounts-and-workers.md#moving-the-accounts-to-runtime-cli-and-runtime-web). |
+| [`src/profile-migration.ts`](src/profile-migration.ts) | ADR-0018: `system host` and `system doctor` call `profileProblem`. For old row IDs or misplaced web Accounts, `profileMigration` prints [replacement rows](../../docs/operations/accounts-and-workers.md#moving-the-accounts-to-runtime-cli-and-runtime-web) with matching package names, without editing the profile. Moving a web-only addition preserves inherited CLI Accounts under the [patch merge rules](../../patches/README.md). |
 
 ### Data model and lifecycle
 

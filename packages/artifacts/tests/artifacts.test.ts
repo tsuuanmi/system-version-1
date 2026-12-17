@@ -184,11 +184,19 @@ test('verification reports a missing input or superseded Artifact, not a stored 
   }
 })
 
-test('a derived Artifact is at least as strict as its strictest input', async () => {
-  const { artifacts } = store()
-  const secret = await artifacts.put(note('secret', { classification: 'local-private' }))
-  const derived = await artifacts.put(note('summary', { inputs: [secret.id], classification: 'public' }))
-  assert.equal(derived.classification, 'local-private')
+test('a derived Artifact inherits the strictest classification and verification detects a stale label', async () => {
+  const { artifacts, records } = store()
+  const source = await artifacts.put(note('source', { classification: 'local-private' }))
+  for (const refs of [{ inputs: [source.id] }, { supersedes: [source.id] }]) {
+    const derived = await artifacts.put(note('summary', refs))
+    assert.equal(derived.classification, 'local-private')
+    assert.deepEqual(await artifacts.verify(derived.id), { bytes: 0, blob: false })
+
+    // A restored classification can disagree with the source without changing the content ID.
+    const row = records.rows.get(derived.id)!
+    await records.put(derived.id, { ...row, envelope: { ...derived, classification: 'operator-shared' } })
+    assert.deepEqual(await artifacts.verify(derived.id), { problem: `classification is less strict than referenced Artifact ${source.id}` })
+  }
 })
 
 test('deduplication never relabels: a stricter request is refused, a laxer one keeps the stored label', async () => {

@@ -292,11 +292,15 @@ test('retry --held with none held says so and asks nothing', async () => {
   assert.deepEqual(verified, [])
 })
 
-test('retry --held is refused with a Work ID, and without --repo or --step', async () => {
+test('retry refuses selectors and follow options from the other retry mode', async () => {
   const host = heldHost([], [])
   await assert.rejects(system(['work', 'retry', 'work:a', '--held', '--repo', '/r', '--step', 's'], host), /--held/)
   await assert.rejects(system(['work', 'retry', '--held', '--step', 's'], host), /--repo/)
   await assert.rejects(system(['work', 'retry', '--held', '--repo', '/r'], host), /--step/)
+  const held = ['work', 'retry', '--held', '--repo', '/r', '--step', 's']
+  await assert.rejects(system([...held, '--worker', 'w'], host), /--worker/)
+  await assert.rejects(system([...held, '--cancel-on-interrupt'], host), /--cancel-on-interrupt/)
+  await assert.rejects(system(['work', 'retry', 'work:a', '--repo', '/r'], retryHost([])), /--repo/)
 })
 
 test('work report rejects blank or imprecise --escaped counts before overriding recorded defects; explicit zero is allowed', async () => {

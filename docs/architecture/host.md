@@ -261,6 +261,8 @@ For a range, `lateCaughtDefects` counts failed release verdicts whose failing ch
 runs on `release` but not `pull_request` (ADR-0014). The Host reads the verdict's
 pinned `checks@1` or `checks@2` Artifact, not the current repository config. A
 missing or unreadable pin contributes no count.
+For `unassistedRate`, a hand merge counts once for each distinct Item named
+by the merged commits, excluding commits already brought in by a recorded Work merge.
 
 Brainstorm's two proposals use different Accounts, so they run at the same
 time. Steps after them in the same Work wait, as their `dependsOn` already

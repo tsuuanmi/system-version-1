@@ -706,8 +706,11 @@ export function buildProgram(
               if (workId) throw new Error('--held takes no Work ID')
               if (!options.repo) throw new Error('--held needs --repo <path>')
               if (!options.step) throw new Error('--held needs --step <verify step>')
+              if (options.worker !== undefined) throw new Error('--held retries verify steps only; --worker names Workers only')
+              if (options.cancelOnInterrupt) throw new Error('--held does not follow Works; --cancel-on-interrupt requires a single Work ID')
               return retryHeld(options.repo, options.step, options.reason)
             }
+            if (options.repo !== undefined) throw new Error('--repo requires --held')
             if (!workId) throw new Error('give a Work ID, or --held with --repo and --step')
             // Choosing among runs of a check is the operator's (ADR-0011): the same typed confirmation as `system approve`.
             if (options.step && (await isVerifyStep(workId, options.step))) {

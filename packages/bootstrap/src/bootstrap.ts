@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { Command } from 'commander'
 import { addWorktree, git, readAt, removeWorktree, resolve, toplevel } from '@system/git'
 import { branchRef, CLOCKS, settingsOf, storedConfig, withSetup, type RepoConfigFile } from '@system/work/contract'
+import { shell } from './shell.ts'
 
 interface BootstrapResult {
   name: string
@@ -60,7 +61,7 @@ export async function bootstrapCheck(
 
   let checks: RepoConfigFile['checks'] | undefined
   await item('checks', async () => {
-    if (!stored) return `no config in the Host's store (or no Host runs): add one with \`system repo add ${top}\``
+    if (!stored) return `no config in the Host's store (or no Host runs): add one with \`system repo add ${shell(top)}\``
     checks = stored.checks
     return undefined
   })

@@ -312,9 +312,8 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
               const capable = capableAccounts((workers.accounts ?? []) as unknown as WorkersView['accounts'], startable)
               const registeredAccounts = room && room.accounts > 0 ? room.accounts : workers.registered.length
               const totalAccounts = capable ? Math.min(registeredAccounts, capable.length) : registeredAccounts
-              const freeFromRoom = room && room.accounts > 0 ? room.free : Math.max(0, totalAccounts - inFlight.size)
+              let free = room && room.accounts > 0 ? room.free : totalAccounts
               const cap = Math.min(totalAccounts, options.maxParallel ?? Infinity)
-              let canStart = Math.max(0, Math.min(freeFromRoom, cap - inFlight.size))
               let deferred = false
 
               for (const item of startable) {
@@ -347,7 +346,8 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                   failItem(item, error)
                   continue
                 }
-                if (canStart <= 0) {
+                // A Work adopted since workers.list counts toward the cap, not as a new use of a free Account.
+                if (free <= 0 || inFlight.size >= cap) {
                   deferred = true
                   break
                 }
@@ -376,7 +376,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                 }
                 follow(item, firstWorkId, failed.length)
                 throwIfFollowerDown()
-                canStart -= 1
+                free -= 1
               }
 
               if (deferred && inFlight.size === 0) {

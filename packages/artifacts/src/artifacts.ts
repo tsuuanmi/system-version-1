@@ -232,7 +232,12 @@ export class Artifacts {
     if (!matchesId(envelope, id)) return { problem: 'its ID is not the hash of its content' }
     // The walk checks each row separately: an unreadable reference is still stored.
     for (const ref of [...envelope.inputs, ...(envelope.lineage.supersedes ?? [])]) {
-      if (!this.records.get(ref)) return { problem: `referenced Artifact ${ref} is not stored` }
+      const source = this.records.get(ref)
+      if (!source) return { problem: `referenced Artifact ${ref} is not stored` }
+      // The classification floor, unlike the references, is not covered by the content hash.
+      if (!isUnreadable(source) && stricter(envelope.classification, source.envelope.classification) !== envelope.classification) {
+        return { problem: `classification is less strict than referenced Artifact ${ref}` }
+      }
     }
     if (!envelope.blob) return { bytes: 0, blob: false }
     try {

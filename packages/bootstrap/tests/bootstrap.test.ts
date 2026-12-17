@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -103,13 +103,15 @@ test('item 2: with neither dev nor origin/dev, the item fails and so do those th
 })
 
 test("item 3: a repository with no config in the Host's store (or no Host) fails, naming `system repo add`", async () => {
-  const dir = repository({ checks: null })
+  const original = repository({ checks: null })
+  const dir = join(original, '..', 'project folder')
+  renameSync(original, dir)
   const failed = await failures(dir)
   assert.deepEqual(
     failed.map((r) => r.name),
     ['checks', 'guard'],
   )
-  assert.match(failed[0]!.problem!, /system repo add/)
+  assert.ok(failed[0]!.problem!.includes(`system repo add '${dir}'`), failed[0]!.problem)
   assert.deepEqual(
     (await checkWith(dir)).filter((r) => r.name === 'checks').map((r) => r.problem?.includes('system repo add')),
     [true],

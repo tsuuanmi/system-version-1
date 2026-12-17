@@ -40,7 +40,7 @@ A pass applies fixed rules:
    pass goes on with the next Item. A Host that stops answering still ends the pass.
 3. Submit and wait (the Host admits and starts each Work in the one `work.submit` call, so a stopped pass leaves no Work nobody starts), running Works in parallel up to the free Accounts (`workers.list` `room`) that can do the Worker
    steps of a Ready Item's Workflow (their Runtime `abilities` with their `capabilities`, as dispatch joins them)
-   and `maxParallel` when set.
+   and `maxParallel` when set. Adopted Works count toward that limit even if discovered after `status.items`.
    A Ready Item that shares a path with a running Work waits. Stored Items use declared paths, even for new files;
    Git-backed Items use words of the line tracked by `git ls-files`. After a merge, recheck waiting and newly unblocked
    Items against the updated paths; running Works keep their original snapshot.

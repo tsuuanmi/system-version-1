@@ -60,8 +60,12 @@ export function profileMigration(patches: readonly unknown[]): string | undefine
     }
     // `webWorkerWaitSeconds` waited for the web row's service: gone.
     const { webWorkerWaitSeconds: _wait, accounts, ...kept } = config
-    const rest_ = Array.isArray(accounts) ? { accounts: accounts.filter((a) => !(isRecord(a) && isWebAccount(a))) } : {}
-    cliRows.push({ ...rest, id: CLI, config: { ...kept, ...rest_ } })
+    if (Array.isArray(accounts)) {
+      const remaining = accounts.filter((a) => !(isRecord(a) && isWebAccount(a)))
+      // DSH merges keyed lists but replaces them with []. Moving only web Accounts must not clear inherited CLI Accounts.
+      if (remaining.length || !moved.length || kept.$patch === 'replace') kept.accounts = remaining
+    }
+    cliRows.push({ ...rest, id: CLI, config: kept })
   }
   const out: Patch[] = cliRows
   if (webAccounts.length || Object.keys(webFields).length || Object.keys(webConfig).length) {

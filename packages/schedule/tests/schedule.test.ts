@@ -255,6 +255,40 @@ test('R9 B3: a Pass does not retry a failed Work of an Item whose current versio
   await assert.rejects(confirmed.result, /retry submitted/)
 })
 
+test('a Work discovered after status.items counts against maxParallel before the next Item starts', async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'sched-adopt-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  await git(repo, ['init', '--quiet'])
+  const active = workRecord('work:1', { item: { id: 'i-1', repository: repo } })
+    .dispatch('implement')
+    .build()
+  const submissions: [number, string][] = []
+  let iteration = 0
+  const host = {
+    async call(method: string, p: { item: string; input: string }) {
+      if (method === 'status.items') {
+        iteration++
+        const ids = iteration === 1 ? ['i-1', 'i-2'] : ['i-2']
+        return { items: ids.map((id) => ({ id, listed: true, title: id, state: 'todo', line: id })) }
+      }
+      if (method === 'work.list') return iteration === 1 ? [{ id: active.id, item: 'i-1', status: 'running' }] : []
+      if (method === 'work.show') return active
+      if (method === 'workers.list') return { registered: ['a', 'b'], accounts: [], room: { accounts: 2, free: 1 } }
+      if (method === 'task.new') return { task: p.item }
+      if (method === 'item.claim') return {}
+      if (method === 'work.submit') {
+        submissions.push([iteration, p.input])
+        return { id: p.input }
+      }
+      if (method === 'artifact.put') return { id: 'sha256:report' }
+      throw new Error(`unexpected method: ${method}`)
+    },
+    wait: async (id: string) => mergedWork(id, { item: { id: id === active.id ? 'i-1' : id, repository: repo } }),
+  } as unknown as HostClient
+  assert.equal(await carryPass(host, [repo], { home: repo, maxParallel: 1 }, { out: ok, err: ok }), 0)
+  assert.deepEqual(submissions, [[2, 'i-2']])
+})
+
 test('a deferred Item rechecks tracked paths after a merge unblocks another Item naming the new file', async (t) => {
   const repo = mkdtempSync(join(tmpdir(), 'sched-paths-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))

@@ -56,13 +56,22 @@ test('the old row ids are refused naming both rows, with the new rows to write',
   assert.doesNotMatch(message, /registerWaitSeconds: 10/, 'the 30 s and 60 s waits are gone')
 })
 
-test('a web Account under the old agents row alone turns the web row on', () => {
+test('a web-only patch turns the web row on without clearing inherited CLI Accounts', () => {
   const rows = printed(profileMigration([{ id: 'agents', config: { accounts: [web] } }])!)
   assert.deepEqual(
     rows.map((row) => row.id),
     ['runtime-cli', 'runtime-web'],
   )
+  assert.equal(rows[0]!.config!.accounts, undefined)
   assert.equal(rows[1]!.disabled, false)
+  assert.deepEqual(rows[1]!.config!.accounts, [web])
+})
+
+test('an explicit empty list or config replacement still clears inherited CLI Accounts', () => {
+  for (const config of [{ accounts: [] }, { $patch: 'replace', accounts: [web] }]) {
+    const [row] = printed(profileMigration([{ id: 'agents', config }])!)
+    assert.deepEqual(row!.config, { ...config, accounts: [] })
+  }
 })
 
 test('a web Account under the new CLI row is refused, and its row moves', () => {
