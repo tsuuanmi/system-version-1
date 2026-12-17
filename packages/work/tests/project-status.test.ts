@@ -44,7 +44,7 @@ test('a released dependency checks the latest Work by admission instant, not tim
   ])
   const released = '1'.repeat(40)
   const first = merged('work:old', 'a-1', REPO, released)
-  first.events[0]!.at = '2026-11-30T07:00:00+07:00' // midnight UTC, the same instant in another offset
+  first.events[0]!.at = '2026-11-30T07:00:00+07:00' // 00:00 UTC written with a different offset
   const latest = mergedWork('work:new', { item: { id: 'a-1', repository: REPO }, at: '2026-11-30T01:00:00Z', mergeCommit: '2'.repeat(40) })
   const result = await projectStatus(REPO, { records: [latest, first], read, releaseHolds: async (_, commit) => commit === released })
   assert.equal(result.readyCount, 0)
