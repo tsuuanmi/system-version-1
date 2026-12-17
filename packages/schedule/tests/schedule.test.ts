@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -117,6 +117,8 @@ test('the default checker uses systemd-analyze when it is on the PATH, and passe
     assert.doesNotThrow(() => parseSchedule('kind: items\nrepositories: [/a]\nat: not a calendar\n'))
     writeFileSync(join(dir, 'systemd-analyze'), '#!/bin/sh\necho "bad: $2" >&2\nexit 1\n', { mode: 0o755 })
     assert.throws(() => parseSchedule('kind: items\nrepositories: [/a]\nat: daily\n'), /at: "daily": bad: daily/)
+    chmodSync(join(dir, 'systemd-analyze'), 0o644)
+    assert.throws(() => parseSchedule('kind: work\nworkflow: research\nquestions: [q]\nat: daily\n'), /at: "daily": .*EACCES/)
   } finally {
     process.env.PATH = was
     rmSync(dir, { recursive: true, force: true })

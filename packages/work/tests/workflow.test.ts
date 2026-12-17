@@ -816,7 +816,9 @@ test('an unknown $with name, an unused `with` key and a bad event are refused na
   }
   assert.match(run('    with: { event: merge_group }\n'), /integrate uses tail\.yaml: \$with\.merge is not given by the using step/)
   assert.match(run('    with: { event: merge_group, merge: true, extra: 1 }\n'), /integrate passes with\.extra, which tail\.yaml does not read/)
-  assert.match(run('    with: { event: nope, merge: true }\n'), /integrate\.checks|event/)
+  for (const event of ['nope', 'false', 'true', '0', '1', '""']) {
+    assert.match(run(`    with: { event: ${event}, merge: true }\n`), /integrate uses tail\.yaml: step checks verify\.event/, event)
+  }
   assert.match(run('    with: { event: merge_group, merge: true }\n', tail.replace('$with.merge', '$with.other')), /\$with\.other/)
 })
 

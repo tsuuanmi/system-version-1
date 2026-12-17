@@ -7,6 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSy
 import { homedir, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
 import { isAlive } from '../bin/records.mjs'
 import { switchLink, unitPath } from '../bin/service.mjs'
 import { finishPending, update } from '../bin/update.mjs'
@@ -92,12 +93,12 @@ export async function probeHost(home: string, operatorId: string, release: strin
 /** `system update [--wait <minutes>] [--to <release>]`: see update.mjs. Resolves the exit status; throws an Error whose message `bin.ts` prints for a bad argument. */
 export async function runUpdate(context: InstallContext, args: string[], origin: () => Promise<string>): Promise<number> {
   const { entry, home } = context
-  const at = args.indexOf('--wait')
-  const waitMs = (at >= 0 ? Number(args[at + 1]) : 75) * 60_000
-  if (!(waitMs > 0)) throw new Error('--wait takes a number of minutes')
-  const toAt = args.indexOf('--to')
-  const to = toAt >= 0 ? args[toAt + 1] : undefined
-  if (toAt >= 0 && !to) throw new Error('--to takes a release (a commit in ~/.system/releases)')
+  const {
+    values: { wait, to },
+  } = parseArgs({ args, options: { wait: { type: 'string' }, to: { type: 'string' } } })
+  const waitMs = Number(wait ?? 75) * 60_000
+  if (!Number.isFinite(waitMs) || waitMs <= 0) throw new Error('--wait takes a positive finite number of minutes')
+  if (to === '') throw new Error('--to takes a release (a commit in ~/.system/releases)')
   const base = installBase()
   mkdirSync(join(base, 'releases'), { recursive: true })
   const env = { ...process.env, PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(':') }

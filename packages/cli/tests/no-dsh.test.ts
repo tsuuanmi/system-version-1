@@ -1,10 +1,11 @@
 // split-5: the thin client does not boot DSH (ADR-0022 decision 3): loading it resolves no `@deepseek-ai/*` module.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 const hooks = `
 import { appendFileSync } from 'node:fs'
@@ -37,3 +38,19 @@ test('loading the thin client imports no @deepseek-ai module', () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+for (const args of [['--dry-run'], ['--finish-pending', '--dry-run'], ['--wait', '1e308']]) {
+  test(`system update ${args.join(' ')} rejects invalid options before touching the install`, () => {
+    const home = mkdtempSync(join(tmpdir(), 'update-args-'))
+    try {
+      // A regular file as the install root stops even a buggy updater before origin lookup or any update.
+      const env = { ...process.env, HOME: home, DSH_HOME: home, SYSTEM_INSTALL: join(home, 'install') }
+      writeFileSync(env.SYSTEM_INSTALL, '')
+      const ran = spawnSync(process.execPath, [fileURLToPath(new URL('../src/bin.ts', import.meta.url)), 'update', ...args], { env, encoding: 'utf8' })
+      assert.equal(ran.status, 1, ran.stderr)
+      assert.ok(ran.stderr.includes(args[0]!), ran.stderr)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+}

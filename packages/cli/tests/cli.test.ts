@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { parse } from 'yaml'
 import { buildProgram, type Run } from '../src/cli.ts'
 import type { HostClient } from '@system/host-protocol/client'
 import { fakeHost } from './fake-host.ts'
@@ -489,6 +490,22 @@ test('rm-1: work report has no --classify option', async () => {
   }
   refuse(program)
   await assert.rejects(program.parseAsync(['node', 'system', 'work', 'report', 'w-1', '--classify']), /unknown option '--classify'/)
+})
+
+test('repo config show names the Artifact of the YAML printed even while a newer config waits', async () => {
+  const artifact = `sha256:${'a'.repeat(64)}`
+  const approved = `sha256:${'b'.repeat(64)}`
+  const row = { repository: '/r', artifact, pending: true, config: { checks: [] } }
+  const approvedConfig = { checks: [{ name: 'build' }] }
+  const host = fakeHost({ 'repo.config.show': () => ({ ...row, approved, approvedConfig }) })
+  const show = ['repo', 'config', 'show', '/r']
+  const current = await system(show, host)
+  assert.deepEqual(parse(current.out), row.config)
+  assert.equal(current.err.split('\n')[0], `artifact ${artifact}`)
+  const effective = await system([...show, '--approved'], host)
+  assert.deepEqual(parse(effective.out), approvedConfig)
+  assert.equal(effective.err.split('\n')[0], `artifact ${approved}`)
+  await assert.rejects(system([...show, '--approved'], fakeHost({ 'repo.config.show': () => row })))
 })
 
 test('w1: status --json and workers --json print the Host data as JSON and nothing else', async () => {

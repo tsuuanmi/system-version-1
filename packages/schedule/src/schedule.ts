@@ -34,7 +34,8 @@ export interface ScheduleOptions {
 /** `systemd-analyze calendar <expression>`; nothing is said when the tool is not installed. */
 function checkCalendar(expression: string): string | undefined {
   const ran = spawnSync('systemd-analyze', ['calendar', expression], { encoding: 'utf8' })
-  if (ran.error || ran.status === 0) return undefined
+  if (ran.error) return (ran.error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : ran.error.message
+  if (ran.status === 0) return undefined
   return (ran.stderr || ran.stdout).trim().split('\n')[0] || `exit ${ran.status}`
 }
 

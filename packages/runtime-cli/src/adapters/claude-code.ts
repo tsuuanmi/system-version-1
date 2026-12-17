@@ -127,9 +127,10 @@ function parse(stdout: string, options?: ParseOptions): Parsed {
       continue
     }
   }
-  /** The Attempt is judged by its last result that has a structured output; a later prose-only turn does not erase it. */
-  const last = results.findLast((r) => r.structured_output !== undefined) ?? results.at(-1)
-  if (!last) return { ok: false, message: `unreadable Claude Code output: ${stdout.slice(0, 200)}`, usageGap: 'claude-code printed no result event' }
+  const terminal = results.at(-1)
+  if (!terminal) return { ok: false, message: `unreadable Claude Code output: ${stdout.slice(0, 200)}`, usageGap: 'claude-code printed no result event' }
+  // A successful prose follow-up keeps the last structured result. A terminal failure must report its own cause.
+  const last = terminal.is_error === false ? (results.findLast((r) => r.structured_output !== undefined) ?? terminal) : terminal
   /** `modelUsage` counts subagents, `usage` does not; use it when every result has it (a result that has none leaves the whole stream on `usage`). */
   const byModel = results.every((r) => r.modelUsage && Object.keys(r.modelUsage).length > 0)
   const usage = totalUsage(results, byModel)

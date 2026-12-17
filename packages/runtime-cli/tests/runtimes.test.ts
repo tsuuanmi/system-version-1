@@ -214,6 +214,15 @@ test('Claude Code reads the structured final result of the last result event: do
   assert.deepEqual(later.usage?.outputTokens, 8)
 })
 
+test('a terminal Claude Code error supersedes an earlier structured success without losing token counts', () => {
+  const done = structuredStream({ status: 'done', reason: 'first' })
+  const error = result({ input_tokens: 1, output_tokens: 2 }, { is_error: true, api_error_status: 429, result: 'second' })
+  const parsed = claude.parse([done, error].join('\n'))
+  assert.deepEqual([parsed.ok, parsed.message, parsed.finalResult], [false, 'second', undefined])
+  assert.deepEqual(parsed.failure, { kind: 'quota', cause: 'http-429' })
+  assert.deepEqual(parsed.usage, { inputTokens: 4, outputTokens: 6, source: SOURCE(2) })
+})
+
 test('Claude Code passes the final-result schema as --json-schema', () => {
   const { argv } = claudeInvocation('claude', ws, 'do it', 'token')
   assert.equal(argv[argv.indexOf('--json-schema') + 1], FINAL_RESULT_SCHEMA)

@@ -220,6 +220,23 @@ test('status.items accepts old replies; task.new and both forms of work.submit c
   assert.ok(!rows['work.submit'].params.safeParse({ workflow, input: task, expectedItemArtifact: 'bad' }).success)
 })
 
+test('items.query keeps the Item of a frozen Work doing like status.items, without counting that Work', async () => {
+  const repository = '/r'
+  const item = { id: 'i-1', title: 'First', done: false }
+  const frozen = { id: 'work:frozen', kind: 'dropped-keys', details: 'unknown key', item: { id: item.id, repository } }
+  const host = {
+    readItems: async () => ({ repository, commit: 'c', ref: 'dev', note: 'read dev', problems: [], items: [item] }),
+    view: { list: () => [], claims: () => [], newer: () => [frozen] },
+  } as unknown as Host
+  const rows = operations(services(fixture(), memoryArtifacts({ ...TASK_KIND, content: taskSchema }).artifacts))
+  const params = { repository, state: 'doing' }
+  const status = await rows['status.items'].handler(host, params, agent)
+  const query = await rows['items.query'].handler(host, params, agent)
+  assert.deepEqual(query.items, [{ id: item.id, title: item.title, state: 'doing', works: [] }])
+  assert.equal(query.totals.items.doing, 1)
+  assert.deepEqual(query.notes, status.notes)
+})
+
 test('every method of the table round-trips over the socket', async () => {
   // ADR-0049 N+1: the Host reads Items only from its store; the repositories below are migrated into it.
   const stored = storedItems()

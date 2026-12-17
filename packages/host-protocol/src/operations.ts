@@ -676,6 +676,7 @@ export function operations(services: Services) {
           claims: host.view.claims(),
           releaseHolds,
           live: (workId) => host.view.live(workId),
+          newer: host.view.newer(),
           ...(p.intent ? { intent: p.intent } : {}),
           ...(p.state ? { state: p.state } : {}),
           ...(p.since ? { since: p.since } : {}),
