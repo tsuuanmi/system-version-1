@@ -194,7 +194,7 @@ export function buildProgram(
     .description("the repository's checks, run here")
     .command('preflight')
     .description(
-      "run the Preflight checks (preflight: true) that the files changed against the base select, in the current directory; one line per check, exit 1 if one fails. The checks are the file SYSTEM_CHECKS names (an Attempt's pinned config), else the approved config of the repository in the Host's store when a Host runs, else .system/checks.yaml. Not a Verdict; nothing is recorded",
+      "run the Preflight checks (preflight: true) that the files changed against the base select, in the current directory; one line per check, exit 1 if one fails. The checks are the file SYSTEM_CHECKS names (an Attempt's pinned config), else the approved config of the repository in the Host's store (with no Host or no row it says so and names `system repo add`). Not a Verdict; nothing is recorded",
     )
     .option('--base <ref>', 'what the change is measured against (default: the integration branch of the repository)')
     .action((options: { base?: string }) => {

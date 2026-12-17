@@ -35,6 +35,15 @@ workflows, record actual results, repair demonstrated blockers,
 release a pinned version, then iterate based on evidence.
 Continuous architecture updates without real use are not progress.
 
+A stronger model or new harness should replace an execution detail without
+rewriting the Work, its acceptance criteria or its effect history. Evaluate
+each candidate behind an existing seam: run matched work against the old
+path, measure accepted results, operator time and recovery, and retain the
+old path until the new one has evidence and a reversal plan. Prefer a
+standard or reusable tool only where it reduces maintained code or operator
+work without weakening the recorded proof. See
+[ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md).
+
 ## Desired experience
 
 The user delegates an **outcome**, not a list of shell commands or a
@@ -149,17 +158,11 @@ the requested goal.
 
 ## Present boundaries and future decisions
 
-System currently stores an immutable intent@1 Artifact with title,
-Markdown body, supersedes and operator settlement fields. It also has
-a content-addressed Work/Artifact ledger, a per-Work Workflow DAG,
-registered verifier capabilities and a deterministic Scheduled caller.
-Two pieces of the lifecycle above exist in a small form: the `plan`
-Workflow proposes Item lines from an Intent for a caller to submit, and
-an Item line names the Items it waits for with `(after:)` and
-`(released:)`, from which `system status` derives Ready and Blocked.
-It **does not** yet have a schema-first Intent v2, a planner that admits
-Work, dependencies across repositories, a wake-up of dependent Items or
-an outcome-wide verifier.
+The [Charter](purpose.md#vision) describes the current Work and Item boundary.
+The immutable `intent@1` Artifact records a title, Markdown body, supersession
+and settlement. A schema-first Intent v2, admission by a planner,
+cross-repository dependencies, automatic wake-up of dependent Items and an
+outcome-wide verifier remain proposals.
 
 The accepted [ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md)
 says the Host resumes already admitted Work but never selects Items;

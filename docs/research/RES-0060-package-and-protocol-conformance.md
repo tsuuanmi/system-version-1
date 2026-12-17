@@ -4,7 +4,7 @@ type: research
 status: active
 date: 2026-12-15
 summary: The packages measured again against the DSH/Cordis plugin standard (RES-0021 S1-S5), the MCP server against SDK 2.5.0 and the measured clients, and the agent CLIs against the Agent Client Protocol registry of 2026; a package-by-package gap matrix with source anchors and a ranked list of small changes. Most of the standard is met; the gaps are small, and ACP is justified for one spike only (Antigravity's `agy acp`).
-related: [RES-0021, RES-0044, RES-0045, RES-0048, RES-0052, ADR-0017, ADR-0025, ADR-0034, ADR-0036, ADR-0037, ADR-0039, ADR-0045]
+related: [RES-0021, RES-0044, RES-0048, RES-0052, ADR-0017, ADR-0025, ADR-0034, ADR-0036, ADR-0037, ADR-0039, ADR-0045]
 ---
 
 # Packages and protocols against their standards: DSH/Cordis, MCP, ACP (2026-12-15)
@@ -24,8 +24,7 @@ in the ranked list below is its own pull request, linked to pull request
   (`antigravity.google/docs/cli/acp`). Nothing external was run: no ACP agent, no Claude client. The cloud container
   has no Host, so nothing here is measured on a real Work.
 - Not repeated, only updated where the code moved: [RES-0021](RES-0021-packages-against-the-dsh-plugin-standard.md)
-  (plugin standard, 2026-11-27), [RES-0044](RES-0044-mcp-2026-07-28-system-assessment.md) and
-  [RES-0045](RES-0045-mcp-2026-source-audit.md) (MCP 2026), [RES-0048](RES-0048-package-review-20261212.md)
+  (plugin standard, 2026-11-27), [RES-0044](RES-0044-mcp-2026-07-28-system-assessment.md) (MCP 2026), [RES-0048](RES-0048-package-review-20261212.md)
   (package review), [RES-0052](RES-0052-protocols-telemetry-and-sandbox.md) (ACP, headless CLIs, A2A, OTel),
   RES-0058 (pull request #1381: runtime-cli, attempt, work, effects, mcp, host-protocol against T3 Code).
 

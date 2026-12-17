@@ -6,11 +6,10 @@ import { set, tags } from '../../../scripts/test-sets.ts'
 
 const SMOKE = 'packages/testing/smoke/'
 const scripts: Record<string, string> = JSON.parse(readFileSync('package.json', 'utf8')).scripts
-const checks = readFileSync('.system/checks.yaml', 'utf8')
 
-const filesOf = (text: string) => [...text.matchAll(/packages\/testing\/smoke\/([\w-]+\.test\.ts)/g)].map((m) => m[1] as string)
 const smokeOf = (names: string[]) => names.filter((f) => f.startsWith(SMOKE)).map((f) => f.slice(SMOKE.length))
-const installGuide = filesOf(checks.slice(checks.indexOf('name: install-guide'), checks.indexOf('name: web'))).filter((f, i, a) => a.indexOf(f) === i)
+/** The install-guide check's files: the tag (the check itself is in the repository's config in the Host's store, ADR-0052). */
+const installGuide = smokeOf(tags()['install-guide'])
 
 test('the core smoke set is 5 to 10 files covering init, work, verify, MCP and authority', () => {
   const core = smokeOf(set('smoke'))
@@ -20,7 +19,7 @@ test('the core smoke set is 5 to 10 files covering init, work, verify, MCP and a
   }
 })
 
-test('every smoke file is in exactly one of smoke, smoke:full, test:web and the install-guide check', () => {
+test('every smoke file is in exactly one of smoke, smoke:full, test:web and the install-guide tag', () => {
   const sets: Record<string, string[]> = {
     smoke: smokeOf(set('smoke')),
     'smoke:full': smokeOf(set('smoke-full')),
@@ -35,16 +34,6 @@ test('every smoke file is in exactly one of smoke, smoke:full, test:web and the 
   for (const [k, list] of Object.entries(sets)) {
     for (const f of list) assert.ok(files.includes(f), `${k} names ${f}, which does not exist`)
   }
-})
-
-test('the checks run smoke on pull_request and smoke-full on merge_group and release', () => {
-  const block = (name: string) => {
-    const at = checks.indexOf(`- name: ${name}\n`)
-    assert.ok(at >= 0, `check ${name} exists`)
-    return checks.slice(at, checks.indexOf('\n  - name:', at + 1))
-  }
-  assert.match(block('smoke'), /on: \[pull_request, release\][\s\S]*run: corepack pnpm smoke\n/)
-  assert.match(block('smoke-full'), /on: \[merge_group, release\][\s\S]*run: corepack pnpm smoke:full\n/)
 })
 
 test('the check script runs smoke, smoke:full, test and test:tools (the GitHub CI runs pnpm check)', () => {
@@ -70,10 +59,9 @@ test('the scripts take their file sets from scripts/test-sets.ts: no hand-writte
   }
 })
 
-test("the tags name only files that exist, the web set is the unit set's whole exclusion, and install-guide is the check's file", () => {
+test("the tags name only files that exist, the web set is the unit set's whole exclusion, ", () => {
   const t = tags()
   for (const f of Object.values(t).flat()) assert.ok(readdirSync(f.slice(0, f.lastIndexOf('/'))).includes(f.slice(f.lastIndexOf('/') + 1)), `${f} exists`)
-  assert.deepEqual(smokeOf(t['install-guide']), installGuide)
   const unit = new Set(set('unit'))
   for (const f of t.web) assert.ok(!unit.has(f), `${f} is not a unit test`)
 })

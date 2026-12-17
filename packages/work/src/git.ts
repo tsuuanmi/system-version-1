@@ -20,7 +20,7 @@ const remoteEnv = (): Record<string, string> =>
   Object.fromEntries(REMOTE_ENV.flatMap((key) => (process.env[key] === undefined ? [] : [[key, process.env[key]!]])))
 
 /**
- * Fetch `<remote> <branch>` (the remote of `.system/repository.yaml`, `origin` by default) into `refs/remotes/<remote>/<branch>` (explicitly, so a repository whose origin refspec
+ * Fetch `<remote> <branch>` (the remote of the stored config, `origin` by default) into `refs/remotes/<remote>/<branch>` (explicitly, so a repository whose origin refspec
  * names other branches is updated too). `skipped` when the repository has no `origin`; never throws.
  */
 export async function fetchOrigin(

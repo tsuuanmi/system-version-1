@@ -215,7 +215,7 @@ export interface VerifyResult {
   flaky?: FlakyFields
   /** The Verifier's marker of an Outside verdict (`load`); recorded as `failure.kind`. */
   cause?: PortCause
-  /** The checks of `.system/checks.yaml` a `code.required-checks` run left out because its `paths` do not match the change; recorded with the verified event, so a reader never parses `reason`. */
+  /** The checks of the repository's config a `code.required-checks` run left out because its `paths` do not match the change; recorded with the verified event, so a reader never parses `reason`. */
   skipped?: string[]
   /** A `fail` because the subject conflicts with the base's current tip (`failure.kind` is `conflict`): the git-tree Artifact of that tip, the base the step that made the subject is reopened on. */
   base?: string

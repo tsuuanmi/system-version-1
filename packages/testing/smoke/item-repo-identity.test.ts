@@ -10,6 +10,7 @@ import { fakeAgent } from '../support/cli.ts'
 import { publishHarness } from '../support/publish.ts'
 import { stringify } from 'yaml'
 import { makeRepo } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 
 const { SE_MERGE, system, restart, github, home, show, cli } = publishHarness('system-item-repo-identity')
 
@@ -19,7 +20,6 @@ test('itemrepo: through a real Host, an Item merged by a Work submitted from a g
     tmp: home,
     branch: 'dev',
     files: {
-      '.system/checks.yaml': 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n',
       'README.md': 'smoke\n',
       '.system/items/a-2.yaml': stringify({
         id: 'a-2',
@@ -46,6 +46,7 @@ test('itemrepo: through a real Host, an Item merged by a Work submitted from a g
     },
   })
   made.git('remote', 'add', 'origin', `file://${bare}`)
+  storeHostConfig(cli, made.dir, 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n')
   made.git('push', '--quiet', 'origin', 'dev')
   const gh = await github('--bare', bare)
   writeFileSync(

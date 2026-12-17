@@ -107,11 +107,11 @@ that holds the base's tip goes in as it is. Any other is merged with the tip by 
   `detail.verdicts`. A verdict other than `pass` or `inconclusive` is `failed`.
 - **Held for an Approval:** an `inconclusive` verdict, or a verifier version that changed since admission, holds the
   Work (`held`: the merge commit, no push) for an Approval of that commit. So does a change touching a **gate path** (Item
-  gate-1, RES-0057 section 3.5): the `gates:` globs of `.system/checks.yaml` at the base tip (never the change's own edit of the
-  list; `!` excludes) select the files the change touches, and after its checks pass the Work is held, the reason naming
+  gate-1, RES-0057 section 3.5): the `gates:` globs of the `repo-config@1` version the Work's checks were pinned from (never a list the change
+  itself edits; `!` excludes) select the files the change touches, and after its checks pass the Work is held, the reason naming
   the paths and that `system approve <work>` approves that commit (a change that already holds the tip is held too,
-  without a check). When the tip's `.system/checks.yaml` is there but cannot be read for its gates (the format's parser
-  refuses it, or git fails), every file of the change is held the same way (fail closed); no file at all is no gates.
+  without a check). When the pinned version cannot be read for its gates, or the Work's criteria are a `checks@1` (pinned from a file before ADR-0052),
+  every file of the change is held the same way (fail closed); a Work with no criteria has no gates.
 - **The checked merge** (ADR-0027 decision 2, speed-4) is pushed as it is (`checkedMerge`, the first evidence of the required verdict of a `merge` checks step) only while the base's tip is still its parent and it holds the change, with no check; the reason says `pushed the checked merge`. Otherwise (a moved tip or a commit that does not hold the change) a new merge is built and checked as above.
 - **The approved commit** is pushed as it is (`approvedMerge`) only while the base is still its parent and it is the change or holds the change; otherwise the merge is built and checked again, and an Approval given
   for another commit counts for nothing. A gate-path Approval is of the change's own commit (Item gate-3): when the base
@@ -133,7 +133,7 @@ that holds the base's tip goes in as it is. Any other is merged with the tip by 
   `"true"` (also when it was already gone) or `"false"` with `branchDeleteReason`, and the outcome never changes. A
   publish without merge, a refused one and a reopened Work keep the branch.
 - **Required checks (ADR-0008, clarified 2026-11-07):** System merges once its own verifier (`code.required-checks` over
-  `.system/checks.yaml`) has passed on the exact commit it moves the base to. It does not wait for GitHub's CI.
+  the stored config) has passed on the exact commit it moves the base to. It does not wait for GitHub's CI.
 
 ### Build output (fl-8)
 

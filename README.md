@@ -75,14 +75,15 @@ and the [smoke tests](packages/testing/smoke/README.md). Releases and `system up
 
 ## Operating System
 
-The operator pages are [runbook](docs/operations/runbook.md) (the index),
+The operator pages are the [operations index](docs/operations/README.md),
 [install and update](docs/operations/install-and-update.md) and
 [using System](docs/operations/using-system.md); the commands are in the
 [cli README](packages/cli/README.md#commands). A first use, after `system credentials set`
-for each Worker (see the runbook):
+for each Worker (see the [operations index](docs/operations/README.md)). First
+[configure the repository](docs/operations/using-system.md#repository-configuration):
 
 ```sh
-TASK=$(system task new --repo <path> --text "<what to do>")   # the repository's base commit needs .system/checks.yaml and an `origin` remote
+TASK=$(system task new --repo <path> --text "<what to do>")   # the repository needs a config in the Host's store (`system repo add <path>`) and an `origin` remote
 system work submit --workflow develop --input "$TASK"
 system work show <work>          # events, verdicts, the published branch and pull request
 ```
@@ -90,5 +91,5 @@ system work show <work>          # events, verdicts, the published branch and pu
 The `develop` Workflow is the default for a change to a repository; the
 others are in [workflows](packages/workflows/).
 
-**System develops System:** [`.system/checks.yaml`](.system/checks.yaml) is
-this repository's own required checks.
+**System develops System:** this repository's own required checks are its config in the
+Host's store (`system repo config show <path>`).

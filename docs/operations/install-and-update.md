@@ -8,7 +8,7 @@ covers: [scripts/install.sh, packages/cli/src/bin.ts, packages/install/bin/servi
 
 # Install and update
 
-Part of the [runbook](runbook.md).
+Part of the [runbook](README.md).
 
 ## Install and start
 
@@ -86,7 +86,7 @@ claude mcp add --scope user system -- ~/.system/bin/system mcp
 
 ## Install gitleaks
 
-The `secrets` check of `.system/checks.yaml`
+The `secrets` check of the stored config
 ([scripts/secrets-check.sh](../../scripts/secrets-check.sh), Item rb-5) runs
 [gitleaks](https://github.com/gitleaks/gitleaks) on what a change adds to its base, with values redacted. The operator
 installs the binary (8.30.1 on 2026-11-17); a machine without it fails the check with "install gitleaks", never

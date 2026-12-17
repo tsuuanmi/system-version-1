@@ -1,7 +1,7 @@
 /**
  * `item@1` (ADR-0033 decision 2): the schema of an Item file, `.system/items/<id>.yaml`. The file's location is its
  * repository, and its state (todo, doing, done) is computed from Works, so neither is a field. Its JSON Schema 2020-12
- * is generated into `schema/item.schema.json` (and `.system/item.schema.json` until release N+1), written by `bin/item-schema.ts` and kept equal by `tests/item.test.ts`.
+ * is generated into `schema/item.schema.json`, written by `bin/item-schema.ts` and kept equal by `tests/item.test.ts`.
  */
 import { z } from 'zod'
 

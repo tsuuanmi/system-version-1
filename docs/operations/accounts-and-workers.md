@@ -8,7 +8,7 @@ covers: [packages/bundle/system-web-canary.service, packages/bundle/system-web-c
 
 # Accounts and Workers
 
-Part of the [runbook](runbook.md).
+Part of the [runbook](README.md).
 
 ## Changing the profile's config
 
@@ -214,15 +214,15 @@ slot never clears, find the process with `pgrep -fa claude` or `pgrep -fa codex`
 
 ## Before a Worker starts
 
-When the verifiers plugin is loaded, an Attempt that has a base worktree runs the checks of the base commit's
-`.system/checks.yaml` that are setup (`setup: true`, or `install` and `build` in a file with no `setup` key) in its
-worktree, one after another, before the Worker's turn (a retry or reopen runs them again in its new worktree).
+Before the Worker starts, the verifiers plugin reads setup checks from the repository's approved
+configuration in the Host's store, pinned for the Attempt's base commit ([ADR-0052](../decisions/ADR-0052-a-repository-needs-no-system-directory.md)).
+It runs checks marked `setup: true` in order.
+A retry or reopen runs setup in the new worktree.
 They run with the verifier's `checkEnv` and `checkWritable`, so the operator's cache is the one a verify uses; the
 Worker gets no write access to it. They count toward the Attempt's time limit and stall clock, and a cancel stops
 them. A failing setup check ends the Attempt `failed` with `{kind: 'toolchain', check, cause: 'setup'}` and the Worker
 never starts; that is an Outside failure, retried on another Account and held after three in a row. An Attempt
-whose pnpm `node_modules` was linked from the cache (a sandboxed Account) runs no setup. A file with no setup check,
-no file, or a Host without the verifiers plugin runs nothing.
+whose pnpm `node_modules` was linked from the cache (a sandboxed Account) runs no setup. Neither does an Attempt without eligible setup checks or a Host without the verifiers plugin.
 
 ## Antigravity Accounts
 
@@ -391,8 +391,9 @@ sign the account out of System.
 System's own records: it stores a fixed Research question (a `task@1`, the same
 Artifact ID every time; its answer cites an English Wikipedia page the citation
 verifier can read, so it measures the Website Worker and not a third-party site)
-and runs `packages/workflows/research.yaml` on it once on each registered `web` Account,
-printing one line per Work: Account, Work ID, status, seconds. Each run spends at least one
+and runs [canary.yaml](../../packages/workflows/canary.yaml) on it once on each registered `web` Account.
+It reuses the research steps but fails, rather than holds, on an inconclusive citation check.
+It prints one line per Work: Account, Work ID, status, seconds. Each run spends at least one
 prompt of every `web` Account's quota (a reopened step spends more), so the timer's twelve
 runs a day spend at least twelve of each; the cadence is the timer file's.
 

@@ -15,6 +15,7 @@ import { connectMcp, type McpClient } from '../support/mcp.ts'
 import { entryOf, repo, systemCli } from '../support/cli.ts'
 import { withFakes } from '../support/fakes.ts'
 import { gitIn } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 
 const cli = systemCli('system-mcp-2026', { SYSTEM_OPERATOR_ID: 'tester' })
 const home = cli.home
@@ -29,7 +30,7 @@ before(async () => {
   const git = (...args: string[]) => gitIn(project, args)
   git('init', '--quiet', '-b', 'dev')
   mkdirSync(join(project, '.system', 'items'), { recursive: true })
-  writeFileSync(join(project, '.system', 'checks.yaml'), 'checks:\n  - name: ok\n    run: "true"\n')
+  storeHostConfig(cli, project, 'checks:\n  - name: ok\n    run: "true"\n')
   writeFileSync(join(project, 'README.md'), 'Aim: smoke test\n')
   writeFileSync(
     join(project, '.system', 'items', 'o-1.yaml'),
@@ -93,7 +94,7 @@ test('mcpv2-2: a client pinned to 2026-07-28 discovers system mcp and calls stat
   }
 })
 
-test('mcpexec-1: through a real Host, a request naming no protocol version gets -32022 telling the session to reconnect, and a listen naming a resource is refused while a toolsListChanged listen is acknowledged', async () => {
+test('mcpexec-1: through a real Host, a request naming no protocol version gets -32602 telling the session to reconnect, and a listen naming a resource is refused while a toolsListChanged listen is acknowledged', async () => {
   const child = spawn(process.execPath, [entryOf(repo), 'mcp'], { env: cli.env as Record<string, string>, stdio: ['pipe', 'pipe', 'ignore'] })
   try {
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
@@ -149,20 +150,11 @@ test('mcpexec-2: through a real Host, system mcp lists no work_watch or work_unw
   }
 })
 
-test('mcpappr-1: through a real system mcp, the instructions name the skill item-line and no path under .agents/skills/', async () => {
-  const instructions = client.getInstructions() ?? ''
+test('mcpappr-1/mcpdoc-1/i-56: caller guidance names the portable Item skill and prefers a clear requirement', () => {
+  const instructions = (client.getInstructions() ?? '').replace(/\s+/g, ' ')
   assert.match(instructions, /skill `item-line`/)
   assert.doesNotMatch(instructions, /\.agents\/skills\//)
-})
-
-test('mcpdoc-1: through a real system mcp, the instructions name the skill item-line and no path under ~/.claude', async () => {
-  const instructions = client.getInstructions() ?? ''
-  assert.match(instructions, /skill `item-line`/)
   assert.doesNotMatch(instructions, /~\/\.claude/)
-})
-
-test('i-56: through a real system mcp, the instructions say a good Item is one whose requirement is clear (ADR-0044) and no longer say an Item fits one Worker attempt', async () => {
-  const instructions = (client.getInstructions() ?? '').replace(/\s+/g, ' ')
   assert.match(instructions, /a good Item is one whose requirement is clear, not one that is small \(ADR-0044\)/)
   assert.doesNotMatch(instructions, /fits one Worker attempt/)
 })
@@ -421,15 +413,6 @@ async function raw(requests: { method: string; params?: object; version?: string
   }
 }
 
-test("mcpspec-1: through a real Host, server/discover names the running release's version in serverInfo", async () => {
-  // As `system --version` reads it (the checkout's own version is 0.0.0 today, so this pins the source of the value, not a number).
-  const { version } = JSON.parse(readFileSync(join(repo, 'packages', 'cli', 'package.json'), 'utf8')) as { version: string }
-  const [discover] = await raw([{ method: 'server/discover' }])
-  const info = discover.result.serverInfo ?? discover.result._meta['io.modelcontextprotocol/serverInfo']
-  assert.equal(info.name, 'system')
-  assert.equal(info.version, version)
-})
-
 test("mcpspec-1: through a real Host, an unknown resource and a request naming no protocol version get the spec's error codes", async () => {
   const [missing, unsupported, unknown, list1, list2, discover, resources, templates] = await raw([
     { method: 'tools/list', version: null },
@@ -455,6 +438,11 @@ test("mcpspec-1: through a real Host, an unknown resource and a request naming n
     assert.equal(answer.result.ttlMs, 0)
     assert.equal(answer.result.cacheScope, 'private')
   }
+  // Match the same package version that `system --version` reads.
+  const { version } = JSON.parse(readFileSync(join(repo, 'packages', 'cli', 'package.json'), 'utf8')) as { version: string }
+  const info = discover.result.serverInfo ?? discover.result._meta['io.modelcontextprotocol/serverInfo']
+  assert.equal(info.name, 'system')
+  assert.equal(info.version, version)
   // A deterministic order.
   assert.deepEqual(
     list1.result.tools.map((t: { name: string }) => t.name),
@@ -462,17 +450,21 @@ test("mcpspec-1: through a real Host, an unknown resource and a request naming n
   )
 })
 
-test('i-124: a work.events result over 32 KiB comes back as an error result with the cut text and no structuredContent, and the SDK client does not throw', async () => {
-  const connected = await connectMcp({ args: [entryOf(repo), 'mcp'], env: cli.env as Record<string, string>, name: 'mcp-cut' })
+test('i-124: a large Work trims the retry result and cuts an oversized events read without breaking the client', async () => {
+  const connected = await connectMcp({ args: [entryOf(repo), 'mcp'], env: cli.env as Record<string, string>, name: 'mcp-write-trim' })
   try {
     const sdk = connected.client
-    const submitted = (await sdk.callTool({ name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } })) as {
-      structuredContent?: { id: string }
-    }
+    type Reply = { isError?: boolean; structuredContent?: { id: string; omittedEvents?: number; events: unknown[] }; content: { text: string }[] }
+    const submitted = (await sdk.callTool({ name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } })) as Reply
     const workId = submitted.structuredContent!.id
     const reason = 'r'.repeat(20_000)
-    await sdk.callTool({ name: 'work.cancel', arguments: { workId, reason } })
-    await sdk.callTool({ name: 'work.retry', arguments: { workId, step: 'task', reason } })
+    const cancelled = (await sdk.callTool({ name: 'work.cancel', arguments: { workId, reason } })) as Reply
+    assert.notEqual(cancelled.isError, true)
+    const r = (await sdk.callTool({ name: 'work.retry', arguments: { workId, step: 'task', reason } })) as Reply
+    assert.notEqual(r.isError, true, r.content[0]!.text.slice(0, 200))
+    assert.equal(r.structuredContent?.id, workId)
+    assert.ok(r.structuredContent!.omittedEvents! > 0)
+    assert.ok(Buffer.byteLength(JSON.stringify(r.structuredContent)) <= 32 * 1024)
     const cut = (await sdk.callTool({ name: 'work.events', arguments: { workId } })) as {
       isError?: boolean
       structuredContent?: unknown
@@ -491,26 +483,6 @@ test('i-124: a work.events result over 32 KiB comes back as an error result with
     }
     assert.notEqual(status.isError, true)
     assert.ok(status.structuredContent)
-  } finally {
-    await connected.client.close()
-  }
-})
-
-test('a work.retry on a Work whose record is over 32 KiB is not an error result and carries the trimmed record', async () => {
-  const connected = await connectMcp({ args: [entryOf(repo), 'mcp'], env: cli.env as Record<string, string>, name: 'mcp-write-trim' })
-  try {
-    const sdk = connected.client
-    type Reply = { isError?: boolean; structuredContent?: { id: string; omittedEvents?: number; events: unknown[] }; content: { text: string }[] }
-    const submitted = (await sdk.callTool({ name: 'work.submit', arguments: { capabilities: ['repo.write'], run: false } })) as Reply
-    const workId = submitted.structuredContent!.id
-    const reason = 'r'.repeat(20_000)
-    const cancelled = (await sdk.callTool({ name: 'work.cancel', arguments: { workId, reason } })) as Reply
-    assert.notEqual(cancelled.isError, true)
-    const r = (await sdk.callTool({ name: 'work.retry', arguments: { workId, step: 'task', reason } })) as Reply
-    assert.notEqual(r.isError, true, r.content[0]!.text.slice(0, 200))
-    assert.equal(r.structuredContent?.id, workId)
-    assert.ok(r.structuredContent!.omittedEvents! > 0)
-    assert.ok(Buffer.byteLength(JSON.stringify(r.structuredContent)) <= 32 * 1024)
   } finally {
     await connected.client.close()
   }

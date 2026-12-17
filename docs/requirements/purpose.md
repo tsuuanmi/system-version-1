@@ -17,6 +17,14 @@ each in the Role it fits.
 
 **Tagline:** Work persists. Workers change. Humans govern.
 
+**What sets System apart:** the evidence and authority for a result belong to
+the Work, not to the agent session that produced it. Changing a caller,
+Worker, model or execution machine should not change what was authorized,
+which Artifact was checked or what remains unresolved. The test is whether a
+replacement can continue or read back the same Work under the same evidence
+and policy. This is the product promise, not a claim that every combination
+has been qualified.
+
 System works for one **operator** (GLOSSARY Operator) across several
 repositories and possibly several machines. Other people or a team are a
 non-goal until a second operator exists. Installing System on a new machine
@@ -84,14 +92,13 @@ exceptions.** The long-term form of this (versioned Intents, graphs of
 Items and Works across projects, outcome-level evidence, review at
 milestones) is the [draft Vision](vision.md), and is not implemented.
 
-**Current boundary:** Work, Artifact and verifier continuity, the step
-DAG inside one Work, Item lines with `(after:)` and `(released:)`
-dependencies, the `plan` Workflow that proposes Item lines from an Intent
-for a caller to submit, and the deterministic scheduled caller are
-implemented. System has no cross-project Intent planning and no
-Intent-level acceptance. ADR-0012 still assigns Item selection and Work
-submission to a caller; changing that authority requires a separate
-accepted decision.
+**Current boundary:** A Work pins its Workflow and verification criteria;
+Attempts exchange immutable Artifact IDs. The [plan Workflow](../../packages/workflows/plan.yaml)
+proposes `item@1` documents for a caller to submit after operator agreement.
+`system status` derives readiness from `after` and `released`. Callers,
+including the deterministic Scheduled session, select Items and submit Work
+under [ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md).
+Cross-project planning and Intent-level acceptance are not implemented.
 
 ## Fundamental purposes
 

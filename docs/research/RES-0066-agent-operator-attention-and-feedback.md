@@ -30,7 +30,7 @@ or the [frozen stable-release scope](../requirements/stability.md#frozen-scope)?
 - **[UD]** = upstream maintainer documentation, *feature claimed*, not executed by us.
 - **[US]** = upstream source or test file inspected at a pinned commit; a source path does not prove deployed behavior.
 - **[SS]** = System source/contract inspected on **dev \`59f2e04e\`**; **[ST]** = System test named/read, not run here.
-- **[X]** = actual executed observation. **There is no [X] in this follow-up.**
+- **[X]** = actual executed observation. **[X] here covers only the offline fixture in §10.2**, not a Host or provider observation.
 - Every performance, reliability, notification-delivery, mobile-compatibility and
   operator-effort effect remains **unmeasured here**. A candidate is not an
   implementation backlog. A missing upstream mention is **unknown**, not absence.
@@ -155,43 +155,13 @@ observed here. **P1** requires a demonstrated blocked qualified Work.
 | **A5** | **P3, on recorded process escape** | Compare Orca termination/recovery tests against \`@system/attempt\` | Reproduce *one* process escape/duplicate or unknown termination not caught by current tests | Test-only extraction first; no source copy absent proof. |
 | **A6** | **NO GO** | Whole T3/Orca/Paseo backend, second workflow engine, auto-admitted Items, new IDE or remote terminal manager | Must first pass a separate measured-need case, ADR/authority review and sandbox/isolation gate; #1381 remains NO GO | Do not build or install now. |
 
-### 4.1 A0 — an honest baseline, not an invented KPI
+### 4.1 A0 — measure before changing notifications
 
-**Unit:** each *hold episode* on a Work, not each Work. One Work can hold
-several times. Use the \`terminal\` event's \`seq\`, \`at\`, \`hold\`, and
-\`awaiting\` as its stable episode identity, and pair it with a subsequent
-\`decided\` event for the same awaiting step (or explicitly classify how
-the controller resolved it); do not match an unrelated approval on another
-step. Reopen events, another terminal outcome or cancellation must not
-be silently counted as a positive human decision.
-
-**Proposed extraction:** one 14-day retrospective window on a real Host,
-plus an explicitly described older cohort if it yields too few holds.
-For each episode record non-secret fields only:
-\`workId\`, \`terminal.seq\`, kind (\`approval\`/\`inconclusive\`), created
-timestamp, matched decision timestamp and disposition, eligible duration,
-current status and whether it is still undecided at observation time.
-Do **not** export prompts, credentials, full Artifact contents, repo-private
-paths or notifications' unredacted bodies.
-
-**Denominators (all explicit):**
-- \`all_holds\`: every episode in cohort.
-- \`resolved_holds\`: matched human decisions, with p50/p90 *decision latency*.
-- \`aged_undecided_holds\`: no decision after 24h at observation; report
-  count and denominator, but do **not** claim the person actually missed a
-  notification from a timestamp alone.
-- \`unknown_resolution_holds\`: episode closed, missing or ambiguous decision
-  provenance; keep separate from resolved and outstanding.
-- \`delivered_notifications\`: **unavailable** from current Work events;
-  do not report a delivery rate as 0 or 100%.
-- \`operator_attention_minutes\`: not inferable from Work timestamps.
-  A paired, explicitly collected operator observation is required.
-
-**Gate:** proceed to A1 only if N2's existing >60 minute median trigger or
-a confirmed missed hold occurs, and the operator authorizes it; do not
-silently promote this research to the production release. If the retrospective
-sample is too small, the result is inconclusive, not proof there is no
-attention problem.
+Use the [read-only runbook](#10-a0--run-the-fixture-first-measure-only-with-permission).
+Measure every hold episode for diagnosis, but use one observation per
+Work for the N2 approval gate. A second hold on the same Work must not
+outweigh another Work. An operator-confirmed miss requires evidence
+independent of elapsed time. No measured need means no feature.
 
 ### 4.2 A1 — minimal notification contract and non-guarantees
 
@@ -280,7 +250,7 @@ incremental maintenance cost. Compare against the **already implemented**
 
 ## 6. Reproducible *future* test matrix and pass/fail gates
 
-No tests in this table were executed by this research. Each is a
+No full AT case in this table was executed by this research. Each is a
 **red-first test design** for an authorized, subsequent implementation.
 Prefer real Host smoke with fake providers and deterministic clocks; reuse
 existing tests and [RES-0027](RES-0027-orchestration-adoption-experiments.md)
@@ -353,8 +323,7 @@ interoperability experiment, not a ready-made mobile System frontend.
   audits of their event/daemon internals beyond those named files are
   **not** claimed.
 - Documentation/link checks, index sync and repository code checks must
-  run in the repository CI or a shell that can clone it; the research
-  connector cannot execute them. A green CI proves docs consistency,
+  run against the proposed head. Green documentation checks prove docs consistency,
   not the candidate UX or runtime behavior.
 - The open T3 feasibility PR #1381 and the earlier studies continue to
   own their own measured adapter findings; no fresh adapter prototype
@@ -375,11 +344,11 @@ System's authoritative Work/Artifact/Verifier model on DSH.
 [ADR-0025](../decisions/ADR-0025-packages-sit-in-layers.md) enforces
 **seven package layers** with `scripts/tests/package-layers.test.ts`.
 Package name equals `@system/<directory>`; package imports flow only to
-lower layers. [Package map](../../packages/README.md) remains authoritative.
+lower layers, except the declared Bundle → Testing edge and test support. [Package map](../../packages/README.md) remains authoritative.
 
 | Layer / package | Already implemented in System [SS] | Proposed delta, and what must **not** move here |
 | --- | --- | --- |
-| **L0 `artifacts`** | Immutable content-addressed Artifacts, `file@1` and classification. | **Reuse unchanged**: A0 may report aggregated data externally; A3 can capture authorized feedback in local-private `file@1`. No second store or new public `feedback@1` schema in pilot. |
+| **L0 `artifacts`** | Immutable content-addressed Artifacts, `file@1` and classification. | **Reuse unchanged**: A0 keeps only private aggregate results; A3 can capture authorized feedback in local-private `file@1`. No second store or new public `feedback@1` schema in pilot. |
 | **L0 `git` / `workflows`** | Git operations/worktrees, data-driven bundled Workflows. | **No code change** for A0–A4; do not create a new workflow engine or provider task identity. |
 | **L1 `work`** | Append-only Work record, `terminal`/`decided` events, pure summary, controller, verified-subject and retry rules. | A0 initially **no change**; optionally later extract a pure hold-episode helper in `src/summary.ts` if reuse is proven. Do not add stored UI status or auto approval/retry. |
 | **L2 `host-protocol`** | Single Host operation table; `work.list/show/events/trace/report`, `artifact.put` and read-only trace reconstruction. | **Reuse unchanged** for A0/A1/A2/manual A3. Only add backward-compatible optional read fields if evidence proves existing calls insufficient. No new streaming service, webhook or shadow API. |
@@ -390,7 +359,7 @@ lower layers. [Package map](../../packages/README.md) remains authoritative.
 | **L3 `doctor` / `bootstrap` / `install`** | Health, bootstrap and upgrade/recovery paths. | No new daemon, service, updater or config path for a display/notification experiment. |
 | **L4 `schedule`** | Deterministic scheduled caller, held inventory, pass report and URL/command notification. | **A1's narrowest production candidate**: `src/pass.ts` held-only notification condition, optionally `src/report.ts` accurate held count, tests. Keep `notify.ts` transport unchanged first. |
 | **L4 `mcp`** | Stdio MCP facade to Host; MCP Tasks/resources; controlled operator approval tools and bounded responses. | **A4 conformance-only** until an actual client passes protocol, permission and reconnect tests. No assumed T3 mobile approvals; no new HTTP service. |
-| **L4 `host`** | One long-lived Host, service composition, operator-only socket. | **No change**; authorization remains with Host. `host/src/operations.ts` is a compatibility re-export, not the source of the Host operation table. |
+| **L4 `host`** | One long-lived Host, service composition, operator-only socket. | **No change**; authorization remains with Host. The operation table is `host-protocol/src/operations.ts`; the old Host re-export is absent on the current dev. |
 | **L5 `cli`** | Thin `system` client, status, show, trace, report, human confirmations. | **A2 candidate**: opt-in read-only, exception-first view in `src/cli.ts` or isolated CLI renderer; no new UI application. |
 | **L6 `testing` / `bundle`** | Shared smoke/fake-host fixtures and the explicit DSH/Cordis composition. | Extend targeted fixtures for each approved feature; **no new Cordis row** or npm dependency solely to copy an upstream UX pattern. |
 
@@ -425,48 +394,133 @@ projection* of `{workId, sourceEventSeq, reasonClass, freshness,
 evidenceIds, nextActionHint}`. The action is **only a hint**, never a
 callback that changes Work. Missing data remains `unknown`.
 
-## 10. A0 — read-only Host cohort, before any production change
+## 10. A0 — run the fixture first; measure only with permission
 
-**Question:** is the existing [RES-0059 N2](RES-0059-user-needs-and-external-tools.md#n2-what-to-measure-before-building)
-threshold (median held-to-decision **over 60 minutes**, or a truly
-missed hold) met? Measure **14 days** on the operator's real Host, with
-an explicitly labelled older extension only if the cohort is too small.
+**Deliverable:** one private aggregate, not a system feature or a raw Work export. The
+[RES-0059 N2](RES-0059-user-needs-and-external-tools.md#n2-what-to-measure-before-building)
+trigger is per Work awaiting **approval**. Keep all episodes for diagnosis, but
+do not weight a Work more heavily because it held twice. Predeclare the window,
+minimum number of independently decided Works and the first-approval rule below
+with the operator. A 14-day retrospective is an exploratory baseline, not the
+release qualification window. Label any older extension separately.
 
-1. Authorized operator reads `work.list({})` to enumerate Works and then
-   `work.show({workId})` / `work.events`. **Do not use only
-   `work.list({since: start})`**: that operation filters on *admission
-   date*, and could omit a Work admitted before the window but held
-   inside it (Host operation table L350–355).
-2. Select terminal **held events** whose own `at` is in the period,
-   not Works whose *current* state happens to be held. Use
-   `(workId, terminal.seq)` as episode key; keep `approval` and
-   `inconclusive` distinct, and classify out-of-contract holds as unknown.
-3. Pair with the next eligible `decided` on the *same* awaited step.
-   Preserve denied vs approved. A cancellation, reopen, mismatched
-   step, missing timestamp or unclear provenance becomes a separately
-   counted ambiguity, not a resolved human decision.
-4. Report `all_holds`, `resolved_holds`, `aged_undecided_holds >24h`,
-   `unknown_resolution_holds`, and p50/p90 of **resolved** durations
-   with sample sizes and excluded invalid-clock counts. No read receipt
-   in current events => **time-to-notice and delivery rate unknown**.
-5. Record evidence for a genuinely missed hold separately. If the
-   median crosses N2's existing trigger or a hold is confirmed missed,
-   request a **new approved Item** for A1. A too-small cohort is
-   *inconclusive*, not proof of no problem.
+### 10.1 Read contract and completeness checks
 
-| Package/file | A0 delta | Future optional extraction |
-| --- | --- | --- |
-| All production packages | **None**. No new command, schema, environment variable or package. | Only if the study recurs, a pure `packages/work/src/summary.ts` hold episode helper. |
-| `packages/work/tests/summary.test.ts` | None for initial manual read. | Red-first tests AT-01–04: two holds, mismatched approval, cancelled Work, old/missing data and clocks. |
-| `packages/host-protocol/tests/operations.test.ts` | Existing Host read operations are sufficient. | Confirm admitted-before-window case and fresh event cursor if a reusable helper is later published. |
+A0 read contract rechecked at [`ec50dd41`](https://github.com/tsuuanmi/System/commit/ec50dd41a0a05e4db13090f9a7e665b3f9c7a2aa).
+After authorization, on the operator's machine only, record Host version and a
+fixed UTC cutoff `T` before reading. Parse stdout in memory, not terminal logs.
 
-**Stop condition:** no measured problem => **no new feature**. Do not
-attach raw Work prompts, full Artifacts, credential-bearing paths or
-personal Host details to a public research PR.
+1. [CLI](../../packages/cli/src/cli.ts): `system work list --json` yields an array
+   of `{id,status,specId,events,...}`; `events` is a **count**. Do not filter by
+   current state or `--since` (admission time). A Work admitted earlier can hold
+   inside the window. For each authorized ID, `system work show --ndjson <id>`
+   yields one complete `{id,events:[...],state,...}` record per line. Never export
+   raw records, reasons, user IDs, paths, prompts, credentials or `live` fields.
+2. [Host reads](../../packages/host-protocol/src/operations.ts): `work.list({})`
+   has no page cursor; `work.events({workId,after:-1})` returns `{events,status}`
+   for **all** events with `seq > after`. For an incremental read advance only to
+   the last complete sequence, never by count. [MCP](../../packages/mcp/src/mcp.ts)
+   may omit old events (`omittedEvents`) or cut text mid-JSON. Do not parse a
+   prefix as a page. Use a complete authorized CLI read instead, or stop.
+3. Require one record per authorized listed ID, no gaps or duplicates, sequence `0..n-1`
+   starting with `admitted`, and `n` equal to the listed count. Re-list to detect
+   concurrent changes and reconcile changed IDs before using their prefix
+   through `T`. Missing access, unstable counts, bad clocks or incomplete reads:
+   report affected counts, mark coverage incomplete and **do not infer N2 from latency**.
+   List/show is not an atomic Host snapshot. Use the same cutoff throughout.
+
+### 10.2 Offline executable example
+
+Run this block with Node, **no Host or input files**. The records are synthetic
+projections of the [event fields](../../packages/work/src/record.ts), not valid
+records to import or a live collector. The fixture checks pairing and censoring;
+the authorized reader must separately establish §10.1 coverage.
+
+```sh
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict'
+const T = Date.parse('2026-12-17T00:00:00.000Z'), minute = 60000
+const at = m => new Date(T + m * minute).toISOString()
+const held = (m, hold='approval') => ({type:'terminal', outcome:'held', at:at(m), hold, awaiting:'publish'})
+const decision = (m, decision, stepId='publish', type='human') =>
+  ({type:'decided', at:at(m), caller:{type}, decision, stepId})
+const log = (...events) => [{type:'admitted', at:at(-22000)}, ...events].map((e,seq) => ({...e,seq}))
+function episodes(events, count) {
+  assert.ok(events.length === count && events[0]?.type === 'admitted')
+  let previous = -Infinity
+  const rows = []
+  for (const [i,h] of events.entries()) {
+    const t = Date.parse(h.at)
+    assert.ok(h.seq === i && Number.isFinite(t) && t >= previous)
+    previous = t
+    if (t < T - 14*1440*minute || t >= T || h.type !== 'terminal' || h.outcome !== 'held') continue
+    const d = events.slice(i+1).find(e => Date.parse(e.at) < T &&
+      ['decided','reopened','terminal'].includes(e.type))
+    const valid = ['approval','inconclusive'].includes(h.hold) && !!h.awaiting
+    const paired = valid && d?.type === 'decided' && d.stepId === h.awaiting &&
+      d.caller?.type === 'human' && ['approved','denied'].includes(d.decision)
+    const result = paired ? d.decision : valid && !d ? 'open' : 'unknown'
+    rows.push([h.seq, h.hold, result, paired ? (Date.parse(d.at)-t)/minute : null,
+      result === 'open' && T-t > 1440*minute])
+  }
+  return rows
+}
+const a = log(held(-180),decision(-120,'approved'),held(-100),decision(-10,'denied'))
+assert.deepEqual(episodes(a,5), [[1,'approval','approved',60,false],[3,'approval','denied',90,false]])
+const check = (...events) => episodes(log(...events),events.length+1)
+assert.equal(check(held(-1500),decision(0,'approved'))[0][4],true)
+assert.equal(check(held(-1440))[0][4],false)
+assert.deepEqual(check(held(-21000),held(0)),[])
+assert.equal(check(held(-3,'inconclusive'))[0][1],'inconclusive')
+for (const e of [decision(-2,'denied','other'),decision(-2,'approved','publish','agent'),
+                 {type:'reopened',at:at(-2)}, {type:'terminal',outcome:'cancelled',at:at(-2)}])
+  assert.equal(check(held(-3),e,decision(-1,'approved'))[0][2],'unknown')
+assert.equal(check(held(-4),held(-2),decision(-1,'approved'))[0][2],'unknown')
+assert.equal(check({...held(-2),awaiting:undefined})[0][2],'unknown')
+assert.throws(() => episodes(a,6))
+assert.throws(() => episodes([...a,a[4]],6))
+assert.throws(() => check(held(-1),decision(-2,'approved')))
+const n2 = perWork => {
+  const xs = perWork.map(rows => rows.find(r => r[1] === 'approval')?.[3])
+    .filter(Number.isFinite).sort((a,b) => a-b)
+  const n = xs.length
+  return n ? [n,(xs[Math.floor((n-1)/2)]+xs[Math.floor(n/2)])/2,xs[Math.ceil(.9*n)-1]] : [0,null,null]
+}
+assert.deepEqual(n2([episodes(a,5),check(held(-120),decision(-40,'denied'))]),[2,70,80])
+assert.deepEqual(n2([check(held(-5,'inconclusive'),decision(-2,'approved'))]),[0,null,null])
+console.log('A0 synthetic pairing OK; Host coverage and N2 unknown')
+JS
+```
+
+### 10.3 Aggregate and decision
+
+- **Episodes:** pair by `(workId, terminal.seq)` within `[T−14d,T)`. Only
+  [human decisions](../../packages/work/src/approval.ts) for the exact
+  `terminal.awaiting` step before any new terminal/reopen qualify. A hold with
+  no decision step (for example an unknown Effect) is not a pending approval.
+  Reconcile `all = approved + denied + open + unknown` separately per hold kind;
+  report `open >24h / open` (empty = unknown), invalid-clock and missing-record counts. An
+  unresolved hold is right-censored, not a zero-minute decision or proof of a miss.
+  A recorded `caller.type: human` is an authority classification, not proof a
+  person saw the hold. Keep terminal, MCP and unknown origin separate where
+  recorded; otherwise record unknown.
+- **N2:** take the first in-window `hold: approval` episode of each Work, not
+  the first one that resolved. Report unique Works, open and unknown counts,
+  Works still open >24h, resolved sample size and p50/p90 in minutes for the resolved subset
+  only (ordinary median; p90 sorted rank `ceil(0.9*n)`; empty = unknown).
+  Show episode-level figures separately; never pool inconclusive holds into N2.
+  Delivery, time-to-notice and active operator minutes remain unknown.
+- **Decision:** incomplete evidence or no agreed adequate sample → inconclusive.
+  The latency trigger requires complete coverage, an adequate resolved sample
+  and p50 **strictly over 60 min** (not 60). An independently confirmed
+  missed approval is a separate trigger even if the median is unknown. Either
+  justifies *requesting review* of A1, not enabling it. Otherwise stop. A1
+  still requires a separate authorized Item, an allowed release scope and a
+  failing held-only reproduction with a fake transport before any behavior change.
 
 ## 11. A1 — bounded held-only scheduled-pass notice (P2, conditional)
 
-**Only after A0 + operator authorization.** At the baseline,
+**Blocked until §10.3 clears.** At the baseline,
 `packages/schedule/src/pass.ts` L395–412 writes the held-only pass
 report but L414–417 notifies only if `tookAny || passFailed`. In the
 held-only/no-work/no-error case the notifier is skipped. This is a
@@ -489,10 +543,26 @@ shipping. If repeats are not acceptable, do **not** introduce a hidden
 persistent cursor; stop and separately propose/deliberate an outbox,
 dedupe and receipt contract.
 
-**Acceptance:** held-only pass stores report and invokes configured
-transport; idle no-held pass stays silent; no change to failure code;
-no raw secret text in body; late alert cannot approve a resolved Work;
-unconfirmed transport result remains delivery-unknown. **Rollback:**
+**AT-05 red → green:** use a fake Host with one already-held Work,
+no eligible Item and no error. Assert one local-private report, an
+unchanged exit 0, and **one** reminder to a local recording transport
+(current predicate: zero). Verify the actual count, not "held 0".
+A fully idle pass stays silent; an existing failure still exits 1.
+The current formatter includes repository basenames and may include
+error text. Do not forward those fields to a new external recipient;
+use an allowlisted payload and check it against sentinel secrets.
+Only holds linked to the pass's configured repository and explicitly awaiting
+operator action are eligible. A standalone Work with no repository is not the
+first configured repository; hold and repository matching need separate tests.
+The existing `schedule --check` aged-hold finding is a distinct alert path, not
+evidence that this pass sent a reminder. Recheck the current hold near send,
+but keep the reminder read-only. The current approval RPC addresses a Work,
+not an expected terminal sequence: a refresh cannot atomically reject an
+approval meant for episode A when episode B is now current. Do not add one-click
+approval; a compare-and-decide boundary would need its own change.
+
+Lost acknowledgement
+remains delivery-unknown. **Rollback:**
 restore narrow predicate/optional formatter; no Work migration.
 
 ## 12. A2 — read-only exception digest, not another logging system
@@ -608,10 +678,10 @@ or an implementation merged by the research PR.
       `python3 scripts/docs.py impact <pinned-base>`.
 - [ ] Run `corepack pnpm build`, `corepack pnpm typecheck`,
       `corepack pnpm lint`, `corepack pnpm format:check` and the
-      affected unit/tools/smoke checks selected by `.system/checks.yaml`.
-- [ ] Preserve `scripts/tests/package-layers.test.ts` constraints;
-      editing that layer test, `.system/checks.yaml` or
-      `.github/workflows/**` is a Gate-path change needing operator review.
+      affected unit/tools/smoke checks from the repository’s approved Host config
+      (`system repo config show <path>`, ADR-0052; do not rely on the historical `.system/checks.yaml` file).
+- [ ] Preserve `scripts/tests/package-layers.test.ts` constraints. Review
+      the pinned gate paths and obtain operator approval for gated changes.
 - [ ] Test stale Host, incorrect permission, unknown external response,
       duplicate event and redaction when relevant. Do not call 2xx
       delivery, client capability or process exit proven by an unrun test.
@@ -641,9 +711,8 @@ operator outcome**, not merely compile.
 `.system/checks.yaml`. Source inspection of a control path is **not**
 proof of a real Host run.
 
-**Not executed in this addition:** new tests, existing test suites,
-docs/link checks, build/lint/format, actual 14-day Host cohort, device
-notification receipt, external provider trial or an A2/A3 usability
-trial. The 19 AT cases in `6 remain **proposed**. Only the **research
-document** and the PR description are expanded; there are **no
-production-code, runtime, schema, dependency or workflow changes**.
+**Ready for an authorized A0 read only.** The §10.2 fixture checks
+synthetic event projections, not Host collection, a live 14-day cohort,
+delivery or usability. AT-01–19 remain proposed cases; passing a fixture
+does not qualify A1 or a release. No production code, runtime, schema,
+dependency or workflow changes.

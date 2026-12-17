@@ -9,10 +9,9 @@ related: [ADR-0003, ADR-0004, ADR-0013, ADR-0028, ADR-0036, ADR-0045, RES-0057, 
 
 # A partial research answer is held for the operator
 
-**Accepted by the operator 2026-12-16; point 3 amended the same day.** `citations-v9` is on `dev` (i-225, pull
-request #1420), and so is its pin in `research.yaml` (i-226, pull request #1421). Neither is released yet. It answers D-01 of
-[RES-0059](../research/RES-0059-user-needs-and-external-tools.md#verified-outcomes-reading-end-to-end-runs-against-the-needs-r6):
-no Verdict changes until i-225 ships.
+**Accepted by the operator 2026-12-16; point 3 amended the same day.**
+See the [research Workflow](../../packages/workflows/research.yaml) for its active criteria pin.
+This answers D-01 of [RES-0059](../research/RES-0059-user-needs-and-external-tools.md#verified-outcomes-reading-end-to-end-runs-against-the-needs-r6).
 
 ## Context
 

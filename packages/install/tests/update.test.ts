@@ -25,9 +25,9 @@ function machine(
     installCheck?: number
     skew?: boolean
     unitFailed?: boolean
-    /** The status of `git show <commit>:.system/checks.yaml` (a failed read), when not 0. */
+    /** The running Host cannot answer `repo config show --approved` (no Host, no row), whatever `stored` and `afterInstall` say. */
     checksShow?: number
-    /** What the running Host's `repo config show --approved` prints (the approved `repo-config@1` as YAML), or a failure (no Host, an older release, no row). */
+    /** What the running Host's `repo config show --approved` prints (the approved `repo-config@1` as YAML; by default a config with `afterInstall` when `afterInstall` is set, else without), or a failure (no Host, no row). */
     stored?: string | 'unavailable'
     unregistered?: string[]
     /** What `<home>/.claude/skills/item-line` is before the update: a link to this target, or a directory. */
@@ -122,13 +122,16 @@ function machine(
         return { status: 0, stdout: '' }
       }
       if (args[0] === 'task') return { status: 0, stdout: 'sha256:task\n' }
-      if (args[0] === 'repo' && args[1] === 'config')
-        return options.stored === undefined || options.stored === 'unavailable' ? { status: 1, stdout: '' } : { status: 0, stdout: options.stored }
-      if (args.includes('show') && args.some((a) => a.endsWith(':checks.yaml') || a.includes('.system/checks.yaml'))) {
-        if (options.checksShow) return { status: options.checksShow, stdout: '' }
-        return options.afterInstall
-          ? { status: 0, stdout: 'checks:\n  - name: x\n    run: "true"\nafterInstall:\n  - name: answers\n    run: system ping\n' }
-          : { status: 0, stdout: 'checks:\n  - name: x\n    run: "true"\n' }
+      if (args[0] === 'repo' && args[1] === 'config') {
+        if (options.checksShow || options.stored === 'unavailable') return { status: options.checksShow || 1, stdout: '' }
+        return {
+          status: 0,
+          stdout:
+            options.stored ??
+            (options.afterInstall
+              ? 'checks:\n  - name: x\n    run: "true"\nafterInstall:\n  - name: answers\n    run: system ping\n'
+              : 'checks:\n  - name: x\n    run: "true"\n'),
+        }
       }
       // Version skew: once the Host runs the new release, it refuses the old release's client (`cli`).
       if (options.skew && links.get('/i/current') === `releases/${SHA}` && command === '/cli/bin/system' && args[0] === 'work')
@@ -189,9 +192,8 @@ test('a new commit of main is built, checked by a System Work on that commit, th
     '/cli/bin/system task new --text',
     '/cli/bin/system work submit --workflow',
     '/cli/bin/system work show work:checked',
-    // afterInstall is asked of the running Host first (ADR-0052 Q1); this machine's Host has no row, so the file at the commit answers.
+    // afterInstall is asked of the running Host (ADR-0052 Q1).
     '/cli/bin/system repo config show',
-    'git -C /i/source show',
   ])
   assert.ok(m.ran.some((line) => line.includes(`--repo /i/source --ref ${SHA}`)))
   assert.ok(m.ran.some((line) => line.includes(`--workflow /i/releases/${SHA}/packages/workflows/verify.yaml --input sha256:task`)))
@@ -558,24 +560,24 @@ test('the first install checks the whole commit: no --against', async () => {
   assert.ok(m.log.some((line) => line.includes('whole commit, none skipped')))
 })
 
-test('without afterInstall in the release checks file, nothing more is run or written', async () => {
+test('without afterInstall in the approved config, nothing more is run or written', async () => {
   const m = machine({ current: OLD })
   assert.equal(await update(m.deps), 0)
   assert.deepEqual([...m.written.keys()], ['/i/bin/system'])
   assert.ok(!m.ran.some((line) => line.includes('install-check')))
 })
 
-test("upgrade: a failed read of the commit's checks.yaml stops the update and leaves current and the records alone", async () => {
+test('upgrade: a failed read of the approved config stops the update and leaves current and the records alone', async () => {
   const m = machine({ current: OLD, afterInstall: true, checksShow: 128 })
   assert.equal(await update(m.deps), 1)
   assert.equal(m.links.get('/i/current'), `releases/${OLD}`)
   assert.ok(!m.written.has('/i/install-check.yaml') && !m.written.has('/i/bin/system') && !pendingIn(m.written))
-  assert.ok(m.log.some((l) => l.includes('checks.yaml') && l.includes('128')))
+  assert.ok(m.log.some((l) => l.includes('approved config') && l.includes('128') && l.includes('system repo add')))
 })
 
 test("update reads afterInstall checks from the running Host's repo-config@1", async () => {
   const stored = 'checks:\n  - name: x\n    run: "true"\nafterInstall:\n  - name: answers\n    run: system ping\n'
-  const m = machine({ current: OLD, stored, checksShow: 128 })
+  const m = machine({ current: OLD, stored })
   assert.equal(await update(m.deps), 0)
   assert.ok(m.ran.some((line) => line.includes('repo config show') && line.includes('--approved')))
   assert.ok(
@@ -935,14 +937,14 @@ test('revert: a failing afterInstall check switches back to the release it left'
   assert.equal(pendingIn(m.written), false)
 })
 
-test("revert: a failed git show of the target's checks file stops with status 1 and changes nothing", async () => {
+test('revert: a failed read of the approved config stops with status 1 and changes nothing', async () => {
   const m = machine({ current: SHA, releases: [OLD, SHA], afterInstall: true, checksShow: 128 })
   assert.equal(await update({ ...m.deps, to: OLD }), 1)
   assert.equal(m.links.get('/i/current'), `releases/${SHA}`)
   assert.equal(m.written.size, 0)
   assert.equal(m.probes(), 0)
   assert.ok(!m.ran.some((line) => line.includes('task new') || line.includes('work submit')))
-  assert.ok(m.log.some((l) => l.includes(OLD.slice(0, 12)) && l.includes('checks.yaml') && l.includes('128') && l.includes(`current stays releases/${SHA}`)))
+  assert.ok(m.log.some((l) => l.includes('approved config') && l.includes('128') && l.includes(`current stays releases/${SHA}`)))
 })
 
 test('revert: the release already current is nothing to do; a Host that never comes up switches back', async () => {

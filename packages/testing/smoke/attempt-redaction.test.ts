@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fakeAgent, repo, systemCli } from '../support/cli.ts'
 import { git } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 
 const cli = systemCli('system-attempt-redaction')
 const home = cli.home
@@ -45,7 +46,7 @@ test("an Account token echoed in the Worker's final answer is not in the Work re
   git(dir, 'init', '--quiet')
   writeFileSync(join(dir, 'README.md'), 'base\n')
   mkdirSync(join(dir, '.system'))
-  writeFileSync(join(dir, '.system', 'checks.yaml'), 'checks:\n  - name: ok\n    run: "true"\n')
+  storeHostConfig(cli, dir, 'checks:\n  - name: ok\n    run: "true"\n')
   git(dir, 'add', '.')
   git(dir, 'commit', '--quiet', '-m', 'base')
   const task = (await system(['task', 'new', '--text', `FAKE:blocked=${TOKEN}`, '--repo', dir])).stdout.trim().split('\n').at(-1)!

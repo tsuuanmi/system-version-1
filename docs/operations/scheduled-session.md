@@ -8,7 +8,7 @@ covers: [packages/schedule/src/candidates.ts, packages/schedule/src/carry.ts, pa
 
 # The scheduled session
 
-Part of the [runbook](runbook.md).
+Part of the [runbook](README.md).
 
 ## The deterministic caller
 

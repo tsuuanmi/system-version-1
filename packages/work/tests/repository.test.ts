@@ -1,6 +1,7 @@
-/** `.system/repository.yaml` names the integration branch, release branch, Batch prefix and remote; absent, the defaults are what System always used. */
+/** The settings of a repository's stored config name the integration branch, release branch, Batch prefix and remote; absent, the defaults are what System always used. */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { storeConfig } from './stored-config.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
 import { readStatus } from '../src/gate.ts'
 import { storedItems } from './stored-items.ts'
@@ -21,18 +22,15 @@ const itemYaml = (id: string, title: string, branch?: string): string =>
     '',
   ].join('\n')
 
-/** A bare origin whose integration branch is `branch`, and a clone of it at that branch; `file` (if any) is committed as `.system/repository.yaml`. */
+/** A bare origin whose integration branch is `branch`, and a clone of it at that branch; `file` (if any) is the settings of its stored config (ADR-0052). */
 function setup(branch: string, file?: string) {
-  const seed = makeRepo({
-    branch,
-    remote: true,
-    files: { '.system/items/a-1.yaml': itemYaml('a-1', 'First'), ...(file !== undefined ? { '.system/repository.yaml': file } : {}) },
-  })
+  const seed = makeRepo({ branch, remote: true, files: { '.system/items/a-1.yaml': itemYaml('a-1', 'First') } })
   const local = seed.clone('local').dir
+  if (file !== undefined) storeConfig(local, 'checks:\n  - name: t\n    run: "true"\n', { settings: file })
   return { local, cleanup: seed.cleanup }
 }
 
-test('a repository without the file has the defaults', async () => {
+test('a repository without a stored config has the defaults', async () => {
   const s = setup('dev')
   try {
     assert.deepEqual(await repositoryConfig(s.local), {
@@ -84,11 +82,12 @@ test('unknown keys, a bad name and a prefix without a slash are refused, naming 
 
 test('a Batch prefix of batch/ is accepted on an Item file and m/ is then refused; the default prefix refuses batch/', async () => {
   const items = { '.system/items/a-1.yaml': itemYaml('a-1', 'First', 'batch/demo'), '.system/items/a-2.yaml': itemYaml('a-2', 'Second', 'm/demo') }
-  const custom = makeRepo({ branch: 'dev', remote: true, files: { ...items, '.system/repository.yaml': 'batchPrefix: batch/\n' } })
+  const custom = makeRepo({ branch: 'dev', remote: true, files: items })
   const plain = makeRepo({ branch: 'dev', remote: true, files: items })
   try {
     const stored = storedItems()
     const customDir = custom.clone('local').dir
+    storeConfig(customDir, 'checks:\n  - name: t\n    run: "true"\n', { settings: 'batchPrefix: batch/\n' })
     const plainDir = plain.clone('local').dir
     await stored.migrate(customDir)
     await stored.migrate(plainDir)

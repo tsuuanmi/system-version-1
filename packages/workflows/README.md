@@ -153,12 +153,11 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
   after its own failure and once after its failing check) merges the `report` and `sources` Artifacts of the Task's context into one
   `report` and its `sources`, then `citations` (`research.citation-check`, criteria `citations-v8`) → `accept`. The last Item of a
   research of many `investigate` Items; a Task with no report in its context is answered `"answered": "none"`, which fails the check.
-- [plan.yaml](plan.yaml) — `propose` (`repo.read`, never `repo.write`, `tier.standard`) reads the Intent in the
-  Task's context, `PLAN.md`, and the repository's Items (`.system/items/*.yaml`), and writes the output `items`: a YAML
-  stream of `item@1` documents accepted by `itemSchema` (each with the Intent's 12 hex as `intent`). Only YAML is
-  proposed: the Task's base must track `.system/items/` (a `.gitkeep` is enough) or admission of `check` refuses → `check`
-  (`plan.items-check`, `plan-items-v1`, refusing output that does not parse or omits the Intent's 12 hex) → `accept`. It writes nothing to the repository: the caller shows `items` to the
-  operator and only after the operator agrees writes them. The scheduled session never runs it.
+- [plan.yaml](plan.yaml) — `propose` (`repo.read`, not `repo.write`, `tier.standard`) uses the Intent and
+  current Item snapshots supplied in the Task context. It returns a YAML stream of `item@1` documents;
+  `plan.items-check` (`plan-items-v1`) checks the schema and any supplied Intent prefix.
+  A tracked `.system/items/` directory is not required. The Workflow writes no Items: the caller
+  presents the proposal and records only what the operator agrees to. The Scheduled session never runs it.
 
 ### Observable outcomes and failures
 

@@ -9,7 +9,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { toplevel } from '@system/git'
-import { CHECKS_FILE, draftChecks, repositoryConfig, type DraftChecks } from '@system/work/contract'
+import { draftChecks, repositoryConfig, type DraftChecks } from '@system/work/contract'
 import { bootstrapCheck, formatBootstrap } from './bootstrap.ts'
 
 /** The System checkout or release this file runs from (`packages/bootstrap/{src,lib}`). */
@@ -44,7 +44,7 @@ export async function bootstrapPlan(path: string): Promise<BootstrapPlan> {
   const draft = draftChecks(workflows)
 
   const repo = shell(top)
-  // The names come from the repository's .system/repository.yaml (the defaults dev, main and origin when it has none).
+  // The names come from the repository's config in the Host's store (the defaults dev, main and origin when it has none or no Host answers).
   const { integrationBranch, releaseBranch, remote } = await repositoryConfig(top)
   const [integration, release] = [shell(integrationBranch), shell(releaseBranch)]
   const draftText = draft.draft ?? `(no draft: ${draft.note ?? 'nothing to translate'})\n`
@@ -54,15 +54,15 @@ export async function bootstrapPlan(path: string): Promise<BootstrapPlan> {
       `# 1. Create ${integrationBranch} from ${releaseBranch} (ask the owner first; skip if ${integrationBranch} already exists):`,
       `git -C ${repo} branch ${integration} ${release}`,
       `git -C ${repo} switch ${integration}`,
-      `# 2. Review the draft above, save it as ${CHECKS_FILE}, and commit it directly on ${integrationBranch}:`,
-      `git -C ${repo} add ${CHECKS_FILE}`,
-      `git -C ${repo} commit -m ${shell('Add System checks')}`,
-      '# 3. Push:',
+      '# 2. Push:',
       `git -C ${repo} push -u ${shell(remote)} ${integration}`,
+      "# 3. Review the draft above and store it as the repository's config in the Host's store (it drafts again, shows it and stores it on your confirmation), then approve it at a terminal:",
+      `system repo add ${repo}`,
+      `system approve --config ${repo}`,
       '# 4. Create each Item with the MCP tool item_new; the Host stores it at once and nothing is committed (its Anchors are checked at the pushed tip):',
       '# 5. Check the result:',
       `system bootstrap check --repo ${repo}`,
     ].join('\n') + '\n'
-  const text = `== files ==\n${files}\n== checks ==\n${results}\n== draft ${CHECKS_FILE} ==\n${draftText}${skipped}\n== commands ==\n${commands}`
+  const text = `== files ==\n${files}\n== checks ==\n${results}\n== draft checks ==\n${draftText}${skipped}\n== commands ==\n${commands}`
   return { ...draft, text }
 }

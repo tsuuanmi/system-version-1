@@ -13,12 +13,12 @@ and evidence (`checks@1`, `checks@2`, `check-run@1`, `check-run@2`, `check-outpu
 [ADR-0003](../../docs/decisions/ADR-0003-artifact-ids-and-verification-contracts.md) decisions 6-8 and
 [ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md) decisions 12-13. **Injects:** `capabilities`,
 `artifacts`, `subprocess` (DSH); it reads `ctx.sandbox` (the `sandbox-local` row) when a check runs. It does not own the
-verifier contract, the verdict record or the `.system/checks.yaml` format: `@system/work` does (the controller stores
+verifier contract, the verdict record or the checks-file format: `@system/work` does (the controller stores
 the `verdict@1`; the format is its [checks-file.ts](../work/src/checks-file.ts)). It does not publish or merge: the
 [effects](../effects/README.md) merge queue calls it.
 
 It also provides the service `attemptSetup(worktree, { base, signal, activity })` (read by a caller when used, not injected): it runs the
-`setup` checks of `.system/checks.yaml` at the Attempt's `base` commit (`{ repository, commit }`, not the worktree's file, which a reopen has changed) in the worktree (every setup check `withSetup` and `isSetup` select, whatever its `paths` and `on` say, through `runCheck` as a verify runs it, with the row's `checkEnv`,
+`setup` checks of the repository's approved config in the Host's store (ADR-0052; a repository with no row has none) in the worktree (every setup check `withSetup` and `isSetup` select, whatever its `paths` and `on` say, through `runCheck` as a verify runs it, with the row's `checkEnv`,
 `checkWritable` and Sandbox) and returns `{ ran }` or the first `{ failed: { check, reason, fields } }`: a check that fails, a stop (`<check> (stopped)`) and an error thrown while a check starts all give `failed`; it stores no Artifact. `signal` stops it, and `activity` is called while a check's output grows.
 
 ## Table of Contents
@@ -36,7 +36,7 @@ It also provides the service `attemptSetup(worktree, { base, signal, activity })
 
 A Workflow step or the merge queue names a verifier capability; the verifier pins its criteria at admission and judges
 the exact subject Artifact later. Operators configure the row in the composition; repository authors write
-`.system/checks.yaml`; `system update` runs `release.install-check` itself.
+the stored config; `system update` runs `release.install-check` itself.
 
 ### When to choose it
 
@@ -95,14 +95,11 @@ verdict about a subject that has since been replaced counts as `stale`, never as
 
 ### `code.required-checks` (version 1)
 
-- **Accepts:** `git-tree`, and a `task` (`checks.yaml` on its own), whose base commit is checked as it is.
-- **Criteria:** for a repository with a row in the Host's store (ADR-0052), the `checks` of its approved `repo-config@1` version, stored as `checks@2` (`source` is `{ repository, config }`, `base` the task's base
-  commit); no file is read and the `chkparse-1` rule below does not apply. For one without a row (N-1, release N+1 removes it), `.system/checks.yaml` read **from the task's base commit** at admission, stored as `checks@1`; a Worker
-  editing that file cannot change the pinned checks. Neither a row nor a file refuses admission naming `system repo add`; so does a file that is invalid. A file holds up to
-  40 checks (`afterInstall` up to 20); a release that allows fewer refuses a larger file at every admission, so a raise
-  is released before a file uses it. A change that edits the file must leave one the Host can read, at the commit under
-  check: else the verdict is `fail`, naming the file and the problem, and no check runs (a deleted file fails the same
-  way); the pinned criteria stay the base's.
+- **Accepts:** `git-tree`, and a `task` (the config on its own), whose base commit is checked as it is.
+- **Criteria:** the `checks` of the repository's approved `repo-config@1` version in the Host's store (ADR-0052), stored as `checks@2` (`source` is `{ repository, config }`, `base` the task's base
+  commit); no file of the repository is read, so a Worker cannot change the pinned checks. A repository with no row is refused at admission with `RepoConfigRequired`, naming `system repo add`. A config holds up to
+  40 checks (`afterInstall` up to 20); a release that allows fewer refuses a larger one at every admission, so a raise
+  is released before a config uses it. A `checks@1` (pinned from `.system/checks.yaml` before ADR-0052) stays readable for as long as it is stored.
 
 ```yaml
 parallel: 4                  # optional, 1 to 16: checks at once (below); without it, one after another
@@ -180,11 +177,11 @@ check chosen needs them. A run where no check is chosen is `inconclusive`. Which
 
 (ADR-0027 decisions 1 and 3, Item speed-3) A verify step with `merge: true` (`integrate.yaml`'s `checks`, the step before an effect that merges) judges the
 change merged with the base's current tip, not the change alone. The verifier fetches the base (the Batch branch the Task names, else the integration
-branch of `.system/repository.yaml`), builds the same merge the publish step builds (`mergeTree` of `@system/git`: a commit whose parents are the tip, then
+branch of the repository's config), builds the same merge the publish step builds (`mergeTree` of `@system/git`: a commit whose parents are the tip, then
 the change), stores it as a `git-tree` Artifact whose parent is the tip and puts that Artifact first in the verdict's evidence; every check runs on that
 commit, so a check-run's `commit` is the merge commit. The verdict's subject stays the change, which is what the effect step requires a `pass` on.
 The checks are those of the step's event **and** of `merge_group`, so a Work's checks step also runs `smoke-full`, `upgrade` and `install-guide` where
-their `paths` select the files the merge changes against the tip (`.system/checks.yaml` keeps `upgrade` and `install-guide` to the install, Host and update-path files for that reason).
+their `paths` select the files the merge changes against the tip (the stored config keeps `upgrade` and `install-guide` to the install, Host and update-path files for that reason).
 A base that has not moved after the change (its tip is an ancestor of the change) or a repository with no remote is checked as it is, but still on both tiers: a change to be merged never skips the `merge_group` checks that select its files (i-11); a step without `merge` runs the step's event alone. A conflict is a
 `fail` with `failure.kind: conflict`, naming the files; the result's `base` is the Artifact of the tip, recorded on the `verified` event, and the Worker
 step the Workflow's `retry.onFail` names is reopened on that tip with its previous change, as a refused publish does.
@@ -259,8 +256,8 @@ when a later check still runs. `satisfied-tests-v1` always runs in full. Finding
 at admission, naming it.
 
 - `repo-checks-v1`: the rule above.
-- `repo-checks-v2` (`checks.yaml`): v1, except that a run where no check ran, every one limited by `paths` the change
-  does not touch, is `inconclusive`: "no check ran: every check in .system/checks.yaml is limited by paths the change
+- `repo-checks-v2`: v1, except that a run where no check ran, every one limited by `paths` the change
+  does not touch, is `inconclusive`: "no check ran: every check in the config is limited by paths the change
   does not touch". Earlier pins keep v1.
 - `repo-checks-release-v1`: v2 on the event `release` (ct-1), written by `system update`.
 - `satisfied-tests-v1` (ro-15, `develop.yaml`'s `satisfied-check`): the same pinned file, but only the setup checks,
@@ -272,15 +269,15 @@ at admission, naming it.
 A `red:` key in a check is accepted and read by nothing (DNA's checks file still has it, and so do the `checks@1` pinned
 from it); it goes with DNA's Item that drops it.
 
-`gates:` (Item gate-1): top-level globs of `.system/checks.yaml` naming paths whose change the merge queue holds for the
+`gates:` (Item gate-1): top-level globs of the config naming paths whose change the merge queue holds for the
 Operator's Approval ([effects README](../effects/README.md)). The verifier ignores it. This repository's own list is
-`.system/checks.yaml`, `.github/workflows/**` (Item gate-2) and the layer table `scripts/tests/package-layers.test.ts`
+its stored config, `.github/workflows/**` (Item gate-2) and the layer table `scripts/tests/package-layers.test.ts`
 (ADR-0025).
 
 ### `release.install-check` (version 1)
 
-Item fl-5. Runs the `afterInstall` list of `.system/checks.yaml` at a release commit (criteria `install-check-v1`,
-pinned from that commit as `checks@1`) with the install's current release `bin` (where the launcher follows `current`) first
+Item fl-5. Runs the `afterInstall` list of the repository's approved config (criteria `install-check-v1`,
+pinned as `checks@2` for the release commit) with the install's current release `bin` (where the launcher follows `current`) first
 on PATH, in a worktree of the commit. `pass` when every command exits 0, `fail` naming each failed check, `error` when
 the commit cannot be checked out; evidence is one `check-run@1` per command. Used by `system update` (bin/update.mjs),
 which writes the Workflow itself: no file under `workflows/` pins it (Q0). This repository's own list is Item fl-6
@@ -458,7 +455,7 @@ guards the pinned criteria names (Escaped defect 7). The booted profile is cover
 - [ADR-0014](../../docs/decisions/ADR-0014-checks-in-tiers-by-event.md) — which checks each event runs.
 - [Artifact verification](../../docs/architecture/artifact-verification.md) — the verification architecture.
 - [effects](../effects/README.md) — the merge queue that re-checks a merge commit and holds gate paths.
-- [work checks-file.ts](../work/src/checks-file.ts) — the `.system/checks.yaml` format, schema and parser.
+- [work checks-file.ts](../work/src/checks-file.ts) — the checks format, schema and parser.
 - [Accounts and Workers runbook](../../docs/operations/accounts-and-workers.md) — `checkEnv` paths and check slots.
 
 -----

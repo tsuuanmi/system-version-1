@@ -3,8 +3,8 @@
  * gates, the late checks, the setup checks and `system bootstrap check`. The Host's `WorkService` installs the one function that reads its `repo_config` table; a
  * process without a Host (the CLI) has none, so its readers see no row.
  *
- * For a repository with a row the readers read only the store and never `.system/` again: the settings of the current version, the `checks`, `gates` and
- * `afterInstall` of the approved one. Without a row they read the files as before. N-1 compatibility, release N+1 removes the file path (ADR-0052 decision 9).
+ * The readers read only the store, never `.system/`: the settings of the current version, the `checks`, `gates` and `afterInstall` of the approved one.
+ * A repository with no row has none; admission refuses it (`RepoConfigRequired`).
  */
 import { toplevel } from '@system/git'
 import { WorkError } from './errors.ts'
@@ -46,11 +46,11 @@ export function approvedOf(stored: StoredConfig, repository: string): { artifact
   return stored.approved
 }
 
-/** Admission found neither a row nor a file for the repository (ADR-0052 decision 7); `system repo add` stores a config. */
+/** Admission found no row for the repository in the Host's store (ADR-0052 decision 7); `system repo add` stores a config. */
 export class RepoConfigRequired extends WorkError {
   readonly repository: string
-  constructor(repository: string, commit: string) {
-    super(`no .system/checks.yaml at commit ${commit} of ${repository} and no config in the Host's store: add one with \`system repo add ${repository}\``)
+  constructor(repository: string) {
+    super(`no config for ${repository} in the Host's store: add one with \`system repo add ${repository}\``)
     this.name = 'RepoConfigRequired'
     this.repository = repository
   }

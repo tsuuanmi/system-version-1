@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Runs git directly, not through @system/git: this file is plain JS that runs before any build, so the built package may not exist.
-// The one thing it does import from the workspace is `repositoryConfig` of @system/work (the one reader of `.system/repository.yaml`), loaded
+// The one thing it does import from the workspace is `settingsOf` of @system/work (the one reader of a config's branch settings), loaded
 // when the rehearsal starts and so needing that package built (`pnpm build`), not the release under rehearsal; no copy of its keys is kept here.
-// The `upgrade` check of .system/checks.yaml (Item rb-1): rehearse a release before it is merged. Escaped defects 3, 7, 8 and the
+// The `upgrade` check of the repository's config (Item rb-1): rehearse a release before it is merged. Escaped defects 3, 7, 8 and the
 // install assumptions of fl-6 showed only on an update from the previous release, so this runs one, with temporary homes only:
 //   1. the last release (the remote-tracking ref of the configured release branch, else its local ref; `--release <ref>`) is built as the install's first release, with a Host running it;
 //   2. the commit under check (the working tree of this repository on top of HEAD; `--commit <ref>` uses a commit as it is) becomes
@@ -13,12 +13,13 @@
 // Item revertstore-1: after the revert the previous release's `work show` reads the Work the new release's afterInstall check wrote (a release
 // that cannot read a record fails there, naming the Work).
 // What differs from a real update, so the rehearsal needs no network and stays short: the commit it installs has the `run` of each check
-// of `.system/checks.yaml` replaced by `true` (the update's own run of the whole suite, `upgrade` included, would recurse). Every key,
-// every `paths` and the `afterInstall` list are kept, so the old Host still reads the file as it would. `--add-check-key <name>` adds
+// of the repository's config replaced by `true` (the update's own run of the whole suite, `upgrade` included, would recurse). Every key,
+// every `paths` and the `afterInstall` list are kept, so the old Host reads the config as it would. `--add-check-key <name>` adds
 // that key to the first check: the shape of Escaped defect 7, a key the running release refuses.
-// ADR-0052 (release N): the rehearsal's Hosts are scratch ones with no repo-config row, so the update they run reads the commit's own `.system/checks.yaml`
-// (the fallback of update.mjs) and this file keeps reading the two files of the commits it builds; release N+1 removes both with the files.
-//   node packages/install/bin/upgrade-rehearsal.mjs [--release <ref>] [--commit <ref>] [--repository <dir>] [--add-check-key <name>] [--release-cache <dir>] [--keep]
+// ADR-0052: the commit has no config file. The config is the repository's approved `repo-config@1` (`system repo config show <repository> --approved`, asked of
+// the Host that `system` reaches), or the YAML file `--config <file>`; the rehearsal stores its altered copy, approved, on the scratch Host of the last release,
+// where the update reads it (`update.mjs` asks the running Host). With neither it stops and names `system repo add`.
+//   node packages/install/bin/upgrade-rehearsal.mjs [--release <ref>] [--commit <ref>] [--repository <dir>] [--config <file>] [--add-check-key <name>] [--release-cache <dir>] [--keep]
 //   `--release-cache <dir>` builds the last release once per commit in <dir>; a later rehearsal against the same commit copies the built
 //   tree (and the pnpm store it filled) and runs no `pnpm install` or `pnpm build` for it. Both installs use one pnpm store in the scratch directory.
 import { spawn, spawnSync } from 'node:child_process'
@@ -28,7 +29,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { releaseEntry } from './service.mjs'
-import { parse, stringify } from 'yaml'
+import { parse } from 'yaml'
 import { PENDING } from './records.mjs'
 import { releaseLock, takeLock } from './build-lock.mjs'
 
@@ -60,18 +61,30 @@ const sh = (command, args, { cwd = repo, env = process.env, input } = {}) => {
 const git = (...args) => sh('git', args)
 const gitIn = (cwd, env, ...args) => sh('git', args, { cwd, env })
 
-/** The branch names and remote of the repository, from its `.system/repository.yaml` (absent: the defaults); the schema's refusal stops the rehearsal. */
-async function repositoryNames() {
+/** The repository's approved config: `--config <file>`, else the Host's (`system repo config show <repository> --approved`; `SYSTEM_BIN` names another `system`). */
+function loadConfig() {
+  const file = option('--config')
+  if (file) return parse(readFileSync(file, 'utf8')) ?? {}
+  const ran = spawnSync(process.env.SYSTEM_BIN ?? 'system', ['repo', 'config', 'show', repo, '--approved'], { encoding: 'utf8', maxBuffer: 1 << 26 })
+  if (ran.status !== 0)
+    throw new Failed(
+      `no approved config for ${repo}: \`system repo config show --approved\` exited ${ran.status ?? ran.error?.message}; add one with \`system repo add ${repo}\` or pass --config <file>`,
+    )
+  return parse(ran.stdout) ?? {}
+}
+
+/** The branch names and remote of the config, with the defaults for what it leaves out; the schema's refusal stops the rehearsal. */
+async function repositoryNames(config) {
   let work
   try {
     work = await import('@system/work/contract')
   } catch (error) {
-    throw new Failed(`@system/work is not built, and it holds the one reader of .system/repository.yaml: run \`corepack pnpm build\` first (${error.message})`)
+    throw new Failed(`@system/work is not built, and it holds the one reader of the branch settings: run \`corepack pnpm build\` first (${error.message})`)
   }
   try {
-    return { ...(await work.repositoryConfig(repo)), remoteRef: work.remoteRef, localRef: work.localRef, branchRef: work.branchRef }
+    return { ...work.settingsOf(config), remoteRef: work.remoteRef, localRef: work.localRef, branchRef: work.branchRef }
   } catch (error) {
-    throw new Failed(error.message)
+    throw new Failed(`the config's settings are invalid: ${error.message}`)
   }
 }
 
@@ -88,35 +101,24 @@ async function releaseRef(names) {
   throw new Failed(`no last release to rehearse from: none of ${refs.join(', ')} names a commit in this clone (pass --release <ref>)`)
 }
 
-/**
- * N-1 (removed by the release after the first one whose afterInstall `status` check reads `source` "store", ADR-0049): the revert runs the last
- * release's own afterInstall checks, so a last release whose `status` check does not read the store is neither migrated nor given a tip without `.system/items/`.
- */
-function readsStore(last) {
-  const file = parse(git('show', `${last}:.system/checks.yaml`))
-  return (file.afterInstall ?? []).some((check) => check.name === 'status' && String(check.run).includes('"store"'))
+/** The config the update runs with: each check's `run` replaced by `true` (see the header), and `--add-check-key` on the first. */
+function rehearsalConfig(config) {
+  const altered = { ...config, checks: (config.checks ?? []).map((check) => ({ ...check, run: 'true' })) }
+  const key = option('--add-check-key')
+  if (key && altered.checks[0]) altered.checks[0] = { ...altered.checks[0], [key]: 1 }
+  return altered
 }
 
 /**
- * The commit under check, with each check's `run` replaced (see the header); it also has the last release's commit as a parent, so the install's
+ * The commit under check; it has the last release's commit as a parent, so the install's
  * unforced `git fetch origin dev:refs/remotes/origin/dev` advances the `dev` that the last release's commit was published as (a fast-forward, as the operator's
  * dev is). A commit of the repository's own objects, in a scratch index. */
-function rehearsalCommit(scratch, last, keepItemsDirectory) {
+function rehearsalCommit(scratch, last) {
   const named = option('--commit')
   const head = git('rev-parse', 'HEAD')
   const index = { ...process.env, GIT_INDEX_FILE: join(scratch, 'index') }
   gitIn(repo, index, 'read-tree', named ?? head)
   if (!named) gitIn(repo, index, 'add', '-A') // the working tree as it is, so an uncommitted change is rehearsed too
-  const file = parse(gitIn(repo, index, 'show', ':.system/checks.yaml'))
-  file.checks = file.checks.map((check) => ({ ...check, run: 'true' }))
-  const key = option('--add-check-key')
-  if (key) file.checks[0][key] = 1
-  const blob = sh('git', ['hash-object', '-w', '--stdin'], { input: stringify(file) })
-  gitIn(repo, index, 'update-index', '--cacheinfo', `100644,${blob},.system/checks.yaml`)
-  if (keepItemsDirectory) {
-    const empty = sh('git', ['hash-object', '-w', '--stdin'], { input: '' })
-    gitIn(repo, index, 'update-index', '--add', '--cacheinfo', `100644,${empty},.system/items/.gitkeep`)
-  }
   const tree = gitIn(repo, index, 'write-tree')
   const env = {
     ...process.env,
@@ -153,11 +155,12 @@ function startHost(cli, env) {
 }
 
 async function rehearse(scratch) {
-  const names = await repositoryNames()
+  const config = loadConfig()
+  const names = await repositoryNames(config)
   const releaseBranch = names.releaseBranch
   const ref = await releaseRef(names)
   const old = git('rev-parse', ref)
-  const next = rehearsalCommit(scratch, old, !readsStore(old))
+  const next = rehearsalCommit(scratch, old)
   log(`the last release is ${ref} ${old.slice(0, 12)}; the commit under check, as rehearsed, ${next.slice(0, 12)}`)
   const origin = join(scratch, 'origin.git')
   const install = join(scratch, 'i')
@@ -232,35 +235,44 @@ async function rehearse(scratch) {
   const host = startHost(cli, env)
   try {
     await host.listening
-    log("the last release's Host is up; migrating the install's repository to its store, as the operator's Host does (ADR-0049)")
+    log(
+      "the last release's Host is up; storing the config and migrating the install's repository to its store, as the operator's Host does (ADR-0049, ADR-0052)",
+    )
     // The operator's repository is migrated, so the update runs on one: the last release's commit is the integration branch's tip while the
     // last release's Host migrates `<install>/source` over the operator socket (as the defect.add step below connects), when it serves items.migrate.
     git('-c', 'core.hooksPath=/dev/null', 'push', '-q', '--force', origin, `${old}:${names.localRef(names.integrationBranch)}`)
     const lastProtocol = join(release, 'packages', 'host-protocol', 'lib')
-    const migrated = !readsStore(old)
-      ? { status: 0, stdout: 'skipped-status' }
-      : spawnSync(
-          process.execPath,
-          [
-            '--input-type=module',
-            '-e',
-            `const { connectHello, VERSION } = await import(${JSON.stringify(pathToFileURL(join(lastProtocol, 'index.js')).href)})
+    const migrated = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `const { connectHello, VERSION } = await import(${JSON.stringify(pathToFileURL(join(lastProtocol, 'index.js')).href)})
 const { operatorSocketPath } = await import(${JSON.stringify(pathToFileURL(join(lastProtocol, 'socket.js')).href)})
 const { operations } = await import(${JSON.stringify(pathToFileURL(join(lastProtocol, 'operations.js')).href)})
-if (!Object.hasOwn(operations({}), 'items.migrate')) { console.log('skipped'); process.exit(0) }
+const table = operations({})
+if (!Object.hasOwn(table, 'repo.config.set') || !Object.hasOwn(table, 'repo.config.approve')) { console.error('the last release does not serve repo.config.set and repo.config.approve (ADR-0052)'); process.exit(2) }
 const client = await connectHello(operatorSocketPath(process.env.DSH_HOME), { version: VERSION, caller: { type: 'human', operatorId: 'rehearsal' } })
-const done = await client.call('items.migrate', { repository: process.argv[1], commandId: 'rehearsal-items-migrate' })
+const repository = process.argv[1]
+try {
+const set = await client.call('repo.config.set', { repository, config: JSON.parse(process.argv[2]), commandId: 'rehearsal-config-set' })
+await client.call('repo.config.approve', { repository, artifact: set.artifact, commandId: 'rehearsal-config-approve' })
+if (!Object.hasOwn(table, 'items.migrate')) { console.log('skipped'); process.exit(0) }
+const done = await client.call('items.migrate', { repository, commandId: 'rehearsal-items-migrate' })
 client.close()
-console.log(done.items)`,
-            join(install, 'source'),
-          ],
-          { env, encoding: 'utf8' },
-        )
+console.log(done.items)
+} catch (error) { console.error(String(error?.message ?? error)); process.exit(3) }`,
+        join(install, 'source'),
+        JSON.stringify(rehearsalConfig(config)),
+      ],
+      { env, encoding: 'utf8' },
+    )
     if (migrated.status !== 0)
-      throw new Failed(`the last release's Host could not migrate the install's repository:\n${migrated.stderr.trim().split('\n').slice(-4).join('\n')}`)
-    if (migrated.stdout.trim() === 'skipped-status')
-      log("skipped: the last release's afterInstall status check does not read the Host's store, and the revert runs it (its tip keeps `.system/items/`)")
-    else if (migrated.stdout.trim() === 'skipped') log("skipped: the last release's Host does not serve items.migrate")
+      throw new Failed(
+        `the last release's Host refused the config or could not migrate the install's repository:\n${migrated.stderr.trim().split('\n').slice(-4).join('\n')}`,
+      )
+    log("ok: the last release's Host stored and approved the config of the install's repository")
+    if (migrated.stdout.trim() === 'skipped') log("skipped: the last release's Host does not serve items.migrate")
     else log(`ok: the last release's Host migrated the install's repository to its store (${migrated.stdout.trim()} Items)`)
     log('publishing the commit under check as the release and integration branches of the local origin')
     const branches = [...new Set([releaseBranch, names.integrationBranch])]
@@ -385,7 +397,7 @@ console.log(first.defect)`,
         `\`system update --to ${old.slice(0, 12)}\` exited ${reverted.code} with current ${back ?? 'unset'} (wanted releases/${old}):\n${named || reverted.output.trim().split('\n').slice(-6).join('\n')}`,
       )
     }
-    const hadChecks = Object.hasOwn(parse(git('show', `${old}:.system/checks.yaml`)) ?? {}, 'afterInstall')
+    const hadChecks = Object.hasOwn(config, 'afterInstall')
     if (hadChecks && existsSync(join(install, PENDING)))
       throw new Failed('the revert switched to the previous release but its afterInstall Verdict did not pass (the Install record is still there)')
     // The revert ran the new release's `system update`, which links the skill item-line through `current` (ADR-0029 decision 5).

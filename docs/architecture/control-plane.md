@@ -76,6 +76,23 @@ responsibility for correct work semantics, permission enforcement or safe
 recovery. Do not build a duplicate store or approval gate without an identified
 contract gap; identify the authoritative record before implementing one.
 
+## Change the execution plane without changing authority
+
+DSH/Cordis owns composition; MCP is a caller protocol. The caller, including
+the scheduled caller, selects an Item and submits a Task. A Worker adapter
+translates execution and observations; its thread, workspace and completion
+status do not replace Work, Artifact or Verdict identities. A scheduler
+trigger does not extend the caller's authority. See
+[ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md) and
+[ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md).
+
+Qualify an adapter by pinning the subject, criteria and authorized effect:
+compare the result and recovery with the existing route, including a lost
+response after a submitted operation. A stopped or replaced client should
+read back the same Work; resubmitting is not a recovery test. An unknown
+effect requires reconciliation before retry. A feature match with another
+harness is not evidence of these guarantees.
+
 ## Work vs Workflow and deterministic Artifact-ID handoff
 
 **Work is primitive (its input is a Task); Workflow is an optional external configuration file**

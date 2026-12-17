@@ -6,9 +6,6 @@
 import { listTree, readManyAt } from '@system/git'
 import { itemFileAnchorProblems, type AnchorFileItem } from './anchors.ts'
 import { storedConfig } from './repo-config-source.ts'
-import { parseRepositoryConfig } from './repository.ts'
-
-const REPOSITORY_FILE = '.system/repository.yaml'
 
 /** The git reads the rule makes; a test replaces them. */
 export interface TipReaders {
@@ -25,18 +22,10 @@ export async function anchorProblemsOfFiles(
 ): Promise<string[][]> {
   const blobs = new Set((await readers.listTree(top, commit)).filter((e) => e.type === 'blob').map((e) => e.path))
   const paths = [...new Set(items.flatMap((i) => i.anchors.map((a) => a.path)))]
-  // ADR-0052: a repository with a row in the store takes its entryTests from it and has its file ignored (N-1: the file is read otherwise, release N+1 removes that)
-  const stored = await storedConfig(top)
-  const all = stored || paths.includes(REPOSITORY_FILE) ? paths : [...paths, REPOSITORY_FILE]
-  const read = await readers.readManyAt(top, commit, all)
-  const texts = new Map(all.map((path, i) => [path, read[i]]))
-  let entryTests: string[] = stored?.config.entryTests ?? []
-  const entryText = stored ? undefined : texts.get(REPOSITORY_FILE)
-  try {
-    entryTests = entryText === undefined ? entryTests : parseRepositoryConfig(entryText).entryTests
-  } catch {
-    // a file this release cannot read turns rule 4 off; the repository's own config read has already refused an invalid one
-  }
+  // ADR-0052: the entryTests of the repository's row in the Host's store (none without a row or a Host)
+  const entryTests: string[] = (await storedConfig(top))?.config.entryTests ?? []
+  const read = await readers.readManyAt(top, commit, paths)
+  const texts = new Map(paths.map((path, i) => [path, read[i]]))
   // an anchored path is read as its text; a `files[]` path as '' when the tree holds it
   const reader = (path: string) => (paths.includes(path) ? texts.get(path) : blobs.has(path) ? '' : undefined)
   return items.map((item) => itemFileAnchorProblems(item, reader, entryTests))

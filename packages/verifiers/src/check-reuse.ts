@@ -111,7 +111,7 @@ export function reuseIndex(
     }
     return false
   }
-  /** The last release a check that reads it (the upgrade rehearsal) starts from: the remote's release branch, else the local one, as this repository has it now (`.system/repository.yaml`; `origin/main` and `main` by default). */
+  /** The last release a check that reads it (the upgrade rehearsal) starts from: the remote's release branch, else the local one, as this repository has it now (its stored config; `origin/main` and `main` by default). */
   const lastRelease = async (): Promise<string> => {
     const { releaseBranch, remote } = await configOf()
     const ref = await branchRef(repository, releaseBranch, remote)

@@ -9,7 +9,7 @@ related: [ADR-0002, ADR-0033, ADR-0041]
 
 # An Item is done by a Work that merges nothing
 
-Settled by the operator on 2026-12-11 (Intent `63c001471aba`). Not built yet: Items `i-12` and `i-13` carry it out.
+Settled by the operator on 2026-12-11 (Intent `63c001471aba`). Items `i-12` and `i-13` implement this decision.
 
 ## Context
 

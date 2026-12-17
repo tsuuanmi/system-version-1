@@ -1,6 +1,6 @@
 /**
  * The default branch names and the patterns over them, with no imports.
- * `repository.ts` reads `.system/repository.yaml` over these defaults; nothing else spells them.
+ * `repository.ts` reads the stored config's settings over these defaults; nothing else spells them.
  */
 
 /** A branch name as System accepts one (letters, digits, `.`, `_`, `/`, `-`). */

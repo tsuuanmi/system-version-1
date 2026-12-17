@@ -108,7 +108,7 @@ other.
       no effect is applied twice after an unknown outcome; no Verdict for
       another subject counts as a pass.
 - [ ] One update and one rollback or failed update are exercised.
-- [ ] The checks of `.system/checks.yaml` pass on the release commit for
+- [ ] The checks of the repository's stored config pass on the release commit for
       the `release` event. A skipped check is named and weighed, not
       silently green.
 - [ ] No release-blocking defect is open: lost data or evidence, an
@@ -138,7 +138,7 @@ than a relaxed line.
 ## Counted tasks and the window
 
 - **A task is counted** only when its Task carries the Intent of the
-  qualification at admission (an Item's `(intent: ...)`, or the Intent in
+  qualification at admission (the `intent` field of an `item@1`, or the Intent in
   the Task's context). None is added after its result is known.
 - **The window starts** on the day the operator settles that Intent, which
   names the candidate release commit. It is a second Intent, not the one

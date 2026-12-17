@@ -13,6 +13,7 @@ import { reuseIndex } from '../src/check-reuse.ts'
 import { CHECK_RUN_KIND, CHECK_RUN_V2_KIND, DEFAULT_NAMED_TEST_TIMEOUT_SECONDS, checkRunSchema, checkRunV2Schema, requiredChecks } from '../src/checks.ts'
 import { inDependencyOrder } from '../src/check-run.ts'
 import { parseChecksFile } from '@system/work/contract'
+import { putConfig } from '../../testing/support/repo-config.ts'
 import { root, RUN, store, producer, repo, taskOn, change, verifyChange, ranOf, waitFor } from './support.ts'
 
 // Item chk-reuse-1: a pass is reused when the inputs of the check are byte-identical.
@@ -248,6 +249,7 @@ async function verifiedAt(
   event: 'merge_group' | 'release',
   parent?: string,
 ) {
+  await putConfig(artifacts, repository)
   const tree = { ...(await snapshot(repository, commit)), ...(parent ? { parent } : {}) }
   const treeId = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
   const task = (

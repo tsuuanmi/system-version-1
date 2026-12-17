@@ -193,7 +193,7 @@ export async function hasItemsDirAt(repository: string, commit: string): Promise
 }
 
 /**
- * `.system/items/` at the tip of the remote's integration branch (`origin/dev` by default, `.system/repository.yaml`) when the repository that contains
+ * `.system/items/` at the tip of the remote's integration branch (`origin/dev` by default, the stored config) when the repository that contains
  * `path` has that remote-tracking ref, else of the local branch; read from git
  * and never from the working tree. Before reading it fetches `origin dev`
  * unless that was done within `fetchAfterMs`; a failed fetch is no refusal: the

@@ -53,11 +53,6 @@ test('item@1: entry with entryNone is refused', () => {
   assert.equal(itemSchema.safeParse({ ...full, entry: 'item.claim' }).success, false)
 })
 
-test('item@1: the committed JSON Schema equals the generated one', () => {
-  const committed = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '.system', 'item.schema.json')
-  assert.deepEqual(JSON.parse(readFileSync(committed, 'utf8')), itemJsonSchema())
-})
-
 test('item@1: packages/work/schema/item.schema.json equals the generated schema', () => {
   const generated = join(dirname(fileURLToPath(import.meta.url)), '..', 'schema', 'item.schema.json')
   assert.deepEqual(JSON.parse(readFileSync(generated, 'utf8')), itemJsonSchema())

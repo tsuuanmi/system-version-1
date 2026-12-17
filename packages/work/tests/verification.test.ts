@@ -197,13 +197,3 @@ test('ckt-11: the first setup check is the one the check declares (`setup: true`
     undefined,
   )
 })
-
-test("with System's own checks no merge is disjoint: tools reads the whole tree", async () => {
-  const { readFileSync } = await import('node:fs')
-  const { parse } = await import('yaml')
-  const { checksFileSchema } = await import('../src/checks-file.ts')
-  const { disjointChecks } = await import('../src/verification.ts')
-  const own = checksFileSchema.parse(parse(readFileSync(new URL('../../../.system/checks.yaml', import.meta.url), 'utf8')))
-  // `tools` has no `paths` (Item i-36) and runs on `merge_group`, so it overlaps any two changes and the ckt-6 skip is given up.
-  assert.equal(disjointChecks(own.checks, ['docs/architecture/host.md'], ['packages/work/src/controller.ts']), undefined)
-})

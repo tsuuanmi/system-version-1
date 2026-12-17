@@ -150,7 +150,7 @@ _Avoid_: rebase (a rebase is how it is applied), re-apply
 **Idle**:
 An Item that is claimed or in progress while no Work for it runs or waits;
 shown by `status`, never ended by System. A Claim with no Work for
-`claimIdleDays` (`.system/repository.yaml`) is flagged idle.
+`claimIdleDays` (the repository's config) is flagged idle.
 _Avoid_: abandoned, expired
 
 **Stale**:
@@ -336,9 +336,7 @@ Batch's Items when they fail. Its name starts with `m/`.
 _Avoid_: milestone branch, feature branch
 
 **Scheduled session**:
-A caller session started on a schedule, with no operator present, that picks
-Ready Items and carries them through Works within fixed limits; it never
-approves or writes Items, and it releases only a commit the Operator approved.
+An unattended Caller that runs a Schedule. It never approves or writes Items.
 _Avoid_: night run, night session, bot, autopilot
 
 **Caller**:
@@ -349,15 +347,17 @@ client it runs in (an app) keeps no Work state.
 _Avoid_: client (the app a caller runs in), agent, Worker
 
 **Schedule**:
-What the Operator writes down on one machine for a Scheduled session: when it
-starts and which repositories' Ready Items it carries. Carrying one Work from a fixed
-Workflow and Task is specified, not built
-([ADR-0020](docs/decisions/ADR-0020-the-scheduled-session-is-a-deterministic-caller.md)).
+A timed configuration on one machine. `kind: items` starts a Pass for the
+named repositories; `kind: work` submits the next question in a rotation
+unless its previous Work is still running or held. See the
+[scheduled session](docs/operations/scheduled-session.md).
 _Avoid_: job (a Task is the request), cron, routine
 
 **Pass**:
-One run of a Scheduled session, from its start until nothing is Ready and none of
-its Works is running. A later Pass takes what an earlier one left.
+One run of an Items Schedule. Under
+[ADR-0049 §6c](docs/decisions/ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md),
+unattended eligibility requires confirmation of the current `item@1`
+Artifact; confirmation of an older version does not authorize a new one.
 _Avoid_: night, session (a Scheduled session is the series), round (a reopening of a step)
 
 ### Checking work
@@ -376,9 +376,10 @@ Only a check of the Artifact's own form may fail it. A fail or inconclusive Verd
 _Avoid_: score, review, result
 
 **Answered**:
-A research report that answers every part of its question, as its Worker
-declares. A report answered in part or not at all is not accepted, however
-good its sources.
+The Worker's declaration of report coverage, not a Verdict. Only `full` can
+pass. Under [`citations-v9`](docs/decisions/ADR-0048-a-partial-research-answer-is-held-for-the-operator.md)
+an otherwise passing partial report is held as inconclusive, not passed;
+`none` or a missing declaration fails. v7 and v8 fail partial reports.
 _Avoid_: complete, done (a Work is done; a report is answered)
 
 **Triage** (specified, not built; [ADR-0013](docs/decisions/ADR-0013-models-decide-what-to-try.md)):

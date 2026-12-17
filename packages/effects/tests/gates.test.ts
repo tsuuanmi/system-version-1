@@ -1,28 +1,27 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { gatedFiles, gatesOf } from '../src/gates.ts'
+import { memoryArtifacts } from '../../testing/support/memory.ts'
+import { gatedFiles, pinnedGates } from '../src/gates.ts'
 
-const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
-
-/** Item gate-2 (ADR-0016): the committed `.system/checks.yaml` lists this repository's own Gate paths. */
-test('the committed checks file gates itself, the workflows and the layer table (ADR-0025), and nothing else of the source', () => {
-  const gates = gatesOf(readFileSync(join(repo, '.system', 'checks.yaml'), 'utf8'))
-  assert.deepEqual(gates, ['.system/checks.yaml', '.github/workflows/**', 'scripts/tests/package-layers.test.ts'])
-  assert.deepEqual(gatedFiles(['.system/checks.yaml'], gates!), ['.system/checks.yaml'])
+test('gatedFiles: a glob selects, `!` excludes, the last pattern matching a file decides', () => {
+  const gates = ['.github/workflows/**', 'scripts/tests/package-layers.test.ts', 'docs/**', '!docs/notes/**']
   assert.deepEqual(gatedFiles(['.github/workflows/build.yml'], gates), ['.github/workflows/build.yml'])
   assert.deepEqual(gatedFiles(['scripts/tests/package-layers.test.ts'], gates), ['scripts/tests/package-layers.test.ts'])
-  assert.deepEqual(gatedFiles(['packages/work/src/status.ts'], gates), [])
+  assert.deepEqual(gatedFiles(['docs/a.md', 'docs/notes/b.md', 'packages/work/src/status.ts'], gates), ['docs/a.md'])
 })
 
-test('a checks file the parser refuses, or no file, yields undefined (a caller holds the merge); one it accepts yields its gates', () => {
-  const checks = 'checks:\n  - name: t\n    run: "true"\n'
-  assert.deepEqual(gatesOf(`gates: ["a/**", "!a/b"]\n${checks}`), ['a/**', '!a/b'])
-  assert.equal(gatesOf('gates: ["a/**"]\nchecks: []\n'), undefined, 'no check: refused')
-  assert.equal(gatesOf(`gates: ["a/**"]\n${checks}tip: 0\n`), undefined, 'an unknown key: refused')
-  assert.equal(gatesOf('gates: ["a/**"]\n: : :\n'), undefined, 'not YAML')
-  assert.equal(gatesOf(''), undefined, 'no file')
-  assert.deepEqual(gatesOf(checks), [])
+const loose = (kind: string, schemaVersion: number) =>
+  ({ kind, schemaVersion, content: { safeParse: (v: unknown) => ({ success: true, data: v }) } }) as unknown as Parameters<typeof memoryArtifacts>[0]
+
+test('pinnedGates: the gates of the config version a checks@2 names; a checks@1 (a file at a commit) is unreadable, fail closed; no criteria has none', async () => {
+  const artifacts = memoryArtifacts(loose('checks', 1), loose('checks', 2), loose('repo-config', 1)).artifacts
+  const producer = { type: 'system' as const, ref: 't' }
+  const put = async (kind: string, schemaVersion: number, content: object) =>
+    (await artifacts.put({ kind, schemaVersion, content, classification: 'local-private', producer })).id
+  const config = await put('repo-config', 1, { gates: ['a/**'], checks: [] })
+  const v2 = await put('checks', 2, { name: 'c', source: { repository: '/r', config }, base: 'b', checks: [] })
+  const v1 = await put('checks', 1, { name: 'c', source: { repository: '/r', commit: 'b', path: '.system/checks.yaml' }, checks: [] })
+  assert.deepEqual(pinnedGates(artifacts, [v2]), ['a/**'])
+  assert.equal(pinnedGates(artifacts, [v1]), 'unreadable')
+  assert.equal(pinnedGates(artifacts, []), undefined)
 })

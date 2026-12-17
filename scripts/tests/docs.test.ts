@@ -182,12 +182,6 @@ describe('docs.py impact', () => {
     const run = impact((root) => writeFileSync(join(root, 'scripts/unrelated.txt'), 'x\n'), '')
     assert.equal(run.status, 0, run.stderr)
   })
-
-  test('the docs check runs the impact check against SYSTEM_CHECK_BASE, with no waivers file (a waiver is a trailer)', () => {
-    const checks = readFileSync('.system/checks.yaml', 'utf8')
-    assert.match(checks, /docs\.py impact "\$SYSTEM_CHECK_BASE"/)
-    assert.doesNotMatch(checks, /--waivers|docs-waivers/)
-  })
 })
 
 describe('docs.py check: walks', () => {

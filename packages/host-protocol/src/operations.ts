@@ -133,7 +133,7 @@ const approvalPolicy = (services: Services) =>
 
 /** The sentence of the summaries that name `dev`, `main`, `m/<name>` and `origin`: written once. */
 const BRANCH_DEFAULTS =
-  "(`dev`, `main`, `m/<name>` and `origin` here are the defaults of the integration branch, release branch, Batch prefix and remote that the repository's `.system/repository.yaml` may change.)"
+  "(`dev`, `main`, `m/<name>` and `origin` here are the defaults of the integration branch, release branch, Batch prefix and remote that the repository's stored config may change.)"
 
 /** The shapes of results (ADR-0033 decision 5): loose objects that name what a caller relies on; the MCP tool's `outputSchema` is derived from them. */
 const workRecord = z.looseObject({ id: z.string(), events: z.array(z.unknown()), state: z.looseObject({ status: z.string() }) })
@@ -640,7 +640,7 @@ export function operations(services: Services) {
         notes,
       }),
       summary:
-        'Query the Items of a repository (ADR-0033): `{ repository, intent?, state?, since? }` gives `{ repository, items, totals, notes }`. Each of `items` is `{ id, title, state, works, stale?, staleReason?, idleClaim?, claimedBy?, intent? }` with `state` as `status` derives it and `works` the `{ id, status, admittedAt }` of its Works, oldest first. `stale` marks a `todo` Item with an Anchor that no longer holds at the tip of the integration branch (`staleReason` names it); `idleClaim` a Claim with no Work for `claimIdleDays` of `.system/repository.yaml` (default 7). `totals` are `items` `{ done, doing, todo, stale }` and `works` `{ ended, accepted, successRate, costUsd, worksWithUnknownCost, duration }`, the definitions `work.report` uses (`successRate` is `unknown` with no ended Work). `intent` (12 hex) keeps the Items that carry it, `state` those in that state, `since` the Works admitted at or after it. Nothing is changed or deleted.',
+        'Query the Items of a repository (ADR-0033): `{ repository, intent?, state?, since? }` gives `{ repository, items, totals, notes }`. Each of `items` is `{ id, title, state, works, stale?, staleReason?, idleClaim?, claimedBy?, intent? }` with `state` as `status` derives it and `works` the `{ id, status, admittedAt }` of its Works, oldest first. `stale` marks a `todo` Item with an Anchor that no longer holds at the tip of the integration branch (`staleReason` names it); `idleClaim` a Claim with no Work for `claimIdleDays` of its stored config (default 7). `totals` are `items` `{ done, doing, todo, stale }` and `works` `{ ended, accepted, successRate, costUsd, worksWithUnknownCost, duration }`, the definitions `work.report` uses (`successRate` is `unknown` with no ended Work). `intent` (12 hex) keeps the Items that carry it, `state` those in that state, `since` the Works admitted at or after it. Nothing is changed or deleted.',
       params: z
         .object({
           repository: z.string().min(1),

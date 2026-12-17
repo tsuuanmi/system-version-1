@@ -8,16 +8,20 @@ import type { Artifacts } from '@system/artifacts/contract'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
+import { putConfig, storeConfig } from '../../testing/support/repo-config.ts'
 import { captureTree } from '@system/git'
+import { REPO_CONFIG_KIND, repoConfigSchema } from '@system/work/contract'
 import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, verdictSchema, gitTreeSchema, snapshot, taskSchema, type GitTreeContent } from '@system/work'
 import {
   CHECKS_KIND,
+  CHECKS_V2_KIND,
   CHECK_RUN_KIND,
   CHECK_OUTPUT_KIND,
   CHECK_RUN_V2_KIND,
   checkRunSchema,
   checkRunV2Schema,
   checksSchema,
+  checksV2Schema,
   requiredChecks,
 } from '../src/checks.ts'
 import { CITATION_CHECK_KIND, CITATION_CRITERIA_KIND, citationCheckSchema, citationCriteriaSchema } from '../src/citations.ts'
@@ -36,6 +40,8 @@ export const store = () =>
     { ...TASK_KIND, content: taskSchema },
     { ...GIT_TREE_KIND, content: gitTreeSchema },
     { ...CHECKS_KIND, content: checksSchema },
+    { ...CHECKS_V2_KIND, content: checksV2Schema },
+    { ...REPO_CONFIG_KIND, content: repoConfigSchema },
     { ...CHECK_RUN_KIND, content: checkRunSchema },
     { ...CHECK_RUN_V2_KIND, content: checkRunV2Schema },
     { ...CHECK_OUTPUT_KIND },
@@ -46,11 +52,15 @@ export const store = () =>
 
 export const producer = { type: 'operator' as const, ref: 'tester' }
 
+/** A scratch repository; `checksYaml` is stored as its approved config, as a Host's store would hold it (ADR-0052), never committed into it. */
 export function repo(checksYaml?: string, extra: Record<string, string> = {}): string {
-  return makeRepo({ tmp: root, branch: 'work', files: { 'value.txt': 'good\n', ...(checksYaml ? { '.system/checks.yaml': checksYaml } : {}), ...extra } }).dir
+  const dir = makeRepo({ tmp: root, branch: 'work', files: { 'value.txt': 'good\n', ...extra } }).dir
+  if (checksYaml) storeConfig(dir, checksYaml)
+  return dir
 }
 
 export async function taskOn(artifacts: Artifacts, repository: string): Promise<{ task: string; tree: GitTreeContent; treeId: string }> {
+  await putConfig(artifacts, repository)
   const tree = await snapshot(repository)
   const treeId = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
   const task = (

@@ -9,6 +9,13 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { copyRelease, entryOf, repo, systemCli } from '../support/cli.ts'
 import { git } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
+
+/** A checkout whose `origin` is the install's repo, as `<install>/source` is: the row of the install's repository is keyed by that URL (ADR-0052). */
+const asInstall = (base: string): string => {
+  git(base, 'clone', '-q', '--no-checkout', join(base, 'repo'), join(base, 'as-install'))
+  return join(base, 'as-install')
+}
 
 const until = async (what: string, ok: () => boolean, ms = 90_000) => {
   const end = Date.now() + ms
@@ -60,8 +67,6 @@ async function scenario(check: (s: { base: string; start: () => Run; cli: Return
     mkdirSync(source)
     git(source, 'init', '-q')
     const commit = (n: number) => {
-      mkdirSync(join(source, '.system'), { recursive: true })
-      writeFileSync(join(source, '.system', 'checks.yaml'), `checks:\n  - name: x\n    run: "true"\nafterInstall:\n  - name: answers\n    run: "true"\n`)
       writeFileSync(join(source, 'n'), String(n))
       git(source, 'add', '-A')
       git(source, 'commit', '-qm', `c${n}`)
@@ -76,6 +81,7 @@ async function scenario(check: (s: { base: string; start: () => Run; cli: Return
     renameSync(join(base, 'current.tmp'), current)
     assert.equal(cli.run(['init']).status, 0)
     await cli.start()
+    storeHostConfig(cli, asInstall(base), `checks:\n  - name: x\n    run: "true"\nafterInstall:\n  - name: answers\n    run: "true"\n`)
     await check({ base, start: run, cli })
   } finally {
     await cli.stop()

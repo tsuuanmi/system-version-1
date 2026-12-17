@@ -1,5 +1,5 @@
 /**
- * A DRAFT `.system/checks.yaml` from GitHub Actions workflows (`system bootstrap plan`, Item bs-3). Only a plain `run:` step is
+ * A DRAFT of the checks (for `system repo add`) from GitHub Actions workflows (`system bootstrap plan`, Item bs-3). Only a plain `run:` step is
  * translated; every other step is listed with the reason. The draft is text for a human to review, never a file System writes.
  */
 import { parse, stringify } from 'yaml'
@@ -103,7 +103,7 @@ export function draftChecks(files: WorkflowFile[]): DraftChecks {
       })
     }
   }
-  if (checks.length === 0) return { notTranslated, setup, note: 'no plain run steps to translate: write .system/checks.yaml by hand' }
+  if (checks.length === 0) return { notTranslated, setup, note: 'no plain run steps to translate: write the config by hand (`system repo config set`)' }
   const draft = stringify({ checks })
   const parsed = parseChecksFile(draft)
   if ('problem' in parsed) return { notTranslated, setup, note: `the draft does not pass the checks schema (${CHECKS_FILE}): ${parsed.problem}` }

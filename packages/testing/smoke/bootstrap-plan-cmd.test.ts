@@ -24,7 +24,7 @@ test('bootstrap plan prints files, checks, draft and commands, and writes nothin
   const before = readdirSync(dir, { recursive: true }).join()
   const ran = cli.run(['bootstrap', 'plan', '--repo', dir])
   assert.equal(ran.status, 0, ran.stdout + ran.stderr)
-  for (const h of ['== files ==', '== checks ==', '== draft .system/checks.yaml ==', '== commands ==']) assert.ok(ran.stdout.includes(h), h)
+  for (const h of ['== files ==', '== checks ==', '== draft checks ==', '== commands ==']) assert.ok(ran.stdout.includes(h), h)
   assert.match(ran.stdout, /run: npm test/)
   assert.equal(readdirSync(dir, { recursive: true }).join(), before)
 })

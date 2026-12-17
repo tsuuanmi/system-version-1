@@ -13,7 +13,7 @@ From the repository root.
 | Build | `corepack pnpm build`. A test imports its own package's `../src/*.ts`, but every other `@system/*` from its built `lib`: rebuild after changing a package another package's test reads |
 | One test | `SYSTEM_NO_BROWSER=1 node --import ./packages/test/support/clean-git-env.mjs --test [--test-name-pattern '<name>'] <file>` |
 | Affected tests | `node scripts/unit-affected.ts --base origin/dev` (`--list` prints the packages); `corepack pnpm test:tools` when `scripts/` changed; the smoke files of the surface you changed |
-| Full checks | [`.system/checks.yaml`](../.system/checks.yaml), each check with `SYSTEM_CHECK_BASE=<base>`; `corepack pnpm check` runs every test set |
+| Full checks | the checks of the repository's config (`system repo config show <path>`), each check with `SYSTEM_CHECK_BASE=<base>`; `corepack pnpm check` runs every test set |
 | Typecheck, lint | `corepack pnpm typecheck`; `node scripts/lint-affected.ts --base origin/dev` |
 | Docs checks | `python3 scripts/docs.py check`, `python3 scripts/docs.py sync --check`, `python3 scripts/docs.py impact <base>` |
 

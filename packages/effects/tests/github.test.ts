@@ -96,7 +96,45 @@ after(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-const store = () => memoryArtifacts({ ...GIT_TREE_KIND, content: gitTreeSchema }).artifacts
+/** A kind that takes any content: these tests read the pinned criteria and config as the publisher does, not the schemas of the verifiers. */
+const loose = (kind: string, schemaVersion: number) =>
+  ({ kind, schemaVersion, content: { safeParse: (v: unknown) => ({ success: true, data: v }) } }) as unknown as Parameters<typeof memoryArtifacts>[0]
+const store = () => memoryArtifacts({ ...GIT_TREE_KIND, content: gitTreeSchema }, loose('checks', 1), loose('checks', 2), loose('repo-config', 1)).artifacts
+
+/**
+ * The criteria a Work's checks were pinned with (ADR-0052): `checks@2` naming a `repo-config@1` version that holds `gates` and `checks`; `v1` pins them as `checks@1`, from a file at a commit, as a record
+ * stored before ADR-0052 does.
+ */
+async function pinnedCriteria(
+  artifacts: Artifacts,
+  work: string,
+  commit: string,
+  { gates = [], checks = [{ name: 't', run: 'true', timeoutSeconds: 60 }], v1 = false }: { gates?: string[]; checks?: object[]; v1?: boolean } = {},
+): Promise<string> {
+  const producer = { type: 'system' as const, ref: 't' }
+  if (v1)
+    return (
+      await artifacts.put({
+        kind: 'checks',
+        schemaVersion: 1,
+        classification: 'local-private',
+        producer,
+        content: { name: 'repo-checks-v2', source: { repository: work, commit, path: '.system/checks.yaml' }, checks },
+      })
+    ).id
+  const config = (await artifacts.put({ kind: 'repo-config', schemaVersion: 1, classification: 'local-private', producer, content: { gates, checks } })).id
+  return (
+    await artifacts.put({
+      kind: 'checks',
+      schemaVersion: 2,
+      classification: 'local-private',
+      producer,
+      inputs: [config],
+      content: { name: 'repo-checks-v2', source: { repository: work, config }, base: commit, checks },
+    })
+  ).id
+}
+const requiring = (criteria: string) => [{ capability: 'unit', criteria, verifier: { ref: 'v', version: '1' } }]
 
 /** A working repository whose `origin` is a fresh bare repository, and a commit to publish. */
 function setup(text = 'change\n') {
@@ -340,15 +378,6 @@ test('github.com remotes in https, ssh and scp-like form are GitHub with their o
       url,
     )
   }
-})
-
-test('without merge: true, apply never calls the merge endpoint', async () => {
-  fresh()
-  const artifacts = store()
-  const { work } = setup()
-  const publisher = githubPublisher(artifacts, { token: async () => undefined }, config({ mergeInto: ['main'] }))
-  await publisher.apply(intent(await subjectOf(artifacts, work)))
-  assert.ok(calls.every((c) => !/merge/i.test(c)))
 })
 
 const mergeConfig = (extra: Partial<PublishConfig> = {}) => config({ mergeInto: ['main'], ...extra })
@@ -621,46 +650,36 @@ test('merge: a publish whose base tip moved checks a new merge once', async () =
 })
 
 /**
- * Item gate-1: the base holds `.system/checks.yaml` with `gates` (a list of globs); main moves on by editing a line far from the
- * gates, so the change merges cleanly; the change, made on the base, rewrites `.system/checks.yaml` through `edit` (when given) and writes `files`.
+ * Item gate-1: the Work's checks are pinned from a config whose `gates` is a list of globs (`v1`: from a file, as before ADR-0052); main moves on by a commit of another file,
+ * so the change merges cleanly; the change, made on the base, writes `files`.
  */
-async function gatedChange(
-  artifacts: Artifacts,
-  files: Record<string, string>,
-  gates = '[".system/checks.yaml", "packages/effects/**"]',
-  edit?: (text: string) => string,
-) {
+async function gatedChange(artifacts: Artifacts, files: Record<string, string>, gates = ['packages/effects/**'], v1 = false) {
   const w = setup()
   const base = w.run('rev-parse', 'HEAD~1')
   w.run('checkout', '--quiet', '--force', '--detach', base)
-  mkdirSync(join(w.work, '.system'), { recursive: true })
-  const gap = '\n'.repeat(4)
-  const original = `gates: ${gates}\n${gap}checks:\n  - name: t\n    run: 'true'\n${gap}parallel: 1\n`
-  writeFileSync(join(w.work, '.system/checks.yaml'), original)
+  const head = w.run('rev-parse', 'HEAD')
+  writeFileSync(join(w.work, 'MAIN.md'), 'main\n')
   w.run('add', '.')
-  w.run('commit', '--quiet', '-m', 'gates')
-  const withGates = w.run('rev-parse', 'HEAD')
-  writeFileSync(join(w.work, '.system/checks.yaml'), original.replace('parallel: 1', 'parallel: 2'))
-  w.run('commit', '--quiet', '-am', 'main moves on')
+  w.run('commit', '--quiet', '-m', 'main moves on')
   w.run('push', '--quiet', 'origin', 'HEAD:main')
   const tip = w.run('rev-parse', 'HEAD')
-  w.run('checkout', '--quiet', '--detach', withGates)
-  if (edit) writeFileSync(join(w.work, '.system/checks.yaml'), edit(original))
+  w.run('checkout', '--quiet', '--detach', head)
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(dirname(join(w.work, file)), { recursive: true })
     writeFileSync(join(w.work, file), text)
   }
   w.run('add', '.')
   w.run('commit', '--quiet', '-m', 'change')
-  return { ...w, tip, subject: await subjectOf(artifacts, w.work) }
+  const criteria = await pinnedCriteria(artifacts, w.work, head, { gates, v1 })
+  return { ...w, tip, subject: await subjectOf(artifacts, w.work), required: requiring(criteria) }
 }
 
-test("gate-1: when the tip's .system/checks.yaml cannot be read for its gates, every file of the change is held for approval (fail closed)", async () => {
+test('gate-1: a Work whose criteria are a checks@1 (pinned from a file, before ADR-0052) cannot have its gates read, so every file of the change is held for approval (fail closed)', async () => {
   fresh()
   const artifacts = store()
-  const { subject, tip, remoteRef } = await gatedChange(artifacts, { 'src/any.ts': 'x\n' }, '["docs/**"]\nbogus: 1')
+  const { subject, tip, remoteRef, required } = await gatedChange(artifacts, { 'src/any.ts': 'x\n' }, ['docs/**'], true)
   const { publisher } = queue(artifacts)
-  const held: EffectOutcome & { held?: string } = await publisher.apply(intent(subject, merging, 'work:2222-bbbb'))
+  const held: EffectOutcome & { held?: string } = await publisher.apply({ ...intent(subject, merging, 'work:2222-bbbb'), required })
   assert.equal(held.state, 'failed')
   assert.ok(held.held, 'held for an approval')
   assert.match(held.reason, /cannot read the gates/)
@@ -670,16 +689,16 @@ test("gate-1: when the tip's .system/checks.yaml cannot be read for its gates, e
 test('gate-1: a change to a gate path is held after its checks pass, naming the paths and the approval; approving that commit merges it without a check', async () => {
   fresh()
   const artifacts = store()
-  const { subject, tip, remoteRef } = await gatedChange(artifacts, {}, undefined, (t) => t.replace('name: t', 'name: x'))
+  const { subject, tip, remoteRef, required } = await gatedChange(artifacts, { 'packages/effects/a.ts': 'x\n' })
   const { publisher, checked } = queue(artifacts)
-  const held: EffectOutcome & { held?: string } = await publisher.apply(intent(subject, merging, 'work:1111-aaaa'))
+  const held: EffectOutcome & { held?: string } = await publisher.apply({ ...intent(subject, merging, 'work:1111-aaaa'), required })
   assert.equal(held.state, 'failed')
   assert.ok(held.held, 'the outcome names the commit to approve')
-  assert.match(held.reason, /gate paths \.system\/checks\.yaml/)
+  assert.match(held.reason, /gate paths packages\/effects\/a\.ts \(gates of the pinned config\)/)
   assert.match(held.reason, /`system approve work:1111-aaaa` approves commit [0-9a-f]{40}/)
   assert.equal(checked.length, 1, 'the checks ran first')
   assert.equal(remoteRef('main'), tip, 'nothing merged')
-  const done = await publisher.apply({ ...intent(subject, merging, 'work:1111-aaaa'), approvedMerge: held.held })
+  const done = await publisher.apply({ ...intent(subject, merging, 'work:1111-aaaa'), required, approvedMerge: held.held })
   assert.equal(done.state, 'applied', done.reason)
   assert.equal(checked.length, 1)
   assert.equal(remoteRef('main'), done.detail.mergeCommit)
@@ -688,38 +707,21 @@ test('gate-1: a change to a gate path is held after its checks pass, naming the 
 test('gate-1: a change elsewhere merges as today', async () => {
   fresh()
   const artifacts = store()
-  const { subject, remoteRef } = await gatedChange(artifacts, { 'docs/NOTE.md': 'note\n' })
+  const { subject, remoteRef, required } = await gatedChange(artifacts, { 'docs/NOTE.md': 'note\n' })
   const { publisher } = queue(artifacts)
-  const outcome = await publisher.apply(intent(subject, merging))
+  const outcome = await publisher.apply({ ...intent(subject, merging), required })
   assert.equal(outcome.state, 'applied', outcome.reason)
   assert.equal(remoteRef('main'), outcome.detail.mergeCommit)
 })
 
-test('gate-1: a gate list the change itself adds does not apply to it', async () => {
-  fresh()
-  const artifacts = store()
-  // The base has no gates; the change adds a list gating docs/** in the file it edits.
-  const own = await gatedChange(artifacts, { 'docs/NOTE.md': 'note\n' }, '[]', (t) => t.replace('gates: []', 'gates: ["docs/**"]'))
-  const outcome = await queue(artifacts).publisher.apply(intent(own.subject, merging))
-  assert.equal(outcome.state, 'applied', outcome.reason)
-})
-
-test("gate-1: a gate list the change empties does not free it: the base's list decides", async () => {
-  fresh()
-  const artifacts = store()
-  const emptied = await gatedChange(artifacts, {}, undefined, (t) => t.replace(/^gates:.*$/m, 'gates: []'))
-  const held: EffectOutcome & { held?: string } = await queue(artifacts).publisher.apply(intent(emptied.subject, merging))
-  assert.ok(held.held, held.reason)
-})
-
-/** Main moves on (the text of `.system/checks.yaml` through `edit`) after an Approval was asked for; the work tree returns to the change. */
-function moveMain(w: ReturnType<typeof setup>, edit: (text: string) => string): string {
+/** Main moves on after an Approval was asked for (a commit of another file); the work tree returns to the change. */
+function moveMain(w: ReturnType<typeof setup>): string {
   const change = w.run('rev-parse', 'HEAD')
   w.run('fetch', '--quiet', 'origin')
   w.run('checkout', '--quiet', '--force', '--detach', 'origin/main')
-  const file = join(w.work, '.system/checks.yaml')
-  writeFileSync(file, edit(readFileSync(file, 'utf8')))
-  w.run('commit', '--quiet', '-am', 'main moves again')
+  writeFileSync(join(w.work, 'MAIN2.md'), 'main again\n')
+  w.run('add', '.')
+  w.run('commit', '--quiet', '-m', 'main moves again')
   w.run('push', '--quiet', 'origin', 'HEAD:main')
   const tip = w.run('rev-parse', 'HEAD')
   w.run('checkout', '--quiet', '--detach', change)
@@ -729,12 +731,12 @@ function moveMain(w: ReturnType<typeof setup>, edit: (text: string) => string): 
 test('gate-3: an Approval of a gate-path change survives main moving: the merge is checked again and goes in without a second hold', async () => {
   fresh()
   const artifacts = store()
-  const g = await gatedChange(artifacts, {}, undefined, (t) => t.replace('name: t', 'name: x'))
+  const g = await gatedChange(artifacts, { 'packages/effects/a.ts': 'x\n' })
   const { publisher, checked } = queue(artifacts)
-  const held: EffectOutcome & { held?: string } = await publisher.apply(intent(g.subject, merging, 'work:1111-aaaa'))
+  const held: EffectOutcome & { held?: string } = await publisher.apply({ ...intent(g.subject, merging, 'work:1111-aaaa'), required: g.required })
   assert.ok(held.held)
-  moveMain(g, (t) => t.replace('parallel: 2', 'parallel: 3'))
-  const done = await publisher.apply({ ...intent(g.subject, merging, 'work:1111-aaaa'), approvedMerge: held.held })
+  moveMain(g)
+  const done = await publisher.apply({ ...intent(g.subject, merging, 'work:1111-aaaa'), required: g.required, approvedMerge: held.held })
   assert.equal(done.state, 'applied', done.reason)
   assert.equal(checked.length, 2, 'the merge checks ran on the new merge')
   assert.notEqual(done.detail.mergeCommit, held.held)
@@ -744,28 +746,19 @@ test('gate-3: an Approval of a gate-path change survives main moving: the merge 
 test('gate-3: an Approval given for another commit of the change holds again', async () => {
   fresh()
   const artifacts = store()
-  const g = await gatedChange(artifacts, {}, undefined, (t) => t.replace('name: t', 'name: x'))
+  const g = await gatedChange(artifacts, { 'packages/effects/a.ts': 'x\n' })
   const { publisher } = queue(artifacts)
-  const held: EffectOutcome & { held?: string } = await publisher.apply(intent(g.subject, merging, 'work:1111-aaaa'))
-  writeFileSync(join(g.work, '.system/checks.yaml'), readFileSync(join(g.work, '.system/checks.yaml'), 'utf8').replace('name: x', 'name: y'))
+  const held: EffectOutcome & { held?: string } = await publisher.apply({ ...intent(g.subject, merging, 'work:1111-aaaa'), required: g.required })
+  writeFileSync(join(g.work, 'packages/effects/a.ts'), 'y\n')
   g.run('commit', '--quiet', '-am', 'amended')
-  moveMain(g, (t) => t.replace('parallel: 2', 'parallel: 3'))
+  moveMain(g)
   const amended = await subjectOf(artifacts, g.work)
-  const again: EffectOutcome & { held?: string } = await publisher.apply({ ...intent(amended, merging, 'work:1111-aaaa'), approvedMerge: held.held })
+  const again: EffectOutcome & { held?: string } = await publisher.apply({
+    ...intent(amended, merging, 'work:1111-aaaa'),
+    required: g.required,
+    approvedMerge: held.held,
+  })
   assert.ok(again.held, again.reason)
-})
-
-test('gate-3: a gate list widened on main after the Approval holds again', async () => {
-  fresh()
-  const artifacts = store()
-  const g = await gatedChange(artifacts, { 'docs/NOTE.md': 'note\n' }, '[".system/checks.yaml"]', (t) => t.replace('name: t', 'name: x'))
-  const { publisher } = queue(artifacts)
-  const held: EffectOutcome & { held?: string } = await publisher.apply(intent(g.subject, merging, 'work:1111-aaaa'))
-  assert.ok(held.held)
-  moveMain(g, (t) => t.replace(/^gates:.*$/m, 'gates: [".system/checks.yaml", "docs/**"]'))
-  const again: EffectOutcome & { held?: string } = await publisher.apply({ ...intent(g.subject, merging, 'work:1111-aaaa'), approvedMerge: held.held })
-  assert.ok(again.held, again.reason)
-  assert.match(again.reason, /docs\/NOTE\.md/)
 })
 
 test('merge: main moving while the merge is checked is caught by the lease; the change is merged and checked again on the new tip', async () => {
@@ -885,6 +878,10 @@ test('merge: the system branch is deleted after the merge; without merge, or whe
   assert.equal(draft.state, 'applied', draft.reason)
   assert.ok(kept.remoteRef('system/1111-aaaa'), 'no merge: kept')
   assert.equal(draft.detail.branchDeleted, undefined)
+  assert.ok(
+    calls.every((c) => !/merge/i.test(c)),
+    'without merge: true, apply never calls the merge endpoint',
+  )
   // A refused merge (conflict) keeps the branch.
   const clash = setup('one\n')
   const { publisher: queued } = queue(artifacts)
@@ -1040,14 +1037,11 @@ test("fl-8: a file the base's .gitignore ignores is refused; a file the change i
   assert.equal(pulls.length, 1)
 })
 
-// ckt-6: the merge re-check is skipped when no check of the pinned checks file selects both a file the Work changed and a file the target changed.
-const CHECKS_KIND_SPEC = { kind: 'checks', schemaVersion: 1, content: { safeParse: (v: unknown) => ({ success: true, data: v }) } } as unknown as Parameters<
-  typeof memoryArtifacts
->[0]
+// ckt-6: the merge re-check is skipped when no check of the pinned checks selects both a file the Work changed and a file the target changed.
 
 /** A change under `change`, then main moved by a commit under `target`; the intent requires the pinned checks `unit-web-driver`, `unit-verifiers`, `unit-work` (each limited to its package) and `docs` (no `paths`, only `pull_request`). */
 async function movedTarget(change: string, target: string) {
-  const artifacts = memoryArtifacts({ ...GIT_TREE_KIND, content: gitTreeSchema }, CHECKS_KIND_SPEC).artifacts
+  const artifacts = store()
   const w = setup()
   w.run('reset', '--quiet', '--hard', 'origin/main')
   mkdirSync(join(w.work, dirname(change)), { recursive: true })
@@ -1063,25 +1057,15 @@ async function movedTarget(change: string, target: string) {
   w.run('commit', '--quiet', '-m', 'target moves')
   w.run('push', '--quiet', 'origin', 'HEAD:main')
   w.run('checkout', '--quiet', '--detach', head)
-  const criteria = (
-    await artifacts.put({
-      kind: 'checks',
-      schemaVersion: 1,
-      classification: 'local-private',
-      producer: { type: 'system', ref: 't' },
-      content: {
-        name: 'repo-checks-v2',
-        source: { repository: w.work, commit: head, path: '.system/checks.yaml' },
-        checks: [
-          { name: 'unit-web-driver', run: 'true', timeoutSeconds: 60, paths: ['packages/web-driver/**', 'packages/work/**'] },
-          { name: 'unit-verifiers', run: 'true', timeoutSeconds: 60, paths: ['packages/verifiers/**'] },
-          { name: 'unit-work', run: 'true', timeoutSeconds: 60, paths: ['packages/work/**'] },
-          { name: 'docs', run: 'true', timeoutSeconds: 60, on: ['pull_request'] },
-        ],
-      },
-    })
-  ).id
-  return { ...w, artifacts, subject, required: [{ capability: 'unit', criteria, verifier: { ref: 'v', version: '1' } }] }
+  const criteria = await pinnedCriteria(artifacts, w.work, head, {
+    checks: [
+      { name: 'unit-web-driver', run: 'true', timeoutSeconds: 60, paths: ['packages/web-driver/**', 'packages/work/**'] },
+      { name: 'unit-verifiers', run: 'true', timeoutSeconds: 60, paths: ['packages/verifiers/**'] },
+      { name: 'unit-work', run: 'true', timeoutSeconds: 60, paths: ['packages/work/**'] },
+      { name: 'docs', run: 'true', timeoutSeconds: 60, on: ['pull_request'] },
+    ],
+  })
+  return { ...w, artifacts, subject, required: requiring(criteria) }
 }
 
 test('ckt-6: a Work changing packages/web-driver while the target changed only packages/verifiers merges with no re-check', async () => {

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { makeRepo } from '../../testing/support/repo.ts'
+import { storeConfig } from '../../testing/support/repo-config.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { attemptSetup } from '../src/attempt-setup.ts'
 
@@ -15,8 +16,9 @@ test('attemptSetup stops a running setup check when the signal aborts', async ()
   const worktree = makeRepo({
     tmp: root,
     branch: 'work',
-    files: { '.system/checks.yaml': 'checks:\n  - name: slow\n    run: sleep 30\n    setup: true\n    timeoutSeconds: 300\n' },
+    files: { 'README.md': 'x\n' },
   }).dir
+  storeConfig(worktree, 'checks:\n  - name: slow\n    run: sleep 30\n    setup: true\n    timeoutSeconds: 300\n')
   const stop = new AbortController()
   setTimeout(() => stop.abort(), 200)
   const started = Date.now()

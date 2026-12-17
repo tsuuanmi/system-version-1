@@ -2,8 +2,7 @@
  * Item ckt-11 (ADR-0021 decision 1): runs the unit tests of the packages a change affects, in one `node --test`. scripts/affected.ts selects them:
  * the packages whose files changed between the base and HEAD, those that depend on them (transitively), and, for a change under
  * packages/testing/support, only the packages whose tests reach the changed file; every package when the base is unset or unknown, or a root file
- * changed (package.json, pnpm-lock.yaml, tsconfig.json, packages/testing/package.json, .system; Markdown excepted). `.system` stays a
- * root: package tests read `.system/checks.yaml` by path (packages/verifiers/tests/criteria-pins.test.ts), which no import shows.
+ * changed (package.json, pnpm-lock.yaml, tsconfig.json, packages/testing/package.json; Markdown excepted).
  * The import and the env are those of the `test` script of package.json; the exclusions are its (the `web` set and the `upgrade` file of scripts/test-sets.json: scripts/test-sets.ts `unit()` is the one list). scripts/hooks/pre-push uses it against `origin/dev`.
  * Usage (from the repository root): node scripts/unit-affected.ts [--base <ref>] [--head <ref>] [--list]   (base defaults to $SYSTEM_CHECK_BASE; --list only prints the packages)
  */
@@ -11,7 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { affected, changedFiles, flag, packages } from './affected.ts'
 import { reporterArgs, unit } from './test-sets.ts'
 
-const ROOT = ['package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'packages/testing/package.json', '.system/**']
+const ROOT = ['package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'packages/testing/package.json']
 
 const all = packages()
 const selection = affected(all, changedFiles(flag('--base') ?? process.env.SYSTEM_CHECK_BASE, flag('--head')), ROOT, ['tests'])
