@@ -134,7 +134,7 @@ const BLOCKS = [
 const withBlocks = (): string =>
   `Here is the answer.\n${BLOCKS.map((b) => `\`\`\`${b.label}\n${b.code}\n\`\`\``).join('\nBetween the blocks.\n')}\nSee [Example](https://example.org/a) for more.`
 
-export function conformance(fixture: Fixture, env: Env): void {
+export function conformance(fixture: Fixture, env: Env, cases?: readonly Case[]): void {
   const map = quick(fixture.map)
   const hasModes = map.modes !== undefined
 
@@ -172,6 +172,7 @@ export function conformance(fixture: Fixture, env: Env): void {
 
   /** `notApplicable`: why the case has nothing to assert on this Site; it is reported skipped, not passed. */
   const run = (name: Case, options: { timeout?: number; notApplicable?: string }, body: () => Promise<void>): void => {
+    if (cases && !cases.includes(name)) return
     const reason = fixture.unsupported?.[name]
     const skip = env.skip || (reason ? `not covered yet: ${reason}` : options.notApplicable ? `not applicable: ${options.notApplicable}` : false)
     void test(name, { skip, timeout: options.timeout ?? 60_000 }, body)
@@ -242,14 +243,18 @@ export function conformance(fixture: Fixture, env: Env): void {
     )
 
     run('select power, stuck', { notApplicable: fixture.levels ? undefined : 'the Site has no Power levels' }, () =>
-      on({ powerStuck: true }, async (p, site) => {
-        await ready(p)
-        const result = await p.selectPower('frontier')
-        assert.equal(result.status, 'failed')
-        assert.match(result.reason!, /Power level 5 of 5 could not be set \(reads 1 of 5\)/)
-        assert.equal(await p.engine.count(map.model.menu), 0, 'the menu is closed')
-        assert.equal(site.sent(), 0)
-      }),
+      on(
+        { powerStuck: true },
+        async (p, site) => {
+          await ready(p)
+          const result = await p.selectPower('frontier')
+          assert.equal(result.status, 'failed')
+          assert.match(result.reason!, /Power level 5 of 5 could not be set \(reads 1 of 5\)/)
+          assert.equal(await p.engine.count(map.model.menu), 0, 'the menu is closed')
+          assert.equal(site.sent(), 0)
+        },
+        { ...map, settings: { ...map.settings, resolveMs: 1500 } },
+      ),
     )
 
     // The model is chosen by its name from the list the page shows, verified by reading it back; what the page then sends proves it.

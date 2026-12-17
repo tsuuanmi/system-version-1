@@ -342,15 +342,6 @@ test('github.com remotes in https, ssh and scp-like form are GitHub with their o
   }
 })
 
-test('without merge: true, apply never calls the merge endpoint', async () => {
-  fresh()
-  const artifacts = store()
-  const { work } = setup()
-  const publisher = githubPublisher(artifacts, { token: async () => undefined }, config({ mergeInto: ['main'] }))
-  await publisher.apply(intent(await subjectOf(artifacts, work)))
-  assert.ok(calls.every((c) => !/merge/i.test(c)))
-})
-
 const mergeConfig = (extra: Partial<PublishConfig> = {}) => config({ mergeInto: ['main'], ...extra })
 const merging = { merge: true }
 const mergeCalls = () => calls.filter((c) => c.startsWith('PUT '))
@@ -885,6 +876,10 @@ test('merge: the system branch is deleted after the merge; without merge, or whe
   assert.equal(draft.state, 'applied', draft.reason)
   assert.ok(kept.remoteRef('system/1111-aaaa'), 'no merge: kept')
   assert.equal(draft.detail.branchDeleted, undefined)
+  assert.ok(
+    calls.every((c) => !/merge/i.test(c)),
+    'without merge: true, apply never calls the merge endpoint',
+  )
   // A refused merge (conflict) keeps the branch.
   const clash = setup('one\n')
   const { publisher: queued } = queue(artifacts)

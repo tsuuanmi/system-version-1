@@ -144,5 +144,15 @@ const gemini: Fixture = {
 
 conformance(other, env)
 conformance(chatgpt, env)
-conformance(chatgptPower, env)
+// POWER_MAP changes only the model menu and Power bindings; the shipped ChatGPT fixture owns the rest of the Site contract.
+conformance(chatgptPower, env, [
+  'observe model',
+  'observe model, menu left open',
+  'select power',
+  'select power, stuck',
+  'select model',
+  'select model, other case',
+  'select model, unknown',
+  'select model, unbound',
+])
 conformance(gemini, env)
