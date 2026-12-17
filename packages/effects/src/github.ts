@@ -143,6 +143,10 @@ interface Pull {
   base?: { ref: string }
 }
 
+function requireDraftStatus(pull: Pull): void {
+  if (typeof pull.draft !== 'boolean') throw new Error(`GitHub did not return the draft status of pull request #${pull.number}`)
+}
+
 class GitHubError extends Error {
   status: number
   body: string
@@ -394,6 +398,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
           : 'System does not merge this pull request; review and merge by hand.',
       ].join('\n'),
     })
+    requireDraftStatus(pull)
     if (ready && pull.draft) {
       const reply = await api<{ data?: { markPullRequestReadyForReview?: { pullRequest?: { isDraft?: boolean } } } }>(t, 'POST', '/graphql', {
         query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
@@ -692,6 +697,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       let pull: Pull | undefined
       try {
         pull = await openPull(t)
+        if (pull) requireDraftStatus(pull)
       } catch (error) {
         return { state: 'unknown', reason: `cannot read pull requests: ${(error as Error).message}` }
       }

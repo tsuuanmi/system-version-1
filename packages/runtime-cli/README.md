@@ -330,9 +330,11 @@ The directory READMEs are [src/README.md](src/README.md), [src/adapters/README.m
    `stream-json` prints a `result` for each turn). Claude Code's tokens come from each result's `modelUsage`, summed over
    its models, because that counts subagents while `usage` does not; `usage` is the fallback, and `source` says which
    was used. Fields: the total `inputTokens` plus `cacheReadTokens` and `cacheWriteTokens` when the CLI splits them, so
-   fresh input is the total minus both; and, for Claude Code only, `costUsd`, the CLI's client-side API-equivalent
-   estimate, present only when every result reports one. A successful Claude Code prose follow-up keeps the last
-   structured result; a terminal error takes precedence and supplies the failure reason. Then the
+   fresh input is the total minus both. Codex requires nonnegative integer input and output counts on every turn;
+   a missing or invalid cache count (including one above that turn's input) omits only the split. Claude Code alone
+   reports `costUsd`, the CLI's client-side API-equivalent estimate, when every result reports one. A successful
+   Claude Code prose follow-up keeps the last structured result; a terminal error takes precedence and supplies the
+   failure reason. Then the
    account, CLI path and version (asked once, on first use), the whole stdout (kept to the spawner's 64 MiB capture
    limit) redacted as a `local-private` log Artifact, and the redacted prompt as a `local-private` Artifact. The log is
    never handed to another Worker. The attempt summary (tool calls by name, files read and edited, the longest tool

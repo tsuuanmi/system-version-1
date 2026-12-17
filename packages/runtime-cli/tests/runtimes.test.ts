@@ -32,25 +32,33 @@ test('Codex usage is summed over completed turns, cache read apart and no cache 
   })
 })
 
-test('Codex usage without cached_input_tokens in every turn has no cache split', () => {
-  const out = [
-    line({ type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 4, output_tokens: 2 } }),
-    line({ type: 'turn.completed', usage: { input_tokens: 5, output_tokens: 1 } }),
-  ].join('\n')
-  assert.deepEqual(parseCodex(out).usage, {
-    inputTokens: 15,
-    outputTokens: 3,
-    source: 'codex turn.completed usage over 2 turn(s) (input_tokens includes cached_input_tokens)',
-  })
+test('Codex keeps the totals but omits an absent or impossible cache split in any turn', () => {
+  for (const cached_input_tokens of [undefined, -1, 6]) {
+    const out = [
+      line({ type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 4, output_tokens: 2 } }),
+      line({ type: 'turn.completed', usage: { input_tokens: 5, cached_input_tokens, output_tokens: 1 } }),
+    ].join('\n')
+    assert.deepEqual(parseCodex(out).usage, {
+      inputTokens: 15,
+      outputTokens: 3,
+      source: 'codex turn.completed usage over 2 turn(s) (input_tokens includes cached_input_tokens)',
+    })
+    assert.deepEqual(codex.progress()(`${out}\n`), { turns: 2, tokens: 14, inputTokens: 15 })
+  }
 })
 
-test('a Codex turn without token counts makes usage unknown, never zero', () => {
-  const out = [
-    line({ type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 2 } }),
-    line({ type: 'turn.completed', usage: { input_tokens: 5 } }),
-  ].join('\n')
-  assert.equal(parseCodex(out).usage, undefined)
+test('a Codex turn with missing or invalid counts makes usage unknown and never reduces progress', () => {
   assert.equal(parseCodex(line({ type: 'turn.completed' })).usage, undefined)
+  const first = line({ type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 2 } })
+  for (const [usage, inputTokens, tokens] of [
+    [{ input_tokens: 5 }, 15, 17],
+    [{ input_tokens: -1, output_tokens: 2 }, 10, 14],
+    [{ input_tokens: 5, output_tokens: -1 }, 15, 17],
+  ] as const) {
+    const stream = `${first}\n${line({ type: 'turn.completed', usage })}\n`
+    assert.equal(parseCodex(stream).usage, undefined)
+    assert.deepEqual(codex.progress()(stream), { turns: 2, inputTokens, tokens })
+  }
 })
 
 const SOURCE = (n: number) =>

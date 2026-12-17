@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -30,8 +30,17 @@ test('only bundled files with usable bare names are resolved and suggested', (t)
   const dir = bundledWorkflowsDir()
   mkdirSync(join(dir, 'nope.yaml'), { recursive: true })
   for (const file of ['develop.yaml', 'checks.yaml', 'draft.copy.yaml']) writeFileSync(join(dir, file), '')
+  symlinkSync('develop.yaml', join(dir, 'alias.yaml'))
+  symlinkSync('nope.yaml', join(dir, 'folder.yaml'))
+  symlinkSync('missing.yaml', join(dir, 'dangling.yaml'))
+  symlinkSync('loop.yaml', join(dir, 'loop.yaml'))
   assert.equal(bundledWorkflowPath('develop'), join(dir, 'develop.yaml'))
-  assert.throws(() => bundledWorkflowPath('nope'), /unknown workflow "nope": the bundled Workflows are develop;/)
+  assert.equal(bundledWorkflowPath('alias'), join(dir, 'alias.yaml'))
+  for (const name of ['nope', 'folder', 'dangling', 'loop']) {
+    assert.throws(() => bundledWorkflowPath(name), {
+      message: `unknown workflow "${name}": the bundled Workflows are alias, develop; or give the path of a Workflow .yaml file`,
+    })
+  }
 })
 
 test('a broken install reports the directory error, not an unknown Workflow', (t) => {

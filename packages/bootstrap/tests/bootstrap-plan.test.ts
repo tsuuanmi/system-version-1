@@ -138,6 +138,34 @@ test('an npm job drafts npm test only, even beside a directory and an unreadable
   assert.deepEqual(plan.setup, ['setup, not a check: node/test/Install: npm ci'])
 })
 
+test('run defaults are not lost when drafting checks, and job defaults stay local', async () => {
+  const plan = await bootstrapPlan(
+    repository({
+      'app.yml': `defaults: { run: { working-directory: app } }
+jobs:
+  test: { runs-on: ubuntu-latest, steps: [{ run: npm test }] }
+`,
+      'tools.yml': `jobs:
+  script:
+    runs-on: ubuntu-latest
+    defaults: { run: { shell: python } }
+    steps: [{ run: import unittest }]
+  plain: { runs-on: ubuntu-latest, steps: [{ run: npm run lint }] }
+`,
+    }),
+  )
+  assert.deepEqual(plan.notTranslated, [
+    'not translated: app/test/step-1: it inherits defaults.run.working-directory',
+    'not translated: tools/script/step-1: it inherits defaults.run.shell',
+  ])
+  const parsed = parseChecksFile(plan.draft!)
+  assert.ok('checks' in parsed)
+  assert.deepEqual(
+    parsed.checks.map((c) => c.run),
+    ['npm run lint'],
+  )
+})
+
 test('a job of setup steps only gives no draft', async () => {
   const text = 'name: S\non: [push]\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: corepack enable\n      - run: pip install -r requirements.txt\n'
   const plan = await bootstrapPlan(repository({ 's.yml': text }))

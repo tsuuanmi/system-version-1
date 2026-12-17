@@ -2,7 +2,7 @@
  * The bundled Workflows' reader: where their files are and which names they have. The files are the data of this package;
  * no other package knows their directory.
  */
-import { readdirSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -37,7 +37,18 @@ export function bundledWorkflowPath(name: string): string {
   if (now) throw new Error(`workflow "${name}" is now "${now}"; name ${now} instead`)
   const dir = bundledWorkflowsDir()
   const names = readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.name.endsWith('.yaml') && (entry.isFile() || entry.isSymbolicLink()))
+    .filter((entry) => {
+      if (!entry.name.endsWith('.yaml')) return false
+      if (!entry.isSymbolicLink()) return entry.isFile()
+      // A broken alias must not block discovery of the other Workflows.
+      try {
+        return statSync(join(dir, entry.name)).isFile()
+      } catch (error) {
+        const { code } = error as NodeJS.ErrnoException
+        if (entry.name !== `${name}.yaml` || code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP') return false
+        throw error
+      }
+    })
     .map((entry) => entry.name.slice(0, -5))
     .filter((base) => isWorkflowName(base) && !Object.hasOwn(RENAMED, base))
     .sort()

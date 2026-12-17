@@ -126,6 +126,21 @@ test('i-33: runAttempt cleans failed preparation and forwards an already-aborted
   assert.equal(inflight.turned, false)
   await assertClean(inflight.dir, cache3)
 
+  // An installer can finish normally as the Attempt is cancelled. Its staging tree must not be published.
+  const cancelled = new AbortController()
+  const late = await attempt('late', cancelled.signal, {
+    dependencies: {
+      cache: cache3,
+      install: async (dir) => {
+        writeFileSync(join(dir, 'partial'), 'x')
+        cancelled.abort()
+      },
+    },
+  })
+  assert.equal(late.turned, false)
+  assert.equal(late.outcome?.name, 'AbortError')
+  await assertClean(late.dir, cache3)
+
   // a completed entry survives another attempt's abort
   const cache4 = join(root, 'cache4')
   mkdirSync(cache4)

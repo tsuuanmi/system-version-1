@@ -36,6 +36,7 @@ let server: Server
 let delayMs = 0
 /** When set, the fake returns this HTTP 200 response without changing the draft. */
 let graphqlReply: unknown
+let omitDraft = false
 
 before(async () => {
   server = createServer((req, res) => {
@@ -60,6 +61,7 @@ before(async () => {
         }
         const view = (p: Pull) => ({
           ...p,
+          draft: omitDraft ? undefined : p.draft,
           html_url: `https://github.example/pull/${p.number}`,
           base: { ref: p.base },
           head: { ref: p.head, sha: headSha(p.head) },
@@ -301,6 +303,25 @@ test('ready: a mutation must confirm the draft is ready even on HTTP 200', async
     graphqlReply = undefined
   }
   assert.equal(pulls[0]!.draft, true)
+})
+
+test('ready: a REST response without draft cannot establish readiness on create, recovery or reuse', async () => {
+  fresh()
+  const artifacts = store()
+  const { work } = setup()
+  const publisher = githubPublisher(artifacts, { token: async () => undefined }, config())
+  const i = intent(await subjectOf(artifacts, work), { ready: true })
+  omitDraft = true
+  try {
+    await assert.rejects(() => publisher.apply(i), /draft status/)
+    assert.equal((await publisher.reconcile(i)).state, 'unknown')
+    await assert.rejects(() => publisher.apply(i), /draft status/)
+    assert.equal(pulls.length, 1)
+    assert.equal(pulls[0]!.draft, true)
+  } finally {
+    omitDraft = false
+  }
+  assert.equal((await publisher.reconcile(i)).state, 'absent')
 })
 
 test('an unreachable remote reconciles as unknown, and apply throws', async () => {

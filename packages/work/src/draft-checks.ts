@@ -30,7 +30,7 @@ const slug = (s: string): string =>
 const has = (v: unknown, re: RegExp): boolean => re.test(JSON.stringify(v) ?? '')
 
 /** Why a step cannot be a plain check, or undefined when it can. */
-function why(job: Obj, step: Obj): string | undefined {
+function why(workflow: Obj, job: Obj, step: Obj): string | undefined {
   if (isObj(job.strategy) && 'matrix' in job.strategy) return 'the job has a matrix'
   if ('services' in job) return 'the job has services'
   if (typeof step.uses === 'string') return `uses ${step.uses}`
@@ -38,6 +38,10 @@ function why(job: Obj, step: Obj): string | undefined {
   if (has(step, /secrets\./)) return 'it uses secrets'
   if (has(step, /\$\{\{/)) return 'it uses a ${{ }} expression'
   for (const key of ['if', 'env', 'working-directory', 'shell']) if (key in step) return `it sets ${key}`
+  for (const defaults of [job.defaults, workflow.defaults]) {
+    if (!isObj(defaults) || !isObj(defaults.run)) continue
+    for (const key of ['working-directory', 'shell']) if (key in defaults.run) return `it inherits defaults.run.${key}`
+  }
   return undefined
 }
 
@@ -75,13 +79,13 @@ export function draftChecks(files: WorkflowFile[]): DraftChecks {
       notTranslated.push(`not translated: ${workflow}: not valid YAML: ${(error as Error).message.split('\n')[0]}`)
       continue
     }
-    const jobs = isObj(doc) && isObj(doc.jobs) ? doc.jobs : {}
-    for (const [jobId, job] of Object.entries(jobs)) {
+    if (!isObj(doc) || !isObj(doc.jobs)) continue
+    for (const [jobId, job] of Object.entries(doc.jobs)) {
       if (!isObj(job) || !Array.isArray(job.steps)) continue
       job.steps.forEach((raw: unknown, index: number) => {
         const step = isObj(raw) ? raw : {}
         const label = typeof step.name === 'string' ? step.name : typeof step.uses === 'string' ? step.uses : `step-${index + 1}`
-        const reason = why(job, step)
+        const reason = why(doc, job, step)
         if (reason) {
           notTranslated.push(`not translated: ${workflow}/${jobId}/${label}: ${reason}`)
           return

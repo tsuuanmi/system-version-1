@@ -70,7 +70,8 @@ directory
 lockfile hash. Concurrent installs stage in separate directories and publish one shared entry.
 `prepare` takes the attempt's abort signal and passes it to the install (the real `corepack` call and an
 `install` stand-in); any failure after the directories are made (an input too large or not stored, an absent commit, the install, a carried change) removes the worktree registration (when added),
-lock and the attempt directory, then rethrows, and an aborted install leaves no temporary or completed cache entry. The
+lock and the attempt directory, then rethrows, and an aborted install leaves no temporary or completed cache entry,
+even if the installer resolves normally after cancellation. The
 signal ends the direct `corepack` child only: its descendants are not signalled. The workspace knows nothing of a Work's steps: the prompt text and the layout of a reopened step's inputs
 (the failure files, the carry-over of a previous change, given to `runAttempt` as `Reopen`) are runtime-cli's
 ([prompt.ts](../runtime-cli/src/prompt.ts), [reopen.ts](../runtime-cli/src/reopen.ts)).

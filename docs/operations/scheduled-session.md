@@ -146,7 +146,8 @@ firing as a Pass fails (stderr, one notifier line, exit 1); a corrupt state file
 - an available Account whose sign-in the Runtime says ends within 3 days (`credentialExpiresAt` of the Account, when
   the Host reports it);
 - a Ready stored Item with a missing, stale or invalid selection;
-- a Ready Item the two-failed-Works rule makes a Pass skip, named with its two Works;
+- an Item the two-failed-Works rule makes a Pass skip, named with its two Works, even when that leaves the
+  repository with zero Ready Items;
 - a Work of the Schedule's repositories that has been held (awaiting approval or a decision) for more than 12 hours.
 
 A hold younger than 12 hours is not a finding, but `--check` still lists it on stderr. Every held Work is named with

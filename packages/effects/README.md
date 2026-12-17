@@ -75,9 +75,11 @@ only when the remote shows the effect `absent`. `unknown` holds the Work for the
 - **Parameters:** `ready: true|false`, `merge: true|false` and `base: m/<name>` (a Batch branch the Work publishes
   against instead of the configured `base`; the controller sets it from the Task's `branch`, ckt-7; it needs the same
   `mergeInto` entry as the configured base to merge, and the branch must exist on the remote). `ready: true` marks the
-  pull request ready for review and needs an operator's approval. The mutation must confirm `isDraft: false`; an
-  unconfirmed response leaves the outcome to reconciliation. `merge: true` needs none (ADR-0008 authorises it), but
-  `validate` refuses it unless `base` is in `mergeInto`, and refuses it together with `ready`.
+  pull request ready for review and needs an operator's approval. A missing or non-boolean REST `draft` field is not
+  evidence of readiness: apply stops and reconciliation reports `unknown` while the status is unreadable. The mutation
+  must confirm `isDraft: false`; an unconfirmed response leaves the outcome to reconciliation. `merge: true` needs no
+  approval (ADR-0008 authorises it), but `validate` refuses it unless `base` is in `mergeInto`, and refuses it together
+  with `ready`.
 - **Token:** git receives it through `GIT_CONFIG_*` environment variables (an `http.extraHeader`), never in its
   arguments; the API through the Authorization header.
 - **Base:** a pull request is the branch's only when its `base` is the configured one. An open pull request for the

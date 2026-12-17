@@ -46,20 +46,20 @@ export async function carryCheck(host: HostClient, repoPaths: string[], options:
     const wanted: ParsedStatusItem[] = []
     for (const entry of room?.ready ?? []) {
       if (entry.error !== undefined) findings.push(`${entry.repository}: status cannot be read: ${singleLine(entry.error)}`)
-      else {
-        ready += entry.count ?? 0
-        if ((entry.count ?? 0) > 0) {
-          const data = await host.call('status.items', { repository: entry.repository })
-          const items = parseStatusItems(entry.repository, data).filter((i) => i.kind === 'ready' && !i.awaitsConfirmation)
-          for (const item of items) {
-            if (item.problem) findings.push(`${entry.repository}: Item ${item.id}: ${item.problem}`)
-            else {
-              if (item.tipAnchorProblems)
-                findings.push(`${entry.repository}: Item ${item.id}: Anchors at the integration tip: ${singleLine(item.tipAnchorProblems)}`)
-              wanted.push(item)
-            }
+      else if (entry.count !== undefined) {
+        ready += entry.count
+        const data = await host.call('status.items', { repository: entry.repository })
+        const items = parseStatusItems(entry.repository, data).filter((i) => i.kind === 'ready' && !i.awaitsConfirmation)
+        // The Host already subtracts Items with two recent failures from its count, even when that leaves zero.
+        findings.push(...(await skippedByTheRule(host, entry.repository, now.getTime(), items)))
+        if (entry.count === 0) continue
+        for (const item of items) {
+          if (item.problem) findings.push(`${entry.repository}: Item ${item.id}: ${item.problem}`)
+          else {
+            if (item.tipAnchorProblems)
+              findings.push(`${entry.repository}: Item ${item.id}: Anchors at the integration tip: ${singleLine(item.tipAnchorProblems)}`)
+            wanted.push(item)
           }
-          findings.push(...(await skippedByTheRule(host, entry.repository, now.getTime(), items)))
         }
       }
     }

@@ -83,6 +83,8 @@ async function fillCache(work: string, deps: Dependencies, signal?: AbortSignal)
       else if (st.isFile()) copyFileSync(from, join(tmp, 'tree', file))
     }
     await (deps.install ?? pnpmInstall)(join(tmp, 'tree'), signal)
+    // An install can resolve even as the Attempt is cancelled. Do not publish its staging tree.
+    signal?.throwIfAborted()
     mkdirSync(join(tmp, 'done'))
     try {
       renameSync(tmp, entry)
