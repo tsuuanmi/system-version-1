@@ -1,0 +1,60 @@
+name: Verify account-free cloud suite 1491
+on:
+  push:
+    branches: [review/verify-cloud-full-1491-20261217]
+permissions:
+  contents: read
+jobs:
+  gate:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [static, unit, web, smoke, smoke-full, upgrade, install-guide]
+    env:
+      SYSTEM_TEST_RELEASE: 10e562c2b1298d074409a0f3f22874b96ffbb00b
+      SYSTEM_CHECK_BASE: a15ad7d6d74acda93eb18bfbb81fe92471e5900b
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6686f91830c511555cbfeacbd858947171bc3560
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - name: Assert exact commit and predecessor
+        run: |
+          test "$(git rev-parse HEAD)" = 6686f91830c511555cbfeacbd858947171bc3560
+          test "$(git rev-parse 'HEAD^{tree}')" = 92febbc8a437a4dc8a47244345231244f007ef7d
+          test "$(git rev-parse HEAD^1)" = a15ad7d6d74acda93eb18bfbb81fe92471e5900b
+          test "$(git rev-parse origin/main)" = 10e562c2b1298d074409a0f3f22874b96ffbb00b
+      - name: Provision clean Linux runner
+        if: matrix.check != 'static'
+        run: bash scripts/ci-prerequisites.sh '${{ matrix.check }}'
+      - name: Install and build
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Check
+        run: |
+          case '${{ matrix.check }}' in
+            static)
+              python3 scripts/docs.py check
+              python3 scripts/docs.py sync --check
+              python3 scripts/docs.py impact "$SYSTEM_CHECK_BASE"
+              pnpm typecheck
+              pnpm lint
+              pnpm format:check
+              pnpm test:tools
+              ;;
+            unit) pnpm test ;;
+            web) pnpm test:web ;;
+            smoke) pnpm smoke ;;
+            smoke-full) pnpm smoke:full ;;
+            upgrade|install-guide) node scripts/test-sets.ts run '${{ matrix.check }}' ;;
+            *) exit 2 ;;
+          esac
