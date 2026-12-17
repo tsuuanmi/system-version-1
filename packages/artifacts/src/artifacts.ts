@@ -246,6 +246,8 @@ export class Artifacts {
     if (read.state === 'missing') throw new ArtifactError('unknown-input', `no Artifact ${id}`)
     const blob = read.envelope.blob
     if (!blob) throw new ArtifactError('invalid-content', `Artifact ${id} has inline content, not bytes`)
+    // The attachment store verifies its own digest, not that this is the attachment the requested Artifact names.
+    if (!matchesId(read.envelope, id)) throw new ArtifactError('invalid-content', `stored Artifact does not match its ID: ${id}`)
     const data = await this.blobs.read(blob)
     if (data === undefined) throw new ArtifactError('unavailable', `the bytes of Artifact ${id} (${blob.attachmentId}) are no longer stored`)
     return data

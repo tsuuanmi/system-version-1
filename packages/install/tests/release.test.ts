@@ -68,6 +68,8 @@ test('rel-1: release prepare pushes release/<7 hex> at the commit and reports th
     }),
   })
   process.env.SYSTEM_CODE = f.current
+  // Another caller has advanced dev on the remote; this clone only tracks its earlier tip.
+  git(f.repo, 'update-ref', 'refs/remotes/origin/dev', f.one)
   const out = await prepareRelease(host, f.repo, f.two)
   const branch = `release/${f.two.slice(0, 7)}`
   assert.equal(git(f.repo, 'rev-parse', branch), f.two, 'the branch points at the given commit')

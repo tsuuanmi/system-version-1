@@ -279,6 +279,20 @@ test('retry --held is refused with a Work ID, and without --repo or --step', asy
   await assert.rejects(system(['work', 'retry', '--held', '--repo', '/r'], host), /--step/)
 })
 
+test('work report rejects blank or imprecise --escaped counts before overriding recorded defects; explicit zero is allowed', async () => {
+  const seen: unknown[] = []
+  const host = fakeHost({
+    'work.report': (params) => {
+      seen.push(params)
+      return { works: 0 }
+    },
+  })
+  const args = ['work', 'report', '--since', '2026-11-18', '--escaped']
+  for (const count of ['', '  ', '9007199254740993', '1e-400']) await assert.rejects(system([...args, count], host), /--escaped/)
+  await system([...args, '0'], host)
+  assert.deepEqual(seen, [{ since: '2026-11-18', escaped: 0 }])
+})
+
 test('work report --since with a date that has no zone says the UTC instant it uses, in the JSON and on stderr', async () => {
   const seen: unknown[] = []
   const host = fakeHost({

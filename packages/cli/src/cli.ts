@@ -861,7 +861,8 @@ export function buildProgram(
           return 0
         }
         const escaped = options.escaped === undefined ? undefined : Number(options.escaped)
-        if (escaped !== undefined && !(Number.isInteger(escaped) && escaped >= 0)) throw new Error('--escaped is a count')
+        // An empty option (for example an unset shell variable) must not silently replace recorded defects with zero.
+        if (options.escaped !== undefined && (!/^\d+$/.test(options.escaped) || !Number.isSafeInteger(escaped))) throw new Error('--escaped is a count')
         const report = await host.call('work.report', given({ since: options.since!, until: options.until, escaped }))
         // A date with no zone is read as UTC, not as the caller's local time: say which instant that is.
         const sinceUtc = zonelessUtc(options.since!)

@@ -263,11 +263,6 @@ function boundShow(record: unknown): unknown {
 }
 
 /** The text of a tool result: itself when within the bound, else its first bytes and a marker line with the full size and the call that returns the rest. */
-function boundText(text: string, tool: string): string {
-  return cutText(text, tool).text
-}
-
-/** `boundText` and whether it cut. */
 function cutText(text: string, tool: string): { text: string; cut: boolean } {
   const size = Buffer.byteLength(text)
   if (size <= RESULT_BOUND) return { text, cut: false }
@@ -879,7 +874,13 @@ export function createMcpServer(
   }
   server.setRequestHandler('resources/read', async ({ params }, ctx) => {
     const { data, tool } = await readResource(resourceOf(params.uri), ctx.mcpReq.signal)
-    return { contents: [{ uri: params.uri, mimeType: 'application/json', text: boundText(JSON.stringify(data), tool) }] }
+    // The tool's text cut marker is not JSON. Resource clients need either a whole document or a read error.
+    const text = JSON.stringify(data)
+    if (Buffer.byteLength(text) > RESULT_BOUND) {
+      const next = tool === 'work.show' ? 'run `system work show` in the CLI' : 'call `items.query` with narrower arguments'
+      throw new ProtocolError(ProtocolErrorCode.InternalError, `resource exceeds ${RESULT_BOUND} bytes; ${next}`, { uri: params.uri })
+    }
+    return { contents: [{ uri: params.uri, mimeType: 'application/json', text }] }
   })
   server.setRequestHandler('resources/templates/list', () => ({
     resourceTemplates: [

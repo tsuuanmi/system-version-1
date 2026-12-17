@@ -274,7 +274,8 @@ at admission, naming it.
 - `satisfied-tests-v1` (ro-15, `develop.yaml`'s `satisfied-check`): the same pinned file, but only the setup checks,
   then
   exactly the tests of the input `tests`, one `<test file> "<test name>"` per line, each run as `node <file>` with that
-  name; a test that matches nothing fails; each test is bounded by the verifiers row's config
+  name. The scratch report filename is bounded independently of the full test name kept in evidence.
+  A test that matches nothing fails; each test is bounded by the verifiers row's config
   `namedTestTimeoutSeconds`, default 1800, a backstop for a hang.
 
 A `red:` key in a check is accepted and read by nothing (DNA's checks file still has it, and so do the `checks@1` pinned

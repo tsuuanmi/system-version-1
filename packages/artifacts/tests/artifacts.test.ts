@@ -207,6 +207,17 @@ test('bytes are stored before their record; a crash between them is repaired by 
   assert.equal(stored.blob?.bytes, 5)
 })
 
+test('a restored record pointing to another valid attachment cannot return those bytes for the requested ID', async () => {
+  const { artifacts, records } = store()
+  const file = { kind: 'file', schemaVersion: 1, mediaType: 'application/octet-stream', classification: 'public', producer: worker } as const
+  const first = await artifacts.putBytes({ ...file, data: new Uint8Array([7]) })
+  const second = await artifacts.putBytes({ ...file, data: new Uint8Array([8]) })
+  const row = records.rows.get(first.id)!
+  await records.put(first.id, { ...row, envelope: { ...row.envelope, blob: second.blob } })
+  await refusedWith('invalid-content', () => artifacts.readBytes(first.id))
+  assert.deepEqual(await artifacts.readBytes(second.id), new Uint8Array([8]))
+})
+
 test('a record whose bytes are gone reads as unavailable, never as content', async () => {
   const { artifacts, blobs, records } = store()
   const stored = await artifacts.putBytes({

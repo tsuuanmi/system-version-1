@@ -6,9 +6,10 @@ import { processSpawner } from '../../testing/support/process.ts'
 import { requiredChecks } from '../src/checks.ts'
 import { RUN, store, producer, repo, taskOn } from './support.ts'
 
+// The test label is longer than a filesystem component; the verifier must still run the exact name.
+const longName = `good thing (works)${' under many conditions'.repeat(12)}`
 const TESTED = {
-  'tests/a.test.mjs':
-    "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('good thing (works)', () => assert.equal(1, 1))\ntest('bad thing', () => assert.equal(1, 2))\n",
+  'tests/a.test.mjs': `import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('${longName}', () => assert.equal(1, 1))\ntest('bad thing', () => assert.equal(1, 2))\n`,
 }
 
 const SATISFIED_CHECKS = 'checks:\n  - name: install\n    run: echo setup > "$HOME/installed"\n  - name: unit\n    run: "false"\n'
@@ -36,11 +37,12 @@ async function verifySatisfied(lines: string) {
 }
 
 test("satisfied-tests-v1: the named tests pass on the base; the repository's own checks (here a failing unit) do not run", async () => {
-  const { result, task, criteria, artifacts } = await verifySatisfied('tests/a.test.mjs "good thing (works)"\n')
+  const { result, task, criteria, artifacts } = await verifySatisfied(`tests/a.test.mjs "${longName}"\n`)
   assert.equal(result.verdict, 'pass', result.reason)
   assert.deepEqual([result.subject, result.criteria], [task, criteria])
   assert.equal(result.evidence.length, 2, 'the setup check and the one test')
-  assert.match(await checkOutput(artifacts, result.evidence[1]!, 'stdout'), /good thing/)
+  assert.equal(artifacts.content<{ name: string }>(result.evidence[1]!, 'check-run')?.name, `tests/a.test.mjs "${longName}"`)
+  assert.ok((await checkOutput(artifacts, result.evidence[1]!, 'stdout')).includes(longName))
 })
 
 test('satisfied-tests-v1: a failing test, a test that matches nothing, and a bad line or path are not a pass', async () => {

@@ -70,7 +70,8 @@ configuration.
 - `prepareRelease` ([src/release.ts](src/release.ts)): `system release prepare [--allow-pending]`, the branch and the
   report ([releases](../../docs/operations/releases.md)). The release and integration branches and the remote come from
   the repository's stored config (`repositoryConfig` of `@system/work/contract`; defaults `main`, `dev`, `origin`), not from
-  names in this file. It refuses a commit that is not on the integration branch's first-parent history, and, unless
+  names in this file. It refreshes both remote tips before resolving the commit and refuses a commit not on the
+  integration branch's first-parent history, and, unless
   `--allow-pending`, another `release/*` branch of the remote not yet merged into the release branch.
 - `completePendingInstallCheck` ([src/pending-install-check.ts](src/pending-install-check.ts)): what a Host
   that starts on a release with a pending install check in the Install record runs.

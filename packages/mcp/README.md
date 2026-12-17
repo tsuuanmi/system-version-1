@@ -133,6 +133,10 @@ before the SDK's server (SDK 2.5.0 has no runtime for the extension) and goes wh
 | `system://items/<repo>` | `items.query` | resource template |
 | `system://item/<repo>/<id>` | that Item with its state and Works | resource template |
 
+A resource read returns a complete JSON document. If it exceeds the [result bound](#result-bounds) even after
+trimming old Work events, the server returns -32603 with `data.uri` and a narrower read or CLI command instead
+of a partial JSON document.
+
 There are no resource subscriptions ([ADR-0035](../../docs/decisions/ADR-0035-system-mcp-replaces-itself-and-serves-no-resource-subscriptions.md)):
 a `subscriptions/listen` may name only `toolsListChanged`, and one naming `resourceSubscriptions` is answered with
 -32602 and is not acknowledged. A session reads the resource, or runs `system work wait <id>` as a background command

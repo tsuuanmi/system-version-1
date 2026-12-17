@@ -95,7 +95,8 @@ The CLI sends the used files it finds beside the using file; the Host reads the 
 ([runbook](../operations/using-system.md#using-system-from-an-agent)).
 
 Preflight refuses, before any Worker runs: unknown fields, YAML duplicate keys,
-another schema version, duplicate steps, unknown or self dependencies, cycles
+another schema version, duplicate step IDs (including `uses` IDs before expansion),
+unknown or self dependencies, cycles
 (with their path), a reference to a step the step does not depend on or to an
 output that step does not declare, an accept step on a non-verify step, more
 than one accept step, and any Worker or verifier capability the **effective**

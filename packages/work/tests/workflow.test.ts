@@ -293,6 +293,8 @@ test('duplicate steps, unknown and self dependencies are refused', () => {
     problems(`${base}  - id: a\n    capabilities: [web.search]\n    outputs: [x]\n  - id: a\n    capabilities: [web.search]\n    outputs: [x]\n`),
     ['duplicate step a'],
   )
+  // Expansion turns the second a into a.checks; the original duplicate must still be refused.
+  assert.deepEqual(problems(`${base}  - id: a\n    capabilities: [web.search]\n    outputs: [x]\n  - id: a\n    uses: verify.yaml\n`), ['duplicate step a'])
   assert.deepEqual(problems(`${base}  - id: a\n    dependsOn: [ghost]\n    capabilities: [web.search]\n    outputs: [x]\n`), [
     'step a depends on unknown step ghost',
   ])

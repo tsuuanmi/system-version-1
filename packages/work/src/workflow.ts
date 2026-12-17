@@ -458,7 +458,14 @@ function join(workflow: Workflow, files: WorkflowFiles | undefined, chain: strin
   const joined: Step[] = []
   /** For each using step: the IDs of its steps, and its outputs as references to them. */
   const used = new Map<string, { ids: string[]; outputs: Record<string, string> }>()
+  // A uses step disappears during expansion, so the resolved IDs alone cannot reveal a duplicate in this file.
+  const declared = new Set<string>()
   for (const s of workflow.steps) {
+    if (declared.has(s.id)) {
+      problems.push(`duplicate step ${s.id}`)
+      continue
+    }
+    declared.add(s.id)
     if (s.id.includes('.')) problems.push(`step ${s.id}: a step ID has no "." (IDs under a step come from its uses)`)
     if (!('uses' in s)) {
       if ('instructions' in s && typeof s.instructions === 'object') {

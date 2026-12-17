@@ -6,7 +6,7 @@ import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { git, isAncestor, listRefs, resolve } from '@system/git'
-import { branchRef, factsOf, localRef, releaseViolationPaths, remoteRef, repositoryConfig, type z } from '@system/work/contract'
+import { factsOf, localRef, releaseViolationPaths, remoteRef, repositoryConfig, type z } from '@system/work/contract'
 import { operations } from '@system/host-protocol/operations'
 
 type Table = ReturnType<typeof operations>
@@ -41,22 +41,22 @@ export interface PrepareReleaseOptions {
 /** Create and push the release branch, and return the report. */
 export async function prepareRelease(host: ReleaseHost, repository: string, given: string, options: PrepareReleaseOptions = {}): Promise<string> {
   if (!/^[0-9a-fA-F]{7,40}$/.test(given)) throw new Error('give the commit as 7 to 40 hex characters')
-  const commit = await resolve(repository, given)
-  if (!commit) throw new Error(`${given} is not a commit of ${repository}`)
   const { releaseBranch, integrationBranch, remote } = await repositoryConfig(repository)
-  const initialMain = await branchRef(repository, releaseBranch, remote)
-  const dev = await branchRef(repository, integrationBranch, remote)
-  if (!initialMain || !dev) throw new Error(`the repository needs a ${releaseBranch} and a ${integrationBranch} branch`)
-  if (!lines(await git(repository, ['rev-list', '--first-parent', dev])).includes(commit))
-    throw new Error(`${commit.slice(0, 12)} is not on ${integrationBranch}'s first-parent history`)
+  const main = remoteRef({ remote }, releaseBranch)
+  const dev = remoteRef({ remote }, integrationBranch)
+  // Another caller may have moved the integration tip since this clone last fetched it.
   await git(repository, [
     'fetch',
     '--prune',
     remote,
-    `+${localRef(releaseBranch)}:${remoteRef({ remote }, releaseBranch)}`,
+    `+${localRef(releaseBranch)}:${main}`,
+    `+${localRef(integrationBranch)}:${dev}`,
     `+refs/heads/release/*:refs/remotes/${remote}/release/*`,
   ])
-  const main = (await branchRef(repository, releaseBranch, remote))!
+  const commit = await resolve(repository, given)
+  if (!commit) throw new Error(`${given} is not a commit of ${repository}`)
+  if (!lines(await git(repository, ['rev-list', '--first-parent', dev])).includes(commit))
+    throw new Error(`${commit.slice(0, 12)} is not on ${integrationBranch}'s first-parent history`)
   const branch = `release/${commit.slice(0, 7)}`
   if (!options.allowPending) {
     const remotePrefix = `refs/remotes/${remote}/`
