@@ -260,13 +260,5 @@ states:
   answer.finished: { countAtLeast: { of: turn.assistant.done, as: turn.assistant } }
   answer.site-error: { visible: answer.error }
 
-# ADR-0051 (shadow): where the answer is in the stream the page receives, from one passive capture of 2026-12-16 (one prompt,
-# the operator's written consent). The answer comes on the long-poll GET of a WebChannel session on the Google API host the
-# page talks to; a frame is a decimal length line then a JSON array of entries `[aid, [payload]]`; a payload is base64
-# protobuf or a short keep-alive. Nothing decides by it yet: the page read is the answer.
-stream:
-  response: { url: '/v1/processSession', method: GET }
-  framing: length-prefixed-json
-  payload: [1, 0]
-  encoding: base64-protobuf
-  fields: { answer: '2.7.1.4.4.5.2.1', conversation: '2.7.1.4.4.2.1' }
+# No `stream` section (ADR-0051, shadow trial of 2026-12-17): the page aborts the long-poll that carries the answer
+# once it has it, so Chrome keeps no body to read passively (decoded on 1 of 17 attempts, and that one differed).
