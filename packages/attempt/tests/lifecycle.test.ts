@@ -503,9 +503,16 @@ test('stallflake: the cause of the setup-stall flake reproduced deterministicall
     stallMs: 20,
     cancelReason: 'cancelled; stopped',
     log: () => 'log\n',
-    turn: async () => ({}),
+    secrets: ['synthetic-account-value'],
+    turn: async () => ({ summary: { filesRead: ['synthetic-account-value'] } as never }),
+    settle: async () => ({ evidence: 'artifact:kept' }),
   }).finally(release)
   assert.deepEqual(result.failure, { kind: 'timeout' }, 'on a real clock a store slower than the limit is a stall')
+  assert.deepEqual(
+    { redacted: !!result.summary && !JSON.stringify(result.summary).includes('synthetic-account-value'), evidence: result.partial?.evidence },
+    { redacted: true, evidence: 'artifact:kept' },
+    'a stalled log write keeps the masked summary and already settled evidence',
+  )
 })
 
 test('a stop during a setup that does not itself react to the signal starts no turn', async () => {

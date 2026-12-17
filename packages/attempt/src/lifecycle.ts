@@ -223,6 +223,8 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     }
     const partial = { ...captured?.outputs, ...outcome.partial }
     const kept = captured || Object.keys(partial).length ? { partial } : {}
+    // A post-turn stall can rebuild the result after settle. Never rebuild it from an unmasked summary.
+    const summary = outcome.summary ? { summary: redactValue(outcome.summary, o.secrets) } : {}
     // A stopped turn's output is incomplete, so its usage is unknown rather than a partial count.
     const stopped = (reason: string, status: WorkerResult['status']): Omit<WorkerResult, 'executor' | 'log' | 'prompt'> => ({
       status,
@@ -230,7 +232,7 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
       ...kept,
       reason,
       usageGap: 'the attempt was stopped before the Runtime reported usage',
-      ...(outcome.summary ? { summary: outcome.summary } : {}),
+      ...summary,
     })
     const noun = o.outputNoun ?? 'file'
     let result: Omit<WorkerResult, 'executor' | 'log' | 'prompt'>
@@ -240,7 +242,7 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     else if (timedOut) result = { ...stopped(`attempt exceeded its time limit of ${limit! / 60_000} minutes`, 'failed'), failure: { kind: 'timeout' } }
     else {
       const common = {
-        ...(outcome.summary ? { summary: outcome.summary } : {}),
+        ...summary,
         ...(outcome.finalResult ? { finalResult: outcome.finalResult } : {}),
         ...(outcome.usage ? { usage: outcome.usage } : outcome.usageGap ? { usageGap: outcome.usageGap } : {}),
       }
@@ -286,14 +288,16 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     }
     // Item redact-1: what is stored or recorded of the attempt carries no secret.
     if (result.reason !== undefined) result.reason = redactString(result.reason, o.secrets)
-    if (result.summary) result.summary = redactValue(result.summary, o.secrets)
     if (result.message !== undefined) result.message = redactString(result.message, o.secrets)
     if (result.finalResult) result.finalResult = redactValue(result.finalResult, o.secrets)
     // A stall after the turn ends the attempt as a stall, whatever the result was; a cancel stays a cancel.
     const stall = () => {
       if (abandoned && !request.signal.aborted && !stoppedFor) {
-        result = { ...stopped(`attempt stalled: no output for ${o.stallMs! / 60_000} minutes`, 'failed'), failure: { kind: 'timeout' } }
-        result.partial = { ...captured?.outputs, ...outcome.partial }
+        result = {
+          ...stopped(`attempt stalled: no output for ${o.stallMs! / 60_000} minutes`, 'failed'),
+          failure: { kind: 'timeout' },
+          partial: { ...partial, ...result.partial },
+        }
       }
     }
     let log: string | undefined
