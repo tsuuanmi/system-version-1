@@ -32,6 +32,7 @@ import {
   ProtocolErrorCode,
   Server,
   SUBSCRIPTION_ID_META_KEY,
+  UnsupportedProtocolVersionError,
   type JSONRPCMessage,
   type SubscriptionFilter,
   type Transport,
@@ -950,6 +951,8 @@ export function taskOf(taskId: string, record: { state?: { status?: string; awai
 const isRequest = (message: JSONRPCMessage): message is JSONRPCMessage & { id: string | number; method: string; params?: any } =>
   'method' in message && 'id' in message
 
+const MCP_VERSION = '2026-07-28'
+
 /** The answer to a request that names no protocol version (-32602) or a 2025 `initialize`: the session predates MCP 2026-07-28 and reconnects. */
 const RECONNECT =
   'This session opened before `system mcp` moved to MCP 2026-07-28, or speaks an older MCP: it names no protocol version. Reconnect the server (`/mcp` in Claude Code).'
@@ -1060,12 +1063,19 @@ function stdioTransport(
   /** Delivers a message; resolves once the chain may go on, to the rest of a Tasks request (boxed: an async function would await a bare promise) that is still waiting for the Host. */
   const deliver = async (message: JSONRPCMessage, cancel = new AbortController()): Promise<{ detached: Promise<void> } | undefined> => {
     if (isRequest(message)) {
-      if (message.params?._meta?.[PROTOCOL_VERSION_META_KEY] === undefined) {
-        // basic/index `_meta`: a request missing a required field MUST get -32602 (an unsupported version is -32022, served by the SDK).
+      const version = message.params?._meta?.[PROTOCOL_VERSION_META_KEY]
+      if (typeof version !== 'string') {
+        // basic/index `_meta`: a request missing a required field MUST get -32602.
         // A 2025 `initialize` is a version no server of this era supports: -32022 with what is supported.
         const error =
-          message.method === 'initialize' ? { code: -32022, message: RECONNECT, data: { supported: ['2026-07-28'] } } : { code: -32602, message: RECONNECT }
+          message.method === 'initialize' ? { code: -32022, message: RECONNECT, data: { supported: [MCP_VERSION] } } : { code: -32602, message: RECONNECT }
         await wrapper.send({ jsonrpc: '2.0', id: message.id, error })
+        return undefined
+      }
+      // The Tasks adapter runs before the SDK, which only negotiates the version when the connection opens.
+      if (version !== MCP_VERSION) {
+        const { code, message: reason, data } = new UnsupportedProtocolVersionError({ requested: version, supported: [MCP_VERSION] })
+        await wrapper.send({ jsonrpc: '2.0', id: message.id, error: { code, message: reason, data } })
         return undefined
       }
       if (message.method === 'subscriptions/listen' && (message.params?.notifications as SubscriptionFilter | undefined)?.resourceSubscriptions !== undefined) {
@@ -1117,7 +1127,8 @@ function stdioTransport(
       if (message.method === 'subscriptions/listen') listens.set(keyOf(message.id), { id: message.id, filter: message.params?.notifications ?? {} })
       else open.add(keyOf(message.id))
       // Made on arrival and handed to its delivery, so a cancel that comes while the request waits its turn is not lost.
-      if (message.method === 'tools/call' || message.method.startsWith('tasks/')) cancels.set(keyOf(message.id), (cancel = new AbortController()))
+      if (message.params?._meta?.[PROTOCOL_VERSION_META_KEY] === MCP_VERSION && (message.method === 'tools/call' || message.method.startsWith('tasks/')))
+        cancels.set(keyOf(message.id), (cancel = new AbortController()))
     } else if ('method' in message && message.method === 'notifications/cancelled') {
       const id = (message.params as { requestId?: unknown } | undefined)?.requestId
       open.delete(keyOf(id))

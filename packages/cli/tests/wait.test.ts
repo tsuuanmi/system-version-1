@@ -180,6 +180,8 @@ test('work wait --json prints one NDJSON object per Work across multiple Works a
     timedOut: true,
   })
   assert.equal(result.code, 4)
+  // The timeout belongs to the wait, not to every Work in the final snapshot.
+  assert.equal(result.err, 'system: timed out after 2 minutes (exit 4)\n')
   const lines = result.out
     .trim()
     .split('\n')
@@ -191,8 +193,9 @@ test('work wait --json prints one NDJSON object per Work across multiple Works a
 })
 
 test('work wait --json prints one object per Work with outcome unreachable and exits 69 when Host is unreachable', async () => {
-  const result = await wait(['work:a', 'work:b', '--json'], { records: [], timedOut: false, unreachable: 'x' })
+  const result = await wait(['work:a', 'work:b', '--json', '--timeout', '0.01'], { records: [], timedOut: false, unreachable: 'x' })
   assert.equal(result.code, 69)
+  assert.ok(result.err.includes('0.01 minutes'), result.err)
   const lines = result.out
     .trim()
     .split('\n')

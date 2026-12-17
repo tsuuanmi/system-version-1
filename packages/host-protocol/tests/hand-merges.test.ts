@@ -40,7 +40,7 @@ test('handMerges lists first-parent merges of dev and m/* in the range that no W
   }
 })
 
-test('a sync merge of dev whose merged side holds only commits a recorded Work merge brought in is not a hand merge; a hand merge assists each distinct Item once', async () => {
+test('handMerges excludes synced Work commits and counts each Item once across all branches of an octopus merge', async () => {
   const r = makeRepo({ branch: 'dev' })
   const g = r.gitAt
   const commit = (at: string, file: string, message: string) => {
@@ -63,10 +63,11 @@ test('a sync merge of dev whose merged side holds only commits a recorded Work m
     assert.deepEqual(await handMerges([r.dir], '2026-11-15T00:00:00Z', undefined, new Set([recorded])), [])
     g('2026-11-20T04:00:00Z', 'checkout', '-q', '-b', 'fix/h', 'dev')
     commit('2026-11-20T04:00:00Z', 'd', 'i-2: by hand')
+    g('2026-11-20T04:05:00Z', 'checkout', '-q', '-b', 'fix/other', 'dev')
     commit('2026-11-20T04:10:00Z', 'e', 'i-3: by hand')
     commit('2026-11-20T04:20:00Z', 'f', 'i-2: follow-up')
     g('2026-11-20T04:30:00Z', 'checkout', '-q', 'dev')
-    g('2026-11-20T05:00:00Z', 'merge', '--no-ff', '-q', '-m', 'Merge fix/h', 'fix/h')
+    g('2026-11-20T05:00:00Z', 'merge', '--no-ff', '-q', '-m', 'Merge both fixes', 'fix/h', 'fix/other')
     const got = await handMerges([r.dir], '2026-11-15T00:00:00Z', undefined, new Set([recorded]))
     assert.deepEqual(got.map((h) => h.item).sort(), ['i-2', 'i-3'])
   } finally {

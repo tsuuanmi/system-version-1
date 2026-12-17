@@ -420,23 +420,35 @@ test('a Pass does not retry a missing, replaced (even confirmed) or separately c
   }
 })
 
-test('check reports two recent failures even when the Host excludes the only Item from its Ready count', async () => {
+test('check reports two recent failures but never counts a skipped Item when matching Accounts', async () => {
   const item = { id: storedItem.id, repository: '/r' }
   const works = ['work:1', 'work:2'].map((id) => ({ id, item: item.id, status: 'failed' }))
+  const items = [storedItem]
+  const room = { accounts: 1, free: 0, ready: [{ repository: item.repository, count: 0 }] }
+  const accounts = [{ ref: 'reviewer', capabilities: ['critique.synthesis', 'repo.read', 'tier.frontier'], available: true }]
   const host = {
     async call(method: string, p: { workId: string }) {
-      if (method === 'workers.list') return { room: { accounts: 1, free: 0, ready: [{ repository: item.repository, count: 0 }] }, accounts: [] }
-      if (method === 'status.items') return { source: 'store', items: [storedItem] }
+      if (method === 'workers.list') return { room, accounts }
+      if (method === 'status.items') return { source: 'store', items }
       if (method === 'work.list') return works
       if (method === 'work.show') return failedWork(p.workId, { item, at: '2026-11-28T00:00:00Z', failure: { kind: 'check', check: 'unit' } })
       throw new Error(`unexpected method: ${method}`)
     },
   } as unknown as HostClient
   let stderr = ''
-  const code = await carryCheck(host, [item.repository], { now: () => new Date('2026-11-29T00:00:00Z') }, { out: ok, err: (s) => (stderr += s) })
-  assert.equal(code, 1)
+  const check = () => carryCheck(host, [item.repository], { now: () => new Date('2026-11-29T00:00:00Z') }, { out: ok, err: (s) => (stderr += s) })
+  assert.equal(await check(), 1)
   assert.match(stderr, /a-1 already has 2 failed Works \(work:1, work:2\)/)
   assert.doesNotMatch(stderr, /no free Account/)
+
+  // The free reviewer can run only the skipped Item, not the Ready one.
+  stderr = ''
+  room.free = 1
+  room.ready[0]!.count = 1
+  items.push({ ...storedItem, id: 'a-2', selection: { ...selection, workflow: 'develop' } })
+  assert.equal(await check(), 1)
+  assert.match(stderr, /a-1 already has 2 failed Works/)
+  assert.match(stderr, /no Account can run the Worker steps of any Ready Item/)
 })
 
 test('check refuses missing or unsafe stored selections and uses declared Workflow capabilities, not display markers', async () => {

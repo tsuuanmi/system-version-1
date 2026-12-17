@@ -15,16 +15,16 @@ import { capableAccounts, type WorkersView } from './workflow-choice.ts'
 const SIGN_IN_WARNING_MS = 3 * 86_400_000
 
 /** The findings for the Ready Items of `repository` that a Pass would skip by the two-failed-Works rule, each with its Works (pass-3). */
-async function skippedByTheRule(host: HostClient, repository: string, now: number, items: ParsedStatusItem[]): Promise<string[]> {
-  if (items.length === 0) return []
+async function skippedByTheRule(host: HostClient, repository: string, now: number, items: ParsedStatusItem[]): Promise<Map<string, string>> {
+  const findings = new Map<string, string>()
+  if (items.length === 0) return findings
   const listed = await host.call('work.list', {})
-  const findings: string[] = []
   for (const item of items) {
     const records = (await Promise.all(listed.filter((w) => w.item === item.id).map((w) => host.call('work.show', { workId: w.id })))).filter((r) =>
       sameRepository(r, repository),
     )
     const failed = countedFailedWorks(records, now)
-    if (failed.length >= 2) findings.push(`${repository}: ${skipReason(item.id, failed)}; a Pass skips it`)
+    if (failed.length >= 2) findings.set(item.id, `${repository}: ${skipReason(item.id, failed)}; a Pass skips it`)
   }
   return findings
 }
@@ -51,14 +51,15 @@ export async function carryCheck(host: HostClient, repoPaths: string[], options:
         const data = await host.call('status.items', { repository: entry.repository })
         const items = parseStatusItems(entry.repository, data).filter((i) => i.kind === 'ready' && !i.awaitsConfirmation)
         // The Host already subtracts Items with two recent failures from its count, even when that leaves zero.
-        findings.push(...(await skippedByTheRule(host, entry.repository, now.getTime(), items)))
+        const skipped = await skippedByTheRule(host, entry.repository, now.getTime(), items)
+        findings.push(...skipped.values())
         if (entry.count === 0) continue
         for (const item of items) {
           if (item.problem) findings.push(`${entry.repository}: Item ${item.id}: ${item.problem}`)
           else {
             if (item.tipAnchorProblems)
               findings.push(`${entry.repository}: Item ${item.id}: Anchors at the integration tip: ${singleLine(item.tipAnchorProblems)}`)
-            wanted.push(item)
+            if (!skipped.has(item.id)) wanted.push(item)
           }
         }
       }

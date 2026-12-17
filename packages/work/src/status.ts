@@ -279,7 +279,11 @@ export function itemStates(
   const frozenOf = (id: string) => context.newer.filter((w) => w.item?.id === id && sameRepository(w.item.repository, repository))
   const named = [
     ...context.newer.flatMap((w) => (w.item && sameRepository(w.item.repository, repository) ? [w.item.id] : [])),
-    ...records.flatMap((r) => (sameRepository(factsOf(r).item?.repository, repository) && isActive(r) ? [factsOf(r).item!.id] : [])),
+    ...records.flatMap((r) => {
+      if (!isActive(r)) return []
+      const { item } = factsOf(r)
+      return item && sameRepository(item.repository, repository) ? [item.id] : []
+    }),
     ...claims.filter((c) => sameRepository(c.repository, repository)).map((c) => c.item),
   ]
   const unlisted = [...new Set([...named, ...(filter.item ? [filter.item] : [])])].filter((id) => !listed.has(id))

@@ -1558,6 +1558,9 @@ test("ADR-0050: an Item's commit subject is its title from the Task's item@1, no
   assert.equal(trailers, `Item: web-5\nWork: work:test\nAttempt: ${attempt}\n`)
   const other = await messageOf('FAKE:edit\n## Goal\nThe goal line.', 'web-5', item('web-6', 'Another Item'))
   assert.equal(other.message.split('\n')[0], 'web-5: The goal line', "another Item's title is not taken")
+  const word = `${'a'.repeat(62)}🚀`
+  const clipped = await messageOf(instructions, 'web-5', item('web-5', `${word}🚀more`))
+  assert.equal(clipped.message.split('\n')[0], `web-5: ${word}`, 'the 72-unit cut must not leave half a surrogate pair')
 })
 
 test('a commit for a Task that names no Item keeps the old message', async () => {

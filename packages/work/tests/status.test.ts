@@ -919,6 +919,16 @@ test('admitting a Work for a Blocked Item is refused naming what blocks it, unle
   assert.equal((await admit(task(dir, 'cm-1'))).state.status, 'running')
 })
 
+test('status without a repository ignores active Works with no Item but keeps unlisted Items', () => {
+  const direct = workRecord('work:direct', {}).build()
+  const named = workRecord('work:named', { item: { id: 'a-1' } }).build()
+  const states = itemStates({ items: [] }, undefined, [direct, named])
+  assert.deepEqual(
+    states.map((i) => [i.id, i.state, i.workId]),
+    [['a-1', 'doing', named.id]],
+  )
+})
+
 test('in-2: status shows `intent: <prefix>` for an Item that has one, and nothing for an Item without', () => {
   const status = { items: [item('a-1', 'One'), item('a-2', 'Two', { after: ['a-1'], intent: 'abc123def456' })] }
   assert.deepEqual(itemLines(status, undefined, []), ['[ ] a-1 One - todo: nobody', '[ ] a-2 Two (intent: abc123def456) - todo (blocked by a-1)'])

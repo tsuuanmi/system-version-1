@@ -45,3 +45,26 @@ test('a current release without a bin field leaves the running server serving an
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('the stdio front reports an unsupported Task poll version even after a valid request', async () => {
+  const lib = pathToFileURL(join(import.meta.dirname, '..', 'lib', 'mcp.js')).href
+  const script = `import { runMcp } from ${JSON.stringify(lib)}\nprocess.exit(await runMcp([], '/nowhere', async () => { throw new Error('no host') }))`
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['pipe', 'pipe', 'ignore'] })
+  try {
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+    const _meta = {
+      'io.modelcontextprotocol/protocolVersion': '0000-00-00',
+      'io.modelcontextprotocol/clientInfo': { name: 'raw', version: '0' },
+      'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/tasks': {} } },
+    }
+    const supported = { ..._meta, 'io.modelcontextprotocol/protocolVersion': '2026-07-28' }
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: supported } })}\n`)
+    assert.ok(JSON.parse((await lines.next()).value as string).result.tools)
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tasks/get', params: { taskId: 'work:poll', _meta } })}\n`)
+    const reply = JSON.parse((await lines.next()).value as string)
+    assert.equal(reply.error?.code, -32022)
+    assert.deepEqual(reply.error.data.supported, ['2026-07-28'])
+  } finally {
+    child.stdin.end()
+  }
+})

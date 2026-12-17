@@ -775,7 +775,7 @@ export function buildProgram(
               }
             }
             io.err(
-              `system: the System Host did not answer${timeoutMs === undefined ? '' : ` within the ${Math.round((timeoutMs / 60_000) * 10) / 10} minutes of --timeout`}; the Works were not read and may still be running (exit ${EXIT_HOST_UNREACHABLE}); see docs/operations/recovery.md, "The Host is not answering"\n`,
+              `system: the System Host did not answer${options.timeout === undefined ? '' : ` within the ${options.timeout} minutes of --timeout`}; the Works were not read and may still be running (exit ${EXIT_HOST_UNREACHABLE}); see docs/operations/recovery.md, "The Host is not answering"\n`,
             )
             return EXIT_HOST_UNREACHABLE
           }
@@ -794,7 +794,7 @@ export function buildProgram(
           }
           if (waited.interrupted) return EXIT_INTERRUPTED
           if (waited.timedOut) {
-            io.err(`system: timed out after ${options.timeout} minutes; the Works above had not ended (exit 4)\n`)
+            io.err(`system: timed out after ${options.timeout} minutes (exit 4)\n`)
             return 4
           }
           if (options.any) {

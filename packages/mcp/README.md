@@ -54,7 +54,7 @@ What a session gets, by MCP feature:
 refuses a 2025 `initialize`, and `stdioTransport` answers, before the entry sees it, a request (a message with an `id`)
 whose `params._meta` names no `io.modelcontextprotocol/protocolVersion` (a session that opened before the move, or an
 older MCP) with -32602 (a request missing a required field, `basic/index` `_meta`) and a message telling the client to reconnect the server
-(`/mcp` in Claude Code); a request naming a version no server supports gets the SDK's -32022 with `data.supported: ["2026-07-28"]`;
+(`/mcp` in Claude Code); a request naming an unsupported version gets the SDK's -32022, even on a Task poll after a valid request, with `data.supported: ["2026-07-28"]`;
 a notification is passed to the SDK unchanged (only requests are checked). `server/discover` returns the capabilities, `INSTRUCTIONS` and `serverInfo` with the running release's version (as `system --version` reads it). `createMcpServer(home, open)` builds the server of one connection (the factory `runMcp` uses, and the one
 an HTTP front serves from); it returns the SDK `Server`, its `close` and its Tasks adapter.
 

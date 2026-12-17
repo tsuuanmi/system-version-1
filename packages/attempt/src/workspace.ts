@@ -249,7 +249,8 @@ function commitMessage(ws: Workspace, request: WorkerRequest, slot: string): str
     const space = room.lastIndexOf(' ')
     text = space > 0 ? room.slice(0, space) : room.slice(0, SUBJECT_MAX - prefix.length)
   }
-  text = text.replace(/[\s.]+$/, '')
+  // The hard cut of one long word can leave a lone surrogate; Unicode mode preserves complete pairs.
+  text = text.replace(/[\s.\p{Surrogate}]+$/u, '')
   const subject = text ? prefix + text : `${ws.item}: ${request.stepId} output ${slot}`
   return `${subject}\n\nItem: ${ws.item}\n${trailers}`
 }
