@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Command } from 'commander'
 import { addWorktree, git, readAt, removeWorktree, resolve, toplevel } from '@system/git'
-import { branchRef, CHECKS_FILE, CLOCKS, parseChecksFile, repositoryConfig, settingsOf, type RepoConfigFile } from '@system/work/contract'
+import { branchRef, CHECKS_FILE, CLOCKS, parseChecksFile, repositoryConfig, settingsOf, withSetup, type RepoConfigFile } from '@system/work/contract'
 
 interface BootstrapResult {
   name: string
@@ -60,7 +60,7 @@ export async function bootstrapCheck(
   const missing = (file: string): string =>
     ref ? `no ${file} on ${ref.replace(/^refs\/(heads|remotes)\//, '')}` : `no ${integrationBranch} branch to read it from`
 
-  let checks: { name: string; paths?: string[] }[] | undefined
+  let checks: RepoConfigFile['checks'] | undefined
   await item('checks', async () => {
     if (stored) {
       checks = stored.checks
@@ -77,9 +77,9 @@ export async function bootstrapCheck(
 
   await item('guard', async () => {
     if (!checks) return `no valid ${CHECKS_FILE} to judge`
-    return checks.some((c) => !c.paths || c.paths.some((glob) => !DOCS_ONLY.test(glob)))
+    return withSetup(checks).some((c) => !c.setup && (!c.paths || c.paths.some((glob) => !glob.startsWith('!') && !DOCS_ONLY.test(glob))))
       ? undefined
-      : 'every check is limited to documentation paths: a code change would pass with no check run'
+      : 'no non-setup check includes a path beyond documentation; exclusions do not select files'
   })
 
   // N-1: DNA still keeps its docs checker at tools/docs.py (the layout before a4b63077 moved System's own to scripts/). Remove this fallback in the first System release made after DNA's tools/ has moved to scripts/ (DNA has no Item for that move yet; look for it in DNA's STATUS.md before each release).

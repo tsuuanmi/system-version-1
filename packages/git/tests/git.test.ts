@@ -69,6 +69,11 @@ test('a worktree is added, captured as an exact commit, and removed', async () =
     await removeWorktree(dir, wt)
     assert.equal(existsSync(wt), false)
     assert.doesNotMatch(await git(dir, ['worktree', 'list']), /wt-/)
+    // A later cleanup must not delete a directory that reused the old worktree path.
+    mkdirSync(wt)
+    writeFileSync(join(wt, 'keep.txt'), 'new owner')
+    await removeWorktree(dir, wt)
+    assert.equal(readFileSync(join(wt, 'keep.txt'), 'utf8'), 'new owner')
   } finally {
     rmSync(dirname(dir), { recursive: true, force: true })
     rmSync(wt, { recursive: true, force: true })

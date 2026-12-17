@@ -3,7 +3,7 @@
  * with a stand-in turn in place of a Runtime.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -449,6 +449,67 @@ test('setup runs after prepare and before the turn, is skipped for a linked work
   assert.deepEqual(stopped.order, ['setup'])
 })
 
+test('a checked Attempt gets preflight from the same pin as setup, even on a linked tree, never from the last Task context', async () => {
+  const { makeRepo } = await import('../../testing/support/repo.ts')
+  const { GIT_TREE_KIND, TASK_KIND, gitTreeSchema, snapshot, taskSchema } = await import('@system/work')
+  const { REPO_CONFIG_KIND, repoConfigSchema, checksFileSchema } = await import('@system/work/contract')
+  const file = { kind: 'checks', schemaVersion: 1 }
+  const { artifacts } = memoryArtifacts(
+    { ...TASK_KIND, content: taskSchema },
+    { ...GIT_TREE_KIND, content: gitTreeSchema },
+    { ...REPO_CONFIG_KIND, content: repoConfigSchema },
+    { ...file, content: checksFileSchema },
+  )
+  const repository = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'pnpm-lock.yaml': 'lock: 1\n' } }).dir
+  const by = { classification: 'local-private' as const, producer: { type: 'operator' as const, ref: 'tester' } }
+  const base = (await artifacts.put({ ...by, ...GIT_TREE_KIND, content: await snapshot(repository) })).id
+  const config = (name: string, kind: { kind: string; schemaVersion: number } = REPO_CONFIG_KIND) =>
+    artifacts.put({ ...by, ...kind, content: { checks: [{ name, run: 'true' }] } })
+  const pinned = await config('pinned')
+  const other = await config('other')
+  const legacy = await config('file', file)
+  const context = [pinned.id, other.id]
+  const task = (await artifacts.put({ ...by, ...TASK_KIND, content: { instructions: 'x', base, context }, inputs: [base, ...context] })).id
+  const cache = join(root, 'cache-pin')
+  const attempt = async (id: string | null | undefined, linked: boolean, capability = 'code.required-checks') => {
+    const verificationCriteria = [
+      { capability: 'other', criteria: other.id },
+      { capability, criteria: id ?? pinned.id },
+    ]
+    let seen: string | undefined
+    const { result } = await run(
+      { ...request([]), inputs: { task }, verificationCriteria },
+      async ({ ws }) => {
+        seen = JSON.parse(readFileSync(ws.checks!, 'utf8')).checks[0].name
+        assert.deepEqual(
+          ws.context.map((c) => c.artifact),
+          context,
+        )
+        return {}
+      },
+      {
+        artifacts,
+        ...(linked ? { dependencies: { cache, install: async () => {} } } : {}),
+        setup:
+          id === undefined
+            ? undefined
+            : async (_dir, o) => {
+                assert.equal(o.verificationCriteria, verificationCriteria)
+                assert.equal(!!o.linked, linked)
+                return { ran: [], config: id ?? undefined }
+              },
+      },
+    )
+    return { status: result.status, seen }
+  }
+  assert.deepEqual(await attempt(pinned.id, false), { status: 'succeeded', seen: 'pinned' })
+  assert.deepEqual(await attempt(legacy.id, true), { status: 'succeeded', seen: 'file' })
+  assert.deepEqual(await attempt(undefined, false), { status: 'failed', seen: undefined })
+  assert.deepEqual(await attempt(null, true), { status: 'failed', seen: undefined })
+  assert.deepEqual(await attempt(base, false), { status: 'failed', seen: undefined })
+  assert.deepEqual(await attempt(undefined, false, 'another'), { status: 'succeeded', seen: 'other' })
+})
+
 test('a setup longer than the stall limit that keeps reporting output is not a stall, a silent one is', async (t) => {
   const attempt = await setupAttempt()
   // The stall clock runs on mocked timers, ticked by the setup: a loaded machine cannot stretch a gap between two reports past the limit.
@@ -503,9 +564,16 @@ test('stallflake: the cause of the setup-stall flake reproduced deterministicall
     stallMs: 20,
     cancelReason: 'cancelled; stopped',
     log: () => 'log\n',
-    turn: async () => ({}),
+    secrets: ['synthetic-account-value'],
+    turn: async () => ({ summary: { filesRead: ['synthetic-account-value'] } as never }),
+    settle: async () => ({ evidence: 'artifact:kept' }),
   }).finally(release)
   assert.deepEqual(result.failure, { kind: 'timeout' }, 'on a real clock a store slower than the limit is a stall')
+  assert.deepEqual(
+    { redacted: !!result.summary && !JSON.stringify(result.summary).includes('synthetic-account-value'), evidence: result.partial?.evidence },
+    { redacted: true, evidence: 'artifact:kept' },
+    'a stalled log write keeps the masked summary and already settled evidence',
+  )
 })
 
 test('a stop during a setup that does not itself react to the signal starts no turn', async () => {

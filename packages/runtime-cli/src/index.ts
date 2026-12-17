@@ -6,7 +6,7 @@
 import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
+import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { createHash } from 'node:crypto'
 import type {} from '@deepseek-ai/dsh-subprocess' // the Context type of ctx.subprocess
@@ -174,6 +174,40 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (!/^[A-Z_][A-Z0-9_]*$/.test(name) || ['HOME', 'PATH', 'CI'].includes(name))
         throw new Error(`attemptData: ${repository}: ${name} is not a variable name that may be set (UPPER_SNAKE_CASE, not HOME, PATH or CI)`)
   }
+  const ceiling = config.quotaCeilingPercent
+  if (ceiling !== undefined && !(typeof ceiling === 'number' && ceiling >= 1 && ceiling <= 100))
+    throw new Error(`quotaCeilingPercent is ${String(ceiling)}; it must be a number from 1 to 100`)
+
+  // Own listings, Workers and the domain from the first registration. Cordis waits for an
+  // async apply to settle before unloading, but clears the fiber's uid as soon as disposal starts.
+  let closed = false
+  const row: Activation = { registrations: [], stopped: () => closed || ctx.fiber?.uid === null }
+  const unload = async () => {
+    closed = true
+    for (const unregister of row.registrations.splice(0).reverse()) unregister()
+    const domain = row.domain
+    row.domain = undefined
+    await domain?.close().catch((error: unknown) => {
+      ctx.logger(name).warn('closing the system_agents domain failed: %s', error instanceof Error ? error.message : String(error))
+    })
+  }
+  ctx.effect(() => unload, 'agent registrations and storage')
+  let ready = false
+  try {
+    await registerAccounts(ctx, config, row)
+    ready = !row.stopped()
+  } finally {
+    if (!ready) await unload()
+  }
+}
+
+interface Activation {
+  registrations: (() => void)[]
+  domain?: Domain<typeof agentsDomain>
+  stopped: () => boolean
+}
+
+async function registerAccounts(ctx: Context, config: Config, row: Activation): Promise<void> {
   const capabilities = ctx.get('capabilities')!
   const artifacts = ctx.get('artifacts') as Artifacts
   const subprocess = ctx.get('subprocess')!
@@ -232,7 +266,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (status.reason === REGISTERING) return { unreadable: 'still registering' }
     return { unreadable: status.available ? `no quota reader for ${ref}` : `not registered: ${status.reason}` }
   }
-  const dispose: (() => void)[] = []
   // Every account is listed from the start, as registering: the Host serves while this loop is still going (WW6e).
   const entries = (config.accounts ?? []).map((account) => {
     const status: AccountStatus = {
@@ -246,7 +279,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     statuses.push(status)
     // Listed from the start: `system workers` shows the accounts still registering, and one that is refused; its Worker, once registered, supplies the same view.
-    dispose.push(
+    row.registrations.push(
       capabilities.registerListing({
         ref: account.ref,
         status: () => statusOf(status),
@@ -256,21 +289,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     )
     return { account, status }
   })
-  const ceiling = config.quotaCeilingPercent
-  if (ceiling !== undefined && !(typeof ceiling === 'number' && ceiling >= 1 && ceiling <= 100))
-    throw new Error(`quotaCeilingPercent is ${String(ceiling)}; it must be a number from 1 to 100`)
   // After the accounts are listed (as registering), which `system workers` serves while this awaits. Optional: a bare context (a test's) keeps no readings across a restart.
   const domain = await ctx.get('storageDomain')?.open(agentsDomain)
-  if (domain)
-    ctx.effect(
-      () => () => {
-        // A failed close (an I/O error while draining) is logged, never left unhandled: that would end the Host.
-        domain.close().catch((error: unknown) => {
-          ctx.logger(name).warn('closing the system_agents domain failed: %s', error instanceof Error ? error.message : String(error))
-        })
-      },
-      'system_agents domain',
-    )
+  row.domain = domain
+  if (row.stopped()) return
   const observations = domain?.table('quota')
   const lockTable = domain?.table('lock')
   for (const { account } of entries) {
@@ -299,6 +321,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const adapter = adapterFor(account.runtime)
       if (!adapter) throw new Error(`unknown runtime ${account.runtime}`)
       const command = await subprocess.resolveExecutable(account.command ?? adapter.defaultCommand)
+      if (row.stopped()) return
       status.command = command
       askVersion = lazyVersion(subprocess, command)
       const resolved: Account = {
@@ -313,7 +336,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         attemptBudget: account.attemptBudget ?? config.attemptBudget,
         ...(account.sandbox ? { sandbox: true } : {}),
         maxConcurrentAttempts: slots,
-        quotaCeilingPercent: ceiling,
+        quotaCeilingPercent: config.quotaCeilingPercent,
         quota: (fresh) => quota(account.ref, { fresh }),
       }
       // The adapter checks the credential and sets the Account's hooks; the provider's account ID comes from the account's own files: unknown leaves it registered; a known one registers once.
@@ -332,13 +355,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         observations,
         logger: ctx.logger('system-runtime-cli'),
       })
+      if (row.stopped()) return
       if (cache) quotas.set(account.ref, cache)
       const key = id && `${account.runtime}:${id}`
       if (id) status.providerAccount = id
       if (identityHome) emailHomes.set(account.ref, { adapter, dir: identityHome })
       if (key && seen.has(key))
         throw new Error(`provider account ${id} is already registered as ${seen.get(key)}; two refs on one account would count its quota twice`)
-      dispose.push(
+      row.registrations.push(
         capabilities.registerWorker({
           ...signOutOnAttempt(
             agentWorker(resolved, artifacts, spawner, attempts, {
@@ -382,14 +406,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       status.reason = 'registered'
       versions.set(account.ref, askVersion)
     } catch (error) {
+      if (row.stopped()) return
       status.reason = (error as Error).message
       quotas.delete(account.ref)
     }
   }
-  ctx.effect(
-    () => () => {
-      for (const d of dispose) d()
-    },
-    'agent registrations',
-  )
 }

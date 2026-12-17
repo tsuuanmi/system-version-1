@@ -901,6 +901,7 @@ test('a revert to a release whose store check lists unreadable Works is refused 
   assert.equal(m.written.size, 0)
   assert.ok(m.ran.some((line) => line.startsWith(`${process.execPath} /i/releases/${OLD}/packages/cli/lib/bin.js doctor --store --json`)))
   assert.ok(m.log.some((line) => line.includes('work:future') && line.includes('sha256:newer') && line.includes('needs a newer release')))
+  assert.ok(m.log.includes(JSON.stringify({ code: 'REVERT_STORE_UNREADABLE', target: OLD, unreadable: ['work:future', 'sha256:newer'] })))
 })
 
 test('a revert to a release that reads the store, with an empty unreadable list, goes on', async () => {
@@ -943,6 +944,7 @@ test("revert: a failed git show of the target's checks file stops with status 1 
   assert.equal(m.probes(), 0)
   assert.ok(!m.ran.some((line) => line.includes('task new') || line.includes('work submit')))
   assert.ok(m.log.some((l) => l.includes(OLD.slice(0, 12)) && l.includes('checks.yaml') && l.includes('128') && l.includes(`current stays releases/${SHA}`)))
+  assert.ok(!m.log.some((line) => line.includes('REVERT_STORE_UNREADABLE')))
 })
 
 test('revert: the release already current is nothing to do; a Host that never comes up switches back', async () => {

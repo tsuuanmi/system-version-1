@@ -5,8 +5,8 @@
  */
 import { resolve } from 'node:path'
 import { ANCHORS_REQUIRED, ITEM_FINISHED, NotAnswering, NotRunning, RpcError, UPGRADING } from '@system/host-protocol'
-import { CLOCKS, countedFailedWorks, dshHomeFromEnv, factsOf } from '@system/work/contract'
-import type { WorkRecord } from '@system/work'
+import { CLOCKS, TASK_KIND, countedFailedWorks, dshHomeFromEnv, factsOf } from '@system/work/contract'
+import type { Task, WorkRecord } from '@system/work'
 import { errorLine, explain, type HostClient } from '@system/host-protocol/client'
 import { namedPaths, parseStatusItems, trackedFiles, type ParsedStatusItem, type StatusItems } from './candidates.ts'
 import { claimAndSubmit, prepareWork, runAndMaybeRetry, skipReason, type ItemCarryResult } from './carry.ts'
@@ -20,6 +20,24 @@ import { capableAccounts, type WorkersView } from './workflow-choice.ts'
 
 const isHostDown = (error: unknown): boolean =>
   error instanceof NotRunning || error instanceof NotAnswering || (error instanceof RpcError && error.code === UPGRADING)
+
+// A stored Item can change while its Work runs. Never infer that Work's paths or retry from a newer version.
+async function checkRunningSelection(host: HostClient, id: string, artifact: string, active: WorkRecord): Promise<void> {
+  const input = active.state.input
+  const read = input
+    ? ((await host.call('artifact.show', { id: input })) as { state: string; envelope?: { kind: string; schemaVersion: number; content?: Task } })
+    : undefined
+  const task = read?.state === 'stored' ? read.envelope : undefined
+  if (
+    task?.kind !== TASK_KIND.kind ||
+    task.schemaVersion !== TASK_KIND.schemaVersion ||
+    task.content?.item !== id ||
+    !Array.isArray(task.content.context) ||
+    !task.content.context.includes(artifact)
+  ) {
+    throw new Error(`cannot verify the selected version of Item ${id} in running Work ${active.id}; no new starts for this repository`)
+  }
+}
 
 export interface CarryPassOptions {
   maxParallel?: number
@@ -116,9 +134,12 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
     const pathsOf = async (item: ParsedStatusItem): Promise<Set<string>> => {
       let paths = pathsByItem.get(item.key)
       if (!paths) {
-        let tracked = trackedByRepo.get(item.canonical)
-        if (!tracked) trackedByRepo.set(item.canonical, (tracked = trackedFiles(item.repository)))
-        paths = namedPaths(item.itemLine, await tracked)
+        if (item.selection) paths = new Set(item.selection.paths)
+        else {
+          let tracked = trackedByRepo.get(item.canonical)
+          if (!tracked) trackedByRepo.set(item.canonical, (tracked = trackedFiles(item.repository)))
+          paths = namedPaths(item.itemLine, await tracked)
+        }
         pathsByItem.set(item.key, paths)
       }
       return paths
@@ -152,7 +173,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
     }
     const follow = (item: ParsedStatusItem, workId: string, failedCount: number) => {
       const works: string[] = []
-      const carried = runAndMaybeRetry(host, item.repository, item.id, item.itemLine, workId, failedCount, true, works, true)
+      const carried = runAndMaybeRetry(host, item, workId, failedCount, { works })
       const derived = carried.then(
         (result) => ({ key: item.key, result }),
         (error: unknown) => {
@@ -177,6 +198,14 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
     }
     /** Follow a running Work a killed pass left, without submitting anything twice. The Host drives every running Work (it submitted with run, and `Host.start` runs the unfinished ones), so the Pass only waits. */
     const adopt = async (item: ParsedStatusItem, active: WorkRecord, records: WorkRecord[]) => {
+      if (item.selection) {
+        try {
+          await checkRunningSelection(host, item.id, item.selection.artifact, active)
+        } catch (error) {
+          unreadableRepos.add(item.repository)
+          throw error
+        }
+      }
       await pathsOf(item)
       follow(item, active.id, countedFailedWorks(records, nowMs()).length)
     }
@@ -186,6 +215,8 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
         throwIfFollowerDown()
         if (!interrupted) {
           trackedByRepo.clear() // merges move the base: read the tracked paths again
+          // Only running Works keep their path snapshot. A deferred Item or the tracked set may have changed.
+          for (const key of pathsByItem.keys()) if (!inFlight.has(key)) pathsByItem.delete(key)
           const candidates: ParsedStatusItem[] = []
           for (const repository of repos) {
             if (unreadableRepos.has(repository)) continue
@@ -201,7 +232,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
               unreadableRepos.add(repository)
               continue
             }
-            for (const item of parseStatusItems(repository, statusData.items)) {
+            for (const item of parseStatusItems(repository, statusData)) {
               if (inFlight.has(item.key) || settled.has(item.key)) continue
               if (item.kind === 'claimed' && item.claimedBy !== me) {
                 skipItem(item, `Item ${item.id} is claimed by ${item.claimedBy}; a Pass takes only its own Claims (${me})`)
@@ -209,6 +240,11 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
               }
               if (item.awaitsConfirmation) {
                 skipItem(item, `Item ${item.id} waits for a confirmation of its current version (artifact.confirm); a Pass takes only a confirmed version`)
+                continue
+              }
+              if (item.problem) {
+                if (item.kind === 'active') unreadableRepos.add(repository)
+                failItem(item, new Error(item.problem))
                 continue
               }
               candidates.push(item)
@@ -258,6 +294,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                 }
                 await adopt(item, active, records)
               } catch (error) {
+                if (item.selection) unreadableRepos.add(item.repository)
                 failItem(item, error)
               }
             }
@@ -276,6 +313,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
               let deferred = false
 
               for (const item of startable) {
+                if (unreadableRepos.has(item.repository)) continue
                 let records: WorkRecord[]
                 try {
                   records = await recordsFor(item)
@@ -311,13 +349,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                 throwIfFollowerDown()
                 let firstWorkId: string
                 try {
-                  const submit = await prepareWork(
-                    host,
-                    item.repository,
-                    item.id,
-                    item.itemLine,
-                    failed.length ? factsOf(failed.at(-1)!).failedVerdict : undefined,
-                  )
+                  const submit = await prepareWork(host, item, failed.length ? factsOf(failed.at(-1)!).failedVerdict : undefined, true)
                   firstWorkId = await claimAndSubmit(host, { repository: item.repository, item: item.id, who: me }, item.kind === 'claimed', submit)
                 } catch (error) {
                   if (isHostDown(error)) throw error

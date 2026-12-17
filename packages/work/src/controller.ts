@@ -206,7 +206,8 @@ export class WorkController implements Core {
       }
       if (!this.specs.exists(criteria[s.id]!)) throw new WorkError(`step ${s.id}: ${verifier.ref} returned criteria ${criteria[s.id]} that is not stored`)
     }
-    const branch = admission.input ? this.specs.taskOf(admission.input)?.task.branch : undefined
+    const task = input ? this.specs.taskOf(input)?.task : undefined
+    const branch = task?.branch
     for (const s of admission.spec.steps.filter(isEffectStep)) {
       const provider = this.capabilities.routeEffect(s.effect.capability).selected
       if (!provider) throw new WorkError(`no enabled provider offers ${s.effect.capability}`)
@@ -218,7 +219,9 @@ export class WorkController implements Core {
     }
     const item = this.itemOf(admission)
     // The Item gate decides (refuses, or gives the note) from the Items the Host read before the lane; the controller reads no Item file.
-    const decision = item ? options.decide?.(item) : undefined
+    if (admission.expectedItemArtifact !== undefined && (!item?.repository || !options.decide))
+      throw new WorkError('a selected Item needs a Task with a repository and the Host Item gate')
+    const decision = item ? options.decide?.(item, admission.expectedItemArtifact, task?.context) : undefined
     // A Task that names an Item is read with the Item's status and its earlier Works added to its context.
     const read = decision ? await this.specs.withNote(input!, decision.note, admission.caller) : input
     const specId = await this.specs.putSpec(admission.spec, admission.caller)
@@ -232,7 +235,7 @@ export class WorkController implements Core {
       input: read,
       ...(item ? { item } : {}),
       ...(admission.worker ? { worker: admission.worker } : {}),
-      ...(admission.force ? { forced: true as const } : {}),
+      ...(admission.force && admission.expectedItemArtifact === undefined ? { forced: true as const } : {}),
       criteria,
       verifiers,
       source: admission.source,

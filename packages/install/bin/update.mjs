@@ -381,6 +381,8 @@ async function revert({
   try {
     const unreadable = await targetUnreadable({ run, release, read, exists, log })
     if (unreadable.length > 0) {
+      // The negative upgrade rehearsal must distinguish this refusal from other exits with status 1.
+      log(JSON.stringify({ code: 'REVERT_STORE_UNREADABLE', target: commit, unreadable }))
       log(
         `${commit.slice(0, 12)} cannot read the store: ${unreadable.join(', ')} were written by a newer release; the revert needs a newer release (update forward, or let that Work end on the newer release); current stays ${before ?? 'unset'}`,
       )

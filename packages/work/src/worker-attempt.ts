@@ -7,7 +7,7 @@ import { usageRecord } from './usage.ts'
 import { withReasons } from './changed-tests.ts'
 import type { WorkerPort } from './registry.ts'
 import type { WorkRecord } from './record.ts'
-import { isWorkerStep, type ResolvedSpec, type Step } from './workflow.ts'
+import { isVerifyStep, isWorkerStep, type ResolvedSpec, type Step } from './workflow.ts'
 import type { Core, WorkerAttempt, WorkerExecution } from './controller-types.ts'
 import { isJudged, pick, failedOutsideAccounts, retryableFailedAccounts, waited } from './controller-helpers.ts'
 import type { FailureFields } from './failure.ts'
@@ -17,6 +17,7 @@ import type { QuotaReading } from './headroom.ts'
 export async function dispatchWorker(
   core: Core,
   record: WorkRecord,
+  spec: ResolvedSpec,
   s: Extract<Step, { capabilities: string[] }>,
   taken: ReadonlyMap<string, QuotaReading> = new Map(),
 ): Promise<{ record: WorkRecord; attempt?: WorkerAttempt; blocked?: boolean }> {
@@ -73,6 +74,13 @@ export async function dispatchWorker(
     return {
       record: await core.finish(record, 'failed', `no enabled Worker ${only ? `${only} ` : ''}provides ${s.capabilities.join(', ')} for step ${s.id}`),
     }
+  // Runtime setup uses the same pins as verification, never criteria from a Task or the current verifier defaults.
+  const verificationCriteria = []
+  for (const step of spec.steps.filter(isVerifyStep)) {
+    const criteria = record.state.criteria[step.id]
+    if (!criteria) return { record: await core.finish(record, 'failed', `step ${step.id} has no pinned criteria`) }
+    verificationCriteria.push(Object.freeze({ capability: step.verify.capability, criteria }))
+  }
   const attemptId = `attempt:${randomUUID()}`
   if (!core.slots.reserve(route.selected, attemptId)) return { record, blocked: true }
   const waitedMs = waited(Math.min(core.waitingForSlot.get(waitKey) ?? Infinity, core.accounts.waitingSince(waitKey) ?? Infinity))
@@ -96,7 +104,15 @@ export async function dispatchWorker(
   }
   return {
     record,
-    attempt: { workId: record.id, attemptId, step: s, worker: route.selected, inputs, ...(takeover?.reason ? { reopenReason: takeover.reason } : {}) },
+    attempt: {
+      workId: record.id,
+      attemptId,
+      step: s,
+      worker: route.selected,
+      inputs,
+      ...(verificationCriteria.length ? { verificationCriteria: Object.freeze(verificationCriteria) } : {}),
+      ...(takeover?.reason ? { reopenReason: takeover.reason } : {}),
+    },
   }
 }
 
@@ -177,7 +193,7 @@ export async function readQuotas(core: Core, workers: readonly WorkerPort[]): Pr
 
 /** Outside the lane: run the Worker, touching no Work state. */
 export async function executeWorker(core: Core, attempt: WorkerAttempt): Promise<WorkerExecution> {
-  const { workId, attemptId, step: s, inputs, reopenReason } = attempt
+  const { workId, attemptId, step: s, inputs, verificationCriteria, reopenReason } = attempt
   const abort = new AbortController()
   const poll = setInterval(() => {
     if (core.cancels.get(workId)) abort.abort()
@@ -193,6 +209,7 @@ export async function executeWorker(core: Core, attempt: WorkerAttempt): Promise
         stepId: s.id,
         capabilities: s.capabilities,
         inputs,
+        ...(verificationCriteria ? { verificationCriteria } : {}),
         outputs: s.outputs,
         ...(s.optionalOutputs ? { optionalOutputs: s.optionalOutputs } : {}),
         instructions: s.instructions,

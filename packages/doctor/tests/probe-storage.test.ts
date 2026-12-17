@@ -48,11 +48,12 @@ test('probes of one store running together all read back what they wrote', async
 })
 
 /** A context whose table throws `fail` from the named call; `calls` records the deletes and closes. */
-function failingStore(fail: 'open' | 'put' | 'get' | 'delete', message: string) {
+function failingStore(fail: 'open' | 'put' | 'get' | 'delete' | 'close', message: string) {
   const calls = { deleted: [] as string[], closed: 0 }
   const boom = () => {
     throw new Error(message)
   }
+  let saved: unknown
   const context = {
     get: (name: string) =>
       name === 'storage'
@@ -62,12 +63,13 @@ function failingStore(fail: 'open' | 'put' | 'get' | 'delete', message: string) 
               if (fail === 'open') boom()
               return {
                 table: () => ({
-                  put: async () => {
+                  put: async (_key: string, value: unknown) => {
+                    saved = value
                     if (fail === 'put') boom()
                   },
                   get: () => {
                     if (fail === 'get') boom()
-                    return undefined
+                    return fail === 'delete' ? undefined : saved
                   },
                   delete: async (key: string) => {
                     calls.deleted.push(key)
@@ -76,6 +78,7 @@ function failingStore(fail: 'open' | 'put' | 'get' | 'delete', message: string) 
                 }),
                 close: async () => {
                   calls.closed++
+                  if (fail === 'close') boom()
                 },
               }
             },
@@ -84,13 +87,15 @@ function failingStore(fail: 'open' | 'put' | 'get' | 'delete', message: string) 
   return { calls, context }
 }
 
-test('a probe whose put or get throws resolves to a failed status carrying the error and still deletes its row', async () => {
-  for (const fail of ['open', 'put', 'get', 'delete'] as const) {
+test('a failed storage operation or cleanup fails the probe and reports the cause', async () => {
+  for (const fail of ['open', 'put', 'get', 'delete', 'close'] as const) {
     const { calls, context } = failingStore(fail, 'SQLITE_BUSY')
     const status = await probeStorage(context as never)
     assert.equal(status.ok, false, fail)
     assert.match(status.detail, /SQLITE_BUSY/, fail)
+    if (fail === 'delete') assert.equal(status.detail, 'read back a different record; probe row not deleted: SQLITE_BUSY')
+    if (fail === 'close') assert.equal(status.detail, 'probe domain not closed: SQLITE_BUSY')
     if (fail !== 'open') assert.equal(calls.closed, 1, `${fail}: close ran`)
-    if (fail === 'get') assert.equal(calls.deleted.length, 1, `${fail}: row deleted`)
+    if (fail === 'get' || fail === 'close') assert.equal(calls.deleted.length, 1, `${fail}: row deleted`)
   }
 })

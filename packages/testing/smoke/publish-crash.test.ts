@@ -100,15 +100,17 @@ describe('publish crash recovery', { concurrency: true }, () => {
       assert.equal((await gh.state()).pulls.length, 0)
       const resumed = await h.systemAsync(['work', 'run', workId])
       assert.equal(resumed.status, 0, resumed.stderr)
+      const record = h.show(workId)
+      const effects = record.events.filter((e) => e.type === 'effect-intended' || e.type === 'effect-observed') as (Event & { operationId: string })[]
+      // Startup observes absence; run rechecks it, then persists the same intent before publishing.
       assert.deepEqual(
-        h
-          .show(workId)
-          .events.filter((e) => e.type === 'effect-observed')
-          .map((e) => e.state),
-        ['absent', 'applied'],
+        effects.map((e) => (e.type === 'effect-intended' ? 'intended' : e.state)),
+        ['intended', 'absent', 'absent', 'intended', 'applied'],
       )
+      assert.match(effects[0]!.operationId, /^op:[0-9a-f]{64}$/)
+      assert.ok(effects.every((e) => e.operationId === effects[0]!.operationId))
       assert.equal((await gh.state()).pulls.length, 1)
-      assert.equal(p.branchOf(workId), h.commitOf(h.show(workId).state.steps.implement!.outputs.change!))
+      assert.equal(p.branchOf(workId), h.commitOf(record.state.steps.implement!.outputs.change!))
     } finally {
       await h.close()
     }

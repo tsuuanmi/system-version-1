@@ -62,6 +62,9 @@ Its `Config` ([src/index.ts](src/index.ts)) has two fields:
 - **Specs:** an admitted Workflow is pinned as an Artifact of kind `workflow-spec@1`; the Work records its ID and
   never reads the file again. A spec of the previous release may hold the deleted step field `prefer` on a Worker step;
   reading it drops the field (specprefer-1, removed one release later), while a Workflow file with `prefer` is still refused.
+- **Worker setup:** `WorkerRequest.verificationCriteria` carries the capability and pinned criteria Artifact ID of each
+  verify step in spec order, including on retry. It is absent for Works without verify steps. These references come
+  from the admitted Work, not Task context; they do not change the step's inputs or the stored Work record.
 
 ### Cancel and retry
 
@@ -96,8 +99,10 @@ inconclusive verdict, sc-13, is separate). See
 An effect step runs only after every required verdict on its exact subject is `pass`; no decision overrides that
 (ADR-0004 decision 12). Verifiers are pinned at admission with their version; another version at run time gives an
 `error` verdict. `system work retry --step <effect step>` redoes only the effect. The controller records
-`effect-intended` (a stable `op:<sha256>` for the Work, step and subject) before calling the provider and
-`effect-observed` after. On restart, or after `apply` throws, it calls the provider's read-only `reconcile`:
+`effect-intended` (a stable `op:<sha256>` for the Work, step and subject) before **each** apply and
+`effect-observed` after. Recovery rechecks the remote even after a recorded absence, then, in the commit lane,
+checks for cancellation before recording another intent with the same operation ID. A run is not approval of a held
+merge. Recovery and a thrown `apply` use the provider's `reconcile`:
 
 - `applied` is recorded;
 - `absent` is applied again (or, after a throw, fails the Work);
@@ -125,6 +130,11 @@ A Worker attempt is not an external effect; external effects are never re-run bl
 [src/kinds.ts](src/kinds.ts): `task@1` (`instructions`, optional `base`, optional `context`: Artifacts the Worker
 reads as data, also listed as the task's inputs, optional `item`: an Item of the repository (the Host's store); i-13: the Task of an Item also carries, in `context` and by one line each in its instructions, the results of the Items it names directly in `after` that a succeeded Work on a Workflow with no effect step finished) and
 `git-tree@1` (`repository`, `commit`, `tree`, `parent`), registered by this row.
+
+For an unattended Pass, `status.items` returns the stored Item's `selection` (Artifact ID, Workflow and file paths).
+Pass its `artifact` as `expectedItemArtifact` to both `task.new` and `work.submit`. The Host checks the confirmed version
+before creating a Batch branch and rechecks it against the Task and current row in the commit lane before admission.
+An interactive caller may omit it ([ADR-0049, decision 6c](../../docs/decisions/ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md)).
 
 [src/operator-records.ts](src/operator-records.ts): the operator's records: `intent@1` (`title`, Markdown `body`, optional `supersedes`: a stored `intent@1`), what the operator settled with a
 caller session, stored before Items carry it out; `escaped-defect@1` and its withdrawal (`escaped-defect-withdrawal@1`); `confirmation@1`;

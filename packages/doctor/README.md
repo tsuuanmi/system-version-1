@@ -51,7 +51,8 @@ The row has no configuration (a config that is not an object is refused at activ
 
 The report fails closed when a required row is not mounted or the probe fails. The probe is not run (`not probed:
 storage rows are not mounted`) when a `storage*` required row is not mounted; otherwise it reports
-`storage services unavailable`, `backend not registered: ...`, or `read back a different record`. `checkStore` throws
+`storage services unavailable`, `backend not registered: ...`, or `read back a different record`. A failed probe-row deletion or domain close also fails the
+probe and is reported alongside any read error. `checkStore` throws
 when the `work` or `artifacts` service is not available. Whether a Host answers on the socket is reported, never a
 failure of the doctor.
 

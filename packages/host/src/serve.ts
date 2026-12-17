@@ -45,12 +45,12 @@ export interface ServingHost {
   stop(): Promise<void>
 }
 
-/** The table of the services this Host has: a service whose row is not mounted leaves out its operations, which answer as unknown methods. */
+// The transport holds the table for the life of the Host. Test the optional service at dispatch, not at boot.
 function servedOperations(services: Services) {
-  const table: Record<string, unknown> = operations(services)
-  return Object.fromEntries(Object.entries(table).filter(([name]) => services.credentials !== undefined || !name.startsWith('credentials.'))) as ReturnType<
-    typeof operations
-  >
+  const table = operations(services)
+  const credentialsMounted = () => services.credentials !== undefined
+  for (const [name, method] of Object.entries(table)) if (name.startsWith('credentials.')) method.available = credentialsMounted
+  return table
 }
 
 export async function serveHost(options: ServeHostOptions): Promise<ServingHost> {

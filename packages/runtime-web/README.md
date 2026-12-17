@@ -164,7 +164,8 @@ person can remove it; `worker.ts` surfaces the same reason while `gone` stays fa
   sign-in ends a kept Chrome first; one that died is replaced at the next tab. A cancel
   closes only its tab. A Chrome that dies fails its tabs, and the next attempt starts a new one.
 - A sign-in (`system workers login`) takes the whole browser. It is refused while attempts run, and the Worker offers
-  nothing while it runs.
+  nothing while it runs. Unloading the row cancels a pending reservation; a sign-in already holding the profile
+  keeps it until it finishes, even across a reload.
 - Measured on 2026-12-06 on the fake Site: three attempts at once on one Account took 14.3 s against 7.0 s for one.
   Composing took about 3.3 s each and is serialized; the waits overlap. The gain is the wait for the answer, which is
   the long part on a real Site.

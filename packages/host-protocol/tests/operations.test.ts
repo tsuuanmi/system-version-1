@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { Artifacts } from '@system/artifacts/contract'
-import { TASK_KIND, taskSchema } from '@system/work'
+import { TASK_KIND, taskSchema, type Admission, type Host } from '@system/work'
 import { fixture, workflowFile, type Fixture } from '../../testing/support/fixture.ts'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
@@ -176,6 +176,49 @@ const terminal = async (client: Client, workId: string) => {
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
 }
+
+test('status.items accepts old replies; task.new and both forms of work.submit carry the selected Item version', async () => {
+  const expectedItemArtifact = `sha256:${'a'.repeat(64)}`
+  const selection = { artifact: expectedItemArtifact, workflow: 'develop', paths: ['src/index.ts'] }
+  const item = { id: 'i-1', title: 'one', state: 'todo', line: '[ ] i-1 one' }
+  const f = fixture()
+  const svc = services(f, memoryArtifacts({ ...TASK_KIND, content: taskSchema }).artifacts)
+  const task = input(f)
+  svc.newTask = async (...args) => {
+    assert.deepEqual(args, ['do it', '/r', undefined, [], agent, item.id, 'dev', expectedItemArtifact])
+    return { task }
+  }
+  const rows = operations(svc)
+  const status = rows['status.items'].result!
+  status.parse({ items: [item], notes: [] })
+  status.parse({ items: [{ ...item, selection }], notes: [], source: 'store' })
+  assert.ok(!status.safeParse({ items: [{ ...item, selection: { ...selection, artifact: 'bad' } }], notes: [] }).success)
+  const admissions: Admission[] = []
+  const host = {
+    gate: {
+      async checkTask(id: string, repository: string, force: boolean) {
+        assert.deepEqual([id, repository, force], [item.id, '/r', false])
+      },
+    },
+    async submit(admission: Admission) {
+      admissions.push(admission)
+    },
+  } as unknown as Host
+  const params = { instructions: 'do it', repository: '/r', item: item.id, against: 'dev', expectedItemArtifact, force: true }
+  const created = await rows['task.new'].handler(host, params, agent)
+  for (const how of [{ workflow }, { capabilities: ['repo.write'] }]) {
+    await rows['work.submit'].handler(host, { ...how, input: created.task, expectedItemArtifact, force: true, run: false }, agent)
+  }
+  const pinned = { caller: agent, input: task, expectedItemArtifact, force: false }
+  assert.partialDeepStrictEqual(admissions, [pinned, pinned])
+  await rows['work.submit'].handler(host, { workflow, input: task, force: true, run: false }, agent)
+  assert.equal(admissions[2]!.force, true)
+  assert.ok(!('expectedItemArtifact' in admissions[2]!))
+  assert.ok(!rows['task.new'].params.safeParse({ ...params, expectedItemArtifact: 'bad' }).success)
+  assert.ok(!rows['task.new'].params.safeParse({ ...params, item: undefined }).success)
+  assert.ok(!rows['work.submit'].params.safeParse({ workflow, expectedItemArtifact }).success)
+  assert.ok(!rows['work.submit'].params.safeParse({ workflow, input: task, expectedItemArtifact: 'bad' }).success)
+})
 
 test('every method of the table round-trips over the socket', async () => {
   // ADR-0049 N+1: the Host reads Items only from its store; the repositories below are migrated into it.
