@@ -137,27 +137,27 @@ test('plan.yaml compiles to a read-only Worker step writing items, verified by p
 test("the bundled Workflows directory holds exactly the canonical Workflow files, and no subdirectory but the reader's own and the prompts", () => {
   const dir = join(repo, 'packages', 'workflows')
   const entries = readdirSync(dir, { withFileTypes: true })
-  assert.deepEqual(
-    entries
-      .filter((e) => e.name.endsWith('.yaml'))
-      .map((e) => e.name)
-      .sort(),
-    [
-      'brainstorm.yaml',
-      'canary.yaml',
-      'develop.yaml',
-      'integrate.yaml',
-      'investigate.yaml',
-      'maintain.yaml',
-      'merge.yaml',
-      'plan.yaml',
-      'research-lanes.yaml',
-      'research.yaml',
-      'review.yaml',
-      'synthesise.yaml',
-      'verify.yaml',
-    ],
-  )
+  const files = entries
+    .filter((e) => e.name.endsWith('.yaml'))
+    .map((e) => e.name)
+    .sort()
+  // Callers select the file by bare name; admission pins the YAML's id.
+  for (const file of files) assert.equal(file, `${parseWorkflow(fixture(file)).id}.yaml`, file)
+  assert.deepEqual(files, [
+    'brainstorm.yaml',
+    'canary.yaml',
+    'develop.yaml',
+    'integrate.yaml',
+    'investigate.yaml',
+    'maintain.yaml',
+    'merge.yaml',
+    'plan.yaml',
+    'research-lanes.yaml',
+    'research.yaml',
+    'review.yaml',
+    'synthesise.yaml',
+    'verify.yaml',
+  ])
   assert.deepEqual(
     entries
       .filter((e) => e.isDirectory())

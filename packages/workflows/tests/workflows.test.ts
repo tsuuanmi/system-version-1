@@ -73,13 +73,17 @@ test('prompts/implement.md tells the Worker to end `blocked`, changing no test, 
   assert.match(text, /durable \(output contract\), not scaffolding/)
 })
 
-test('plan.yaml proposes Item YAML only: Anchors, entry or entryNone, and no STATUS.md line grammar (i-28)', async () => {
+test('plan.yaml v5 uses the caller-provided schema and current entryTests, and only proposes Item YAML', async () => {
   const { readFileSync } = await import('node:fs')
   const text = readFileSync(join(bundledWorkflowsDir(), 'plan.yaml'), 'utf8').replace(/\s+/g, ' ')
   assert.match(text, /`anchors` \(list of `\{path, excerpt\}`, verbatim excerpts/)
-  assert.match(text, /`entry` \(a test under the entryTests of `.system\/repository.yaml`\) or `entryNone`/)
+  assert.match(text, /read the item@1 JSON Schema from the context Artifact/i)
+  assert.match(text, /current `entryTests` from the Task instructions/i)
+  assert.match(text, /`entry` \(the operation under test;[^)]*\) or `entryNone`/)
   assert.match(text, /YAML stream/)
-  assert.doesNotMatch(text, /STATUS\.md|- \[ \]/)
+  assert.match(text, /Do not change any file/)
+  assert.match(text, /version: 5 steps:/)
+  assert.doesNotMatch(text, /\.system\/(item\.schema\.json|repository\.yaml)|STATUS\.md|- \[ \]/)
 })
 
 test('citepin: research.yaml pins citations-v9 (partialhold); research-lanes.yaml (each citation step) and synthesise.yaml pin citations-v8 until a held partial answer has been seen on the Host', async () => {
