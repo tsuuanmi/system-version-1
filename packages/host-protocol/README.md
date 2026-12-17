@@ -115,6 +115,12 @@ params schema, summary, `authority`, `read` flag and `destructive` flag (the MCP
 `system schema` prints the table). Agents see the `caller`
 rows as the `system mcp` tool descriptions; people see it in `system <command> --help`.
 
+**`repo.*` (ADR-0052).** `repo.import` (operator) stores a repository's `.system/repository.yaml` and `.system/checks.yaml` at the fetched tip
+as its first `repo-config@1` version, approved by the importing human. `repo.add` drafts a config from the repository's CI workflows and stores
+nothing; `repo.config.show` and `repo.config.set` (`{ repository, config, base }`, compare-and-set as `item.update`) read and write the versions. A
+version that changes `checks`, `gates` or `afterInstall` of the approved one waits for `repo.config.approve` (operator, a human at a terminal, never
+through MCP); `status` notes a version that waits. Nothing reads the stored config yet.
+
 **`item.new` and `item.update`.** Both return `{ path, yaml, id, warnings, artifact? }`; `item.new` gives the Item `i-<n>` when `id`
 is left out. For a repository migrated to the Host's store (`items.migrate`, an operator operation; ADR-0049) they store an
 `item@1` Artifact and the Item's row and write nothing into the checkout (`artifact` is the version stored; `item.update` takes

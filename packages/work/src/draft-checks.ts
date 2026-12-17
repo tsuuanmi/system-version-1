@@ -3,9 +3,9 @@
  * translated; every other step is listed with the reason. The draft is text for a human to review, never a file System writes.
  */
 import { parse, stringify } from 'yaml'
-import { CHECKS_FILE, parseChecksFile } from '@system/work/contract'
+import { CHECKS_FILE, parseChecksFile } from './checks-file.ts'
 
-interface WorkflowFile {
+export interface WorkflowFile {
   name: string
   text: string
 }

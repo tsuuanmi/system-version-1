@@ -81,6 +81,8 @@ export {
   type CheckSpec,
   type ParsedChecksFile,
 } from './checks-file.ts'
+export { draftChecks, type DraftChecks, type WorkflowFile } from './draft-checks.ts'
+export { REPO_CONFIG_KIND, repoConfigSchema, repoConfigInputSchema, type RepoConfigFile, type RepoConfigInput } from './repo-config.ts'
 export { readStatus } from './gate.ts'
 export { factsOf, type WorkFacts, type WorkUsage, type ItemRef } from './facts.ts'
 export { itemLines, itemStates, type ItemState, readyCount, countedFailedWorks, workStatus, whoHas } from './status.ts'

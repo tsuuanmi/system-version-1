@@ -6,8 +6,7 @@
  */
 import { existsSync, realpathSync } from 'node:fs'
 import { resolve as resolvePath } from 'node:path'
-import { gitSync, readAtSync } from '@system/git'
-import { REPOSITORY_FILE, parseRepositoryConfig } from './repository.ts'
+import { gitSync } from '@system/git'
 import { DEFAULTS } from './branch-names.ts'
 
 /** The identity of the repository whose top directory is `top`, with `remote` as the remote to read the URL of. */
@@ -24,7 +23,7 @@ export function identityOf(top: string, remote: string): string {
 const known = new Map<string, string>()
 
 /**
- * The key two repository paths match by: the identity of the repository at `path` (its remote per `.system/repository.yaml` at HEAD), or the
+ * The key two repository paths match by: the identity of the repository at `path` (the URL of `origin`, else its git common directory; ADR-0052 decision 2: no file is read), or the
  * path itself when it does not exist or is not a repository. Remembered per process for a path that was a repository.
  */
 export function repositoryKey(path: string | undefined): string {
@@ -33,8 +32,7 @@ export function repositoryKey(path: string | undefined): string {
   if (cached !== undefined) return cached
   if (!existsSync(path)) return `path:${path}`
   try {
-    const text = readAtSync(path, 'HEAD', REPOSITORY_FILE)
-    const key = `id:${identityOf(path, text === undefined ? DEFAULTS.remote : parseRepositoryConfig(text).remote)}`
+    const key = `id:${identityOf(path, DEFAULTS.remote)}`
     known.set(path, key)
     return key
   } catch {

@@ -66,7 +66,6 @@ secrets, a `${{ }}` expression, or `if`, `env`, `working-directory` or `shell`.
 |---|---|
 | [`src/bootstrap.ts`](src/bootstrap.ts) | `bootstrapCheck` (Item bs-2): the checks over a repository's git; `formatBootstrap`; `bootstrapMain`, the commander program of `bootstrap check` and `bootstrap plan`. The one thing it runs is the repository's `docs.py check` in a temporary worktree of `dev` |
 | [`src/bootstrap-plan.ts`](src/bootstrap-plan.ts) | `bootstrapPlan` (Item bs-3): reuses `bootstrapCheck` and `scripts/bootstrap_docs.py --plan` of the running release; runs nothing else of the target |
-| [`src/draft-checks.ts`](src/draft-checks.ts) | `draftChecks`: a draft `.system/checks.yaml` from GitHub Actions workflows; only a plain `run:` step is translated |
 | [`src/index.ts`](src/index.ts) | Re-exports `bootstrap.ts` only; `bootstrap-plan.ts` is loaded when `plan` runs |
 
 ### Tests

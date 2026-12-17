@@ -18,13 +18,28 @@ import { putVerdict } from './verification.ts'
 import { CONVERSATION_KIND, conversationSchema } from './conversation.ts'
 import { changedTests } from './changed-tests.ts'
 import { exists, remoteRef } from './refs.ts'
-import { identityOf, sameRepository } from './repo-identity.ts'
-import { git, readAt, resolve } from '@system/git'
+import { identityOf, repositoryKey, sameRepository } from './repo-identity.ts'
+import { git, listTree, readAt, readManyAt, resolve, toplevel } from '@system/git'
 import { ensureOriginBranch, fetchOrigin, freshBranch, milestoneItems, snapshot } from './git.ts'
 import { batchPattern, parseRepositoryConfig } from './repository.ts'
 import { repoRef } from './refs.ts'
 import { OperatorRecords, recordKind, registerRecordKinds } from './operator-records.ts'
 import { hasItemsDirAt, readStatus, readTipItemFiles, type ClaimTable, type GateOptions } from './gate.ts'
+import { REPOSITORY_FILE } from './repository.ts'
+import { CHECKS_FILE } from './checks-file.ts'
+import { draftChecks } from './draft-checks.ts'
+import {
+  REPO_CONFIG_KIND,
+  RepoConfigStore,
+  configOfFiles,
+  repoConfigRowSchema,
+  repoConfigSchema,
+  type RepoConfigFile,
+  type RepoConfigInput,
+  type RepoConfigTable,
+  type RepoConfigView,
+} from './repo-config.ts'
+import { isDeepStrictEqual } from 'node:util'
 import { ItemStore, itemsRowSchema, type ItemVersion, type ItemsTable } from './item-store.ts'
 import { AnchorError, WorkError } from './errors.ts'
 import { doneWhenFileTests, itemFileAnchorProblems } from './anchors.ts'
@@ -114,6 +129,8 @@ export const workDomain = defineDomain({
     commands: domainTable(readStored(commandSchema)),
     // ADR-0049: the Items of the Host's store, and one migration marker per repository (item-store.ts)
     items: domainTable(readStored(itemsRowSchema)),
+    // ADR-0052: a repository's checks and settings, one `repo-config@1` row per repository (repo-config.ts)
+    repo_config: domainTable(readStored(repoConfigRowSchema)),
   },
 })
 
@@ -225,6 +242,7 @@ interface HostStorage {
   itemIds: ItemIdsTable
   commands: CommandsTable
   items: ItemsTable
+  repoConfig?: RepoConfigTable
   specs: SpecStore
 }
 
@@ -237,6 +255,8 @@ export class WorkService {
   private readonly config: Config
   /** The Items of the Host's store (ADR-0049); absent in a service built without storage. */
   private readonly items: ItemStore | undefined
+  /** The repositories' configs of the Host's store (ADR-0052); absent in a service built without storage. */
+  private readonly repoConfigs: RepoConfigStore | undefined
   /** The operator's records (Intents, Escaped defects, confirmations, release approvals). */
   readonly operatorRecords: OperatorRecords
 
@@ -251,6 +271,7 @@ export class WorkService {
     this.storage = storage
     this.config = config
     this.items = storage?.items ? new ItemStore(storage.items, artifacts) : undefined
+    this.repoConfigs = storage?.repoConfig ? new RepoConfigStore(storage.repoConfig, artifacts) : undefined
     this.operatorRecords = new OperatorRecords(artifacts)
   }
 
@@ -265,7 +286,7 @@ export class WorkService {
     options: { releaseHolds?: GateOptions['releaseHolds']; cpuPressure?: PressureReader; logger?: HostOptions['logger'] } = {},
   ): Promise<Host> {
     // the Host reads Items through the store, not through its table
-    const { items: _table, ...storage } = this.storage
+    const { items: _table, repoConfig: _config, ...storage } = this.storage
     return Host.start({
       home,
       capabilities: this.capabilities,
@@ -389,6 +410,105 @@ export class WorkService {
     const key = identityOf(status.repository, (await repoRef(status.repository)).config.remote)
     const done = await lane(`items.migrate ${key}`, () => this.items!.migrate(key, read.itemFiles, status.commit, { type: 'operator', ref: caller.operatorId }))
     return { repository: status.repository, ...done }
+  }
+
+  /** The store of repository configs, or why this Host has none. */
+  private configStore(): RepoConfigStore {
+    if (!this.repoConfigs) throw new WorkError('this Host has no repository config store')
+    return this.repoConfigs
+  }
+
+  /** The row key of the repository that contains `repository` (`repositoryKey`: its `origin` URL, else its git common directory). */
+  private async configKey(repository: string): Promise<{ top: string; key: string }> {
+    const top = await toplevel(repository)
+    return { top, key: repositoryKey(top) }
+  }
+
+  /**
+   * `repo.import` (ADR-0052 decision 9): store the repository's `.system/repository.yaml` and `.system/checks.yaml` at the fetched integration tip as the
+   * first `repo-config@1` version, approved by the importing human, and write the row last. A repository that has a row is left as it is when its files
+   * say what the store says, and refused when they differ: the files are ignored from the first import on.
+   */
+  async repoImport(
+    repository: string,
+    caller: Caller,
+    lane: Lane = noLane,
+  ): Promise<{ repository: string; artifact: string; commit: string; already: boolean }> {
+    const store = this.configStore()
+    const status = await readStatus(repository, { fetchAfterMs: 0 })
+    const [repositoryText, checksText] = await readManyAt(status.repository, status.commit, [REPOSITORY_FILE, CHECKS_FILE])
+    const config = configOfFiles(repositoryText, checksText)
+    const { key } = await this.configKey(status.repository)
+    return lane(`repo.import ${key}`, async () => {
+      const row = store.row(key)
+      if (row) {
+        if (!isDeepStrictEqual(store.read(key)?.config, config))
+          throw new WorkError(
+            `${status.repository} has a config in the store (${row.artifact}) that its files at ${status.commit.slice(0, 12)} differ from; the files are ignored, repo.config.set changes the store`,
+          )
+        return { repository: status.repository, artifact: row.artifact, commit: status.commit, already: true }
+      }
+      const done = await store.store(key, config, { type: 'operator', ref: caller.operatorId }, { approve: true })
+      return { repository: status.repository, artifact: done.artifact, commit: status.commit, already: false }
+    })
+  }
+
+  /** `repo.add` (ADR-0052 decision 7): the config drafted from the repository's CI workflows at its integration tip, as `bootstrap plan` drafts a checks file; stores nothing. */
+  async repoDraft(repository: string): Promise<{ repository: string; exists: boolean; draft?: string; config?: RepoConfigFile; notes: string[] }> {
+    const status = await readStatus(repository, { fetchAfterMs: 0 })
+    const { key } = await this.configKey(status.repository)
+    const paths = (await listTree(status.repository, status.commit))
+      .filter((f) => f.type === 'blob' && /^\.github\/workflows\/[^/]+\.ya?ml$/.test(f.path))
+      .map((f) => f.path)
+    const texts = await readManyAt(status.repository, status.commit, paths)
+    const drafted = draftChecks(paths.map((path, i) => ({ name: path.slice('.github/workflows/'.length), text: texts[i] ?? '' })))
+    const notes = [...(drafted.note ? [drafted.note] : []), ...drafted.setup, ...drafted.notTranslated]
+    const exists = this.configStore().row(key) !== undefined
+    if (drafted.draft === undefined) return { repository: status.repository, exists, notes }
+    const config = repoConfigSchema.parse(parseYaml(drafted.draft))
+    return { repository: status.repository, exists, draft: stringifyYaml(config), config, notes }
+  }
+
+  /** `repo.config.show`: the current version of a repository's config, whether it waits for Approval, and how many versions there are. */
+  async repoShow(repository: string): Promise<RepoConfigView & { repository: string }> {
+    const { top, key } = await this.configKey(repository)
+    const view = this.configStore().read(key)
+    if (!view) throw new WorkError(`${top} has no config in the store (system repo import, system repo add)`)
+    return { repository: top, ...view }
+  }
+
+  /** `repo.config.set`: a new version (compare-and-set on `base`, as `item.update`); one that changes `checks`, `gates` or `afterInstall` waits for `repo.config.approve`. */
+  async repoSet(
+    repository: string,
+    input: RepoConfigInput,
+    caller: Caller,
+    options: { lane?: Lane; base?: string } = {},
+  ): Promise<{ repository: string; artifact: string; approved: boolean; changed: boolean }> {
+    const store = this.configStore()
+    const config = repoConfigSchema.parse(input)
+    const { top, key } = await this.configKey(repository)
+    const lane = options.lane ?? noLane
+    return lane(`repo.config ${key}`, async () => ({
+      repository: top,
+      ...(await store.store(key, config, { type: 'operator', ref: caller.operatorId }, { base: options.base })),
+    }))
+  }
+
+  /** `repo.config.approve`: the operator approves the current version `artifact`. */
+  async repoApprove(repository: string, artifact: string, lane: Lane = noLane): Promise<{ repository: string; artifact: string; already: boolean }> {
+    const { top, key } = await this.configKey(repository)
+    return lane(`repo.config ${key}`, async () => ({ repository: top, ...(await this.configStore().approve(key, artifact)) }))
+  }
+
+  /** The note `status` shows for a config version that waits for Approval; absent when none does (or the Host has no config store). */
+  async repoConfigNote(repository: string): Promise<string | undefined> {
+    if (!this.repoConfigs) return undefined
+    const { key } = await this.configKey(repository)
+    const waiting = this.repoConfigs.pending(key)
+    return (
+      waiting &&
+      `the config version ${waiting} is waiting for approval (system approve --config ${repository}); its checks, gates and afterInstall take effect then`
+    )
   }
 
   /** `items.show`: an Item's current YAML, from the store for a migrated repository, else from the tip. */
@@ -742,6 +862,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const dispose = [
     artifacts.registerKind({ ...TASK_KIND, content: taskSchema }),
     artifacts.registerKind({ ...ITEM_KIND, content: itemSchema }),
+    artifacts.registerKind({ ...REPO_CONFIG_KIND, content: repoConfigSchema }),
     ...registerRecordKinds(artifacts),
     artifacts.registerKind({ ...GIT_TREE_KIND, content: gitTreeSchema }),
     artifacts.registerKind({ ...VERDICT_KIND, content: verdictSchema }),
@@ -753,6 +874,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const itemIds = readable(domain.table('item_ids') as never) as unknown as ItemIdsTable
   const commands = readable(domain.table('commands') as never) as unknown as CommandsTable
   const items = readable(domain.table('items') as never) as unknown as ItemsTable
+  const repoConfig = readable(domain.table('repo_config') as never) as unknown as RepoConfigTable
   const specs = specStore(artifacts, dispose)
   ctx.effect(
     () => () => {
@@ -761,5 +883,5 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     'work kinds',
   )
   ctx.provide('capabilities', capabilities)
-  ctx.provide('work', new WorkService(capabilities, artifacts, { table, claims, itemIds, commands, items, specs }, config))
+  ctx.provide('work', new WorkService(capabilities, artifacts, { table, claims, itemIds, commands, items, repoConfig, specs }, config))
 }
