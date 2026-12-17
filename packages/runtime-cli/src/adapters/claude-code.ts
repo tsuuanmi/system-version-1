@@ -210,7 +210,8 @@ function progress(): (stdout: string) => Progress {
           tokens: n(u.input_tokens) + n(u.cache_creation_input_tokens) + n(u.output_tokens),
           input: n(u.input_tokens) + n(u.cache_creation_input_tokens) + n(u.cache_read_input_tokens),
         })
-        for (const part of event.message.content ?? []) if (part?.type === 'tool_use' && typeof part.name === 'string') lastTool = part.name
+        if (!Array.isArray(event.message.content)) continue
+        for (const part of event.message.content) if (part?.type === 'tool_use' && typeof part.name === 'string') lastTool = part.name
       }
     }
     consumed = Math.max(consumed, end)

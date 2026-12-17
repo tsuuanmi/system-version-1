@@ -34,8 +34,8 @@ let bareOf = ''
 let server: Server
 /** How long the fake API takes to answer each request. */
 let delayMs = 0
-/** When set, the fake answers the GraphQL mutation HTTP 200 with this `errors` body and changes nothing. */
-let graphqlErrors: unknown[] | undefined
+/** When set, the fake returns this HTTP 200 response without changing the draft. */
+let graphqlReply: unknown
 
 before(async () => {
   server = createServer((req, res) => {
@@ -78,7 +78,7 @@ before(async () => {
           return send(201, view(pull))
         }
         if (req.method === 'POST' && url.pathname === '/graphql') {
-          if (graphqlErrors) return send(200, { data: null, errors: graphqlErrors })
+          if (graphqlReply !== undefined) return send(200, graphqlReply)
           const { variables } = JSON.parse(body) as { variables: { id: string } }
           const pull = pulls.find((p) => p.node_id === variables.id)!
           pull.draft = false
@@ -279,21 +279,26 @@ test('ready: true needs approval, then marks the draft ready; other parameters a
   assert.doesNotThrow(() => publisher.validate('git.publish', { ready: false }))
 })
 
-test('ready: a mutation the forge refuses with HTTP 200 and errors fails the apply and is not reported ready', async () => {
+test('ready: a mutation must confirm the draft is ready even on HTTP 200', async () => {
   fresh()
   const artifacts = store()
   const { work } = setup()
   const publisher = githubPublisher(artifacts, { token: async () => undefined }, config())
   const i = intent(await subjectOf(artifacts, work), { ready: true })
-  graphqlErrors = [{ message: 'Pull request is not ready: ' + 'x'.repeat(400) }, { message: 'second' }]
+  graphqlReply = { data: null, errors: [{ message: 'Pull request is not ready: ' + 'x'.repeat(400) }, { message: 'second' }] }
   try {
     await assert.rejects(
       () => publisher.apply(i),
       (e: Error) =>
         e.constructor.name === 'GitHubError' && e.message.includes('Pull request is not ready') && !e.message.includes('second') && e.message.length < 400,
     )
+    for (const data of [{ markPullRequestReadyForReview: { pullRequest: { isDraft: true } } }, null]) {
+      graphqlReply = { data }
+      await assert.rejects(() => publisher.apply(i), /did not confirm pull request #1 is ready/)
+      assert.equal((await publisher.reconcile(i)).state, 'absent')
+    }
   } finally {
-    graphqlErrors = undefined
+    graphqlReply = undefined
   }
   assert.equal(pulls[0]!.draft, true)
 })

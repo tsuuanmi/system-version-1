@@ -164,7 +164,8 @@ export async function captureTree(repository: string, worktree: string, base: st
   try {
     const index = { GIT_INDEX_FILE: join(scratch, 'index') }
     const inside = (args: string[]) => git(worktree, args, index)
-    await inside(['read-tree', base])
+    // Seed tracked paths from the attempt's commits: a later ignore rule must not hide a newly committed file.
+    await inside(['read-tree', 'HEAD'])
     await inside(['add', '--all', '--', '.'])
     const tree = (await inside(['write-tree'])).trim()
     const baseTree = (await git(repository, ['rev-parse', `${base}^{tree}`])).trim()

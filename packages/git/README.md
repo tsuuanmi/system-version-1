@@ -69,8 +69,9 @@ Reads that tell "absent" from a failure by git's own exit status, never by messa
 ### Worktrees and capture
 
 - `addWorktree` checks a commit out, detached, into a new worktree, locked (`git worktree add --detach --lock`): a `git worktree prune` run where the worktree's directory is not visible would otherwise drop its registration, and git never prunes a locked worktree. `removeWorktree` removes the worktree and its registration, locked or not and its directory present or not, and never runs a repository-wide `git worktree prune`: from a Sandbox that hides other worktrees, that would drop theirs. Cleanup is best-effort and never falls back to deleting an unregistered directory.
-- `captureTree` records everything in a worktree (ignored files excepted) as one commit on a base;
-  an unchanged worktree is the base itself, unless the attempt committed `Docs-Unchanged:` trailers, which a new commit
+- `captureTree` records a worktree as one commit on a base. Files tracked at the worktree's HEAD stay tracked
+  even if an ignore rule matches them; ignored untracked files are excluded.
+  An unchanged worktree is the base itself, unless the attempt committed `Docs-Unchanged:` trailers, which a new commit
   of the same tree keeps. A worktree with `MERGE_HEAD` (`git merge --no-commit --no-ff`, the integration Work of a Batch branch)
   is recorded as a merge commit, its second parent the commit `MERGE_HEAD` names, so the branch's commits are ancestors of it.
   A branch or tag named `MERGE_HEAD` does not itself put a worktree into a merge.

@@ -179,6 +179,9 @@ test('Claude Code progress is read as the stream grows: turns are messages, toke
   assert.deepEqual(read(stdout), { turns: 1, lastTool: 'Bash', tokens: 18, inputTokens: 115 })
   stdout += `${half.slice(20)}\n${assistant('m3', undefined, 1)}\nnot json\n`
   assert.deepEqual(read(stdout), { turns: 3, lastTool: 'Read', tokens: 18 + 19 + 16, inputTokens: 3 * 115 })
+  // A malformed content field cannot interrupt progress or hide the input count used for the budget.
+  stdout += `${line({ type: 'assistant', message: { id: 'm4', content: {}, usage: { input_tokens: 7 } } })}\n`
+  assert.deepEqual(read(stdout), { turns: 4, lastTool: 'Read', tokens: 18 + 19 + 16 + 7, inputTokens: 3 * 115 + 7 })
 })
 
 test('Codex progress counts completed turns and their tokens', () => {

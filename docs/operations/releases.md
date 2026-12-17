@@ -62,7 +62,9 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   `cancelled`, `held`, a missing Work ID or an unreadable Work fails closed; a
   still-running Work is followed while its record keeps changing, and given up on
   after `--wait` without a new event), not by the `work submit`
-  client's exit status. A failed build or check leaves `current` where it was. With a
+  client's exit status. For either check, a failed, cancelled or held Work is
+  reported with its terminal status and the reason recorded on that state, if any.
+  A failed build or release check leaves `current` where it was. With a
   `current`, the commit is checked as a change from the release that runs now,
   so `paths` selects the checks by the files that differ between the two
   releases; the first install checks the whole commit. When the release that runs now knows the

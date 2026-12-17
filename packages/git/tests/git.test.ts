@@ -81,6 +81,26 @@ test('a worktree is added, captured as an exact commit, and removed', async () =
   }
 })
 
+test('capture keeps files committed by the attempt even when a later ignore rule matches them', async () => {
+  const r = makeRepo({ files: { 'a.txt': 'base' } })
+  try {
+    const base = r.git('rev-parse', 'HEAD')
+    const wt = join(r.root, 'wt')
+    await addWorktree(r.dir, wt, base)
+    writeFileSync(join(wt, 'fixture.log'), 'expected')
+    sh(wt, 'add', 'fixture.log')
+    sh(wt, 'commit', '-qm', 'track fixture')
+    writeFileSync(join(wt, '.gitignore'), '*.log\n')
+    writeFileSync(join(wt, 'scratch.log'), 'ignored')
+    const captured = await captureTree(r.dir, wt, base, 'capture')
+    assert.equal(await readAt(r.dir, captured.commit, 'fixture.log'), 'expected')
+    assert.equal(await readAt(r.dir, captured.commit, 'scratch.log'), undefined)
+    assert.equal(await readAt(r.dir, captured.commit, '.gitignore'), '*.log\n')
+  } finally {
+    r.cleanup()
+  }
+})
+
 test('a worktree survives a `git worktree prune` run where its directory is hidden (a Sandbox), and is still captured and removed', async () => {
   const { dir, base } = repo()
   const wt = join(dir, '..', `wt-hidden-${Date.now()}`)

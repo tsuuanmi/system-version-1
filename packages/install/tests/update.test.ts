@@ -806,14 +806,14 @@ test('release check: work submit exiting 0 for a failed/cancelled/held Work fail
       }
       if (args[0] === 'work' && args[1] === 'show' && args[2] === 'work:checked') {
         m.ran.push(args.join(' '))
-        return { status: 0, stdout: JSON.stringify({ state: { status } }) }
+        return { status: 0, stdout: JSON.stringify({ state: { status, reason: 'release check stopped' } }) }
       }
       return run(command, args, cwd)
     }
     assert.equal(await update(m.deps), 1, status)
     assert.equal(m.links.get('/i/current'), `releases/${OLD}`, status)
     assert.ok(
-      m.log.some((line) => line.includes('failed (work:checked')),
+      m.log.some((line) => line.includes(`failed (work:checked: ${status}: release check stopped`)),
       status,
     )
   }
@@ -872,14 +872,14 @@ test('install check: work submit exiting 0 for a failed/cancelled/held Work swit
     m.deps.run = async (command: string, args: string[], cwd?: string) => {
       if (args[1] === 'work' && args[2] === 'submit') return { status: 0, stdout: 'work:installed\n' }
       if (args[1] === 'work' && args[2] === 'show' && args[3] === 'work:installed')
-        return { status: 0, stdout: JSON.stringify({ state: { status, reason: `ended ${status}` } }) }
+        return { status: 0, stdout: JSON.stringify({ state: { status }, events: [{ type: 'verified', reason: 'earlier step passed' }] }) }
       return run(command, args, cwd)
     }
     assert.equal(await update(m.deps), 1, status)
     assert.equal(m.links.get('/i/current'), `releases/${OLD}`, status)
     assert.equal(pendingIn(m.written), false, status)
     assert.ok(
-      m.log.some((line) => line.includes('work:installed') && line.includes('switched back')),
+      m.log.some((line) => line.includes(`(work:installed): ${status}; switched back`)),
       status,
     )
   }

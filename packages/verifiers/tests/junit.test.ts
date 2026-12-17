@@ -68,6 +68,13 @@ test('several failures give the count and the first in document order', () => {
   assert.deepEqual(failingTests(xml), { count: 2, first: { file: '/a', test: 'one', message: '1' } })
 })
 
+test('multiple assertions in one testcase count once, but a second testcase with the same name counts separately', () => {
+  const xml = wrap(
+    `<testcase name="one" file="/a"><failure message="1"/><failure message="2"/></testcase><testcase name="one" file="/a"><failure message="3"/></testcase>`,
+  )
+  assert.deepEqual(failingTests(xml), { count: 2, first: { file: '/a', test: 'one', message: '1' } })
+})
+
 test('no failure, a DOCTYPE, a custom entity, a second root, a tag mismatch and a truncated file are undefined', () => {
   const bad = `<testcase name="t" file="/f"><failure message="m"/></testcase>`
   const cases: string[] = [

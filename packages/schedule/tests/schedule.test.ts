@@ -60,6 +60,8 @@ test('a work Schedule keeps workflow, repository, questions in order and every a
     [base + 'task: x\n', /unknown key task/],
     ['kind: work\nquestions: [q]\nat: daily\n', /workflow/],
     ['kind: work\nworkflow: ""\nquestions: [q]\nat: daily\n', /workflow/],
+    [base.replace('workflow: w', 'workflow: research.yaml'), /workflow/],
+    [base.replace('workflow: w', 'workflow: workflows/research'), /workflow/],
     ['kind: work\nworkflow: w\nat: daily\n', /questions/],
     ['kind: work\nworkflow: w\nquestions: []\nat: daily\n', /questions/],
     ['kind: work\nworkflow: w\nquestions: [1]\nat: daily\n', /questions/],

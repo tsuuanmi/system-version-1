@@ -109,7 +109,7 @@ const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'held'])
 /**
  * Wait for `workId` by polling `work show` until it reaches a terminal state (`succeeded`, `failed`, `cancelled`, `held`)
  * or its record has not changed for `waitMs`: a Work that keeps adding events is progressing and is waited for, however long it
- * takes (AGENTS.md, "No petty failures"). Fails closed (no terminal status, with `error`) when the Work cannot be read or goes quiet.
+ * takes (AGENTS.md, "No petty failures"). Fails closed (no terminal status, with `reason`) when the Work cannot be read or goes quiet.
  */
 async function waitForWork({ show, workId, sleep, now, waitMs }) {
   let until = now() + waitMs
@@ -117,20 +117,22 @@ async function waitForWork({ show, workId, sleep, now, waitMs }) {
   for (;;) {
     const shown = await show()
     if (shown.status !== 0) {
-      return { status: undefined, stdout: shown.stdout, error: `cannot read ${workId}: status ${shown.status}` }
+      return { status: undefined, reason: `cannot read ${workId}: status ${shown.status}` }
     }
     let record
     try {
       record = JSON.parse(shown.stdout)
     } catch {
-      return { status: undefined, stdout: shown.stdout, error: `cannot read ${workId}: invalid JSON` }
+      return { status: undefined, reason: `cannot read ${workId}: invalid JSON` }
     }
     const status = record?.state?.status
     if (typeof status !== 'string') {
-      return { status: undefined, stdout: shown.stdout, error: `cannot read ${workId}: missing state.status` }
+      return { status: undefined, reason: `cannot read ${workId}: missing state.status` }
     }
     if (TERMINAL.has(status)) {
-      return { status, record, stdout: shown.stdout, reason: typeof record.state.reason === 'string' ? record.state.reason : undefined }
+      // Only the terminal state explains this outcome; earlier events can carry unrelated reasons.
+      const reason = record.state.reason
+      return { status, record, reason: typeof reason === 'string' && reason ? `${status}: ${reason}` : status }
     }
     const events = Array.isArray(record.events) ? record.events.length : 0
     if (events !== seen) {
@@ -140,8 +142,7 @@ async function waitForWork({ show, workId, sleep, now, waitMs }) {
     if (now() >= until) {
       return {
         status: undefined,
-        stdout: shown.stdout,
-        error: `timed out waiting for ${workId} (${status}): no new event for ${Math.round(waitMs / 60_000)} min`,
+        reason: `timed out waiting for ${workId} (${status}): no new event for ${Math.round(waitMs / 60_000)} min`,
       }
     }
     await sleep(5000)
@@ -192,10 +193,9 @@ export async function finishInstallCheck({
   }
   const result = await waitForWork({ show: () => run(process.execPath, [newCli, 'work', 'show', installWork]), workId: installWork, sleep, now, waitMs })
   if (result.status !== 'succeeded') {
-    const reason = result.error ?? result.reason ?? /"reason":\s*"((?:[^"\\]|\\.)*)"/.exec(result.stdout)?.[1] ?? (lastLine(result.stdout) || result.status)
     switchLink(join(install, 'current'), previous)
     failed(installWork)
-    log(`the install checks of ${commit.slice(0, 12)} failed (${installWork}): ${reason}; switched back to ${previous}, asking the Host to run it`)
+    log(`the install checks of ${commit.slice(0, 12)} failed (${installWork}): ${result.reason}; switched back to ${previous}, asking the Host to run it`)
     return false
   }
   removeInstallRecord(io, install)
@@ -632,7 +632,7 @@ async function upgrade({
       // An unreadable Work is no verdict to store.
       if (result.status !== undefined) save({ releaseCheck: { work, verdict: result.status, criteria } })
       if (result.status !== 'succeeded') {
-        log(`the checks of ${commit.slice(0, 12)} failed (${work}${result.error ? `: ${result.error}` : ''}; ${compared}); current stays ${before ?? 'unset'}`)
+        log(`the checks of ${commit.slice(0, 12)} failed (${work}: ${result.reason}; ${compared}); current stays ${before ?? 'unset'}`)
         return 1
       }
       log(`the checks of ${commit.slice(0, 12)} passed: ${work} (${compared})`)

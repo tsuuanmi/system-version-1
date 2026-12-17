@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
+import { isWorkflowName } from '@system/workflows'
 import { parse } from 'yaml'
 
 export interface ItemsSchedule {
@@ -54,7 +55,7 @@ function times(value: unknown, calendar: (e: string) => string | undefined): str
 
 function parseWork(map: Record<string, unknown>, calendar: (e: string) => string | undefined): WorkSchedule {
   for (const key of Object.keys(map)) if (!WORK_KEYS.has(key)) throw new Error(`unknown key ${key}`)
-  if (typeof map.workflow !== 'string' || !map.workflow.trim()) throw new Error('workflow is the name of a Workflow (a non-empty string)')
+  if (typeof map.workflow !== 'string' || !isWorkflowName(map.workflow)) throw new Error('workflow must be a bare bundled Workflow name, not a file path')
   const q = map.questions
   if (!Array.isArray(q) || q.length === 0 || q.some((x) => typeof x !== 'string' || !x.trim()))
     throw new Error('questions is a non-empty list of non-empty strings')

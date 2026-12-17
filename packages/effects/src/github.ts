@@ -395,10 +395,12 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       ].join('\n'),
     })
     if (ready && pull.draft) {
-      await api(t, 'POST', '/graphql', {
+      const reply = await api<{ data?: { markPullRequestReadyForReview?: { pullRequest?: { isDraft?: boolean } } } }>(t, 'POST', '/graphql', {
         query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
         variables: { id: pull.node_id },
       })
+      if (reply?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false)
+        throw new Error(`GitHub did not confirm pull request #${pull.number} is ready`)
       // A lost lease reuses this pull on the next merge round.
       pull = { ...pull, draft: false }
     }
