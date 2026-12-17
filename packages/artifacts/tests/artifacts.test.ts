@@ -140,14 +140,22 @@ test('deduplication never relabels: a stricter request is refused, a laxer one k
   assert.equal(laxer.id, shared.id)
 })
 
-test('stored Artifacts are immutable through what readers get back', async () => {
+test('stored Artifacts are immutable through write inputs and what readers get back', async () => {
   const { artifacts } = store()
-  const stored = await artifacts.put(note('keep'))
+  const subject = { type: 'git-tree', ref: 'original' }
+  const producer = { type: worker.type, ref: 'claude-code' }
+  const pending = artifacts.put(note('keep', { subject, producer }))
+  subject.ref = 'later'
+  producer.ref = 'another'
+  const stored = await pending
+  assert.equal(artifactId(stored), stored.id)
+  assert.equal(stored.subject?.ref, 'original')
   stored.inputs.push('tampered')
   ;(stored.content as { text: string }).text = 'changed'
   const read = artifacts.get(stored.id)
   assert.equal(read.state, 'stored')
   if (read.state !== 'stored') return
+  assert.deepEqual(read.occurrences[0]!.producer, worker)
   assert.deepEqual(read.envelope.content, { text: 'keep' })
   assert.deepEqual(read.envelope.inputs, [])
   ;(read.envelope.content as { text: string }).text = 'changed again'
@@ -169,7 +177,11 @@ test('bytes are stored before their record; a crash between them is repaired by 
   await assert.rejects(() => artifacts.putBytes(file), /simulated crash/)
   assert.equal(records.rows.size, 0, 'no record without committed bytes')
   assert.equal(blobs.objects.size, 1, 'the orphan blob is content-addressed and harmless')
-  const stored = await artifacts.putBytes(file)
+  const retry = { ...file, mediaType: 'text/x-diff' }
+  const pending = artifacts.putBytes(retry)
+  retry.mediaType = 'text/plain'
+  const stored = await pending
+  assert.equal(stored.blob?.mediaType, file.mediaType)
   assert.equal(blobs.objects.size, 1, 'the retry reuses the same bytes object')
   assert.deepEqual(Buffer.from(await artifacts.readBytes(stored.id)).toString(), 'patch')
   assert.equal(stored.blob?.bytes, 5)
@@ -212,6 +224,7 @@ test('registerKind returns a disposer that removes the kind so it can be registe
   dispose!()
   const disposeAgain = artifacts.registerKind(spec) as unknown as (() => void) | undefined
   assert.equal(typeof disposeAgain, 'function')
+  dispose!() // A stale disposer must not remove a later registration of the same spec.
   await artifacts.put({ kind: 'ephemeral', schemaVersion: 1, content: { n: 1 }, classification: 'public', producer: worker })
   disposeAgain!()
   await refusedWith('unknown-kind', () => artifacts.put({ kind: 'ephemeral', schemaVersion: 1, content: { n: 2 }, classification: 'public', producer: worker }))
