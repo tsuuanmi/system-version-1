@@ -41,8 +41,8 @@ configuration.
   field of the release's
   `packages/cli/package.json`; a release without one is refused, naming it), `installEntry`, the text of the launcher
   `<install>/bin/system`
-  (it runs the same entry as `node <entry>`), `linkItemSkill` (the skill `item-line` in the user's skills, a link
-  through `current`, so it follows every switch and revert), `releaseWorkflow`, the supervisor loop (`supervise`: it
+  (it runs the same entry as `node <entry>`), `linkSkills` (the skills of `HOME_SKILLS` in the user's `.claude/skills` and
+  `.agents/skills`, links through `current`, so they follow every switch and revert; ADR-0053), `releaseWorkflow`, the supervisor loop (`supervise`: it
   restarts on exit 75, the Host stopping to upgrade; after such an upgrade a Host that then exits with another
   non-zero status is tried again `UPGRADE_RETRIES` (3) times after 2, 4 and 8 s), the schedule unit texts, and
   `system update` ([install and update](../../docs/operations/install-and-update.md)).

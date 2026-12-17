@@ -179,27 +179,45 @@ export function switchLink(link, target) {
   }
 }
 
+/** The skills System links into the user's skills (ADR-0029 decision 5, ADR-0053): the generic ones every repository's sessions may use. */
+export const HOME_SKILLS = ['item-line', 'lean-change']
+
+/** Where the user's skills are found (ADR-0053): Claude Code reads `.claude/skills`, Codex and other agents `.agents/skills`. */
+const SKILL_DIRS = [join('.claude', 'skills'), join('.agents', 'skills')]
+
 /**
- * The skill `item-line` in the user's skills (ADR-0029 decision 5): `<home>/.claude/skills/item-line` is a link to
- * `<install>/current/.agents/skills/item-line`, through `current` so it follows every switch and revert. Written only when nothing is
- * there or a link into the install is; anything else is left as it is with one log line. The skills directory is made when missing.
+ * Each of HOME_SKILLS in both skill directories of `home`: `<home>/<dir>/<name>` is a link to `<install>/current/.agents/skills/<name>`,
+ * through `current` so it follows every switch and revert. A link is written only when nothing is there or a link into the install is,
+ * and only when `release` (the release that becomes current) has the skill; anything else is left as it is with one log line. A link
+ * that fails is logged and the others go on. The skills directories are made when missing.
  */
-export function linkItemSkill({ install, home, readlink, exists, switchLink, mkdir, log }) {
+export function linkSkills({ install, release, home, readlink, exists, switchLink, mkdir, log }) {
   if (!home) return
   const installRoot = resolve(install)
-  const link = join(home, '.claude', 'skills', 'item-line')
-  const target = join(installRoot, 'current', '.agents', 'skills', 'item-line')
-  const present = readlink(link)
-  const resolvedPresent = present === undefined ? undefined : resolve(dirname(link), present)
-  if (resolvedPresent === target) return
-  // Only nothing, or a link into this install, is ours to write; a directory or another link is the user's.
-  const ours = resolvedPresent !== undefined && resolvedPresent.startsWith(installRoot === sep ? sep : `${installRoot}${sep}`)
-  if (resolvedPresent === undefined ? exists(link) : !ours) {
-    log(`${link} is not a link into ${installRoot}; left as it is, so the skill item-line is not linked`)
-    return
-  }
-  mkdir(dirname(link))
-  switchLink(link, target)
+  for (const dir of SKILL_DIRS)
+    for (const name of HOME_SKILLS) {
+      const link = join(home, dir, name)
+      try {
+        if (!exists(join(release, '.agents', 'skills', name, 'SKILL.md'))) {
+          log(`${release} has no skill ${name}, so ${link} is not linked`)
+          continue
+        }
+        const target = join(installRoot, 'current', '.agents', 'skills', name)
+        const present = readlink(link)
+        const resolvedPresent = present === undefined ? undefined : resolve(dirname(link), present)
+        if (resolvedPresent === target) continue
+        // Only nothing, or a link into this install, is ours to write; a directory, a file or another link is the user's.
+        const ours = resolvedPresent !== undefined && resolvedPresent.startsWith(installRoot === sep ? sep : `${installRoot}${sep}`)
+        if (resolvedPresent === undefined ? exists(link) : !ours) {
+          log(`${link} is not a link into ${installRoot}; left as it is, so the skill ${name} is not linked there`)
+          continue
+        }
+        mkdir(dirname(link))
+        switchLink(link, target)
+      } catch (error) {
+        log(`skill ${name} was not linked at ${link}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
 }
 
 /**

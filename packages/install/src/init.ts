@@ -11,7 +11,7 @@ import {
   checkoutEntry,
   installProfile,
   launcherText,
-  linkItemSkill,
+  linkSkills,
   scheduleUnits,
   schedulesDir,
   serviceMode,
@@ -110,32 +110,28 @@ function installLauncher(repo: string, entry: string): void {
   process.stdout.write(`launcher written: ${entry} (link it as \`system\` on PATH)\n`)
 }
 
-/** The skill `item-line` in the user's skills (ADR-0029 decision 5), for an install; a checkout has no `current`. */
+/** The skills System links into the user's skills (ADR-0053), for an install; a checkout has no `current`. */
 function installSkill(install: string): void {
   if (basename(install) === 'current') install = dirname(install)
   else if (!existsSync(join(install, 'current'))) return
-  const log = (line: string) => process.stderr.write(`system: ${line}\n`)
-  try {
-    linkItemSkill({
-      install,
-      home: process.env.HOME,
-      readlink: (path) => {
-        try {
-          return readlinkSync(path)
-        } catch {
-          return undefined
-        }
-      },
-      exists: existsSync,
-      switchLink,
-      mkdir: (path) => {
-        mkdirSync(path, { recursive: true })
-      },
-      log,
-    })
-  } catch (error) {
-    log(`skill item-line was not linked: ${error instanceof Error ? error.message : String(error)}`)
-  }
+  linkSkills({
+    install,
+    release: join(install, 'current'),
+    home: process.env.HOME,
+    readlink: (path) => {
+      try {
+        return readlinkSync(path)
+      } catch {
+        return undefined
+      }
+    },
+    exists: existsSync,
+    switchLink,
+    mkdir: (path) => {
+      mkdirSync(path, { recursive: true })
+    },
+    log: (line) => process.stderr.write(`system: ${line}\n`),
+  })
 }
 
 /** `system init [--no-service]`. Resolves the exit status; throws an Error whose message `bin.ts` prints when `dsh plugin install` fails. */

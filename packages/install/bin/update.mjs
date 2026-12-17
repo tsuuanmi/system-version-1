@@ -43,7 +43,7 @@ import {
   writeHold,
   writeInstallRecord,
 } from './records.mjs'
-import { launcherText, linkItemSkill, releaseEntry, releaseWorkflow, unitOverlays } from './service.mjs'
+import { launcherText, linkSkills, releaseEntry, releaseWorkflow, unitOverlays } from './service.mjs'
 
 /**
  * Whether a stored config (`system repo config show --approved`, YAML text) has an `afterInstall` key, read with the YAML parser (the `yaml` package of the verifiers row, in this
@@ -315,15 +315,6 @@ function writeLauncher(write, install) {
   write(join(install, 'bin', 'system'), launcherText(), 0o755)
 }
 
-/** The skill `item-line` linked into the user's skills, before `current` is switched, so the link is there for the new code. */
-const linkSkill = ({ install, home, readlink, exists, switchLink, mkdir, log }) => {
-  try {
-    linkItemSkill({ install, home, readlink, exists, switchLink, mkdir: mkdir ?? (() => {}), log })
-  } catch (error) {
-    log(`skill item-line was not linked: ${error instanceof Error ? error.message : String(error)}`)
-  }
-}
-
 /**
  * The Work and Artifact IDs the target release's own `doctor --store --json` (read-only, safe beside a running Host) says it cannot read: its
  * `unreadable` array. A release from before that check, or one that cannot run, says nothing: one log line, and the revert goes on (as it
@@ -403,7 +394,8 @@ async function revert({
       writeInstallRecord({ write }, install, { commit, previous: before, task, workflow: join(install, 'install-check.yaml'), updatePid: process.pid })
     }
     writeLauncher(write, install)
-    linkSkill({ install, home, readlink, exists, switchLink, mkdir, log })
+    // The skills, before `current` is switched, so the links are there for the new code (ADR-0053).
+    linkSkills({ install, release, home, readlink, exists, switchLink, mkdir: mkdir ?? (() => {}), log })
     switchLink(link, `releases/${commit}`)
     log(`reverted: current is ${commit.slice(0, 12)}; waiting for the Host to drain and start it`)
     if (before === undefined) return 0
@@ -648,7 +640,8 @@ async function upgrade({
       save({ previous: before, workflow: join(install, 'install-check.yaml'), installCheck: 'pending' })
     }
     writeLauncher(write, install)
-    linkSkill({ install, home, readlink, exists, switchLink, mkdir, log })
+    // The skills, before `current` is switched, so the links are there for the new code (ADR-0053).
+    linkSkills({ install, release, home, readlink, exists, switchLink, mkdir: mkdir ?? (() => {}), log })
     switchLink(link, `releases/${commit}`)
     if (!before) {
       removeInstallRecord({ remove }, install)

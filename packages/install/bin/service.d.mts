@@ -10,8 +10,10 @@ export function installEntry(repo: string, exists: (path: string) => boolean, re
 export function releaseEntry(release: string, exists: (path: string) => boolean, read?: (path: string) => string | undefined): string
 export function releaseWorkflow(release: string, name: string): string
 export function switchLink(link: string, target: string): void
-export function linkItemSkill(deps: {
+export const HOME_SKILLS: string[]
+export function linkSkills(deps: {
   install: string
+  release: string
   home: string | undefined
   readlink(path: string): string | undefined
   exists(path: string): boolean

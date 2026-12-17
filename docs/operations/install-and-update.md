@@ -43,7 +43,7 @@ place), apart from any checkout you develop in:
   update.lock                    while `system update` runs (upgrade or `--to`): a second one logs the pid and commit that hold it, exits 1 and changes nothing; a lock whose pid is gone is taken over
   bin/system                     the install's entry: a Node launcher that `system init` and `system update` write; it runs, as `node <entry>`,
                                  the entry `current` declares (the `bin` field of its packages/cli/package.json; a release without one is refused, naming it); a release is run through one function, `releaseEntry` in service.mjs, and its bundled Workflow is read through `releaseWorkflow` (`packages/workflows/<name>`)
-  current -> releases/<commit>   the code the Host runs; `system init` and `system update` link `$HOME/.claude/skills/item-line` to its `.agents/skills/item-line` (only over nothing or a link into the install; anything else is kept and any link error is logged on one stderr line without failing init or update)
+  current -> releases/<commit>   the code the Host runs; `system init` and `system update` link each skill of `HOME_SKILLS` (`item-line`, `lean-change`) as `$HOME/.claude/skills/<name>` and `$HOME/.agents/skills/<name>` to its `.agents/skills/<name>`, when the release becoming current has it (only over nothing or a link into the install; anything else is kept, and each skipped or failed link is logged on one stderr line without failing init or update; ADR-0053)
   profile.yml                    this machine's Accounts and Effects: the Host's --patch
 ```
 
