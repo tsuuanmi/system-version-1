@@ -374,6 +374,104 @@ gate G1 (i-224, pull request #1426) are on `dev`. They are **not released**, and
 migrated. Every Item named here (i-10, i-225, i-226) was written as a file in `.system/items/`, which stays until the
 migration stage ADR-0049 sets.
 
+
+## Follow-up (2026-12-17): attention and feedback from Orca, T3 Code and peers
+
+**Decision status: research only.** This is a **delta to N1/N2/N7/N8/N10 and the
+need gates above**, not a replacement product survey, new Item, new ADR or
+permission to implement. The more complete source and capability audits remain
+[RES-0015](RES-0015-orca-study.md), [RES-0017](RES-0017-paseo-paradev-study.md),
+[RES-0026](RES-0026-orchestration-package-integration-map.md) and the open
+[T3 Code research pull request #1381](https://github.com/tsuuanmi/System/pull/1381).
+In particular, the 2026-12-15 conclusion of **no justified external daemon
+adapter** has not changed. This follow-up asks a narrower product question:
+*How could System make the operator notice, understand and resolve an exception
+with less attention, without losing the authority and exact-evidence gate?*
+
+### Source snapshot and confidence
+
+Repository HEADs checked via GitHub on 2026-12-17 (UTC); public README/user
+documentation is the source for upstream *advertised* features, not proof of
+runtime behavior. No external product, System Host, remote Machine or account
+was started for this follow-up.
+
+| Project | Snapshot | Primary first-party evidence read | Confidence |
+| --- | --- | --- | --- |
+| [Orca](https://github.com/stablyai/orca) | [23c43daa](https://github.com/stablyai/orca/tree/23c43daaad53cb495375d54b8d2f856b7acdc4bb) | [README](https://github.com/stablyai/orca/blob/23c43daaad53cb495375d54b8d2f856b7acdc4bb/README.md): mobile needs-attention, diffs and PR/CI feedback, orchestration and remote server | documented [R]; not executed [X] |
+| [T3 Code](https://github.com/pingdotgg/t3code) | [7616aa9f](https://github.com/pingdotgg/t3code/tree/7616aa9f3133e7a9d6cc16ab0225ee779e66805f) | [activity log](https://github.com/pingdotgg/t3code/blob/7616aa9f3133e7a9d6cc16ab0225ee779e66805f/docs/user/activity-log.md), [mobile notifications](https://github.com/pingdotgg/t3code/blob/7616aa9f3133e7a9d6cc16ab0225ee779e66805f/docs/user/mobile-notifications.md), [outside agents](https://github.com/pingdotgg/t3code/blob/7616aa9f3133e7a9d6cc16ab0225ee779e66805f/docs/user/outside-agents.md) | documented [R]; adapter source/blockers separately audited in #1381 [S] |
+| [Paradev](https://github.com/ParadevAI/Paradev) | [4a8e8366](https://github.com/ParadevAI/Paradev/tree/4a8e83661024125118955ad5e1083267358d7ce4) | [README](https://github.com/ParadevAI/Paradev/blob/4a8e83661024125118955ad5e1083267358d7ce4/README.md): working/needs-attention status, per-line feedback, PR checks, explicit warning that worktrees do not sandbox processes | documented [R]; not executed [X] |
+| [Paseo](https://github.com/getpaseo/paseo) | [4662396b](https://github.com/getpaseo/paseo/tree/4662396b57a3df52dce923ab120f537557ac4ea5) | [README](https://github.com/getpaseo/paseo/blob/4662396b57a3df52dce923ab120f537557ac4ea5/README.md): cross-device clients connect to a daemon; plugins have host access | documented [R]; not executed [X] |
+| [Herdr](https://github.com/herdrdev/herdr) | [fc0f99a5](https://github.com/herdrdev/herdr/tree/fc0f99a5c54e40e60270c4f91c20ebaef03bb924) | prior [source audit above](#smallest-reusable-capability-per-tool): pane working/blocked/idle state, persistent terminal; HEAD unchanged since that study | prior source evidence [R/S]; no new experiment |
+
+Snapshot SHAs are comparison anchors, not a claim that every upstream
+documentation feature was introduced on 2026-12-17 or that a README promise
+passed an end-to-end test. See the earlier need matrix for System's pinned
+source/test anchors and build-vs-reuse distinctions. No new source audit of
+System's private Host configuration was performed.
+
+### Transferable mechanisms, compared with System's existing ownership
+
+| Mechanism observed upstream | System already owns | Actual gap or constraint | Fit |
+| --- | --- | --- | --- |
+| **Orca mobile: notify when an agent needs a decision, then resume** | durable Work events, terminal/MCP approval, MCP Tasks; scheduled-pass notification transport | N2: no measured Work-held transition notice; do not send prompt/secret contents to a push endpoint | **Evaluate** notification on a *recorded* held/approval event, using the existing transport, only if N2's measured threshold is crossed |
+| **T3 Code: progressive disclosure of activity** (show all, hide successful, hide all, Zen; errors and approvals always visible) | Work show/trace, Attempt events, Verdicts, evidence Artifact IDs | operator may need a concise exception-oriented projection; lack of a dashboard is not itself a defect | **Learn the presentation rule**; first test a read-only summary over existing records, not a new UI or agent log store |
+| **T3 Code / Paradev: working, blocked, needs-input, done status** | Host-derived Work state; Work can be held/failed/verified, independent of a chat thread | a tool's agent-turn status is **not** a System verification verdict; the labels cannot be substituted one for another | **Adapt only an operator-facing projection**; preserve separate terminal state, approval need and exact-Artifact verification |
+| **Orca / Paradev: diff comment and failed PR check routed back to the agent** | merge-with-tip checks, bounded Workflow retries, Artifact-ID handoff, effect reconciliation and operator-controlled publication | a specific CI/review finding can be difficult to turn into the next scoped repair; stale comments must not silently steer a new commit | **Conditional experiment:** snapshot feedback with PR/commit identity as untrusted evidence Artifact, feed it to an explicitly authorized repair Attempt, then reverify the *new* exact subject |
+| **Paseo: daemon-backed mobile/remote sessions; Herdr: persistent pane server** | single durable Host, MCP client path, Machine-over-SSH decision, Attempt lifecycle | would add another process/store/authority surface; neither verifies System outcomes | **Do not adopt** the daemon or terminal session as System's ledger |
+| **Orca/T3 Code: schedule and coordinator create work automatically** | pinned Workflow, deterministic scheduled caller and human-gated Item admission | model-initiated admission violates ADR-0012/0020; frozen scope excludes a planner | **Reject for now**; no webhook-triggered Item authorization |
+
+The distinction matters: **operator attention is a view of the ledger, not
+another ledger**, and **a notification is not an approval**. An agent being
+"done" or a PR being green is not System acceptance without the bound Verifier
+and permitted Effect.
+
+### Ranked hypotheses and minimum acceptance gates
+
+The ranks below indicate *what to measure/test first*, not approved Items or
+commitments within the frozen stable-release scope.
+
+| Rank / scope | Hypothesis and smallest existing seam | Proof before any change | Failing-first test or acceptance | Rollback / stop |
+| --- | --- | --- | --- | --- |
+| **E1 — P2, measure first** | N2: a held Work stays unseen too long. Derive held-to-decision latency and held-without-decision >24 h from existing Work/Approval timestamps; no new store. | Observe a representative real-Host window; report numerator, denominator and missing timestamps. Existing N2 trigger: median >1 hour or a missed hold. | Comparing a held event followed by an approval yields one latency; an undecided hold is counted, never silently omitted. | No operational feature if below threshold; leave reporting as a research query. |
+| **E2 — P2, after E1** | If N2 triggers, reuse schedule notifier transport for **one** redacted, deduplicated held/needs-approval event. No new daemon, polling loop or approval API. | Observe notification delivery and action time in the same window; confirm endpoint policy and data minimization. | Host restart or event replay sends no duplicate alert; a resolved hold cannot generate a stale call-to-approve; no tokens, prompts or filesystem paths leak. Unknown delivery stays observable, not auto-approved. | Disable the notifier integration; Work and Approvals unaffected. |
+| **E3 — P2, evidence-friction gate** | A terse read-only **exception digest** in an existing CLI/MCP response: outcome, why blocked, exact Artifact/criteria, last failing check and next permitted human action; full trace remains available. | Record operator time/search steps locating causes in real Works. Prefer existing work show/trace where sufficient. | Synthetic passed, failed, held, stale-verdict and unknown-effect records produce distinct summaries; unknown never shows as success; redaction and permissions are unchanged. | Revert the projection without changing records or protocols. |
+| **E4 — P2/P3, after repeat failure evidence** | Structured PR/CI feedback-to-repair using an existing caller/Workflow seam rather than an event-driven auto-run; retain source PR, review comment/check, source commit and Artifact provenance. | Show repeated operator minutes manually copying review/CI errors into the same repair Work; inspect existing retry path first. | A feedback item on an old SHA cannot be mistaken for a verdict or trusted instruction; changes receive a fresh Artifact ID, must pass the required checks on the current merge tip, and publishing still requires the existing Effect gate. | Disable the optional feedback step; current manual retry and Work ledger remain. |
+| **E5 — P3, zero-code** | Use another client's UI **as a client of** system mcp if operator needs mobile/desktop access, not as a T3/Paseo-managed System Worker. | A real operator failure with existing MCP/mobile path that the client resolves. | Read/approval remains mediated by System's actual MCP tool permissions and confirmation path; client status cannot authorize Work. | Disconnect the client. |
+| **E6 — P3, no go** | T3/Orca/Paseo daemon adapter, second scheduler, direct provider-session resume, remote terminal server or a new rich IDE. | A measured need not solved by System, DSH, MCP, git or SSH plus a fresh architecture/authority decision. | At present no gate is satisfied; T3's four adapter blockers remain on #1381. | No prototype or code now. |
+
+Priority follows N1-N10 and the previous deficiency ledger: a security or
+wrong-subject acceptance escape remains **P0** and outranks any UX improvement;
+none is demonstrated by this read-only review. E1 precedes E2; E3/E4 may be
+tested as hypotheses independently, but neither is in the stable release's
+[frozen scope](../requirements/stability.md#frozen-scope) without a blocking
+real-use defect. Do not create a scheduled caller for E2 or accept remote
+webhooks as new authority.
+
+### How to evaluate without importing the products
+
+1. Use the current System CLI/MCP Work views, Work report and real-Host
+   records; classify a small window of cases as **running / requires operator
+   decision / failed / verified / unknown**. Never derive a verified label
+   from Worker prose or upstream session labels. Respect private records.
+2. For each exception, record the elapsed time to discover it, time to an
+   operator decision, how often the same diagnostic is pasted into a new
+   Attempt, and the resulting verified outcome. Report denominators and
+   unknowns. A timestamp does not imply the operator saw a notification.
+3. Test the highest-friction candidate against those cases using only the
+   existing package seam; compare operator acts, missed holds, false alerts,
+   verified success, recurring failures and maintenance cost. Document a
+   no-change outcome if the native workflow already suffices.
+4. If a new capability proves necessary **after** the stability gate, follow
+   the need gates above, submit a separately reviewed Item/PR and ADR if
+   authority or behavior changes. No automatic acceptance, merge or
+   execution permission comes from this research.
+
+**Research conclusion.** The near-term learning is about **making the Host's
+durable truth legible at the moment an operator must act**, not replacing
+the Host or making agent sessions more autonomous. The next action is
+measurement E1, not a new UI, daemon, plugin, or scheduled trigger.
+
+
 ## Not verified
 
 - Every external statement beyond each tool's README, docs pages, package manifests and the source paths named in
