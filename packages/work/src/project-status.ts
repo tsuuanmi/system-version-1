@@ -76,13 +76,15 @@ async function flagged(status: StatusFile, items: ItemState[], now: number, read
   return out
 }
 
-/** ADR-0049 decision 6c: mark each Item of the store that no Work has taken and whose current version has no confirmation; `status` says it waits. */
-function awaiting(status: StatusFile, items: ItemState[], confirmed: ((artifact: string) => boolean) | undefined): ItemState[] {
-  if (!confirmed || status.source !== 'store') return items
+/** ADR-0049 decision 6c: derive the selection and whether it awaits confirmation from the same stored version. */
+function storedSelection(status: StatusFile, items: ItemState[], confirmed: ((artifact: string) => boolean) | undefined): ItemState[] {
+  if (status.source !== 'store') return items
   return items.map((item) => {
     const artifact = status.itemArtifacts?.get(item.id)
+    const file = status.itemFiles?.get(item.id)
+    if (artifact !== undefined && file) item = { ...item, selection: { artifact, workflow: file.workflow ?? 'develop', paths: file.files.map((f) => f.path) } }
     const open = item.state === 'todo' || (item.state === 'doing' && item.workId === undefined)
-    if (artifact === undefined || !open || confirmed(artifact)) return item
+    if (!confirmed || artifact === undefined || !open || confirmed(artifact)) return item
     return { ...item, line: `${item.line}; waits for a confirmation`, awaitsConfirmation: true as const }
   })
 }
@@ -109,7 +111,7 @@ export async function projectStatus(repository: string, options: ProjectStatusOp
   const status = await read(repository)
   const released = await releaseMap(status, records, releaseHolds)
   const context = statusContext(status, records, cyclic, newer)
-  const items = awaiting(
+  const items = storedSelection(
     status,
     await flagged(status, itemStates(status, status.repository, records, live, filter, claims, released, context), Date.now(), options.readers),
     options.confirmed,

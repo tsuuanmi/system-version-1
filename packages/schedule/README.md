@@ -40,6 +40,18 @@ keys, the units `system init` writes for it and how to enable them are in the
 `systemd-analyze calendar` when it is on the `PATH`. `kind: work` (`workflow`, `repository`, `questions`, `at`; `WorkSchedule`) parses and gets its units from `at`; a firing
 (`src/work-schedule.ts`) submits one Work for the next question and `--check` on it is refused.
 
+### Item selection
+
+For a migrated repository, `status.items` supplies one `selection` per stored Item: the immutable Artifact ID, Workflow
+name and declared file paths. A Pass uses these paths even for new files and uses the same bare Workflow name for
+Account checks and submission. It sends `expectedItemArtifact` on both `task.new` and `work.submit`. This applies to
+resumed Claims and retries too: a newer confirmation never authorizes a retry of an earlier selection. On restart,
+a running Work whose Task cannot establish the selected version prevents new starts in that repository for the Pass.
+A missing or invalid selection cannot fall back to the displayed line. `--check` reports stale Anchors at the
+integration tip; only the Host's check at the Task's actual base can refuse a start or retry for stale Anchors. Only Git-backed Items use Workflow markers
+and tracked paths from the line. Explicit single-Item carry still permits an unconfirmed version
+([ADR-0049](../../docs/decisions/ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md)).
+
 ### Observable outcomes and failures
 
 The rules of a Pass, `--check`, the report and the notifier (`SYSTEM_SCHEDULE_NOTIFY_URL`,
@@ -62,7 +74,7 @@ exit 1. `carryItem` prints one JSON record and exits 0 only when the Item ended 
 |---|---|
 | [`src/carry.ts`](src/carry.ts) | One Item from claim to merged or failed (`carryItem`; `prepareWork`, `runAndMaybeRetry`, `skipReason` for the Pass) |
 | [`src/docs-in-step.ts`](src/docs-in-step.ts) | The docs an Item's Task names to keep in step |
-| [`src/workflow-choice.ts`](src/workflow-choice.ts) | The Workflow an Item's line names and the Accounts that can run it |
+| [`src/workflow-choice.ts`](src/workflow-choice.ts) | The selected Workflow and the Accounts that can run it |
 | [`src/candidates.ts`](src/candidates.ts) | Which Items a Pass may take, and the paths each names |
 | [`src/pass.ts`](src/pass.ts) | `carryPass`, the loop over iterations with slots, the `work.show` cache and the Host wait |
 | [`src/lock.ts`](src/lock.ts) | `acquirePassLock`, the one-Pass-per-repository lock; a Pass skips only the repositories another Pass holds |
@@ -100,7 +112,7 @@ hosts, in the tests of [`@system/cli`](../cli/tests/README.md); a Pass through a
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirect consumer: nothing directly; a Pass stores the Task from the Item's line, which the Workflows and Workers read, and the report and notifier line are for the operator.
+Indirect consumer: nothing directly; a Pass asks the Host to store the Task from the chosen Item, which the Workflows and Workers read, and the report and notifier line are for the operator.
 
 -----
 

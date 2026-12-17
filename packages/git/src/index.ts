@@ -46,7 +46,7 @@ interface CapturedTree {
 export interface GitOptions {
   /** A backstop only: the call is killed after this long in total. Absent, nothing kills a call that is making progress. */
   timeoutMs?: number
-  /** Largest output taken, in bytes (default 16 MiB). */
+  /** Optional output limit in bytes (unbounded by default). */
   maxBuffer?: number
   /** Written to git's standard input, which is then closed. */
   input?: string
@@ -340,8 +340,8 @@ export async function mergeTree(repo: string, tip: string, commit: string): Prom
 /**
  * Remove the worktree at `path` and its registration, locked or not, its directory present or not (`--force` twice). It never runs a
  * repository-wide `git worktree prune`: from a Sandbox that hides other worktrees, that would drop theirs.
+ * Cleanup is best-effort. Never unlink the path after Git returns: it may no longer be our worktree.
  */
 export async function removeWorktree(repository: string, path: string): Promise<void> {
   await git(repository, ['worktree', 'remove', '--force', '--force', path]).catch(() => undefined)
-  rmSync(path, { recursive: true, force: true })
 }

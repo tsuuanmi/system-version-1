@@ -1,13 +1,16 @@
 /** A firing of a `kind: work` Schedule (ADR-0046): one Work for the next question, skipped while the last one runs. */
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { NotAnswering, NotRunning, REFUSED, RpcError, UPGRADING } from '@system/host-protocol'
-import type { HostClient } from '@system/host-protocol/client'
-import { CLOCKS } from '@system/work/contract'
+import { caller, type HostClient } from '@system/host-protocol/client'
+import { CLOCKS, callerSchema, contentIdSchema, z } from '@system/work/contract'
 import { readWorkflowFile } from '@system/work/workflow-files'
 import { bundledWorkflowPath } from '@system/workflows'
 import type { ItemsIo } from './io.ts'
 import { acquirePassLock } from './lock.ts'
+import { canonicalRepo } from './repository.ts'
 import type { WorkSchedule } from './schedule.ts'
 
 export interface WorkFiring {
@@ -21,10 +24,22 @@ export interface WorkFiring {
   waitIntervalMs?: number
 }
 
-interface Position {
-  next: number
-  work?: string
-}
+// Keep just one unacknowledged command, never Work status. An older caller rejects the extra key instead of submitting anew.
+const pendingSchema = z.strictObject({
+  question: z.number().int().nonnegative(),
+  home: z.string().min(1),
+  caller: callerSchema,
+  commandId: z.uuidv4(),
+  input: contentIdSchema,
+  workflow: z.string().min(1),
+  uses: z.record(z.string(), z.string()),
+})
+const positionSchema = z.strictObject({
+  next: z.number().int().nonnegative(),
+  work: z.string().optional(),
+  pending: pendingSchema.optional(),
+})
+type Position = z.infer<typeof positionSchema>
 
 const isHostDown = (error: unknown): boolean =>
   error instanceof NotRunning || error instanceof NotAnswering || (error instanceof RpcError && error.code === UPGRADING)
@@ -44,24 +59,15 @@ function readPosition(file: string): Position {
   } catch (error) {
     throw new Error(`${file}: not JSON: ${(error as Error).message}`)
   }
-  const map = data as Record<string, unknown> | null
-  const shaped =
-    typeof map === 'object' &&
-    map !== null &&
-    !Array.isArray(map) &&
-    Object.keys(map).every((k) => k === 'next' || k === 'work') &&
-    typeof map.next === 'number' &&
-    Number.isInteger(map.next) &&
-    map.next >= 0 &&
-    (map.work === undefined || typeof map.work === 'string')
-  if (!shaped) throw new Error(`${file}: not { next: number, work?: string }`)
-  return map as unknown as Position
+  const position = positionSchema.safeParse(data)
+  if (!position.success) throw new Error(`${file}: not { next: number, work?: string, pending?: submit command }`)
+  return position.data
 }
 
 function writePosition(file: string, position: Position): void {
   mkdirSync(dirname(file), { recursive: true })
-  const temp = `${file}.${process.pid}.tmp`
-  writeFileSync(temp, `${JSON.stringify(position)}\n`)
+  const temp = `${file}.${randomUUID()}.tmp`
+  writeFileSync(temp, `${JSON.stringify(position)}\n`, { flag: 'wx', mode: 0o600, flush: true })
   renameSync(temp, file)
 }
 
@@ -98,7 +104,28 @@ export async function fireWorkSchedule(host: HostClient, schedule: WorkSchedule,
       }
     }) as HostClient['call']
 
+    const home = canonicalRepo(join(firing.home, 'system'))
+    const submit = async ({ question, caller: who, home: originalHome, ...params }: z.infer<typeof pendingSchema>) => {
+      if (originalHome !== home || !isDeepStrictEqual(who, caller())) throw new Error(`${file}: pending submit needs its original Host home and caller`)
+      const submitted = await call('work.submit', { ...params, run: true })
+      const admitted = submitted.events?.[0]
+      const receipt = submitted.receipts?.find((r) => r.commandId === params.commandId)
+      if (
+        typeof submitted.id !== 'string' ||
+        !submitted.id ||
+        receipt?.result.workId !== submitted.id ||
+        admitted?.type !== 'admitted' ||
+        admitted.input !== params.input ||
+        !isDeepStrictEqual(admitted.caller, who)
+      )
+        throw new Error(`${file}: Work does not acknowledge the pending submit`)
+      writePosition(file, { next: question + 1, work: submitted.id })
+      io.out(`${JSON.stringify({ schedule: firing.name, question, work: submitted.id })}\n`)
+      return 0
+    }
     const position = readPosition(file)
+    // Recover before reading a possibly edited question or a different release's bundled Workflow.
+    if (position.pending) return await submit(position.pending)
     if (position.work !== undefined) {
       try {
         const record = await call('work.show', { workId: position.work })
@@ -126,10 +153,10 @@ export async function fireWorkSchedule(host: HostClient, schedule: WorkSchedule,
       if (typeof commit !== 'string' || !/^[0-9a-f]{40}$/.test(commit)) throw new Error(`the base ${created.base} names no commit`)
       created = await call('task.new', { instructions: question.replaceAll('{base}', commit), ref: commit, ...repository })
     }
-    const submitted = await call('work.submit', { ...workflow, input: created.task, run: true })
-    writePosition(file, { next: index + 1, work: submitted.id })
-    io.out(`${JSON.stringify({ schedule: firing.name, question: index, work: submitted.id })}\n`)
-    return 0
+    // Even a refusal can follow admission. Save the exact retry before sending and only advance on a reply.
+    const pending = pendingSchema.parse({ question: index, home, caller: caller(), commandId: randomUUID(), input: created.task, ...workflow })
+    writePosition(file, { ...position, pending })
+    return await submit(pending)
   } finally {
     await lock.release()
   }

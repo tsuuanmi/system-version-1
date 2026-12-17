@@ -39,18 +39,18 @@ interface ServeHostOptions {
 }
 
 export interface ServingHost {
-  /** The exit status once the Host has stopped: `UPGRADE_EXIT` after an upgrade, 0 after `stop`, 1 after a `stop` that failed. */
+  /** The exit status once the Host has stopped: `UPGRADE_EXIT` after an upgrade, 0 after `stop`, 1 after a failed stop or upgrade handoff. */
   exited: Promise<number>
   /** Stop: close the server (so no operation arrives), then the Host core, which refuses what is left and releases the lock. Never rejects: a failure is logged and `exited` is 1. */
   stop(): Promise<void>
 }
 
-/** The table of the services this Host has: a service whose row is not mounted leaves out its operations, which answer as unknown methods. */
+// The transport holds the table for the life of the Host. Test the optional service at dispatch, not at boot.
 function servedOperations(services: Services) {
-  const table: Record<string, unknown> = operations(services)
-  return Object.fromEntries(Object.entries(table).filter(([name]) => services.credentials !== undefined || !name.startsWith('credentials.'))) as ReturnType<
-    typeof operations
-  >
+  const table = operations(services)
+  const credentialsMounted = () => services.credentials !== undefined
+  for (const [name, method] of Object.entries(table)) if (name.startsWith('credentials.')) method.available = credentialsMounted
+  return table
 }
 
 export async function serveHost(options: ServeHostOptions): Promise<ServingHost> {
@@ -76,23 +76,34 @@ export async function serveHost(options: ServeHostOptions): Promise<ServingHost>
   const exited = new Promise<number>((resolve) => {
     finish = resolve
   })
-  // Called without awaiting by the signal handler and the row's disposer, so it never rejects: a failure is logged and the exit
-  // status is 1, never reported as stopped. Nothing is retried; the lock, if the core did not release it, goes with the process.
-  // Only the core's close can reject: `served.close()` (host-protocol `serve`) resolves on every server's close callback, whatever
-  // its error, after `allSettled` of the calls in flight, so the core close after it is always attempted.
-  const stop = () =>
-    (stopping ??= (async () => {
-      try {
-        await served.close()
-        await options.host.close()
-      } catch (error) {
-        options.log(`stop failed: ${error instanceof Error ? error.message : String(error)}`)
-        finish(1)
-        return
+  // Once the sockets close there is no retry. Even a failed upgrade handoff must release the
+  // home and settle exited. A concurrent signal or row disposer joins the same non-rejecting stop.
+  const shutdown = async (upgradeTo?: string): Promise<void> => {
+    let status = 0
+    let message = 'stopped'
+    try {
+      await served.close()
+      if (upgradeTo !== undefined) {
+        // Nothing is accepted from here, so no run begins after the held Works are named.
+        const held = await options.host.view.held()
+        await writeFileAtomic(upgradePath(options.home), JSON.stringify({ works: held }), { mode: 0o600 })
+        status = UPGRADE_EXIT
+        message = `stopped for the upgrade to ${upgradeTo}, holding ${held.length} Works; exiting ${UPGRADE_EXIT}`
       }
-      options.log('stopped')
-      finish(0)
-    })())
+    } catch (error) {
+      options.log(`${upgradeTo === undefined ? 'stop' : 'upgrade'} failed: ${error instanceof Error ? error.message : String(error)}`)
+      status = 1
+    }
+    try {
+      await options.host.close()
+    } catch (error) {
+      options.log(`stop failed: ${error instanceof Error ? error.message : String(error)}`)
+      status = 1
+    }
+    if (status !== 1) options.log(message)
+    finish(status)
+  }
+  const stop = () => (stopping ??= shutdown())
 
   /**
    * The disk's code differs from this Host's: stop dispatching, let the running attempts finish, then leave
@@ -113,16 +124,7 @@ export async function serveHost(options: ServeHostOptions): Promise<ServingHost>
       target = undefined
       throw error
     }
-    if (stopping) return
-    await (stopping = (async () => {
-      // Nothing is accepted from here, so no run begins after the held Works are named.
-      await served.close()
-      const held = await options.host.view.held()
-      await writeFileAtomic(upgradePath(options.home), JSON.stringify({ works: held }), { mode: 0o600 })
-      await options.host.close()
-      options.log(`stopped for the upgrade to ${now}, holding ${held.length} Works; exiting ${UPGRADE_EXIT}`)
-      finish(UPGRADE_EXIT)
-    })())
+    await (stopping ??= shutdown(now))
   }
 
   /** An upgrade that is started where nobody awaits it: its failure is logged, never unhandled. */

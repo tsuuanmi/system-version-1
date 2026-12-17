@@ -6,11 +6,10 @@ import { test } from 'node:test'
 import { checkOutput } from '../../testing/support/check-run.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git } from '../../testing/support/repo.ts'
-import { GIT_TREE_KIND, TASK_KIND, snapshot, type GitTreeContent } from '@system/work'
+import type { GitTreeContent } from '@system/work'
 import { requiredChecks } from '../src/checks.ts'
 import { parseChecksFile } from '@system/work/contract'
-import { putConfig } from '../../testing/support/repo-config.ts'
-import { RUN, store, producer, repo, taskOn, change, CHECKS, ranOf } from './support.ts'
+import { RUN, store, repo, taskOn, change, CHECKS, ranOf } from './support.ts'
 
 test('repo-checks-v2: no check ran because every one is limited by paths the change does not touch is inconclusive; v1 still passes; a touched path still runs its check', async () => {
   const artifacts = store()
@@ -207,12 +206,7 @@ test('a release is checked as a change from the running one: the web check runs 
   const worker = commit('packages/runtime-web/a.ts')
   const verifier = requiredChecks({ artifacts, spawner: processSpawner })
   const reason = async (commitId: string, parent?: string) => {
-    await putConfig(artifacts, repository)
-    const tree = { ...(await snapshot(repository, commitId)), ...(parent ? { parent } : {}) }
-    const treeId = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
-    const task = (
-      await artifacts.put({ ...TASK_KIND, content: { instructions: 'x', base: treeId }, inputs: [treeId], classification: 'local-private', producer })
-    ).id
+    const { task } = await taskOn(artifacts, repository, commitId, parent)
     const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
     const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'checks', capability: 'code.required-checks', subject: task, criteria })
     assert.equal(result.verdict, 'pass', result.reason)
@@ -235,12 +229,7 @@ test('a release is checked against the running one: SYSTEM_CHECK_BASE is the par
   const release = sh('rev-parse', 'HEAD')
   const verifier = requiredChecks({ artifacts, spawner: processSpawner })
   const baseSeen = async (parent?: string) => {
-    await putConfig(artifacts, repository)
-    const tree = { ...(await snapshot(repository, release)), ...(parent ? { parent } : {}) }
-    const treeId = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
-    const task = (
-      await artifacts.put({ ...TASK_KIND, content: { instructions: 'x', base: treeId }, inputs: [treeId], classification: 'local-private', producer })
-    ).id
+    const { task } = await taskOn(artifacts, repository, release, parent)
     const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
     const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'checks', capability: 'code.required-checks', subject: task, criteria })
     assert.equal(result.verdict, 'pass', result.reason)

@@ -10,6 +10,7 @@ import {
   MAX_FRAME,
   NotAnswering,
   NotRunning,
+  NOT_ALLOWED,
   PACKAGE_VERSION,
   VERSION,
   codeRoot,
@@ -231,11 +232,20 @@ test('malformed JSON gets -32700 and the connection stays open', async () => {
   assert.equal((await c.lines()).id, 7)
 })
 
-test('an unknown method gets -32601', async () => {
-  const { path } = await served()
+test('unknown and unmounted methods get -32601; mounting a row never grants authority', async () => {
+  let mounted = false
+  const { path } = await served({
+    optional: { authority: 'operator', available: () => mounted, handler: () => assert.fail('not the operator socket') },
+  })
   const client = await connect(path)
   await client.call('host.hello', { version: VERSION, caller: human })
-  await assert.rejects(client.call('nope'), (e: any) => e.code === -32601)
+  const unknown = (e: unknown) => e instanceof RpcError && e.code === -32601
+  await assert.rejects(client.call('nope'), unknown)
+  await assert.rejects(client.call('optional'), unknown)
+  mounted = true
+  await assert.rejects(client.call('optional'), (e: unknown) => e instanceof RpcError && e.code === NOT_ALLOWED)
+  mounted = false
+  await assert.rejects(client.call('optional'), unknown)
   client.close()
 })
 

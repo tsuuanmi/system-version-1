@@ -1,6 +1,5 @@
 /**
- * The `verifiers` row: registers `code.required-checks`, `release.install-check` and
- * `research.citation-check` and the Artifact kinds of their criteria and
+ * The `verifiers` row: registers the four verifier ports and the Artifact kinds of their criteria and
  * evidence (ADR-0003 decisions 6-8, ADR-0004 decisions 12-13).
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -99,55 +98,41 @@ export function apply(ctx: Context, config: Config): void {
   const artifacts = ctx.get('artifacts') as Artifacts
   // `ctx.sandbox` is DSH's (the `sandbox-local` row); read when a check runs, so a check with none mounted is refused, never run unconfined.
   const sandbox = () => ctx.get('sandbox') as Confiner | undefined
-  const dispose = [
-    artifacts.registerKind({ ...CHECKS_KIND, content: checksSchema }),
-    artifacts.registerKind({ ...CHECKS_V2_KIND, content: checksV2Schema }),
-    artifacts.registerKind({ ...CHECK_RUN_KIND, content: checkRunSchema }),
-    artifacts.registerKind({ ...CHECK_LOAD_KIND, content: checkLoadSchema }),
+  const spawner = subprocessSpawner(ctx.get('subprocess')!)
+  // Validate the shared check environment before changing either registry.
+  const setup = { artifacts, spawner, checkEnv: config.checkEnv, checkWritable: config.checkWritable, sandbox }
+  const prepare = attemptSetup(setup) satisfies AttemptSetupHook
+  const checks = requiredChecks({
+    ...setup,
+    maxConcurrentChecks: config.maxConcurrentChecks,
+    namedTestTimeoutSeconds: config.namedTestTimeoutSeconds,
+    loadPressureMax: config.loadPressureMax,
+    procRoot: config.procRoot,
+  })
+  // Cordis owns each registration as it succeeds and unwinds earlier ones if a later one throws.
+  ctx.effect(function* () {
+    yield artifacts.registerKind({ ...CHECKS_KIND, content: checksSchema })
+    yield artifacts.registerKind({ ...CHECKS_V2_KIND, content: checksV2Schema })
+    yield artifacts.registerKind({ ...CHECK_RUN_KIND, content: checkRunSchema })
+    yield artifacts.registerKind({ ...CHECK_LOAD_KIND, content: checkLoadSchema })
     // Item i-130, i-133: `code.required-checks` writes `check-run@2` and its `check-output@1` blobs; `install-check.ts` still writes `check-run@1`.
-    artifacts.registerKind({ ...CHECK_OUTPUT_KIND }),
-    artifacts.registerKind({ ...CHECK_RUN_V2_KIND, content: checkRunV2Schema }),
-    artifacts.registerKind({ ...CITATION_CRITERIA_KIND, content: citationCriteriaSchema }),
-    artifacts.registerKind({ ...CITATION_CHECK_KIND, content: citationCheckSchema }),
-    artifacts.registerKind({ ...PLAN_ITEMS_CRITERIA_KIND, content: planItemsCriteriaSchema }),
-    artifacts.registerKind({ ...PLAN_ITEMS_CHECK_KIND, content: planItemsCheckSchema }),
-    capabilities.registerVerifier(
-      requiredChecks({
-        artifacts,
-        spawner: subprocessSpawner(ctx.get('subprocess')!),
-        checkEnv: config.checkEnv,
-        checkWritable: config.checkWritable,
-        maxConcurrentChecks: config.maxConcurrentChecks,
-        sandbox,
-        namedTestTimeoutSeconds: config.namedTestTimeoutSeconds,
-        loadPressureMax: config.loadPressureMax,
-        procRoot: config.procRoot,
-      }),
-    ),
-    capabilities.registerVerifier(installCheck(artifacts, subprocessSpawner(ctx.get('subprocess')!))),
-    capabilities.registerVerifier(
+    yield artifacts.registerKind({ ...CHECK_OUTPUT_KIND })
+    yield artifacts.registerKind({ ...CHECK_RUN_V2_KIND, content: checkRunV2Schema })
+    yield artifacts.registerKind({ ...CITATION_CRITERIA_KIND, content: citationCriteriaSchema })
+    yield artifacts.registerKind({ ...CITATION_CHECK_KIND, content: citationCheckSchema })
+    yield artifacts.registerKind({ ...PLAN_ITEMS_CRITERIA_KIND, content: planItemsCriteriaSchema })
+    yield artifacts.registerKind({ ...PLAN_ITEMS_CHECK_KIND, content: planItemsCheckSchema })
+    yield capabilities.registerVerifier(checks)
+    yield capabilities.registerVerifier(installCheck(artifacts, spawner))
+    yield capabilities.registerVerifier(
       citationCheck(artifacts, {
         internalHosts: config.citationInternalHosts,
         pdfToText: config.pdfToText,
         pdfToTextTimeoutMs: config.pdfToTextTimeoutSeconds * 1000,
       }),
-    ),
-    capabilities.registerVerifier(planItemsCheck(artifacts)),
-  ]
-  ctx.effect(
-    () => () => {
-      for (const d of dispose) d()
-    },
-    'verifier registrations',
-  )
-  // Item i-135: read by a caller when used (not injected, as `sandbox` is); the verifier's `checkEnv`, `checkWritable`, Sandbox and spawner.
-  ctx.provide(
-    'attemptSetup',
-    attemptSetup({
-      spawner: subprocessSpawner(ctx.get('subprocess')!),
-      checkEnv: config.checkEnv,
-      checkWritable: config.checkWritable,
-      sandbox,
-    }) satisfies AttemptSetupHook,
-  )
+    )
+    yield capabilities.registerVerifier(planItemsCheck(artifacts))
+    // Item i-135: read by a caller when used (not injected, as `sandbox` is).
+    yield ctx.provide('attemptSetup', prepare)
+  }, 'verifier registrations')
 }

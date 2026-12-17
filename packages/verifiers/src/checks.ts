@@ -17,9 +17,10 @@
  */
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { Spawner } from '@system/attempt'
 import { describeIssues, type Artifacts } from '@system/artifacts/contract'
-import { addWorktree, git, readAt, removeWorktree, resolve } from '@system/git'
+import { addWorktree, git, removeWorktree, resolve } from '@system/git'
 import {
   CHECKS_FILE,
   CLOCKS,
@@ -28,9 +29,10 @@ import {
   REPO_CHECKS_V2,
   checksFileSchema,
   isSetup,
-  parseChecksFile,
   withSetup,
   approvedOf,
+  REPO_CONFIG_KIND,
+  repoConfigSchema,
   RepoConfigRequired,
   storedConfig,
   TASK_KIND,
@@ -70,6 +72,10 @@ const resolveSetup = (checks: Checks): Checks => ({ ...checks, checks: withSetup
  */
 export const DEFAULT_NAMED_TEST_TIMEOUT_SECONDS = CLOCKS.namedTestBackstopMs / 1000
 const CRITERIA_NAMES = [REPO_CHECKS, REPO_CHECKS_V2, REPO_CHECKS_RELEASE, SATISFIED_TESTS] as const
+function checkCriteriaName(name: string): void {
+  if (!(CRITERIA_NAMES as readonly string[]).includes(name))
+    throw new Error(`unknown criteria ${name} for code.required-checks; known: ${CRITERIA_NAMES.join(', ')}`)
+}
 /** The event a verify step's criteria name stands for when its request names none: `release` for the release criteria, otherwise `pull_request`. */
 const eventOfCriteria = (name: string): CheckEvent => (name === REPO_CHECKS_RELEASE ? 'release' : 'pull_request')
 
@@ -109,6 +115,38 @@ export function readChecks(artifacts: Artifacts, id: string): Checks | undefined
   if (!('config' in content.source)) return content as Checks
   const { name, source, base, checks, parallel } = content as ChecksV2
   return { name, source: { repository: source.repository, commit: base, path: CHECKS_FILE }, checks, ...(parallel ? { parallel } : {}) }
+}
+
+/**
+ * The Work's code.required-checks pins may name different policies (develop's satisfied and integrate steps), but must
+ * agree on one list and source. Compare their admission bases to each other, not to a reopened Attempt's newer tip.
+ * SYSTEM_CHECKS receives the same immutable source; for file pins the criteria Artifact itself holds the checks.
+ */
+export function checksForAttempt(artifacts: Artifacts, repository: string, ids: readonly string[]): { checks: Check[]; config: string } {
+  let selected: Omit<Checks, 'name'> | Omit<ChecksV2, 'name'> | undefined
+  for (const id of new Set(ids)) {
+    const read = artifacts.get(id)
+    if (read.state !== 'stored' || read.envelope.kind !== CHECKS_KIND.kind) throw new Error(`${id} is not a stored checks Artifact`)
+    const { schemaVersion, content } = read.envelope
+    const schema = schemaVersion === CHECKS_KIND.schemaVersion ? checksSchema : schemaVersion === CHECKS_V2_KIND.schemaVersion ? checksV2Schema : undefined
+    const parsed = schema?.safeParse(content)
+    if (!parsed?.success) throw new Error(`${id} is not a valid checks@1 or checks@2 Artifact`)
+    const { name, ...list } = parsed.data
+    checkCriteriaName(name)
+    if (list.source.repository !== repository) throw new Error(`the pinned checks ${id} belong to a different repository`)
+    if (selected && !isDeepStrictEqual(selected, list)) throw new Error('conflicting code.required-checks pins for this Work')
+    selected = list
+  }
+  if (!selected) throw new Error('missing code.required-checks pin')
+  const { source, checks, parallel } = selected
+  if (!('config' in source)) return { checks, config: ids[0]! }
+  const read = artifacts.get(source.config)
+  if (read.state !== 'stored' || read.envelope.kind !== REPO_CONFIG_KIND.kind || read.envelope.schemaVersion !== REPO_CONFIG_KIND.schemaVersion)
+    throw new Error(`${source.config} is not a stored repo-config@1 Artifact`)
+  const config = repoConfigSchema.safeParse(read.envelope.content)
+  if (!config.success || !isDeepStrictEqual(checks, config.data.checks) || config.data.parallel !== parallel)
+    throw new Error(`pinned checks do not match repo-config@1 ${source.config}`)
+  return { checks, config: source.config }
 }
 
 export const CHECK_RUN_KIND = { kind: 'check-run', schemaVersion: 1 } as const
@@ -277,8 +315,7 @@ export function requiredChecks({
     environment: () => checkEnvironment({ checkEnv: givenEnv, checkWritable, sandboxed: sandbox?.() !== undefined }),
     async criteria({ name, input }) {
       // A typo must not silently mean "every check passes".
-      if (!(CRITERIA_NAMES as readonly string[]).includes(name))
-        throw new Error(`unknown criteria ${name} for code.required-checks; known: ${CRITERIA_NAMES.join(', ')}`)
+      checkCriteriaName(name)
       if (!input) throw new Error('the Work has no input task naming a repository')
       return pinChecks(artifacts, input, { name, pick: 'checks' })
     },
@@ -618,6 +655,16 @@ export function requiredChecks({
   }
 }
 
+/** ADR-0052: Task context must agree with the approved ID; it never authorizes checks or overrides a Work pin. Compare IDs even for a settings-only edit. */
+function checkTaskConfig(artifacts: Artifacts, task: Task, approved: string): void {
+  const configs = (task.context ?? []).filter((id) => {
+    const read = artifacts.get(id)
+    return read.state === 'stored' && read.envelope.kind === REPO_CONFIG_KIND.kind && read.envelope.schemaVersion === REPO_CONFIG_KIND.schemaVersion
+  })
+  if (configs.length > 1 || configs[0] !== approved)
+    throw new Error('Task repo-config@1 does not match the approved repository config; create a new Task without extra config references')
+}
+
 /**
  * Pin the criteria of a check list: the approved config of the repository in the Host's store as `checks@2`, from the base of `input` (a Task, or a change's tree: a change that already exists has no Task and is checked
  * against its parent commit), never from the change itself. `pick` names the list: `checks`, or `afterInstall` (refused when the config has none). A repository with no row is refused (`RepoConfigRequired`).
@@ -628,6 +675,7 @@ export async function pinChecks(artifacts: Artifacts, input: string, { name, pic
   if (read.state !== 'stored') throw new Error(`${input} is not a stored Artifact`)
   let baseId: string
   let base: GitTreeContent
+  let task: Task | undefined
   if (read.envelope.kind === GIT_TREE_KIND.kind) {
     const change = artifacts.requireContent<GitTreeContent>(input, GIT_TREE_KIND.kind)
     if (!change.parent) throw new Error('the change has no parent commit to pin the checks from (system task new --repo)')
@@ -640,7 +688,7 @@ export async function pinChecks(artifacts: Artifacts, input: string, { name, pic
   } else {
     if (read.envelope.kind !== TASK_KIND.kind)
       throw new Error('the checks are pinned from a task with a base commit (system task new --repo), not from the change itself')
-    const task = artifacts.requireContent<Task>(input, TASK_KIND.kind)
+    task = artifacts.requireContent<Task>(input, TASK_KIND.kind)
     if (!task.base) throw new Error('the input task has no base commit (system task new --repo)')
     baseId = task.base
     base = artifacts.requireContent<GitTreeContent>(task.base, GIT_TREE_KIND.kind)
@@ -649,6 +697,7 @@ export async function pinChecks(artifacts: Artifacts, input: string, { name, pic
   const stored = await storedConfig(base.repository)
   if (!stored) throw new RepoConfigRequired(base.repository)
   const approved = approvedOf(stored, base.repository)
+  if (task && pick === 'checks') checkTaskConfig(artifacts, task, approved.artifact)
   if (pick === 'afterInstall' && !approved.config.afterInstall)
     throw new Error(`no afterInstall checks in the config ${approved.artifact} of ${base.repository}`)
   const source = { repository: base.repository, config: approved.artifact }

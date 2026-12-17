@@ -15,6 +15,8 @@ export interface WorkerRequest {
   stepId: string
   capabilities: string[]
   inputs: Record<string, string>
+  /** The Work's verify steps in spec order, with their criteria Artifact IDs pinned at admission. Absent if there are none. */
+  verificationCriteria?: readonly { readonly capability: string; readonly criteria: string }[]
   outputs: string[]
   /** Outputs the Worker may leave out: written only when they apply (the step's `optionalOutputs`). Absent when the step has none. */
   optionalOutputs?: string[]

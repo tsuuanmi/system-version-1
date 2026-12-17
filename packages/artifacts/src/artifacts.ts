@@ -109,9 +109,11 @@ export class Artifacts {
   registerKind(spec: KindSpec): () => void {
     const key = `${spec.kind}@${spec.schemaVersion}`
     if (this.kinds.has(key)) throw new TypeError(`kind ${key} is already registered`)
-    this.kinds.set(key, spec)
+    // Each mount owns a distinct registration, even if a plugin reuses its spec.
+    const registration = { ...spec }
+    this.kinds.set(key, registration)
     return () => {
-      if (this.kinds.get(key) === spec) this.kinds.delete(key)
+      if (this.kinds.get(key) === registration) this.kinds.delete(key)
     }
   }
 
@@ -133,8 +135,11 @@ export class Artifacts {
     const spec = this.spec(input)
     if (!('blob' in spec)) throw new ArtifactError('invalid-content', `kind ${input.kind}@${input.schemaVersion} stores inline content: use put`)
     this.checkRefs(input)
-    const saved = await this.blobs.save(input.data)
-    return this.store(input, { blob: { ...saved, mediaType: input.mediaType } })
+    // Snapshot provenance before yielding to the attachment store, without cloning the blob.
+    const { data, ...metadata } = input
+    const snapshot = structuredClone(metadata)
+    const saved = await this.blobs.save(data)
+    return this.store(snapshot, { blob: { ...saved, mediaType: snapshot.mediaType } })
   }
 
   /** The record for an ID, read by ID only. */
@@ -268,13 +273,13 @@ export class Artifacts {
       schemaVersion: input.schemaVersion,
       ...body,
       inputs: idSet(input.inputs),
-      subject: input.subject,
+      subject: input.subject && { ...input.subject },
       lineage: input.supersedes?.length ? { supersedes: idSet(input.supersedes) } : {},
     }
     const id = artifactId(fields)
     const classification = stricter(input.classification, floor)
     const at = this.now()
-    const occurrence: Occurrence = { producer: input.producer, workId: input.workId, attemptId: input.attemptId, at }
+    const occurrence: Occurrence = { producer: { ...input.producer }, workId: input.workId, attemptId: input.attemptId, at }
     return this.locked(id, async () => {
       const existing = this.records.get(id)
       if (existing) {

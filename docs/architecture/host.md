@@ -136,6 +136,12 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   `item.update` of a migrated repository store the Artifact and then the row inside the commit lane (`Host.exclusive`); `item.update`'s
   `base` is refused when the row has moved. `item.new` on a repository with neither marker nor `.system/items/` first writes the marker (0 Items, the tip), so a
   new repository needs no operator step; with the directory at its tip `item.new` and `item.update` are refused naming `system items migrate`. Nothing is written into a checkout.
+- **Caller-selected Item version:** for `source: store`, an Item in `status.items` may carry `selection: { artifact, workflow, paths }`
+  from one stored version: its `item@1` ID, Workflow (default `develop`) and declared file paths. The caller, not the Host, chooses the Item.
+  To pin that choice, pass the same `artifact` as `expectedItemArtifact` to `task.new` (with `repository` and `item`) and `work.submit`
+  (with the returned Task as `input`). Both require the version to remain current and confirmed; admission also checks the Task's Item version.
+  `force` cannot bypass an explicit pin. Omitting the pin leaves interactive calls unchanged. Older replies can lack `selection`;
+  a caller requiring a pin must not fall back to an unpinned submission.
 - **Repository config in the store (ADR-0052, i-230):** the `repo_config` table of `system_work` holds one row per repository (`repositoryKey`: the `origin` URL,
   else the git common directory; `{ artifact, versions, approved? }`) naming its `repo-config@1` Artifact: the keys of the retired `.system/repository.yaml` and `.system/checks.yaml`.
   `repo.import` stores the two files of a repository that still has them, at the fetched tip, as the first version, approved by the importing human; `repo.config.set` (`base`, compare-and-set) stores the

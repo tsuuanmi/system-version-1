@@ -240,6 +240,10 @@ test('a held merge check holds the Work for an Approval of that merge commit; an
       return { state: 'failed', reason: `checks on the merge: inconclusive: flaky`, held: commit, detail: { verdicts: id('verdict') } }
     },
   })
+  let beforeHold: WorkRecord | undefined
+  const unsubscribe = c.onChange((change) => {
+    if (change.type === 'effect-observed') beforeHold = structuredClone(w.rows.get(change.workId)!)
+  })
   const first = await c.run((await admit(c, w)).id)
   assert.equal(first.state.status, 'held')
   assert.equal(first.state.awaiting, 'integrate.publish')
@@ -249,6 +253,15 @@ test('a held merge check holds the Work for an Approval of that merge commit; an
   assert.equal(held.state, 'absent')
   assert.deepEqual(held.detail, { verdicts: id('verdict') })
   assert.equal(seen[0]!.approvedMerge, undefined)
+  assert.deepEqual(await c.run(first.id), first, 'run is not a decision on the held merge')
+  assert.equal(seen.length, 1)
+  unsubscribe()
+  assert.ok(beforeHold)
+  // A crash between observing the held commit and finishing the Work must not bypass approval either.
+  w.rows.set(first.id, beforeHold)
+  const restored = await controller(w, { apply: async () => assert.fail('merge still needs approval') }).run(first.id)
+  assert.equal(restored.state.status, 'held')
+  assert.equal(restored.state.awaiting, first.state.awaiting)
   // Approved: the Work runs on; the commit approved is named in the next intent.
   const done = await c.decide(first.id, { decision: 'approved', caller: human, reason: 'flaky, fine' })
   assert.equal(done.state.status, 'succeeded', done.state.reason)
@@ -330,12 +343,17 @@ test('an approved merge runs outside the commit lane: other Works are admitted a
   assert.equal(w.remote.applies, 1)
 })
 
-test('a run that reconciles an effect a lost host intended applies it outside the commit lane', async () => {
-  const w = world()
+async function lostBeforeApply(w: ReturnType<typeof world>) {
   const first = controller(w, { apply: () => new Promise(() => {}) })
   const admitted = await admit(first, w)
   void first.run(admitted.id)
   await until(() => types(w.rows.get(admitted.id)!).includes('effect-intended'), 'the effect intent')
+  return admitted
+}
+
+test('a run that reconciles an effect a lost host intended applies it outside the commit lane', async () => {
+  const w = world()
+  const admitted = await lostBeforeApply(w)
   const lane = commitLane()
   const merge = slowMerge(w)
   const running = controller(w, { lane, apply: merge.apply }).run(admitted.id)
@@ -356,13 +374,11 @@ test('a run that reconciles an effect a lost host intended applies it outside th
 
 test('cancelling a Work whose lost host intended an effect reads the remote and applies nothing', async () => {
   const w = world()
-  const first = controller(w, { apply: () => new Promise(() => {}) })
-  const admitted = await admit(first, w)
-  void first.run(admitted.id)
-  await until(() => types(w.rows.get(admitted.id)!).includes('effect-intended'), 'the effect intent')
+  const admitted = await lostBeforeApply(w)
   const cancelled = await controller(w).cancel(admitted.id, { caller: human, reason: 'not this one' })
   assert.ok(typeof cancelled !== 'string')
   assert.equal(cancelled.state.status, 'cancelled')
+  assert.deepEqual(await controller(w).run(admitted.id), cancelled, 'a later run must not resume a cancelled publish')
   assert.equal(w.remote.applies, 0)
   assert.deepEqual(
     cancelled.events.filter((e) => e.type === 'effect-observed').map((e) => e.type === 'effect-observed' && e.state),
@@ -370,12 +386,59 @@ test('cancelling a Work whose lost host intended an effect reads the remote and 
   )
 })
 
+test('a cancel requested during recovery records the remote observation but authorizes no new apply', async () => {
+  const w = world()
+  const { id } = await lostBeforeApply(w)
+  const entered = Promise.withResolvers<void>()
+  const remote = Promise.withResolvers<Reconciled>()
+  const c = controller(w, {
+    lane: commitLane(),
+    reconcile: () => {
+      entered.resolve()
+      return remote.promise
+    },
+  })
+  const running = c.run(id)
+  await entered.promise
+  assert.equal(await c.cancel(id, { caller: human, reason: 'stop while reading' }), 'requested')
+  remote.resolve({ state: 'absent', reason: 'not published' })
+  const done = await running
+  assert.equal(done.state.status, 'cancelled')
+  assert.equal(w.remote.applies, 0)
+  assert.deepEqual(types(done).slice(-2), ['effect-observed', 'terminal'])
+  assert.equal(c.replay(id).matches, true)
+})
+
+test('a second loss during recovered apply leaves the same intent to reconcile, not a stale absence to apply again', async () => {
+  const w = world()
+  const { id } = await lostBeforeApply(w)
+  const next = controller(w, {
+    apply: async (intent, remote) => {
+      remote.applies++
+      remote.published.set(intent.operationId, { commit: intent.subject })
+      return new Promise(() => {})
+    },
+  })
+  void next.run(id)
+  await until(() => w.remote.applies > 0, 'the recovered publish')
+  const persisted = w.rows.get(id)!
+  const last = controller(w)
+  const done = await last.run(id)
+  assert.equal(w.remote.applies, 1)
+  assert.equal(done.state.status, 'succeeded')
+  const intents = persisted.events.filter((e) => e.type === 'effect-intended')
+  const [operationId] = w.remote.published.keys()
+  assert.deepEqual(
+    intents.map((e) => e.operationId),
+    [operationId, operationId],
+  )
+  assert.equal(persisted.events.at(-1)!.type, 'effect-intended')
+  assert.equal(last.replay(id).matches, true)
+})
+
 test('a host lost after the intent and before the effect: reconcile finds nothing, the effect is applied once', async () => {
   const w = world()
-  const first = controller(w, { apply: () => new Promise(() => {}) })
-  const admitted = await admit(first, w)
-  void first.run(admitted.id)
-  await until(() => types(w.rows.get(admitted.id)!).includes('effect-intended'), 'the effect intent')
+  const admitted = await lostBeforeApply(w)
   const done = await controller(w).run(admitted.id)
   assert.equal(done.state.status, 'succeeded')
   assert.equal(w.remote.applies, 1)
@@ -413,10 +476,7 @@ test('a host lost after the remote applied the effect but before it was recorded
 
 test('an outcome reconciliation cannot establish holds the Work and applies nothing', async () => {
   const w = world()
-  const first = controller(w, { apply: () => new Promise(() => {}) })
-  const admitted = await admit(first, w)
-  void first.run(admitted.id)
-  await until(() => types(w.rows.get(admitted.id)!).includes('effect-intended'), 'the effect intent')
+  const admitted = await lostBeforeApply(w)
   const held = await controller(w, { reconcile: async () => ({ state: 'unknown', reason: 'the remote did not answer' }) }).run(admitted.id)
   assert.equal(held.state.status, 'held')
   assert.match(held.state.reason!, /outcome of integrate.publish is unknown: the remote did not answer/)

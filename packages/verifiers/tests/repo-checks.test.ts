@@ -6,8 +6,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { captureTree } from '@system/git'
 import { REPO_CONFIG_KIND, repoConfigSchema } from '@system/work/contract'
-import { putConfig, storeConfig } from '../../testing/support/repo-config.ts'
-import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, gitTreeSchema, snapshot, taskSchema, verdictSchema } from '@system/work'
+import { taskOn } from './support.ts'
+import { storeConfig } from '../../testing/support/repo-config.ts'
+import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, gitTreeSchema, taskSchema, verdictSchema } from '@system/work'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
@@ -53,12 +54,7 @@ test('i-11: with merge: true a change that contains the tip runs the merge_group
     const producer = { type: 'operator' as const, ref: 'tester' }
     const origin = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'a.txt': 'a\n' } })
     storeConfig(origin.dir, text)
-    await putConfig(artifacts, origin.dir)
-    const tree = await snapshot(origin.dir)
-    const treeId = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
-    const task = (
-      await artifacts.put({ ...TASK_KIND, content: { instructions: 'x', base: treeId }, inputs: [treeId], classification: 'local-private', producer })
-    ).id
+    const { task, tree } = await taskOn(artifacts, origin.dir)
     const verifier = requiredChecks({ artifacts, spawner: processSpawner })
     const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v2', input: task, operatorId: 't' })
     const work = join(root, 'wt')

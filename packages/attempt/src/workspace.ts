@@ -42,7 +42,7 @@ export interface Workspace {
   item?: string
   /** That Item's title, from the `item@1` Artifact of the Task's context (ADR-0050 decision 1). */
   itemTitle?: string
-  /** The file of the checks the Task pins (its `repo-config@1` context Artifact, written beside the worktree; ADR-0052 decision 6): `SYSTEM_CHECKS` names it. */
+  /** The checks written beside the worktree for `SYSTEM_CHECKS` (ADR-0052 decision 6). */
   checks?: string
   /** Name -> where the agent finds it, for the prompt. */
   listed: { name: string; where: string }[]
@@ -73,6 +73,22 @@ function envelopeOf(artifacts: Artifacts, id: string): Envelope {
   const read = artifacts.get(id)
   if (read.state !== 'stored') throw new Error(`input ${id} is not stored`)
   return read.envelope
+}
+
+/** A checked Work's setup and preflight share one source. Task context is data, never a substitute for that source. */
+export const hasPinnedChecks = (request: WorkerRequest): boolean =>
+  request.verificationCriteria?.some(({ capability }) => capability === 'code.required-checks') ?? false
+
+/** Write the Artifact resolved by the setup hook, not a file the Task or a setup command could have replaced. */
+export function writePinnedChecks(artifacts: Artifacts, ws: Workspace, id: string | undefined): void {
+  if (!id) throw new Error('no pinned checks resolved')
+  const { kind, schemaVersion } = envelopeOf(artifacts, id)
+  // A checks@1 pinned from a file stays readable even after the repository migrates to the store.
+  if (!((kind === REPO_CONFIG_KIND.kind && schemaVersion === REPO_CONFIG_KIND.schemaVersion) || (kind === 'checks' && schemaVersion === 1)))
+    throw new Error(`unexpected checks source ${kind}@${schemaVersion}`)
+  const path = join(ws.root, 'checks.json')
+  writeFileSync(path, JSON.stringify(artifacts.requireContent(id, kind)), { mode: 0o400, flag: 'wx' })
+  ws.checks = path
 }
 
 /** Lay out the attempt directory and materialize its inputs. */
@@ -137,7 +153,8 @@ export async function prepare(
             if (item.id === task.item && typeof item.title === 'string') ws.itemTitle = item.title
           }
           await writeContext(artifacts, ws, `context-${i + 1}`, context)
-          if (context.kind === REPO_CONFIG_KIND.kind && context.schemaVersion === REPO_CONFIG_KIND.schemaVersion) ws.checks = ws.context.at(-1)!.where
+          if (context.kind === REPO_CONFIG_KIND.kind && context.schemaVersion === REPO_CONFIG_KIND.schemaVersion && !hasPinnedChecks(request))
+            ws.checks = ws.context.at(-1)!.where
         }
       } else if (envelope.blob) {
         checkSize(`input ${name}`, envelope.blob.bytes)

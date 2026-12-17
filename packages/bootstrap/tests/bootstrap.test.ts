@@ -122,12 +122,30 @@ test('item 3: the checks are read from the store, not from the files of the repo
 
 test('item 4: every check limited to documentation paths fails the false-green guard', async () => {
   const docsOnly = 'checks:\n  - name: docs\n    run: "true"\n    paths: [docs/**, "*.md"]\n  - name: more\n    run: "true"\n    paths: [docs/a/b.md]\n'
-  const failed = await failures(repository({ checks: docsOnly }))
+  const dir = repository({ checks: docsOnly })
+  const failed = await failures(dir)
   assert.deepEqual(
     failed.map((r) => r.name),
     ['guard'],
   )
-  assert.equal(failed[0]!.problem, 'every check is limited to documentation paths: a code change would pass with no check run')
+  assert.match(failed[0]!.problem!, /documentation/)
+  // An exclusion cannot select a file, and the verifier skips setup unless it has a real check to run.
+  for (const { checks, passes } of [
+    { checks: [{ name: 'docs', paths: ['docs/**', '!src/**'] }], passes: false },
+    { checks: [{ name: 'install' }], passes: false },
+    {
+      checks: [
+        { name: 'prepare', setup: true },
+        { name: 'docs', paths: ['*.md'] },
+      ],
+      passes: false,
+    },
+    { checks: [{ name: 'build', setup: false }], passes: true },
+  ]) {
+    const stored = async () => repoConfigSchema.parse({ checks: checks.map((c) => ({ ...c, run: 'true' })) })
+    const guard = (await checkWith(dir, { stored })).find((r) => r.name === 'guard')!
+    assert.equal(guard.problem === undefined, passes, JSON.stringify(checks))
+  }
 })
 
 test('item 4: a check without paths, or with a path that reaches code, passes the guard', async () => {

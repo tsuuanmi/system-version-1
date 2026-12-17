@@ -10,7 +10,7 @@ import { processSpawner } from '../../testing/support/process.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
 import { putConfig, storeConfig } from '../../testing/support/repo-config.ts'
 import { captureTree } from '@system/git'
-import { REPO_CONFIG_KIND, repoConfigSchema } from '@system/work/contract'
+import { REPO_CONFIG_KIND, repoConfigSchema, storedConfig } from '@system/work/contract'
 import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, verdictSchema, gitTreeSchema, snapshot, taskSchema, type GitTreeContent } from '@system/work'
 import {
   CHECKS_KIND,
@@ -59,12 +59,26 @@ export function repo(checksYaml?: string, extra: Record<string, string> = {}): s
   return dir
 }
 
-export async function taskOn(artifacts: Artifacts, repository: string): Promise<{ task: string; tree: GitTreeContent; treeId: string }> {
+// Mirror WorkService.newTask: pin the approved config as context and as an input, never the pending one.
+export async function taskOn(
+  artifacts: Artifacts,
+  repository: string,
+  ref?: string,
+  parent?: string,
+): Promise<{ task: string; tree: GitTreeContent; treeId: string }> {
   await putConfig(artifacts, repository)
-  const tree = await snapshot(repository)
+  const config = (await storedConfig(repository))?.approved?.artifact
+  const context = config ? [config] : []
+  const tree = { ...(await snapshot(repository, ref)), ...(parent ? { parent } : {}) }
   const treeId = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
   const task = (
-    await artifacts.put({ ...TASK_KIND, content: { instructions: 'x', base: treeId }, inputs: [treeId], classification: 'local-private', producer })
+    await artifacts.put({
+      ...TASK_KIND,
+      content: { instructions: 'x', base: treeId, ...(config ? { context } : {}) },
+      inputs: [treeId, ...context],
+      classification: 'local-private',
+      producer,
+    })
   ).id
   return { task, tree, treeId }
 }

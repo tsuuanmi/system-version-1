@@ -29,10 +29,10 @@ test('handMerges lists first-parent merges of dev and m/* in the range that no W
     const onMilestone = merge('2026-11-20T04:00:00Z', 'fix/z', 'e', 'rm-2: on a milestone branch', 'm/plugins')
     const got = await handMerges([dir], '2026-11-15T00:00:00Z', undefined, new Set([recorded]))
     assert.deepEqual(
-      got.map((h) => [h.item, h.commit]).sort(),
+      got.map((h) => [h.repository, h.item, h.commit]).sort(),
       [
-        ['rm-2', onMilestone],
-        ['wf-2', byHand],
+        [dir, 'rm-2', onMilestone],
+        [dir, 'wf-2', byHand],
       ].sort(),
     )
   } finally {

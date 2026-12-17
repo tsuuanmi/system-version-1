@@ -351,9 +351,6 @@ importers:
       '@system/mcp':
         specifier: workspace:*
         version: link:../mcp
-      '@system/runtime-cli':
-        specifier: workspace:*
-        version: link:../runtime-cli
       '@system/schedule':
         specifier: workspace:*
         version: link:../schedule

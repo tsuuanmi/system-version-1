@@ -38,7 +38,14 @@ Import it from `runtime-cli`, `runtime-web` or `verifiers`; [index.ts](src/index
 only its
 turn; the lifecycle prepares the workspace, applies the optional time and stall limits, maps a cancel, stores the
 redacted log and
-prompt as Artifacts and captures the declared outputs. When the Attempt has a base and its pnpm workspace was not linked, the `setup` hook (`AttemptSetupHook`) runs on the worktree after `prepare` and before the turn; `{ failed }` ends the Attempt before the Worker starts with `{ kind: 'toolchain', check, cause: 'setup' }`, and its time and stall clocks are the turn's.
+prompt as Artifacts and captures the declared outputs. After `prepare`, the `setup` hook (`AttemptSetupHook`) runs on a
+worktree before the turn, under the same time and stall clocks. A failure stops the Worker before it starts with
+`{ kind: 'toolchain', check, cause: 'setup' }`.
+
+For a Work with `code.required-checks`, the hook resolves the admission criteria and returns the source Artifact ID
+for `SYSTEM_CHECKS` (`repo-config@1`, or `checks@1` for a file pin). A linked pnpm workspace skips setup commands,
+not this resolution. A missing hook or invalid source stops the Attempt; Task context cannot override the pin.
+Without required checks a linked workspace skips the hook and the Task can still supply its config as context.
 
 ### Workspace
 

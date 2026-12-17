@@ -475,6 +475,7 @@ test('merge: two changes on the same tip; the second is merged only after its ch
   assert.equal(parents(bare, after.detail.mergeCommit!)[0], ahead.detail.mergeCommit)
   assert.equal(remoteRef('main'), after.detail.mergeCommit)
   assert.equal(after.detail.checkedOn, ahead.detail.mergeCommit)
+  assert.equal(after.detail.branchDeleted, 'true', 'the pinned merge is safe to clean up')
 })
 
 test("ADR-0050: the merge commit System writes repeats the change's subject and names its Work and branch in trailers", async () => {
@@ -1201,6 +1202,33 @@ test('no forge: merge: true merges into the base over git, deletes the branch an
   assert.deepEqual([outcome.detail.merged, outcome.detail.branchDeleted, outcome.detail.pullRequest], ['true', 'true', undefined])
   assert.equal((await publisher.reconcile(i)).state, 'applied')
   assert.deepEqual([ours(), pulls], [[], []], 'no forge API is called')
+})
+
+test('merge cleanup keeps a branch moved before deletion, including on recovery', async () => {
+  const artifacts = store()
+  const { work, run, remoteRef } = setup()
+  const i = intent(await subjectOf(artifacts, work), merging)
+  const merged = run('rev-parse', 'HEAD')
+  const branch = 'system/1111-aaaa'
+  writeFileSync(join(work, 'CHANGE.md'), 'unmerged work\n')
+  run('commit', '--quiet', '-am', 'another change')
+  const moved = run('rev-parse', 'HEAD')
+  await pin(work, moved) // A pinned commit still must not be deleted if it is not in the base.
+  let deletes = 0
+  const wrapped: typeof runGit = async (dir, args, ...rest) => {
+    if (args[0] === 'push' && args.includes('--delete') && ++deletes === 1) run('push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`)
+    return runGit(dir, args, ...rest)
+  }
+  const publisher = githubPublisher(artifacts, { token: async () => undefined, git: wrapped }, mergeConfig({ repository: undefined }))
+  for (const operation of [publisher.apply, publisher.reconcile, publisher.apply]) {
+    const outcome = await operation(i)
+    assert.equal(outcome.state, 'applied', outcome.reason)
+    assert.equal(outcome.detail.branchDeleted, 'false')
+    assert.ok(outcome.detail.branchDeleteReason)
+    assert.equal(remoteRef('main'), merged)
+    assert.equal(remoteRef(branch), moved)
+  }
+  assert.equal(deletes, 1, 'a stale lease is not retried against an unmerged commit')
 })
 
 test('no forge: ready: true has no pull request to mark and still applies', async () => {

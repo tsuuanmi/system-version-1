@@ -144,7 +144,6 @@ async function runHost(ctx: Context, mounted: Mounted): Promise<number> {
     for (const listener of launcher) process.off(signal, listener)
   }
   const host = await work.startHost(home, { releaseHolds, logger })
-  const credentials = credentialCommands(mounted)
   const pollOverride = Number(process.env.SYSTEM_UPGRADE_POLL_MS)
   const upgradePoll = Number.isFinite(pollOverride) && pollOverride > 0 ? pollOverride : undefined
   serving = await serveHost({
@@ -166,7 +165,7 @@ async function runHost(ctx: Context, mounted: Mounted): Promise<number> {
       artifact: (id) => artifacts.get(id),
       readBytes: (id) => artifacts.readBytes(id),
       milestoneTask: (repository, branch, who) => work.milestoneTask(repository, branch, who),
-      newTask: (instructions, repository, ref, context, who, item, against) => work.newTask(instructions, repository, ref, who, context, item, against),
+      newTask: (instructions, repository, ref, context, who, ...itemOptions) => work.newTask(instructions, repository, ref, who, context, ...itemOptions),
       writeItem: (repository, file, mode, options) => work.writeItem(repository, file, mode, options),
       migrateItems: (repository, who, lane) => work.migrateItems(repository, who, lane),
       repoImport: (repository, who, lane) => work.repoImport(repository, who, lane),
@@ -180,7 +179,9 @@ async function runHost(ctx: Context, mounted: Mounted): Promise<number> {
       operatorRecords: work.operatorRecords,
       approvalPolicy: () => work.approvalPolicy(),
       workflowFile: (name, input) => workflowFile(artifacts, name, input),
-      credentials,
+      get credentials() {
+        return credentialCommands(mounted)
+      },
       workers: () => workersView(mounted),
       releaseHolds,
     },

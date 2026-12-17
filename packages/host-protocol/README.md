@@ -130,6 +130,10 @@ and nothing is written into a checkout (ADR-0049 settled 5). `items.show` return
 names a path this one names and is not ordered with it through `after`. It never refuses and adds no `after`; the caller
 reads it and decides. Neither commits or pushes.
 
+**[Selecting an Item](../../docs/architecture/host.md#commands).** MCP derives the optional `status.items` selection
+and the `expectedItemArtifact` parameter of `task.new` and `work.submit` from the operation table. `system status --json`
+prints the data; the CLI's Task and Work commands have no flag for the pin.
+
 ### Observable outcomes and failures
 
 **Errors.** A failed call carries a JSON-RPC code: the standard ones, `-32000` (`REFUSED`),

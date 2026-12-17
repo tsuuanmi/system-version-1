@@ -8,8 +8,8 @@ kind: "package-reference"
 ## Summary
 
 `system bootstrap check|plan` (commands in the [cli README](../cli/README.md#commands)): whether a repository is ready
-for System, read from git alone. A library with no Cordis entry: `@system/cli`'s thin client calls `bootstrapMain`. It
-needs no Host and writes nothing to the repository: a human commits the draft it prints.
+for System. The CLI reads git and asks the Host for the stored config when checking a repository. These commands
+write nothing to the repository; the operator reviews the draft and stores the config with `system repo add`.
 
 ## Table of Contents
 
@@ -33,10 +33,10 @@ The importer is `@system/cli` (`lib/client.js` runs `bootstrapMain(args, out)`; 
   item, `<item>: ok` or `<item>: fail: <reason>`; exit 1 if any item fails. It writes nothing to the working tree.
   The items, in order:
   - `origin`: the repository's remote (`origin`, or the `remote` of the stored config) exists, on any git host (ADR-0043);
-  - `dev`: the integration branch exists, as `origin/dev` or else `dev` (read as `status` reads);
+  - `dev`: the configured integration branch exists, remote first, then local (defaults: `origin/dev`, then `dev`);
   - `checks`: the repository has a config in the Host's store (asked of the Host; with no Host or no row it says so and names `system repo add`);
-  - `guard`: some check has no `paths`, or one beyond `*.md` and `docs/**`, else a code change would pass with no
-    check run;
+  - `guard`: at least one non-setup check has no `paths` or includes a positive pattern beyond `*.md` and `docs/**`.
+    Exclusions do not select files. This is a readiness check, not proof that every change will run a check;
   - `docs`: when the branch has `scripts/docs.py` (or, N-1, `tools/docs.py`), its `check` runs in a temporary
     worktree of that branch; a repository with neither passes.
 - `system bootstrap plan [--repo path]` (`bootstrapPlan`): prints, as four sections, the file plan of
@@ -82,8 +82,7 @@ Tests: [tests](tests) ([tests README](tests/README.md)). The commands through a 
 
 - [`@system/cli`](../cli/README.md#commands) — the command table.
 - [`@system/mcp`](../mcp/README.md) — its instructions tell a session how to bootstrap a new repository.
-- [PLAN.md](../../PLAN.md) — the BS milestone: bootstrap is read-only first, the first checks file is a draft a human
-  commits.
+- [PLAN.md](../../PLAN.md) — the BS milestone: bootstrap is read-only first, the operator reviews the draft checks before storing them.
 
 -----
 

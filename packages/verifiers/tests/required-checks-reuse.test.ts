@@ -8,12 +8,11 @@ import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { checkOutput } from '../../testing/support/check-run.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git } from '../../testing/support/repo.ts'
-import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, putVerdict, verdictSchema, snapshot, taskSchema } from '@system/work'
+import { TASK_KIND, VERDICT_KIND, putVerdict, verdictSchema, taskSchema } from '@system/work'
 import { reuseIndex } from '../src/check-reuse.ts'
 import { CHECK_RUN_KIND, CHECK_RUN_V2_KIND, DEFAULT_NAMED_TEST_TIMEOUT_SECONDS, checkRunSchema, checkRunV2Schema, requiredChecks } from '../src/checks.ts'
 import { inDependencyOrder } from '../src/check-run.ts'
 import { parseChecksFile } from '@system/work/contract'
-import { putConfig } from '../../testing/support/repo-config.ts'
 import { root, RUN, store, producer, repo, taskOn, change, verifyChange, ranOf, waitFor } from './support.ts'
 
 // Item chk-reuse-1: a pass is reused when the inputs of the check are byte-identical.
@@ -249,12 +248,7 @@ async function verifiedAt(
   event: 'merge_group' | 'release',
   parent?: string,
 ) {
-  await putConfig(artifacts, repository)
-  const tree = { ...(await snapshot(repository, commit)), ...(parent ? { parent } : {}) }
-  const treeId = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
-  const task = (
-    await artifacts.put({ ...TASK_KIND, content: { instructions: 'x', base: treeId }, inputs: [treeId], classification: 'local-private', producer })
-  ).id
+  const { task } = await taskOn(artifacts, repository, commit, parent)
   const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
   const result = await verifier.verify({
     workId: 'w',

@@ -9,8 +9,9 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { captureTree } from '@system/git'
 import { REPO_CONFIG_KIND, repoConfigSchema } from '@system/work/contract'
-import { putConfig, storeConfig } from '../../testing/support/repo-config.ts'
-import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, gitTreeSchema, snapshot, taskSchema, verdictSchema, type GitTreeContent } from '@system/work'
+import { taskOn } from './support.ts'
+import { storeConfig } from '../../testing/support/repo-config.ts'
+import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, gitTreeSchema, taskSchema, verdictSchema, type GitTreeContent } from '@system/work'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
@@ -62,12 +63,7 @@ async function world() {
   const origin = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'a.txt': 'a\n' } })
   const repository = origin.dir
   storeConfig(repository, CHECKS)
-  await putConfig(artifacts, repository)
-  const tree = await snapshot(repository)
-  const treeId = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
-  const task = (
-    await artifacts.put({ ...TASK_KIND, content: { instructions: 'x', base: treeId }, inputs: [treeId], classification: 'local-private', producer })
-  ).id
+  const { task, tree } = await taskOn(artifacts, repository)
   const verifier = requiredChecks({ artifacts, spawner: processSpawner })
   const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v2', input: task, operatorId: 't' })
   /** The Worker's change on the Task's base. */

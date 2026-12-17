@@ -9,7 +9,7 @@ kind: "package-reference"
 
 The `verifiers` Cordis row. It registers four verifier capabilities with `capabilities`
 (`code.required-checks`, `release.install-check`, `research.citation-check`, `plan.items-check`) and the Artifact kinds of their criteria
-and evidence (`checks@1`, `checks@2`, `check-run@1`, `check-run@2`, `check-output@1`, `citation-criteria@1`, `citation-check@1`, `plan-items-criteria@1`, `plan-items-check@1`), on the contract of
+and evidence (`checks@1`, `checks@2`, `check-run@1`, `check-run@2`, `check-output@1`, `check-load@1`, `citation-criteria@1`, `citation-check@1`, `plan-items-criteria@1`, `plan-items-check@1`), on the contract of
 [ADR-0003](../../docs/decisions/ADR-0003-artifact-ids-and-verification-contracts.md) decisions 6-8 and
 [ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md) decisions 12-13. **Injects:** `capabilities`,
 `artifacts`, `subprocess` (DSH); it reads `ctx.sandbox` (the `sandbox-local` row) when a check runs. It does not own the
@@ -17,9 +17,16 @@ verifier contract, the verdict record or the checks-file format: `@system/work` 
 the `verdict@1`; the format is its [checks-file.ts](../work/src/checks-file.ts)). It does not publish or merge: the
 [effects](../effects/README.md) merge queue calls it.
 
-It also provides the service `attemptSetup(worktree, { base, signal, activity })` (read by a caller when used, not injected): it runs the
-`setup` checks of the repository's approved config in the Host's store (ADR-0052; a repository with no row has none) in the worktree (every setup check `withSetup` and `isSetup` select, whatever its `paths` and `on` say, through `runCheck` as a verify runs it, with the row's `checkEnv`,
-`checkWritable` and Sandbox) and returns `{ ran }` or the first `{ failed: { check, reason, fields } }`: a check that fails, a stop (`<check> (stopped)`) and an error thrown while a check starts all give `failed`; it stores no Artifact. `signal` stops it, and `activity` is called while a check's output grows.
+The `attemptSetup` service uses Work's `code.required-checks` criteria IDs, even after another config is approved
+or an Attempt reopens on a newer tip. The pins can name different criteria but must agree on repository, admission
+base, source and check list. Missing, invalid or conflicting pins fail before any command runs. Only a Workflow
+without these pins reads the current approval; without a store row, it runs no setup checks.
+
+A successful setup returns `{ ran, config? }`. For a pinned Work, `config` names the `repo-config@1` Artifact
+(or the first stored `checks@1` for an old Work pinned before migration) that [Attempt](../attempt/README.md) writes for `SYSTEM_CHECKS`. Linked
+workspaces resolve the same ID without running commands. Otherwise setup runs each `isSetup` check in order
+through `runCheck` regardless of `paths` or `on`, with the row's environment, writable binds and Sandbox.
+A failure or stop returns `{ failed: { check, reason, fields } }`; no new Artifact is stored.
 
 ## Table of Contents
 
@@ -95,7 +102,10 @@ verdict about a subject that has since been replaced counts as `stale`, never as
 
 ### `code.required-checks` (version 1)
 
-- **Accepts:** `git-tree`, and a `task` (the config on its own), whose base commit is checked as it is.
+- **Accepts:** `git-tree`, and a `task` (`verify.yaml` on its own), whose base commit is checked as it is.
+- **Task admission:** the Task must carry exactly the approved `repo-config@1` ID. Task context does not authorize checks.
+  A pending change leaves the previous approval usable. After migration or a new approval (even a settings-only edit), recreate a stale Task without extra config references.
+  This check does not apply to a direct `git-tree` input or `release.install-check`.
 - **Criteria:** the `checks` of the repository's approved `repo-config@1` version in the Host's store (ADR-0052), stored as `checks@2` (`source` is `{ repository, config }`, `base` the task's base
   commit); no file of the repository is read, so a Worker cannot change the pinned checks. A repository with no row is refused at admission with `RepoConfigRequired`, naming `system repo add`. A config holds up to
   40 checks (`afterInstall` up to 20); a release that allows fewer refuses a larger one at every admission, so a raise
@@ -204,7 +214,7 @@ A file that defines a stored schema (a `domainTable` or `registerKind` argument)
 ### Parallel
 
 (Item chk-par-2; `make -j <n>`, with GitHub Actions' `needs` for the order) The top-level `parallel: <n>` (an integer
-from 1 to 16, pinned in `checks@1`; a file without it, and an older pin, runs one check at a time) runs up to `n` checks
+from 1 to 16, pinned in `checks@2`; a config without it, and an older pin, runs one check at a time) runs up to `n` checks
 at once in the one worktree and `HOME`. The only order kept is the setup checks' (those with `setup: true`; a file with
 no `setup` key at all keeps the names `install` and `build` as setup, a compatibility path that goes once DNA's checks
 file declares `setup:` and `reads:`, DNA Item scripts-1): a check starts once every setup check before it in the file
@@ -252,7 +262,7 @@ when a later check still runs. `satisfied-tests-v1` always runs in full. Finding
 
 ### Criteria names
 
-(df-26) The name a verify step gives is pinned in `checks@1`. These are the only ones; any other name refuses the Work
+(df-26) The name a verify step gives is pinned in `checks@2`. These are the only ones; any other name refuses the Work
 at admission, naming it.
 
 - `repo-checks-v1`: the rule above.
@@ -418,9 +428,9 @@ start). A check that wrote a JUnit report to `$SYSTEM_CHECK_REPORT` has a `test`
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | The row: `Config`, `apply`, registers the Artifact kinds and the three verifiers, provides `verifiers`. |
+| [`src/index.ts`](src/index.ts) | The row: `Config`, `apply`. One Cordis effect owns the Artifact kinds, verifier ports and `attemptSetup` service; a failed registration unwinds only this row’s registrations. |
 | [`src/attempt-setup.ts`](src/attempt-setup.ts) | `attemptSetup`: a worktree's setup checks, run before a Worker starts. |
-| [`src/checks.ts`](src/checks.ts) | `code.required-checks` (`requiredChecks`), the `checks@1`, `check-run@1` and `check-run@2` kinds, `pinChecks`. |
+| [`src/checks.ts`](src/checks.ts) | `code.required-checks` (`requiredChecks`), the `checks@1`, `checks@2`, `check-run@1` and `check-run@2` kinds, `pinChecks`. |
 | [`src/check-plan.ts`](src/check-plan.ts) | `planChecks` (which checks run) and `decide` (the base and one-re-run decision, the two re-runs injected); both pure. |
 | [`src/check-reuse.ts`](src/check-reuse.ts) | `reuseIndex`: the reuse keys, one index of earlier passes per verify. |
 | [`src/check-run.ts`](src/check-run.ts) | `runCheck`: one check run, the leftovers sweep, the dependency order, the throwaway directory of an attempt. |
@@ -436,7 +446,7 @@ start). A check that wrote a JUnit report to `$SYSTEM_CHECK_REPORT` has a `test`
 
 ### Tests
 
-Both verifiers against real git repositories, a local HTTP server and the real Artifact store over in-memory tables
+Verifier tests use real git repositories, a local HTTP server and the real Artifact store over in-memory tables
 ([tests](tests/README.md)). `tests/sandbox.test.ts` runs a check under real bubblewrap (a Sandbox not mounted or below
 `full` is an `error` of cause `load`; an `afterInstall` check runs outside it, sbx-7); `tests/criteria-pins.test.ts`
 guards the pinned criteria names (Escaped defect 7). The booted profile is covered by

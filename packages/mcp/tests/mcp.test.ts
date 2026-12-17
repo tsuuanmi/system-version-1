@@ -191,17 +191,15 @@ test('the tools are exactly the rows with authority: caller; every operator oper
     assert.equal(tool.description, table[tool.name]!.summary)
     assert.equal(tool.inputSchema.type, 'object')
   }
-  const submit = tools.find((t) => t.name === 'work.submit')!
-  assert.deepEqual(Object.keys(submit.inputSchema.properties ?? {}).sort(), [
-    'capabilities',
-    'commandId',
-    'force',
-    'input',
-    'run',
-    'uses',
-    'worker',
-    'workflow',
-  ])
+  for (const [name, keys] of Object.entries({
+    'work.submit': ['capabilities', 'commandId', 'expectedItemArtifact', 'force', 'input', 'run', 'uses', 'worker', 'workflow'],
+    'task.new': ['against', 'commandId', 'context', 'expectedItemArtifact', 'force', 'instructions', 'item', 'ref', 'repository'],
+  })) {
+    const { inputSchema } = tools.find((t) => t.name === name)!
+    assert.deepEqual(Object.keys(inputSchema.properties ?? {}).sort(), keys, name)
+    assert.deepEqual(inputSchema.properties?.expectedItemArtifact, { type: 'string', pattern: '^sha256:[0-9a-f]{64}$' }, name)
+    assert.ok(!inputSchema.required?.includes('expectedItemArtifact'), name)
+  }
   const claim = tools.find((t) => t.name === 'item.claim')!
   assert.ok(Object.hasOwn(claim.inputSchema.properties ?? {}, 'commandId'))
   for (const [closed] of operators) {

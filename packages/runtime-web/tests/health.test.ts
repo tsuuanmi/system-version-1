@@ -8,7 +8,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { Capabilities, type WorkerPort } from '@system/work'
+import { Capabilities, GIT_TREE_KIND, gitTreeSchema, snapshot, type WorkerPort } from '@system/work'
+import { memoryArtifacts } from '../../testing/support/memory.ts'
+import { realSubprocess } from '../../testing/support/process.ts'
+import { makeRepo } from '../../testing/support/repo.ts'
+import { webDefaults } from '../src/config.ts'
+import { webWorker } from '../src/worker.ts'
+import { CHATGPT } from './chatgpt-site.ts'
 import type { ProviderErrorKind } from '../src/driver/index.ts'
 import { AccountHealth, classify, unavailableWorker, type Failure, type HealthSettings } from '../src/health.ts'
 
@@ -377,4 +383,45 @@ test('a state file that cannot be written does not end the attempt: failure() an
   assert.doesNotThrow(() => second.health.failure(failed('challenge', 'auth')))
   await second.health.settled()
   assert.ok(second.notices.some((line) => line.includes('cannot write')))
+})
+
+test('a setup failure before the web turn keeps its cause, with no Site evidence or Account failure', async (t) => {
+  const { health: h, dir } = health()
+  const failure = t.mock.method(h, 'failure')
+  const { artifacts } = memoryArtifacts({ ...GIT_TREE_KIND, content: gitTreeSchema })
+  const base = await artifacts.put({
+    ...GIT_TREE_KIND,
+    content: await snapshot(makeRepo({ tmp: root, files: {} }).dir),
+    classification: 'local-private',
+    producer: { type: 'operator', ref: 'tester' },
+  })
+  const worker = webWorker(
+    {
+      ref: 'web/chatgpt/second',
+      capabilities: ['research'],
+      command: '/bin/false',
+      version: async () => 'fake',
+      site: CHATGPT,
+      web: webDefaults(dir, CHATGPT.map),
+      subprocess: realSubprocess(),
+      health: h,
+    },
+    artifacts,
+    join(root, 'attempts'),
+  )
+  const result = await worker.run({
+    workId: 'work:test',
+    attemptId: 'attempt:setup',
+    stepId: 'research',
+    capabilities: ['research'],
+    inputs: { base: base.id },
+    verificationCriteria: [{ capability: 'code.required-checks', criteria: 'pin' }],
+    outputs: ['report'],
+    signal: new AbortController().signal,
+  })
+  assert.equal(result.status, 'failed')
+  assert.deepEqual(result.failure, { kind: 'toolchain', check: 'code.required-checks', cause: 'setup' })
+  assert.match(result.reason!, /no pinned checks resolved/)
+  assert.equal(result.partial?.evidence, undefined)
+  assert.equal(failure.mock.callCount(), 0)
 })

@@ -60,14 +60,15 @@ In `src/index.ts` (`runHost`) and `src/serve.ts` (`serveHost`); the architecture
 - **Upgrade:** every `CLOCKS.upgradePollMs` (10 s, or `SYSTEM_UPGRADE_POLL_MS`) it reads the code version on disk; code
   that differs twice in a row, or a client hello built from the code on disk, starts a drain: no new attempt, running
   ones finish, the held Works go to `upgrade.json`, exit `UPGRADE_EXIT` (75). A build in progress (`.building`) is
-  never upgraded to.
+  never upgraded to. A failed drain can retry while the sockets still accept calls. Once the sockets close, a failed
+  handoff is logged, the Host core is closed to release the lock, and the process exits 1 instead of 75.
 - **Stop:** SIGTERM or SIGINT, or unloading the row, closes the sockets, then the Host core (releasing the lock), and
   exits 0. `exitWithin` ends a process that is still alive `CLOCKS.exitGraceMs` (10 s) after it stopped.
 
 ### Serving rules
 
 - The `credentials.*` operations are served only while the `credentials` row is mounted (`servedOperations` in
-  `src/serve.ts`); with it disabled the Host boots and answers them as unknown methods.
+  `src/serve.ts`); each call uses the current row, even on an existing connection. Without it the Host answers unknown method.
 - `workflowFile`, `workersView` and `releaseHolds` are the services the operation table reads. A Workflow file comes
   from `workflows/<name>` at the input Task's base commit, else from [`packages/workflows`](../workflows).
   `workersView` reads the registrations of `capabilities`; no Runtime's own service.
