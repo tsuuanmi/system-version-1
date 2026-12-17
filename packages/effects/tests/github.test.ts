@@ -794,9 +794,12 @@ test('merge: main moving while the merge is checked is caught by the lease; the 
     }
   }
   const { publisher, checked } = queue(artifacts, [], byHand)
+  const draft = await publisher.apply(intent(mine))
+  assert.equal(draft.detail.draft, 'true', draft.reason)
   const outcome = await publisher.apply(intent(mine, merging))
   assert.equal(outcome.state, 'applied', outcome.reason)
   assert.equal(checked.length, 2, 'checked again on the tip that moved')
+  assert.equal(calls.filter((c) => c.startsWith('POST /graphql ')).length, 1, 'retrying the lease does not mark the same draft ready twice')
   assert.equal(checked[1]!.parent, git(other, 'rev-parse', 'HEAD').trim())
   assert.equal(remoteRef('main'), outcome.detail.mergeCommit)
 })

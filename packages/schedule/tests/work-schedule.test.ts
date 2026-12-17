@@ -157,14 +157,14 @@ test('a refused submit preserves the pending command; corrupt state fails the fi
   assert.match(s.err.join(''), /not JSON/)
 })
 
-test('an abstract socket error reaches the notifier and its own command failure does not replace the cause', async (t) => {
+test('the notifier gets one line for a multiline repository name and its command failure preserves the socket error', async (t) => {
   const s = setup()
   const env = process.env
   t.after(() => {
     process.env = env
     rmSync(s.dir, { recursive: true, force: true })
   })
-  writeFileSync(s.file, 'kind: items\nrepositories: [/r]\nat: daily\n')
+  writeFileSync(s.file, 'kind: items\nrepositories: ["/r\\r\\nteam"]\nat: daily\n')
   process.env = {
     ...env,
     SYSTEM_SCHEDULE_NOTIFY_URL: '',
@@ -177,6 +177,6 @@ test('an abstract socket error reaches the notifier and its own command failure 
   } as unknown as HostClient
   assert.equal(await carrySchedule(host, s.file, { home: s.dir, check: true }, s.io), 1)
   assert.match(s.err[0]!, /listen EPERM/)
-  assert.match(s.err[1]!, /^notifier command failed: .*listen EPERM: \\0system-carry:test/)
+  assert.match(s.err[1]!, /^notifier command failed: .* r team: check failed: .*listen EPERM: \\0system-carry:test/)
   assert.equal(s.err.length, 2)
 })

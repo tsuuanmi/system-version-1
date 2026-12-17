@@ -41,6 +41,8 @@ The row has no configuration (a config that is not an object is refused at activ
 - `rows()`: every row of the effective composition from the Loader's entries (profile id, package, whether its plugin
   is active), so a row a profile patch adds is reported without a list in the code. `REQUIRED_ROWS` are the rows System
   cannot run without: one not mounted fails the report closed; every other row is optional.
+  An unmounted optional row is `disabled` only when the Loader marks it so (`disabled: true` in JSON).
+  Otherwise the report says `inactive`. Neither state fails the report for an optional row.
 - `probeStorage()`: a durable write and read back on a key of its own (the SQLite domain `system_doctor`).
 - `checkStore()`: the read-only walk of every Work record and Artifact (`system doctor --store`).
 - `profileProblem()`: why the profile cannot start this Host (rows to move, ADR-0018).

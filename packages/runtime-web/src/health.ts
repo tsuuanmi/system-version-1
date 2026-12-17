@@ -110,6 +110,8 @@ export class AccountHealth {
       const known = found?.schema === SCHEMA || found?.schema === PREVIOUS_SCHEMA
       const validCooldown = found?.state !== 'cooling' || (typeof found.cooldownUntil === 'string' && Number.isFinite(Date.parse(found.cooldownUntil)))
       if (known && STATES.includes(found.state) && typeof found.since === 'string' && Number.isInteger(found.consecutive) && validCooldown) {
+        // A bad optional streak must not count as several drifts or discard a valid quarantine.
+        if (found.driftConsecutive !== undefined && (!Number.isSafeInteger(found.driftConsecutive) || found.driftConsecutive < 0)) delete found.driftConsecutive
         return { ...found, schema: SCHEMA }
       }
     } catch {

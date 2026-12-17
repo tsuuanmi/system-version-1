@@ -45,6 +45,7 @@ test('a disabled optional row is reported but does not fail', async () => {
   const report = await runDoctor(host(['credentials']))
   assert.equal(report.ok, true)
   assert.equal(report.rows.find((row) => row.id === 'credentials')?.mounted, false)
+  assert.equal(report.rows.find((row) => row.id === 'credentials')?.disabled, true)
   assert.match(formatReport(report), /credentials\s+disabled/)
 })
 
@@ -103,7 +104,10 @@ test('rows come from the Loader: an added row is reported, a group and an includ
   )
 })
 
-test('a row whose plugin is not active is not mounted', () => {
-  const rows = rowsOf({ entries: () => [{ ...entry('extra-row'), fiber: { state: 0 } }] })
-  assert.equal(rows[0]?.mounted, false)
+test('an enabled optional row whose plugin is not active is not reported as disabled', async () => {
+  const entries = [...loader([]).entries(), { ...entry('extra-row'), fiber: { state: 0 } }]
+  const report = await runDoctor({ ...host(), rows: () => rowsOf({ entries: () => entries }) })
+  assert.equal(report.ok, true)
+  assert.equal(report.rows.find((row) => row.id === 'extra-row')?.mounted, false)
+  assert.ok(formatReport(report).includes('inactive optional  @system/extra-row'))
 })

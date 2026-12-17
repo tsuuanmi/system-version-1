@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { bundledWorkflowPath, bundledWorkflowsDir, isWorkflowName } from '../src/index.ts'
@@ -17,8 +18,20 @@ test('a bare name is a name; a path is not', () => {
   assert.ok(!isWorkflowName('Develop'))
 })
 
-test('an unknown name lists the bundled ones', () => {
-  assert.throws(() => bundledWorkflowPath('nope'), /the bundled Workflows are .*develop/)
+test('only bundled files with usable bare names are resolved and suggested', (t) => {
+  const previous = process.env.SYSTEM_CODE
+  const code = mkdtempSync(join(tmpdir(), 'workflow-code-'))
+  t.after(() => {
+    if (previous === undefined) delete process.env.SYSTEM_CODE
+    else process.env.SYSTEM_CODE = previous
+    rmSync(code, { recursive: true, force: true })
+  })
+  process.env.SYSTEM_CODE = code
+  const dir = bundledWorkflowsDir()
+  mkdirSync(join(dir, 'nope.yaml'), { recursive: true })
+  for (const file of ['develop.yaml', 'checks.yaml', 'draft.copy.yaml']) writeFileSync(join(dir, file), '')
+  assert.equal(bundledWorkflowPath('develop'), join(dir, 'develop.yaml'))
+  assert.throws(() => bundledWorkflowPath('nope'), /unknown workflow "nope": the bundled Workflows are develop;/)
 })
 
 test('a broken install reports the directory error, not an unknown Workflow', (t) => {

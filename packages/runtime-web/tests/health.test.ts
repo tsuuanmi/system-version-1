@@ -217,6 +217,18 @@ test('a stored cooling record with a missing or unreadable cooldownUntil is drop
   }
 })
 
+test('a malformed stored drift count neither trips the first drift nor clears a quarantine', () => {
+  for (const state of ['ready', 'challenged']) {
+    const { dir, make, health: initial } = health()
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'state.json'), JSON.stringify({ ...initial.record, state, driftConsecutive: '1' }))
+    const loaded = make()
+    loaded.failure(failed('ui_drift'))
+    assert.equal(loaded.record.state, state)
+    assert.equal(loaded.record.driftConsecutive, 1)
+  }
+})
+
 test('the state file of the previous release (chatgpt-web-account@1) is read, and rewritten as web-account@1', () => {
   const dir = join(root, `account-${count++}`)
   mkdirSync(dir, { recursive: true })

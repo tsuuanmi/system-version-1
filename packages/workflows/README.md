@@ -159,7 +159,7 @@ for separating worker dispatch from decision gates.
 ### Observable outcomes and failures
 
 - If the bundled directory cannot be read, the reader reports the filesystem error and path.
-- An unknown bare name is refused, naming the bundled names and the path alternative.
+- An unknown bare name is refused, naming the bundled names and the path alternative. Directories, invalid bare names and retired names are not offered.
 - A bare old name (`hygiene`, `ship`, `land`, `plan-items`, `code-checks`, `checks`, `critique`) is refused, naming its new name (wf-4); `integrate` is a live Workflow.
 
 -----

@@ -10,6 +10,8 @@ export interface RowStatus {
   /** The package the row mounts. */
   name: string
   mounted: boolean
+  /** Present only when the Loader marks the row disabled, including through a parent. */
+  disabled?: true
   required: boolean
 }
 
@@ -78,7 +80,7 @@ export async function runDoctor(host: DoctorHost): Promise<DoctorReport> {
 export function formatReport(report: DoctorReport): string {
   const lines = [`system doctor: ${report.ok ? 'ok' : 'FAILED'}`, `  node ${report.versions.node}, dsh ${report.versions.dsh}`]
   for (const row of report.rows) {
-    const state = row.mounted ? 'mounted' : row.required ? 'MISSING' : 'disabled'
+    const state = row.mounted ? 'mounted' : row.required ? 'MISSING' : row.disabled ? 'disabled' : 'inactive'
     lines.push(`  ${row.id.padEnd(17)} ${state.padEnd(8)} ${row.required ? 'required' : 'optional'}  ${row.name}`)
   }
   lines.push(`  storage probe     ${report.storage.ok ? 'ok' : 'failed'}  backend ${report.storage.backend}: ${report.storage.detail}`)

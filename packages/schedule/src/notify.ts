@@ -3,12 +3,13 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { CLOCKS } from '@system/work/contract'
 import type { ItemsIo } from './io.ts'
+import { singleLine } from './report.ts'
 
 const runCommand = promisify(execFile)
 
 export async function notifyPass(message: string, io: ItemsIo): Promise<void> {
   // Linux abstract socket names start with NUL. Show that byte without putting it in a process argument.
-  const line = message.replaceAll('\0', '\\0')
+  const line = singleLine(message).replaceAll('\0', '\\0')
   const url = process.env.SYSTEM_SCHEDULE_NOTIFY_URL
   if (url) {
     try {

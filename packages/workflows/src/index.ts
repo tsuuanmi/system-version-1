@@ -36,10 +36,11 @@ export function bundledWorkflowPath(name: string): string {
   const now = Object.hasOwn(RENAMED, name) ? RENAMED[name] : undefined
   if (now) throw new Error(`workflow "${name}" is now "${now}"; name ${now} instead`)
   const dir = bundledWorkflowsDir()
-  const names = readdirSync(dir)
-    .filter((f) => f.endsWith('.yaml'))
-    .map((f) => f.slice(0, -5))
+  const names = readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.name.endsWith('.yaml') && (entry.isFile() || entry.isSymbolicLink()))
+    .map((entry) => entry.name.slice(0, -5))
+    .filter((base) => isWorkflowName(base) && !Object.hasOwn(RENAMED, base))
     .sort()
-  if (isWorkflowName(name) && names.includes(name)) return join(dir, `${name}.yaml`)
+  if (names.includes(name)) return join(dir, `${name}.yaml`)
   throw new Error(`unknown workflow "${name}": the bundled Workflows are ${names.join(', ')}; or give the path of a Workflow .yaml file`)
 }

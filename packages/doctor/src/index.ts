@@ -90,7 +90,14 @@ export function rowsOf(loader: LoaderView | undefined): RowStatus[] {
     // A group or an include only holds the rows of its own tree, which `entries()` lists on their own; a row is named by its profile id.
     if (entry.options.group || entry.subtree) continue
     const id = entry.options.id
-    rows.push({ id, name: entry.options.name, mounted: !entry.disabled && entry.fiber?.state === ACTIVE, required: REQUIRED_ROWS.includes(id) })
+    const disabled = entry.disabled
+    rows.push({
+      id,
+      name: entry.options.name,
+      mounted: !disabled && entry.fiber?.state === ACTIVE,
+      ...(disabled ? { disabled } : {}),
+      required: REQUIRED_ROWS.includes(id),
+    })
   }
   for (const id of REQUIRED_ROWS) if (!rows.some((row) => row.id === id)) rows.push({ id, name: id, mounted: false, required: true })
   return rows

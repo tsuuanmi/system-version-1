@@ -42,6 +42,26 @@ test('a patient follower releases its abort listeners after reconnecting and fin
   assert.equal(getEventListeners(signal, 'abort').length, 0)
 })
 
+test('interrupting a wait for all Works leaves no deciding Work even after one ended', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const open = async () =>
+    client(async (method, params) => {
+      const { workId } = params as { workId: string }
+      const status = workId === 'work:first' ? 'succeeded' : 'running'
+      return method === 'work.events' ? { events: [], status } : { id: workId, state: { status } }
+    })
+  const pending = hostClient({ open, err: () => {} }).waitFor(['work:first', 'work:next'], { any: false })
+  await new Promise<void>((done) => setImmediate(done))
+  process.emit('SIGINT')
+  const result = await pending
+  assert.equal(result.interrupted, true)
+  assert.equal(result.decided, undefined)
+  assert.deepEqual(
+    result.records.map((record) => record.state.status),
+    ['succeeded', 'running'],
+  )
+})
+
 test('work wait keeps its timeout through an outage on the final snapshot', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let shows = 0

@@ -399,7 +399,8 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
         variables: { id: pull.node_id },
       })
-      return { pull, draft: false }
+      // A lost lease reuses this pull on the next merge round.
+      pull = { ...pull, draft: false }
     }
     return { pull, draft: pull.draft }
   }

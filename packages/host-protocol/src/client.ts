@@ -448,7 +448,7 @@ export function hostClient(remote: Remote): HostClient {
         // Stopping the other followers (--any) must not cancel the final read. Its retries share the original
         // deadline: if that has already passed, reread still asks once for the current state but won't retry.
         const records = await Promise.all(workIds.map((workId) => reread('work.show', { workId }, true, snapshot.signal, outage) as Promise<WorkRecord>))
-        return { records, decided: timedOut ? undefined : decided, timedOut, ...(interrupted ? { interrupted } : {}) }
+        return { records, decided: timedOut || interrupted ? undefined : decided, timedOut, ...(interrupted ? { interrupted } : {}) }
       } catch (error) {
         return { records: [], timedOut: false, unreachable: unreachable(error) }
       } finally {
