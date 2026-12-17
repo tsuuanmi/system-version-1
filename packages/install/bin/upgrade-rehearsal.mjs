@@ -274,7 +274,8 @@ console.log(done.items)`,
             output += data
             process.stdout.write(data)
           })
-        child.on('exit', (code) => done({ code, output }))
+        // Wait for both streams to drain; the refusal evidence may arrive after exit.
+        child.on('close', (code) => done({ code, output }))
       })
     const updateTo = (commit) => updateWith(['--to', commit])
     const updated = await updateWith([])
@@ -340,8 +341,8 @@ console.log(first.defect)`,
       const db = new DatabaseSync(join(home, 'system', 'state.sqlite'))
       db.exec('PRAGMA busy_timeout = 60000')
       const table = 'u_system_work_work'
-      const row = db.prepare(`SELECT key, value FROM ${table} WHERE key = ?`).get(installWork) ?? db.prepare(`SELECT key, value FROM ${table} LIMIT 1`).get()
-      if (!row) throw new Failed('the new release wrote no Work row to give a future key')
+      const row = db.prepare(`SELECT key, value FROM ${table} WHERE key = ?`).get(installWork)
+      if (!row) throw new Failed(`the new release wrote no row for ${installWork} to give a future key`)
       const document = JSON.parse(row.value)
       const admitted = document.events?.find((event) => event.type === 'admitted')
       if (!admitted) throw new Failed(`${row.key} has no admitted event to give a future key`)
@@ -356,9 +357,11 @@ console.log(first.defect)`,
         db.close()
       }
       const stayed = readlinkSync(join(install, 'current'))
-      if (refused.code === 0 || stayed !== `releases/${next}`)
+      // This scratch store has exactly one injected unreadable Work. Neither a lock conflict nor a signal proves the target refused it.
+      const evidence = JSON.stringify({ code: 'REVERT_STORE_UNREADABLE', target: old, unreadable: [installWork] })
+      if (refused.code !== 1 || stayed !== `releases/${next}` || !refused.output.split('\n').includes(`system update: ${evidence}`))
         throw new Failed(
-          `\`system update --to ${old.slice(0, 12)}\` with a future key in ${row.key} exited ${refused.code} with current ${stayed} (wanted a refusal and releases/${next})`,
+          `\`system update --to ${old.slice(0, 12)}\` with a future key in ${row.key} exited ${refused.code} with current ${stayed} (wanted exit 1, ${evidence} and releases/${next})`,
         )
       log(`ok: the revert was refused while ${row.key} had a key the last release does not know, and current stayed ${next.slice(0, 12)}`)
     } else log('skipped: the last release cannot read a newer store yet')

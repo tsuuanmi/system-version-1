@@ -80,12 +80,11 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
 - [prompts/implement.md](prompts/implement.md) — the instructions of `develop.yaml`'s `implement` (`instructions: { file }`).
 - [develop.yaml](develop.yaml) — the default for any change to a repository: `implement` (`repo.write`,
   `develop.implement`, `tier.standard`; works test-first: the tests for the new behaviour fail for the right reason,
-  then the code, the existing tests that pin changed behaviour updated, the repository's checks run before it
-  finishes) → `integrate` (uses `integrate.yaml`: steps `integrate.checks` and `integrate.publish`, the checked commit to
-  `system/<work>`, one draft pull request) → `accept`. `implement`'s `retry` names `integrate.checks` and `integrate.publish` (sc-7: a conflict or a failing check on the merge
-  reopens it on the base's new tip) and sets `rerunUnchanged` (sc-9: a flaky check is re-run on the same change, not
-  failed as "no change"). `implement` also runs the docs checks (`scripts/docs.py check`, `sync --check`,
-  `impact <base>`) when the repository has `scripts/docs.py`, so a stale doc is fixed inside the attempt.
+  then the code) → `integrate` (uses `integrate.yaml`: `integrate.checks` verifies the candidate and
+  `integrate.publish` requests its merge into the base) → `accept`. A conflict or failing merge check can
+  reopen `implement` on the new tip; `rerunUnchanged` permits rechecking the same change (sc-7, sc-9).
+  When the repository declares Preflight checks, the Worker runs `system checks preflight --base <base>`
+  before finishing. This feedback is not a Verdict.
   - Satisfied (ro-15): `implement` may also write the optional output `satisfied`, naming existing tests
     (`<test file> "<test name>"` per line) that show the Item already holds at the base; then `satisfied-check` runs
     exactly those tests on the Task's base, `integrate` and `accept` are skipped, and a pass ends the Work succeeded with
@@ -100,16 +99,15 @@ The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `c
 - [maintain.yaml](maintain.yaml) — one `implement` step (`repo.write`, `develop.implement`, `tier.frontier`) looks at the
   repository from three angles (docs, code, tree), drops the findings that are wrong or cost more than they gain, makes
   the most valuable changes (`retry` on `integrate.checks` and `integrate.publish`, sc-7, and `rerunUnchanged`, sc-9; the
-  same docs checks as develop.yaml) → `integrate` → `accept`: one pull request of cleanup for any repository that has
-  `.system/checks.yaml`. It fits a change that keeps behaviour. One Worker of the best tier replaced the scouts and the
+  same Preflight as develop.yaml) → `integrate` → `accept`. It fits a cleanup that keeps behaviour. One Worker of the best tier replaced the scouts and the
   plan after the trial (ADR-0044 decision 6, PLAN.md).
 - [integrate.yaml](integrate.yaml) — the shared tail of develop, maintain and merge: `checks` (`code.required-checks` on the
   input change, `event: $with.event`) → `publish` (`git.publish`, `merge: true`); steps `integrate.checks` and
   `integrate.publish`. The using step passes `with: { event: ... }`. Run on its own it is Land
   ([GLOSSARY](../../GLOSSARY.md)): merge a change that already exists, with no Worker, and `accept` on `checks`. The input is
   a `git-tree` change Artifact made elsewhere (a Work whose publish was refused or held, a person); the repository's
-  `pull_request` checks (alone, `event` is left out and the verifier's default runs) judge that exact commit, with the criteria
-  pinned from the change's parent commit, and it is merged into the base only when they pass. Use it when a change passed or
+  `pull_request` checks (the default event) judge the change merged with the current base tip. The Host pins the
+  approved repository config at admission, or reads checks at the change's parent for a file-backed repository. Use it when a change passed or
   was repaired outside the Work that made it, never by a push by hand: `system work submit --workflow integrate --input
   <change>` or the MCP tool `work.submit`. A failing check merges nothing. The old name `land` is refused naming `integrate`.
 - [verify.yaml](verify.yaml) — `checks` (`code.required-checks` on the input change, criteria pinned from its base).

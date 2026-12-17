@@ -27,7 +27,7 @@ const rehearse = (...args: string[]) =>
         output += data
       })
     const timer = setTimeout(() => child.kill('SIGKILL'), 800_000)
-    child.on('exit', (status) => {
+    child.on('close', (status) => {
       clearTimeout(timer)
       done({ status, output })
     })
@@ -59,10 +59,14 @@ test('revertstore-1: after the revert the previous release shows the Work the ne
   assert.match(ran.output, /the previous release read work:\S+ after the revert, with its terminal event/)
   assert.match(ran.output, /the new release wrote a `commands` row with defect.add/)
   // Item i-51: refused while a Work has a future key, when the last release can answer; else the step says it is skipped.
-  assert.match(
-    ran.output,
-    /ok: the revert was refused while work:\S+ had a key the last release does not know|skipped: the last release cannot read a newer store yet/,
-  )
+  if (!ran.output.includes('skipped: the last release cannot read a newer store yet')) {
+    const line = ran.output.split('\n').find((line) => line.startsWith('system update: {"code":"REVERT_STORE_UNREADABLE"'))
+    assert.ok(line, ran.output)
+    const evidence = JSON.parse(line.slice('system update: '.length)) as { target: string; unreadable: string[] }
+    assert.equal(evidence.unreadable.length, 1)
+    assert.ok(ran.output.includes(`the previous release read ${evidence.unreadable[0]} after the revert`))
+    assert.ok(ran.output.includes(`ok: reverted to ${evidence.target.slice(0, 12)}`))
+  }
 })
 
 test('Escaped defect 7: a checks.yaml key that the last release does not know fails the rehearsal, naming the refusal', { timeout: 850_000 }, async () => {

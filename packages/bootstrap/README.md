@@ -36,8 +36,8 @@ The importer is `@system/cli` (`lib/client.js` runs `bootstrapMain(args, out)`; 
   - `origin`: the configured remote (default `origin`) exists, on any git host (ADR-0043);
   - `dev`: the configured integration branch exists, remote first, then local (defaults: `origin/dev`, then `dev`);
   - `checks`: use the returned config's checks, otherwise parse `.system/checks.yaml` on that branch (`parseChecksFile`);
-  - `guard`: some check has no `paths`, or one beyond `*.md` and `docs/**`, else a code change would pass with no
-    check run;
+  - `guard`: at least one non-setup check has no `paths` or includes a positive pattern beyond `*.md` and `docs/**`.
+    Exclusions do not select files. This is a readiness check, not proof that every change will run a check;
   - `docs`: when the branch has `scripts/docs.py` (or, N-1, `tools/docs.py`), its `check` runs in a temporary
     worktree of that branch; a repository with neither passes.
 - `system bootstrap plan [--repo path]` (`bootstrapPlan`): prints, as four sections, the file plan of
