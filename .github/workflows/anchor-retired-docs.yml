@@ -1,0 +1,25 @@
+name: Anchor retired System documentation
+on:
+  push:
+    branches: [review/tag-docs-retired-20261217]
+permissions:
+  contents: write
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5d8cdb26a95b5f746fd58331a59d257d0779dcdd
+      - name: Anchor the last live docs without changing branches
+        run: |
+          test "$(git rev-parse HEAD)" = 5d8cdb26a95b5f746fd58331a59d257d0779dcdd
+          test -f docs/operations/runbook.md
+          test -f docs/research/RES-0045-mcp-2026-source-audit.md
+          existing="$(git ls-remote --refs origin refs/tags/docs-retired/2026-12-17)"
+          if [ -n "$existing" ]; then
+            test "$(printf '%s\n' "$existing" | cut -f1)" = 5d8cdb26a95b5f746fd58331a59d257d0779dcdd
+            exit 0
+          fi
+          git push origin 5d8cdb26a95b5f746fd58331a59d257d0779dcdd:refs/tags/docs-retired/2026-12-17
