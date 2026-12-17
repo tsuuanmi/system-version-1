@@ -331,11 +331,12 @@ was not ported, and every change since, is in git history, not here.
 
 ### The answer stream (shadow)
 
-When the map has a `stream` section (Gemini's), `ask` listens, passively, to the responses its own tab receives that match
+When the map has a `stream` section, `ask` listens, passively, to the responses its own tab receives that match
 `stream.response` (no request of its own, no token or cookie read), decodes each by the section and records in the
 evidence's `stream` key whether it was seen and decoded, the answer's length and, from the web Worker, whether its
 fenced blocks give the page read's outputs (`matched`) or what failed (`error`). It decides nothing: the answer, outputs
 and failures stay the page read's, and a missing, undecodable or different stream never changes an attempt or sends again.
+No shipped map has one: Gemini's was removed after the shadow trial ([ADR-0051](../../docs/decisions/ADR-0051-a-website-account-may-answer-without-driving-the-page.md)).
 
 ### Tests
 

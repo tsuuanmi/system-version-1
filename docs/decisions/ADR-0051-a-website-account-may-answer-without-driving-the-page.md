@@ -3,13 +3,13 @@ id: ADR-0051
 type: decision
 status: accepted
 date: 2026-12-16
-summary: "A website Account's answer may be read from the answer stream its own page already receives, passively, instead of from the rendered page; the prompt is still typed and sent through the UI; built inside `@system/runtime-web` behind `ask`, described in the Site's map, run first beside the page read on the same attempts; Gemini first. Amended the day it was accepted: a request of System's own (the first decision) would need the page to mint anti-abuse tokens, which the brief forbids. Porting gemini-app2api's app protocol and running it as a daemon are rejected."
+summary: "A website Account's answer may be read from the answer stream its own page already receives, passively, instead of from the rendered page; the prompt is still typed and sent through the UI; built inside `@system/runtime-web` behind `ask`, described in the Site's map, run first beside the page read on the same attempts; Gemini first. Amended the day it was accepted: a request of System's own (the first decision) would need the page to mint anti-abuse tokens, which the brief forbids. Porting gemini-app2api's app protocol and running it as a daemon are rejected. A shadow trial (2026-12-17) found Gemini's page aborts the stream once the answer is in, leaving Chrome no body to read passively, so the Gemini map has no stream section."
 related: [ADR-0005, ADR-0026, ADR-0031, ADR-0044, RES-0060, RES-0064, RES-0065]
 ---
 
 # A website Account may answer without driving the page
 
-**Accepted 2026-12-16 by the operator; not implemented.** The operator asked on 2026-12-16 to call Gemini "like an API"
+**Accepted 2026-12-16 by the operator; the shadow read was built, and turned off for Gemini after the trial of 2026-12-17.** The operator asked on 2026-12-16 to call Gemini "like an API"
 the way gemini-app2api does, alongside the browser and not instead of it, built by System itself (in
 `@system/runtime-web` or a package of its own) rather than by running gemini-app2api. Nothing of it was installed or
 run. On 2026-12-16 the operator chose P1 below over P2 and P0 alone and accepted this record; the same day a passive
@@ -133,6 +133,21 @@ UI `read` stage ended in the capture), the `read` stage (1.9 s at p50) goes, the
 wrote them (the class behind 19 of the 28 past "no output block" failures cannot occur), and the served model may be
 read rather than inferred. `mode`, `observe`, `model`, `insert` and `send` still run, so a quick Gemini attempt does
 not halve: the gain per attempt is a few seconds, to be measured in shadow mode.
+
+## Shadow trial (2026-12-17)
+
+With the operator's written go, 15 research Works ran one at a time on Gemini Accounts System chose (17 attempts,
+no web failure, no limit met). The stream was seen on 17 attempts and decoded on 1, which did not match the page read.
+On the other 16 Chrome had no body to give (`Network.getResponseBody`: no data, or a cut frame on a long-poll that ran
+out by itself). The cause, reproduced on a local page without Gemini: a page that aborts a response it is still
+streaming leaves Chrome no body, and Gemini's page aborts the long-poll once the answer is in. The capture above read it
+only because that long-poll ended normally. The Chrome in use offers no other passive read (no
+`Network.streamResourceContent`); intercepting the response or hooking the page's script is not passive (decision 2).
+At best the stream would have saved the `read` stage, about 2.8 s at p50 of a 30 s attempt.
+
+So the Gemini map has no `stream` section (the operator's choice of 2026-12-17); the reader and its tests stay, for a
+map that can use them. Reopen when the browser offers a passive read of a streamed body, or a Site's page lets its
+answer response end normally.
 
 ## Not verified
 

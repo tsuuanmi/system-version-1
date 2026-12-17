@@ -17,6 +17,17 @@ import { account, evidenceOf, memory, request, root, skip, task, text } from './
 import { CHROME } from '../../testing/support/headed.ts'
 
 const GEMINI = shippedSite('gemini')
+// The stream section the shipped map had until the shadow trial (ADR-0051, 2026-12-17): the fake page streams this shape.
+const STREAMED = {
+  ...GEMINI.map,
+  stream: {
+    response: { url: '/v1/processSession', method: 'GET' },
+    framing: 'length-prefixed-json' as const,
+    payload: [1, 0],
+    encoding: 'base64-protobuf' as const,
+    fields: { answer: '2.7.1.4.4.5.2.1', conversation: '2.7.1.4.4.2.1' },
+  },
+}
 const fakes: FakeGemini[] = []
 after(async () => {
   await Promise.all(fakes.map((fake) => fake.stop()))
@@ -79,8 +90,20 @@ test('with the done marker broken the same attempt fails', { skip, timeout: 120_
   await assert.rejects(async () => holds(await attempt({}, map)), { message: /answer\.finished/ })
 })
 
-test('webstream-2: an attempt on the Gemini map records a matched stream answer and returns the page read', { skip, timeout: 120_000 }, async () => {
+test('the shipped Gemini map listens to no stream: its page drops the body of a long-poll it aborts (ADR-0051, 2026-12-17)', {
+  skip,
+  timeout: 120_000,
+}, async () => {
   const run = await attempt()
+  await holds(run)
+  assert.equal((await evidenceOf(run.artifacts, run.result)).stream, undefined)
+})
+
+test('webstream-2: an attempt on a map with a stream section records a matched stream answer and returns the page read', {
+  skip,
+  timeout: 120_000,
+}, async () => {
+  const run = await attempt({}, STREAMED)
   await holds(run)
   const { stream } = await evidenceOf(run.artifacts, run.result)
   assert.deepEqual(stream, { seen: true, decoded: true, matched: true, answerChars: ANSWER.length })
@@ -93,14 +116,14 @@ test('webstream-2: a stream that differs, fails to decode or never comes leaves 
   skip,
   timeout: 240_000,
 }, async () => {
-  const differs = await attempt({ stream: 'differs' })
+  const differs = await attempt({ stream: 'differs' }, STREAMED)
   await holds(differs)
   const seen = (await evidenceOf(differs.artifacts, differs.result)).stream
   assert.equal(seen.seen, true)
   assert.equal(seen.decoded, true)
   assert.equal(seen.matched, false)
 
-  const garbled = await attempt({ stream: 'garbled' })
+  const garbled = await attempt({ stream: 'garbled' }, STREAMED)
   await holds(garbled)
   const broken = (await evidenceOf(garbled.artifacts, garbled.result)).stream
   assert.equal(broken.seen, true)
@@ -108,7 +131,7 @@ test('webstream-2: a stream that differs, fails to decode or never comes leaves 
   assert.equal(broken.matched, undefined)
   assert.match(broken.error, /protobuf/)
 
-  const none = await attempt({ stream: 'none' })
+  const none = await attempt({ stream: 'none' }, STREAMED)
   await holds(none)
   assert.deepEqual((await evidenceOf(none.artifacts, none.result)).stream, { seen: false, decoded: false })
   assert.equal(none.fake.polls, 0)
