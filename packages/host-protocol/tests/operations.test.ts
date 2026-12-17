@@ -78,6 +78,24 @@ function services(f: Fixture, artifacts: Artifacts): Services & { seen: Record<s
     async migrateItems(repository) {
       return { repository, commit: 'c', items: 0, stored: 0, already: false }
     },
+    async repoImport(repository) {
+      return { repository, artifact: 'sha256:a', commit: 'c', already: false }
+    },
+    async repoDraft(repository) {
+      return { repository, exists: false, notes: [] }
+    },
+    async repoShow(repository) {
+      return { repository, artifact: 'sha256:a', pending: false, versions: 1, config: {} as never }
+    },
+    async repoSet(repository) {
+      return { repository, artifact: 'sha256:a', approved: true, changed: true }
+    },
+    async repoApprove(repository, artifact) {
+      return { repository, artifact, already: false }
+    },
+    async repoConfigNote() {
+      return undefined
+    },
     async showItem(_repository, id) {
       return { id, source: 'tip' as const, yaml: '' }
     },
@@ -379,6 +397,16 @@ test('every method of the table round-trips over the socket', async () => {
   assert.deepEqual(await call('items.show', { repository: project, item: 'p-7' }), { id: 'p-7', source: 'tip', yaml: '' })
   assert.deepEqual(await call('items.history', { repository: project, item: 'p-7' }), { id: 'p-7', versions: [] })
   await assert.rejects(call('item.update', { repository: project, item: file, base: 'not-an-id' }), /-32602|base|invalid/i)
+  // the repository's config (ADR-0052): import and approve are the operator's; add, show and set go to the Services
+  assert.deepEqual(await call('repo.import', { repository: project }), { repository: project, artifact: 'sha256:a', commit: 'c', already: false })
+  assert.deepEqual(await call('repo.add', { repository: project }), { repository: project, exists: false, notes: [] })
+  assert.equal(((await call('repo.config.show', { repository: project })) as { pending: boolean }).pending, false)
+  assert.equal(
+    ((await call('repo.config.set', { repository: project, config: { checks: [{ name: 'a', run: 'true' }] } })) as { changed: boolean }).changed,
+    true,
+  )
+  await assert.rejects(call('repo.config.set', { repository: project, config: { checks: [], nope: 1 } }), /-32602|invalid/i)
+  await assert.rejects(call('repo.config.approve', { repository: project, artifact: 'sha256:a' }), /-32602|invalid|human|artifact/i)
   await assert.rejects(call('item.new', { repository: project, item: { ...file, goal: '' } }), /-32602|goal/)
   await assert.rejects(call('status', { repository: project, item: 'Bad' }), /-32602|invalid|item/i)
   await assert.rejects(call('task.new', { instructions: 'x', item: 'Bad' }), /-32602|invalid|item/i)

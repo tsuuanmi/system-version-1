@@ -13,6 +13,7 @@ import { MAX_FRAME, fitsFrame, schemaOf, tableOf, type WorkTrace } from '@system
 import { hostDidNotAnswer, type Followed, type HostClient } from '@system/host-protocol/client'
 import { operations, type Services } from '@system/host-protocol/operations'
 import { prepareRelease } from '@system/install'
+import { approveConfig, repoCommand } from './repo-command.ts'
 import { holdDecision } from './hold.ts'
 import { newProgram } from './program.ts'
 import { collect } from './io.ts'
@@ -52,6 +53,8 @@ export interface CliIo {
    * Refuses when stdin is not a terminal, whatever SYSTEM_CALLER says.
    */
   confirmHuman(prompt: string, expected: string): Promise<string>
+  /** The approved config of the repository at a path in the Host's store, asked of a Host without waiting for one; undefined when none answers or it has no row (`checks preflight`). */
+  storedConfig?(top: string): Promise<Record<string, unknown> | undefined>
 }
 
 interface LoginView {
@@ -188,14 +191,14 @@ export function buildProgram(
   }
   program
     .command('checks')
-    .description('the checks of .system/checks.yaml, run here')
+    .description("the repository's checks, run here")
     .command('preflight')
     .description(
-      'no Host: run the Preflight checks (preflight: true) that the files changed against the base select, in the current directory; one line per check, exit 1 if one fails. Not a Verdict; nothing is recorded',
+      "run the Preflight checks (preflight: true) that the files changed against the base select, in the current directory; one line per check, exit 1 if one fails. The checks are the file SYSTEM_CHECKS names (an Attempt's pinned config), else the approved config of the repository in the Host's store when a Host runs, else .system/checks.yaml. Not a Verdict; nothing is recorded",
     )
-    .option('--base <ref>', 'what the change is measured against (default: the integration branch of .system/repository.yaml)')
+    .option('--base <ref>', 'what the change is measured against (default: the integration branch of the repository)')
     .action((options: { base?: string }) => {
-      select(async () => (await import('./preflight.ts')).preflight(process.cwd(), options.base, io.out))
+      select(async () => (await import('./preflight.ts')).preflight(process.cwd(), options.base, io.out, io.storedConfig))
     })
   const artifact = program.command('artifact').description('store and read immutable Artifacts by ID')
   artifact
@@ -249,7 +252,13 @@ export function buildProgram(
         }
       })
     })
-  const decide = (decision: 'approved' | 'denied') => (workIds: string[], options: { reason: string }) => {
+  const decide = (decision: 'approved' | 'denied') => (workIds: string[], options: { reason: string; config?: string }) => {
+    if (options.config !== undefined) {
+      if (workIds.length > 0) throw new Error('--config approves a repository config: give no Work IDs')
+      select(() => approveConfig(host, io, options.config!))
+      return
+    }
+    if (workIds.length === 0) throw new Error('give the Work IDs to decide, or --config <repository> to approve a config version')
     select(
       async () => {
         const records: WorkRecord[] = []
@@ -305,11 +314,12 @@ export function buildProgram(
     )
   }
   program
-    .command('approve <workIds...>')
+    .command('approve [workIds...]')
     .description(
-      'approve what each held Work awaits (an effect, or an inconclusive verdict); a human at a terminal only, one typed confirmation for all the Works given',
+      'approve what each held Work awaits (an effect, or an inconclusive verdict); a human at a terminal only, one typed confirmation for all the Works given. With --config <repository>: approve the repository config version that waits (ADR-0052)',
     )
     .option('--reason <text>', 'why', 'approved by the operator')
+    .option('--config <repository>', "approve the checks, gates and afterInstall of the repository's waiting config version instead of a Work")
     .action(decide('approved'))
   program
     .command('deny <workIds...>')
@@ -476,6 +486,7 @@ export function buildProgram(
         return 0
       })
     })
+  repoCommand({ program, host, io, select, home })
   for (const extend of extensions) extend({ program, host, io, select, home })
   program
     .command('schema')

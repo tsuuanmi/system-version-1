@@ -17,7 +17,7 @@ you change and the tests you write, then build and typecheck, and fix
 your change until they pass. Do not run the repository's full test suite
 or its other checks: the checks step runs them after you.
 
-If the repository has .system/checks.yaml with Preflight checks (`preflight: true`), before you finish run
+If the repository's checks (the Host pins them into your Task; `SYSTEM_CHECKS` names their file) have Preflight checks (`preflight: true`), before you finish run
 `system checks preflight --base <base>`, where
 <base> is the commit the workspace lists as "the working directory starts
 from commit X" (the Task's base, or the new tip on a reopen), and fix the

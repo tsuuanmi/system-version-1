@@ -16,6 +16,8 @@
 // of `.system/checks.yaml` replaced by `true` (the update's own run of the whole suite, `upgrade` included, would recurse). Every key,
 // every `paths` and the `afterInstall` list are kept, so the old Host still reads the file as it would. `--add-check-key <name>` adds
 // that key to the first check: the shape of Escaped defect 7, a key the running release refuses.
+// ADR-0052 (release N): the rehearsal's Hosts are scratch ones with no repo-config row, so the update they run reads the commit's own `.system/checks.yaml`
+// (the fallback of update.mjs) and this file keeps reading the two files of the commits it builds; release N+1 removes both with the files.
 //   node packages/install/bin/upgrade-rehearsal.mjs [--release <ref>] [--commit <ref>] [--repository <dir>] [--add-check-key <name>] [--release-cache <dir>] [--keep]
 //   `--release-cache <dir>` builds the last release once per commit in <dir>; a later rehearsal against the same commit copies the built
 //   tree (and the pnpm store it filled) and runs no `pnpm install` or `pnpm build` for it. Both installs use one pnpm store in the scratch directory.

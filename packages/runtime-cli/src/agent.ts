@@ -295,6 +295,8 @@ async function attempt(
         // Remove every host variable the agent was not given (SSH agent, tokens, ...).
         const env: Record<string, string | undefined> = Object.fromEntries(Object.keys(process.env).map((key) => [key, undefined]))
         Object.assign(env, invocation.env)
+        // The checks the Task pins, a file beside the worktree: `system checks preflight` reads them there, not from the checkout (ADR-0052 decision 6).
+        if (ws.checks) env.SYSTEM_CHECKS = ws.checks
         // pnpm puts its store on the project's device, and the hidden home is another one: keep it inside the attempt, the one place that is writable.
         if (account.sandbox) env.npm_config_store_dir = join(ws.root, '.pnpm-store')
         // Over budget is stopped through the lifecycle's abort, and fails with what was spent.

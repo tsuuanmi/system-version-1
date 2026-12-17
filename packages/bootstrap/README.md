@@ -1,5 +1,5 @@
 ---
-description: "`system bootstrap check|plan`: whether a repository is ready for System, read from git alone; read it to run or change those two commands."
+description: "`system bootstrap check|plan`: whether a repository is ready for System, read from git, and from the Host's store for a repository that has a config there; read it to run or change those two commands."
 kind: "package-reference"
 ---
 
@@ -64,9 +64,8 @@ secrets, a `${{ }}` expression, or `if`, `env`, `working-directory` or `shell`.
 
 | File | Role |
 |---|---|
-| [`src/bootstrap.ts`](src/bootstrap.ts) | `bootstrapCheck` (Item bs-2): the checks over a repository's git; `formatBootstrap`; `bootstrapMain`, the commander program of `bootstrap check` and `bootstrap plan`. The one thing it runs is the repository's `docs.py check` in a temporary worktree of `dev` |
+| [`src/bootstrap.ts`](src/bootstrap.ts) | `bootstrapCheck` (Item bs-2): the checks over a repository's git (its `checks` and `guard` items read the config in the Host's store when the CLI finds one there, ADR-0052); `formatBootstrap`; `bootstrapMain`, the commander program of `bootstrap check` and `bootstrap plan`. The one thing it runs is the repository's `docs.py check` in a temporary worktree of `dev` |
 | [`src/bootstrap-plan.ts`](src/bootstrap-plan.ts) | `bootstrapPlan` (Item bs-3): reuses `bootstrapCheck` and `scripts/bootstrap_docs.py --plan` of the running release; runs nothing else of the target |
-| [`src/draft-checks.ts`](src/draft-checks.ts) | `draftChecks`: a draft `.system/checks.yaml` from GitHub Actions workflows; only a plain `run:` step is translated |
 | [`src/index.ts`](src/index.ts) | Re-exports `bootstrap.ts` only; `bootstrap-plan.ts` is loaded when `plan` runs |
 
 ### Tests

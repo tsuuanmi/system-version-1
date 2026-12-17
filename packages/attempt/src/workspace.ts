@@ -24,7 +24,7 @@ import { readSafe, type RefusalCause } from './safe-read.ts'
 import { isIntegrated, linkDependencies, type Dependencies } from './dependencies.ts'
 import { addWorktree, captureTree, git, removeWorktree } from '@system/git'
 import type { Conversation, GitTreeContent, Task, WorkerRequest } from '@system/work'
-import { CONVERSATION_KIND, GIT_TREE_KIND, ITEM_KIND, TASK_KIND, writesRepository, pin } from '@system/work/contract'
+import { CONVERSATION_KIND, GIT_TREE_KIND, ITEM_KIND, REPO_CONFIG_KIND, TASK_KIND, writesRepository, pin } from '@system/work/contract'
 
 export interface Workspace {
   root: string
@@ -42,6 +42,8 @@ export interface Workspace {
   item?: string
   /** That Item's title, from the `item@1` Artifact of the Task's context (ADR-0050 decision 1). */
   itemTitle?: string
+  /** The file of the checks the Task pins (its `repo-config@1` context Artifact, written beside the worktree; ADR-0052 decision 6): `SYSTEM_CHECKS` names it. */
+  checks?: string
   /** Name -> where the agent finds it, for the prompt. */
   listed: { name: string; where: string }[]
   /** The Task's context files, listed under their own notice. */
@@ -135,6 +137,7 @@ export async function prepare(
             if (item.id === task.item && typeof item.title === 'string') ws.itemTitle = item.title
           }
           await writeContext(artifacts, ws, `context-${i + 1}`, context)
+          if (context.kind === REPO_CONFIG_KIND.kind && context.schemaVersion === REPO_CONFIG_KIND.schemaVersion) ws.checks = ws.context.at(-1)!.where
         }
       } else if (envelope.blob) {
         checkSize(`input ${name}`, envelope.blob.bytes)

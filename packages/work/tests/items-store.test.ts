@@ -15,7 +15,7 @@ import { WorkService } from '../src/index.ts'
 import { ItemStore, type ItemsTable } from '../src/item-store.ts'
 import { ITEM_KIND, itemSchema } from '../src/item.ts'
 import { GIT_TREE_KIND, TASK_KIND, gitTreeSchema, taskSchema } from '../src/kinds.ts'
-import { identityOf } from '../src/repo-identity.ts'
+import { identityOf, repositoryKey } from '../src/repo-identity.ts'
 
 /** A DSH domain facility over an in-memory unit holding `tables` as raw documents. */
 async function openOver(domain: Parameters<DomainFacility['open']>[0], tables: Record<string, Record<string, unknown>>) {
@@ -271,5 +271,17 @@ test('itemstore: items migrate of a repository whose tip has no .system/items/ w
     assert.equal((await s.service.migrateItems(s.dir, caller)).already, true)
   } finally {
     s.cleanup()
+  }
+})
+
+test('repositoryKey is the origin URL without reading .system/repository.yaml', () => {
+  // the file names another remote; the key no longer reads it (ADR-0052 decision 2)
+  const seed = makeRepo({ branch: 'dev', remote: true, files: { 'a.txt': 'a\n', '.system/repository.yaml': 'remote: upstream\n' } })
+  try {
+    const dir = seed.clone('local').dir
+    git(dir, 'remote', 'add', 'upstream', 'file:///elsewhere/upstream.git')
+    assert.equal(repositoryKey(dir), `id:${git(dir, 'config', '--get', 'remote.origin.url')}`)
+  } finally {
+    seed.cleanup()
   }
 })

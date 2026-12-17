@@ -11,6 +11,7 @@ import type { Artifacts } from '@system/artifacts/contract'
 import type {} from '@system/work/contract' // the Context type of ctx.capabilities
 import {
   CHECKS_KIND,
+  CHECKS_V2_KIND,
   CHECK_OUTPUT_KIND,
   CHECK_RUN_KIND,
   CHECK_RUN_V2_KIND,
@@ -18,6 +19,7 @@ import {
   checkRunSchema,
   checkRunV2Schema,
   checksSchema,
+  checksV2Schema,
   requiredChecks,
 } from './checks.ts'
 import { attemptSetup } from './attempt-setup.ts'
@@ -99,6 +101,7 @@ export function apply(ctx: Context, config: Config): void {
   const sandbox = () => ctx.get('sandbox') as Confiner | undefined
   const dispose = [
     artifacts.registerKind({ ...CHECKS_KIND, content: checksSchema }),
+    artifacts.registerKind({ ...CHECKS_V2_KIND, content: checksV2Schema }),
     artifacts.registerKind({ ...CHECK_RUN_KIND, content: checkRunSchema }),
     artifacts.registerKind({ ...CHECK_LOAD_KIND, content: checkLoadSchema }),
     // Item i-130, i-133: `code.required-checks` writes `check-run@2` and its `check-output@1` blobs; `install-check.ts` still writes `check-run@1`.

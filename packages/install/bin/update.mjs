@@ -13,17 +13,17 @@
 //      the evidence is a Work bound to the exact commit (the Host's `code.required-checks`). With a
 //      `current`, the commit is a change from it (`task new --against`, the base's `parent`): the
 //      verifier runs the checks `paths` selects for the files that differ between the two releases, from
-//      the new commit's own `.system/checks.yaml`; the first install checks the whole commit. As the event `release` (a check's
+//      the approved config of the repository (the Host's store, ADR-0052; `.system/checks.yaml` at the commit until release N+1); the first install checks the whole commit. As the event `release` (a check's
 //      `on:`, Item ct-1) when the running release's verifiers know `repo-checks-release-v1`, else as `pull_request`;
 //      The commit already current with a pending install check whose updater is gone is finished by this run; a live updater finishes its own (Items i-92, i-149).
 //   3b. before the check, the profile trial (Item i-143): the new release's entry runs `--dump-config` then `--check-config` against the Host
 //      unit's overlays; a pass is kept in the Install record as `profile`, a failure stops the update;
-//   3c. the commit's `.system/checks.yaml` is read with `git show`; when that fails the update stops (the upgrade, and `--to` since Item i-170);
+//   3c. whether the commit lists `afterInstall` checks is read from the running Host's approved `repo-config@1` (`system repo config show --approved`), else (release N-1 Hosts) the commit's `.system/checks.yaml`; when neither can be read the update stops (the upgrade, and `--to` since Item i-170); a first install reads none;
 //   4. switch `current` (a new link renamed over it, so the switch is atomic);
 //   5. ask the Host, as a client of the new code, until it runs it: a hello of other code makes a Host
 //      whose `current` changed drain and exit 75, and the unit starts the new code (D). If it does not
 //      come up in time, switch `current` back; the unit's next start runs the code before.
-//   6. verify it on the install (Item fl-5): when the commit's `.system/checks.yaml` lists `afterInstall` checks, run them
+//   6. verify it on the install (Item fl-5): when the approved config of the repository lists `afterInstall` checks, run them
 //      as a Work of the verifier `release.install-check` (the Host runs the new code, so it knows the verifier; its workflow
 //      is written here, not pinned by a file of the repository, the Q0 rule), bound to the commit. A failed check switches
 //      `current` back and the Host is asked to run the release before; the failed check is named.
@@ -55,6 +55,21 @@ export async function hasAfterInstall(yamlText) {
   const { parse } = await import('yaml')
   const doc = parse(yamlText)
   return doc !== null && typeof doc === 'object' && !Array.isArray(doc) && Object.hasOwn(doc, 'afterInstall')
+}
+
+/**
+ * Whether System's release lists `afterInstall` checks (ADR-0052 decision 6, Q1): the running Host's approved `repo-config@1` of the repository, asked with
+ * the release's own client; a Host that has none (a first install, an older release, no row) falls back to `.system/checks.yaml` at the commit. REMOVE the
+ * fallback in release N+1 (ADR-0052 decision 9). Resolves `{ pending }`, or `{ problem }` when only the file could answer and it cannot be read.
+ */
+async function afterInstallListed({ run, cli, repo, commit, before }) {
+  // A first install runs no afterInstall checks and has no Host or store to ask: only the release check of the commit stands.
+  if (before === undefined) return { listed: false }
+  const stored = await run(cli, ['repo', 'config', 'show', repo, '--approved'])
+  if (stored.status === 0) return { listed: await hasAfterInstall(stored.stdout) }
+  const shown = await run('git', ['-C', repo, 'show', `${commit}:.system/checks.yaml`])
+  if (shown.status !== 0) return { problem: `the .system/checks.yaml of ${commit.slice(0, 12)} could not be read (git show exited ${shown.status})` }
+  return { listed: await hasAfterInstall(shown.stdout) }
 }
 
 /** The Work of the install check: a verify step of `release.install-check`, its input the release commit's task. */
@@ -371,13 +386,12 @@ async function revert({
       )
       return 1
     }
-    const shown = await run('git', ['-C', repo, 'show', `${commit}:.system/checks.yaml`])
-    if (shown.status !== 0) {
-      log(`the .system/checks.yaml of ${commit.slice(0, 12)} could not be read (git show exited ${shown.status}); current stays ${before ?? 'unset'}`)
+    const found = await afterInstallListed({ run, cli, repo, commit, before })
+    if (found.problem) {
+      log(`${found.problem}; current stays ${before ?? 'unset'}`)
       return 1
     }
-    const listed = shown.stdout
-    const pending = (await hasAfterInstall(listed)) && before !== undefined
+    const pending = found.listed && before !== undefined
     let task
     if (pending) {
       const made = await run(cli, ['task', 'new', '--text', `Revert check of ${commit} for the install`, '--repo', repo, '--ref', commit])
@@ -621,13 +635,12 @@ async function upgrade({
 
     // The afterInstall checks of this commit, run against the installed release (not the checkout). When there are any, the switch
     // leaves a record (Item upd-1): a killed update, or a Host that restarts, still finds the check to complete.
-    const shown = await git('show', `${commit}:.system/checks.yaml`)
-    if (shown.status !== 0) {
-      log(`the .system/checks.yaml of ${commit.slice(0, 12)} could not be read (git show exited ${shown.status}); current stays ${before ?? 'unset'}`)
+    const found = await afterInstallListed({ run, cli, repo, commit, before })
+    if (found.problem) {
+      log(`${found.problem}; current stays ${before ?? 'unset'}`)
       return 1
     }
-    const listed = shown.stdout
-    const pending = (await hasAfterInstall(listed)) && before !== undefined
+    const pending = found.listed && before !== undefined
     if (pending) {
       write(join(install, 'install-check.yaml'), INSTALL_CHECK_WORKFLOW)
       save({ previous: before, workflow: join(install, 'install-check.yaml'), installCheck: 'pending' })

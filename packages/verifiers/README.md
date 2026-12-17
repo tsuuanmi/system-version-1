@@ -9,7 +9,7 @@ kind: "package-reference"
 
 The `verifiers` Cordis row. It registers four verifier capabilities with `capabilities`
 (`code.required-checks`, `release.install-check`, `research.citation-check`, `plan.items-check`) and the Artifact kinds of their criteria
-and evidence (`checks@1`, `check-run@1`, `check-run@2`, `check-output@1`, `citation-criteria@1`, `citation-check@1`, `plan-items-criteria@1`, `plan-items-check@1`), on the contract of
+and evidence (`checks@1`, `checks@2`, `check-run@1`, `check-run@2`, `check-output@1`, `citation-criteria@1`, `citation-check@1`, `plan-items-criteria@1`, `plan-items-check@1`), on the contract of
 [ADR-0003](../../docs/decisions/ADR-0003-artifact-ids-and-verification-contracts.md) decisions 6-8 and
 [ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md) decisions 12-13. **Injects:** `capabilities`,
 `artifacts`, `subprocess` (DSH); it reads `ctx.sandbox` (the `sandbox-local` row) when a check runs. It does not own the
@@ -96,8 +96,9 @@ verdict about a subject that has since been replaced counts as `stale`, never as
 ### `code.required-checks` (version 1)
 
 - **Accepts:** `git-tree`, and a `task` (`checks.yaml` on its own), whose base commit is checked as it is.
-- **Criteria:** `.system/checks.yaml` read **from the task's base commit** at admission, stored as `checks@1`. A Worker
-  editing that file cannot change the pinned checks. No file, or an invalid one, refuses admission. A file holds up to
+- **Criteria:** for a repository with a row in the Host's store (ADR-0052), the `checks` of its approved `repo-config@1` version, stored as `checks@2` (`source` is `{ repository, config }`, `base` the task's base
+  commit); no file is read and the `chkparse-1` rule below does not apply. For one without a row (N-1, release N+1 removes it), `.system/checks.yaml` read **from the task's base commit** at admission, stored as `checks@1`; a Worker
+  editing that file cannot change the pinned checks. Neither a row nor a file refuses admission naming `system repo add`; so does a file that is invalid. A file holds up to
   40 checks (`afterInstall` up to 20); a release that allows fewer refuses a larger file at every admission, so a raise
   is released before a file uses it. A change that edits the file must leave one the Host can read, at the commit under
   check: else the verdict is `fail`, naming the file and the problem, and no check runs (a deleted file fails the same

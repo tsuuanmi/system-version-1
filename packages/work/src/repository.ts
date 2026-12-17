@@ -17,6 +17,7 @@ import { z } from 'zod'
 import { describeIssues } from '@system/artifacts/contract'
 import { readAt, resolve } from '@system/git'
 import { BRANCH_NAME, DEFAULTS, localRef, remoteRef } from './branch-names.ts'
+import { storedConfig } from './repo-config-source.ts'
 
 export { BATCH_SHAPE, BRANCH_NAME, DEFAULTS, batchPattern } from './branch-names.ts'
 
@@ -50,8 +51,17 @@ export function parseRepositoryConfig(text: string): RepositoryConfig {
   return result.data
 }
 
-/** The configuration of the repository that contains `path`; the defaults when the commit it is at has no file. Throws when the file is invalid. */
+/** The settings of a stored config: the keys of `repositorySchema`, with its defaults for any the version leaves out. */
+export const settingsOf = (config: object): RepositoryConfig =>
+  repositorySchema.parse(Object.fromEntries(Object.entries(config).filter(([key]) => key in repositorySchema.shape)))
+
+/**
+ * The configuration of the repository that contains `path`: the current version in the Host's store when the repository has a row (ADR-0052; the file is
+ * not read), else the file at the commit it is at, the defaults when that has none. Throws when the file is invalid. The file path is N-1 compatibility; release N+1 removes it.
+ */
 export async function repositoryConfig(path: string): Promise<RepositoryConfig> {
+  const stored = await storedConfig(path)
+  if (stored) return settingsOf(stored.config)
   const text = await readAt(path, 'HEAD', REPOSITORY_FILE)
   return text === undefined ? { ...DEFAULTS, entryTests: [], claimIdleDays: DEFAULT_CLAIM_IDLE_DAYS } : parseRepositoryConfig(text)
 }

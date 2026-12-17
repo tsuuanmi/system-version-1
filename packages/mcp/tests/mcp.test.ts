@@ -29,6 +29,7 @@ const { artifacts } = memoryArtifacts({ ...TASK_KIND, content: taskSchema })
 const services = {
   capabilities: undefined as unknown as Services['capabilities'],
   operatorRecords: { all: () => [] },
+  repoConfigNote: async () => undefined,
   artifact: (id: string) => artifacts.get(id),
   readBytes: (id: string) => artifacts.readBytes(id),
   putFile: (data: Uint8Array, mediaType: string, classification: string, who: { operatorId: string }) =>

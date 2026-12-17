@@ -16,7 +16,7 @@ import type { Spawner } from '@system/attempt'
 import type { Artifacts } from '@system/artifacts/contract'
 import type { FailureFields, GitTreeContent, Task, VerifyResult } from '@system/work'
 import { CHECKS_FILE, CLOCKS, TASK_KIND, installDir, type VerifierPort } from '@system/work/contract'
-import { CHECKS_KIND, CHECK_RUN_KIND, pinChecks, type Checks } from './checks.ts'
+import { CHECK_RUN_KIND, pinChecks, readChecks } from './checks.ts'
 import { outputTail } from './check-run.ts'
 import { checkout } from './checkout.ts'
 import { failureLine } from './reasons.ts'
@@ -60,7 +60,7 @@ export function installCheck(artifacts: Artifacts, spawner: Spawner, bin: string
       evidence,
     })
     const tree = treeOf(request.subject)
-    const pinned = artifacts.content<Checks>(request.criteria, CHECKS_KIND.kind)
+    const pinned = readChecks(artifacts, request.criteria)
     if (!pinned) return result('error', 'the pinned criteria are not stored', [])
     const checks = pinned.checks
     const scratch = join(tmpdir(), `system-install-check-${request.attemptId.replace(/[^A-Za-z0-9-]/g, '-')}`)

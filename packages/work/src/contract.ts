@@ -20,6 +20,7 @@ export {
   DEFAULTS as REPOSITORY_DEFAULTS,
   parseRepositoryConfig,
   repositoryConfig,
+  settingsOf,
   type RepositoryConfig,
 } from './repository.ts'
 export { CONVERSATION_KIND } from './conversation.ts'
@@ -39,7 +40,7 @@ export type {
   EffectPort,
 } from './registry.ts'
 export { callerSchema, fold, TERMINAL, type WorkEvent } from './record.ts'
-export { ITEM_ID, ITEM_KIND, itemSchema, newItemSchema, type ItemFile } from './item.ts'
+export { ITEM_ID, ITEM_KIND, itemJsonSchema, itemSchema, newItemSchema, type ItemFile } from './item.ts'
 export { WorkError, AnchorError, ItemFinishedError } from './errors.ts'
 export { WorkflowError } from './workflow.ts'
 export { pin, fetchOrigin } from './git.ts'
@@ -81,6 +82,9 @@ export {
   type CheckSpec,
   type ParsedChecksFile,
 } from './checks-file.ts'
+export { draftChecks, type DraftChecks, type WorkflowFile } from './draft-checks.ts'
+export { installRepoConfigSource, storedConfig, approvedOf, RepoConfigRequired, type StoredConfig } from './repo-config-source.ts'
+export { REPO_CONFIG_KIND, repoConfigSchema, repoConfigInputSchema, type RepoConfigFile, type RepoConfigInput } from './repo-config.ts'
 export { readStatus } from './gate.ts'
 export { factsOf, type WorkFacts, type WorkUsage, type ItemRef } from './facts.ts'
 export { itemLines, itemStates, type ItemState, readyCount, countedFailedWorks, workStatus, whoHas } from './status.ts'

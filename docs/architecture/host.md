@@ -136,6 +136,15 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   `item.update` of a migrated repository store the Artifact and then the row inside the commit lane (`Host.exclusive`); `item.update`'s
   `base` is refused when the row has moved. `item.new` on a repository with neither marker nor `.system/items/` first writes the marker (0 Items, the tip), so a
   new repository needs no operator step; with the directory at its tip `item.new` and `item.update` are refused naming `system items migrate`. Nothing is written into a checkout.
+- **Repository config in the store (ADR-0052, i-230):** the `repo_config` table of `system_work` holds one row per repository (`repositoryKey`: the `origin` URL,
+  else the git common directory; `{ artifact, versions, approved? }`) naming its `repo-config@1` Artifact: the keys of `.system/repository.yaml` and `.system/checks.yaml`.
+  `repo.import` stores the two files at the fetched tip as the first version, approved by the importing human; `repo.config.set` (`base`, compare-and-set) stores the
+  next one, which stays unapproved while it changes `checks`, `gates` or `afterInstall` until `repo.config.approve` (`system approve --config`, a human at a terminal, never
+  through MCP); `status` notes a version that waits. **Read (i-231):** for a repository with a row, admission (`pinChecks`), the gates, `repositoryConfig`, the entry-test rule, the late checks, the
+  Attempt's setup checks and `system bootstrap check` (which asks the Host) read only the store and never `.system/`: settings from the current version, `checks`, `gates` and `afterInstall`
+  from the approved one; the criteria are pinned as `checks@2`, whose `source` is `{ repository, config }`. A repository with neither a row nor a checks file is refused at admission naming `system repo add`; one
+  with no row reads its files (N-1, removed in release N+1). **Worker (i-232):** `task.new` adds the approved `repo-config@1` to the Task's context; the Attempt writes it
+  beside the worktree and `SYSTEM_CHECKS` names the file, which the prompt line and `system checks preflight` read instead of the checkout; `repo.config.show` also returns `approvedConfig`.
   Readers of an Item outside the Host's own reads (i-224): the entry-test rule reads the Item from the `item@1` Artifact in the
   Task's context (a Task with none names no tests); a plan Task (a repository and an Intent, no Item) carries the repository's
   Items as one YAML stream in its context, so `plan.items-check` needs no `.system/items/`; and `status.items` marks an Item of

@@ -18,7 +18,10 @@ import {
   ITEM_ID,
   itemSchema,
   newItemSchema,
+  repoConfigInputSchema,
   type ItemFile,
+  type RepoConfigFile,
+  type RepoConfigInput,
   WorkError,
   WorkflowError,
   contentIdSchema as artifactId,
@@ -68,6 +71,39 @@ export interface Services {
     caller: Caller,
     lane?: <T>(name: string, section: () => Promise<T>) => Promise<T>,
   ): Promise<{ repository: string; commit: string; items: number; stored: number; already: boolean }>
+  /** `repo.import`: store the repository's two files at the fetched integration tip as the first `repo-config@1` version, approved by the caller. */
+  repoImport(
+    repository: string,
+    caller: Caller,
+    lane?: <T>(name: string, section: () => Promise<T>) => Promise<T>,
+  ): Promise<{ repository: string; artifact: string; commit: string; already: boolean }>
+  /** `repo.add`: the config drafted from the repository's CI workflows; stores nothing. */
+  repoDraft(repository: string): Promise<{ repository: string; exists: boolean; draft?: string; config?: RepoConfigFile; notes: string[] }>
+  /** `repo.config.show`. */
+  repoShow(repository: string): Promise<{
+    repository: string
+    artifact: string
+    approved?: string
+    pending: boolean
+    versions: number
+    config: RepoConfigFile
+    approvedConfig?: RepoConfigFile
+  }>
+  /** `repo.config.set`: a new version, compare-and-set on `base`. */
+  repoSet(
+    repository: string,
+    config: RepoConfigInput,
+    caller: Caller,
+    options?: { lane?: <T>(name: string, section: () => Promise<T>) => Promise<T>; base?: string },
+  ): Promise<{ repository: string; artifact: string; approved: boolean; changed: boolean }>
+  /** `repo.config.approve`: the operator approves the current version. */
+  repoApprove(
+    repository: string,
+    artifact: string,
+    lane?: <T>(name: string, section: () => Promise<T>) => Promise<T>,
+  ): Promise<{ repository: string; artifact: string; already: boolean }>
+  /** The note `status` shows for a config version waiting for Approval. */
+  repoConfigNote(repository: string): Promise<string | undefined>
   /** `items.show`: an Item's current YAML. */
   showItem(repository: string, id: string): Promise<{ id: string; source: 'store' | 'tip'; artifact?: string; yaml: string }>
   /** `items.history`: the versions of an Item of a migrated repository. */
@@ -179,7 +215,8 @@ export function operations(services: Services) {
       live: (workId) => host.view.live(workId),
       newer: host.view.newer(),
     })
-    return { items: status.items, notes: status.notes, source: status.source }
+    const waiting = await services.repoConfigNote(p.repository)
+    return { items: status.items, notes: waiting ? [...status.notes, waiting] : status.notes, source: status.source }
   }
   /** Admit a Work and, unless `run` is false, start it: `work.submit`, and the integration Work of `milestone.merge`. */
   const submit = (host: Host, p: SubmitParams, caller: Caller) => {
@@ -705,6 +742,71 @@ export function operations(services: Services) {
         host.command(commandId, 'items.migrate', { ...p, operatorId: caller.operatorId }, () =>
           services.migrateItems(p.repository, caller, (name, section) => host.exclusive(name, section)),
         ),
+    }),
+    'repo.import': row({
+      once: true,
+      authority: 'operator',
+      result: z.looseObject({ repository: z.string(), artifact: z.string(), commit: z.string(), already: z.boolean() }),
+      summary:
+        "Store a repository's checks and settings in the Host's store (ADR-0052 decision 9): its `.system/repository.yaml` (optional) and `.system/checks.yaml` at the fetched tip of the integration branch become the first `repo-config@1` Artifact of the repository, approved by the importing human, and the repository's row is written last. A repository whose files say what the store says is left as it is (`already`); one whose files differ from its stored config is refused, since the files are ignored from the first import on. Refused, with nothing written, when a file is not valid or `.system/checks.yaml` is missing (`repo.add` drafts one). Only a human caller, on the operator socket; the CLI sends it as `system repo import <path>`.",
+      params: z.object({ repository: z.string().min(1), commandId }).strict(),
+      handler: (host, { commandId, ...p }, caller) =>
+        host.command(commandId, 'repo.import', { ...p, operatorId: caller.operatorId }, () =>
+          services.repoImport(p.repository, caller, (name, section) => host.exclusive(name, section)),
+        ),
+    }),
+    'repo.add': row({
+      read: true,
+      authority: 'caller',
+      result: z.looseObject({ repository: z.string(), exists: z.boolean(), draft: z.string().optional(), config: anObject.optional(), notes: notes }),
+      summary:
+        "Draft the config of a repository that is not yet in the Host's store (ADR-0052 decision 7), the way `system bootstrap plan` drafts a checks file: each plain `run:` step of the repository's GitHub Actions workflows at the fetched integration tip becomes a check, and `{ repository, exists, draft?, config?, notes }` is returned (`draft` is the YAML, `config` the same as data, `notes` the steps not translated; `exists` says the repository has a config already). It stores nothing: the operator stores it with `system repo add <path>`, which shows the draft and asks for a typed confirmation at a terminal; a caller may store it with `repo.config.set`, where it waits for the operator's approval.",
+      params: z.object({ repository: z.string().min(1) }).strict(),
+      handler: (_host, p) => services.repoDraft(p.repository),
+    }),
+    'repo.config.show': row({
+      read: true,
+      authority: 'caller',
+      result: z.looseObject({
+        repository: z.string(),
+        artifact: z.string(),
+        approved: z.string().optional(),
+        pending: z.boolean(),
+        versions: z.number(),
+        config: anObject,
+      }),
+      summary:
+        "A repository's config in the Host's store: `{ repository, artifact, approved?, pending, versions, config }`. `artifact` is the current `repo-config@1` version (give it to `repo.config.set` as `base`); `approved` the newest version whose `checks`, `gates` and `afterInstall` the operator approved, `approvedConfig` its config; `pending` is true while the current version waits for `system approve --config`. Refused for a repository with no row.",
+      params: z.object({ repository: z.string().min(1) }).strict(),
+      handler: (_host, p) => services.repoShow(p.repository),
+    }),
+    'repo.config.set': row({
+      once: true,
+      authority: 'caller',
+      result: z.looseObject({ repository: z.string(), artifact: z.string(), approved: z.boolean(), changed: z.boolean() }),
+      summary:
+        "Store `config` (the keys of `.system/repository.yaml` and `.system/checks.yaml`: `integrationBranch`, `releaseBranch`, `batchPrefix`, `remote`, `entryTests`, `claimIdleDays`, `checks`, `gates`, `afterInstall`, `parallel`) as the repository's new `repo-config@1` version (ADR-0052 decision 5). `base` is the Artifact ID of the version you read (`repo.config.show`): the call is refused when the config has moved since; without it the call is taken as it comes. A version that changes `checks`, `gates` or `afterInstall` of the approved version stays unapproved (`approved: false`) until the operator runs `system approve --config <repository>` at a terminal, never through MCP; a branch setting or `claimIdleDays` takes effect at once. The first version of a repository is unapproved. An update of equal content adds no version. Returns `{ repository, artifact, approved, changed }`. Nothing is written into the repository.",
+      params: z.object({ repository: z.string().min(1), config: repoConfigInputSchema, base: artifactId.optional(), commandId }).strict(),
+      handler: (host, { commandId, ...p }, caller) =>
+        host.command(commandId, 'repo.config.set', { ...p, operatorId: caller.operatorId }, () =>
+          services.repoSet(p.repository, p.config, caller, { base: p.base, lane: (name, section) => host.exclusive(name, section) }),
+        ),
+    }),
+    'repo.config.approve': row({
+      once: true,
+      authority: 'operator',
+      result: z.looseObject({ repository: z.string(), artifact: z.string(), already: z.boolean() }),
+      summary:
+        'Approve the current `repo-config@1` version `artifact` of a repository, whose `checks`, `gates` and `afterInstall` then count as approved (ADR-0052 decision 5, Q2). Refused when the config has moved since `artifact`. Only a human caller, on the operator socket, never through MCP; the CLI sends it as `system approve --config <repository>` after its terminal confirmation.',
+      params: z.object({ repository: z.string().min(1), artifact: artifactId, commandId }).strict(),
+      handler(host, { commandId, ...p }, caller) {
+        if (caller.type !== 'human') throw new RpcError(NOT_ALLOWED, 'repo.config.approve: needs a human caller')
+        if (caller.channel?.type === 'mcp')
+          throw new RpcError(NOT_ALLOWED, 'repo.config.approve: an approval of a config is given at a terminal, not through MCP')
+        return host.command(commandId, 'repo.config.approve', { ...p, operatorId: caller.operatorId }, () =>
+          services.repoApprove(p.repository, p.artifact, (name, section) => host.exclusive(name, section)),
+        )
+      },
     }),
     'items.show': row({
       read: true,
