@@ -21,23 +21,30 @@ export interface StoredConfig {
 }
 
 type Source = (key: string) => StoredConfig | undefined
-let source: Source | undefined
+let source: { read: Source } | undefined
 
-/** The Host installs the reader of its store (the last one installed is used). */
-export function installRepoConfigSource(read: Source | undefined): void {
-  source = read
+/** Last install wins. An unloading Work row can release only its own registration, even if another row reused the same reader. */
+export function installRepoConfigSource(read: Source | undefined): () => void {
+  const owner = read && { read }
+  source = owner
+  return () => {
+    if (source === owner) source = undefined
+  }
 }
 
 /** The stored config of the repository that contains `path`; undefined when it has no row, `path` is no repository, or this process has no store. */
 export async function storedConfig(path: string): Promise<StoredConfig | undefined> {
-  if (!source) return undefined
+  const owner = source
+  if (!owner) return undefined
   let top: string
   try {
     top = await toplevel(path)
   } catch {
     return undefined
   }
-  return source(repositoryKey(top))
+  // A reload is not a missing row: never switch stores or fall back to repository files mid-lookup.
+  if (owner !== source) throw new WorkError('the repository config store changed during lookup; retry the operation')
+  return owner.read(repositoryKey(top))
 }
 
 /** The approved `checks`, `gates` and `afterInstall` of a stored config, or why there are none: a typed error the Host answers an admission with. */

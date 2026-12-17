@@ -266,6 +266,7 @@ export class WorkService {
     artifacts: Artifacts,
     storage: HostStorage,
     config: Config = { stallMinutes: DEFAULT_STALL_MINUTES, admission: { maxCpuPressure: DEFAULT_MAX_CPU_PRESSURE }, approval: DEFAULT_APPROVAL },
+    dispose?: (() => void)[],
   ) {
     this.capabilities = capabilities
     this.artifacts = artifacts
@@ -276,7 +277,8 @@ export class WorkService {
     // the readers of a repository's config (verifiers, effects, the report) in this process read the row through the store (ADR-0052)
     if (this.repoConfigs) {
       const store = this.repoConfigs
-      installRepoConfigSource((key) => store.stored(key))
+      const release = installRepoConfigSource((key) => store.stored(key))
+      dispose?.push(release)
     }
     this.operatorRecords = new OperatorRecords(artifacts)
   }
@@ -892,5 +894,5 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     'work kinds',
   )
   ctx.provide('capabilities', capabilities)
-  ctx.provide('work', new WorkService(capabilities, artifacts, { table, claims, itemIds, commands, items, repoConfig, specs }, config))
+  ctx.provide('work', new WorkService(capabilities, artifacts, { table, claims, itemIds, commands, items, repoConfig, specs }, config, dispose))
 }

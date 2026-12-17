@@ -130,3 +130,43 @@ test('a stop whose Host core fails to close never rejects: the failure is logged
     await real.close()
   }
 })
+
+for (const stage of ['held', 'write'] as const) {
+  test(`failed upgrade handoff (${stage}) still closes the Host and exits 1`, { timeout: 120_000 }, async (t) => {
+    const home = fresh()
+    const host = await fixture().startHost(home)
+    t.after(() => host.close())
+    const close = t.mock.method(host, 'close')
+    const collecting = Promise.withResolvers<void>()
+    t.mock.method(host.view, 'held', async () => {
+      collecting.resolve()
+      if (stage === 'held') throw new Error('held broke')
+      return []
+    })
+    const lines: string[] = []
+    t.mock.timers.enable({ apis: ['setInterval'] })
+    const serving = await serveHost({
+      host,
+      home,
+      services: {} as Services,
+      log: (line) => lines.push(line),
+      version: 'code-1',
+      codeVersion: () => 'code-2',
+      building: () => false,
+      upgradePoll: 10,
+    })
+    // A directory at the handoff path makes the atomic rename fail even as root.
+    if (stage === 'write') mkdirSync(join(home, 'system', 'upgrade.json'))
+    t.mock.timers.tick(20)
+    await collecting.promise
+    await serving.stop() // the row's disposer joins an irreversible upgrade; it must not reject
+    assert.equal(await serving.exited, 1)
+    assert.ok(
+      lines.some((line) => line.startsWith('upgrade failed:') && line.includes(stage === 'held' ? 'held broke' : 'upgrade.json')),
+      lines.join('\n'),
+    )
+    assert.equal(close.mock.callCount(), 1)
+    const next = await fixture().startHost(home) // the same home can be locked again immediately
+    await next.close()
+  })
+}
