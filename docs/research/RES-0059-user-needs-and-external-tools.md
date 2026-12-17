@@ -405,7 +405,7 @@ Full daemon/IDE imports and a second control plane remain rejected.
 
 **Authority:** no research changes a Work, Item, Approval or stable-release
 scope. [RES-0066](RES-0066-agent-operator-attention-and-feedback.md#6-reproducible-future-test-matrix-and-passfail-gates)
-has 18 proposed negative cases, cohort definitions, stop conditions and
+has 19 proposed negative cases, cohort definitions, stop conditions and
 source links; the cases have not been executed.
 
 ## Not verified
