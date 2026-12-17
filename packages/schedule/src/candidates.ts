@@ -1,9 +1,27 @@
-/** Which Items a Pass may take: `status.items` read as Ready, claimed or active candidates, and the paths each Item's line names. */
+/** Which Items a Pass may take: `status.items` read as Ready, claimed or active candidates, and their pinned selections. */
 import { git } from '@system/git'
 import type { Result } from '@system/host-protocol/client'
+import { contentIdSchema } from '@system/work/contract'
+import { isWorkflowName } from '@system/workflows'
 import { canonicalRepo } from './repository.ts'
 
 export type StatusItems = Result<'status.items'>
+
+type StatusRow = StatusItems['items'][number]
+
+/** A stored version selects the Workflow and path set as one unit; only Git-backed Items use the human line. */
+export function selectionProblem(source: StatusItems['source'], row: StatusRow): string | undefined {
+  const { selection } = row
+  if (source !== 'store' && selection === undefined) return
+  if (
+    !selection ||
+    !contentIdSchema.safeParse(selection.artifact).success ||
+    !Array.isArray(selection.paths) ||
+    selection.paths.some((path) => typeof path !== 'string' || !path)
+  )
+    return 'missing or invalid stored Item selection'
+  if (typeof selection.workflow !== 'string' || !isWorkflowName(selection.workflow)) return 'invalid stored Workflow name'
+}
 
 export interface ParsedStatusItem {
   repository: string
@@ -11,6 +29,10 @@ export interface ParsedStatusItem {
   id: string
   key: string
   itemLine: string
+  selection?: StatusRow['selection']
+  problem?: string
+  /** Diagnostic only. The Host verifies Anchors at the actual base when storing the Task. */
+  tipAnchorProblems?: string
   workId?: string
   kind: 'ready' | 'claimed' | 'active'
   claimedBy?: string
@@ -33,7 +55,7 @@ export function namedPaths(line: string, tracked: Set<string>): Set<string> {
 }
 
 /** The Items of `status.items` a Pass can look at: listed, not done, and Ready, claimed or with an active Work. */
-export function parseStatusItems(repository: string, items: StatusItems['items']): ParsedStatusItem[] {
+export function parseStatusItems(repository: string, { items, source }: StatusItems): ParsedStatusItem[] {
   const canonical = canonicalRepo(repository)
   const found: ParsedStatusItem[] = []
   for (const i of items) {
@@ -44,6 +66,9 @@ export function parseStatusItems(repository: string, items: StatusItems['items']
       id: i.id,
       key: `${canonical}\0${i.id}`,
       itemLine: i.line,
+      selection: i.selection,
+      problem: selectionProblem(source, i),
+      ...(i.stale ? { tipAnchorProblems: i.staleReason?.join('; ') || 'check its Anchors' } : {}),
       ...(i['awaitsConfirmation'] === true ? { awaitsConfirmation: true } : {}),
     }
     if (i.state === 'todo') {

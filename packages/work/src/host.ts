@@ -45,6 +45,7 @@ export interface HostOptions {
   commands?: CommandsTable
   /** Reads a repository's Items for the Item gate; default `readStatus` over `items` (a test replaces it). */
   readStatus?: GateOptions['readStatus']
+  checkSelection?: GateOptions['checkSelection']
   /** The Items of the store (ADR-0049): a repository without its marker has no Items (ADR-0049 decision 7). */
   items?: ItemSource
   /** Whether a merge commit is in the running release of a repository, for an Item's `released` list. */
@@ -159,6 +160,7 @@ export class Host {
       newer: () => options.table.newer?.() ?? [],
       claims: options.claims,
       readStatus: options.readStatus ?? this.readItems,
+      checkSelection: options.checkSelection,
       commitOf: options.specs.commitOf?.bind(options.specs),
       releaseHolds: options.releaseHolds,
     })

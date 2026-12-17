@@ -126,6 +126,11 @@ A Worker attempt is not an external effect; external effects are never re-run bl
 reads as data, also listed as the task's inputs, optional `item`: an Item of the repository (the Host's store); i-13: the Task of an Item also carries, in `context` and by one line each in its instructions, the results of the Items it names directly in `after` that a succeeded Work on a Workflow with no effect step finished) and
 `git-tree@1` (`repository`, `commit`, `tree`, `parent`), registered by this row.
 
+For an unattended Pass, `status.items` returns the stored Item's `selection` (Artifact ID, Workflow and file paths).
+Pass its `artifact` as `expectedItemArtifact` to both `task.new` and `work.submit`. The Host checks the confirmed version
+before creating a Batch branch and rechecks it against the Task and current row in the commit lane before admission.
+An interactive caller may omit it ([ADR-0049, decision 6c](../../docs/decisions/ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md)).
+
 [src/operator-records.ts](src/operator-records.ts): the operator's records: `intent@1` (`title`, Markdown `body`, optional `supersedes`: a stored `intent@1`), what the operator settled with a
 caller session, stored before Items carry it out; `escaped-defect@1` and its withdrawal (`escaped-defect-withdrawal@1`); `confirmation@1`;
 `release-approval@1`.

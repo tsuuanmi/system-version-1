@@ -2,7 +2,7 @@
 import { basename } from 'node:path'
 import { dshHomeFromEnv, countedFailedWorks } from '@system/work/contract'
 import { explain, type HostClient } from '@system/host-protocol/client'
-import { parseStatusItems } from './candidates.ts'
+import { parseStatusItems, type ParsedStatusItem } from './candidates.ts'
 import { skipReason } from './carry.ts'
 import { HELD_FINDING_MS, heldLine, heldWorks } from './held.ts'
 import type { ItemsIo } from './io.ts'
@@ -15,8 +15,7 @@ import { capableAccounts, type WorkersView } from './workflow-choice.ts'
 const SIGN_IN_WARNING_MS = 3 * 86_400_000
 
 /** The findings for the Ready Items of `repository` that a Pass would skip by the two-failed-Works rule, each with its Works (pass-3). */
-async function skippedByTheRule(host: HostClient, repository: string, now: number): Promise<string[]> {
-  const items = parseStatusItems(repository, (await host.call('status.items', { repository })).items).filter((i) => i.kind === 'ready')
+async function skippedByTheRule(host: HostClient, repository: string, now: number, items: ParsedStatusItem[]): Promise<string[]> {
   if (items.length === 0) return []
   const listed = await host.call('work.list', {})
   const findings: string[] = []
@@ -44,24 +43,27 @@ export async function carryCheck(host: HostClient, repoPaths: string[], options:
   try {
     const workers = (await host.call('workers.list', { repository: repos })) as unknown as WorkersView
     const room = workers.room
+    const wanted: ParsedStatusItem[] = []
     for (const entry of room?.ready ?? []) {
       if (entry.error !== undefined) findings.push(`${entry.repository}: status cannot be read: ${singleLine(entry.error)}`)
       else {
         ready += entry.count ?? 0
-        if ((entry.count ?? 0) > 0) findings.push(...(await skippedByTheRule(host, entry.repository, now.getTime())))
+        if ((entry.count ?? 0) > 0) {
+          const data = await host.call('status.items', { repository: entry.repository })
+          const items = parseStatusItems(entry.repository, data).filter((i) => i.kind === 'ready' && !i.awaitsConfirmation)
+          for (const item of items) {
+            if (item.problem) findings.push(`${entry.repository}: Item ${item.id}: ${item.problem}`)
+            else {
+              if (item.tipAnchorProblems)
+                findings.push(`${entry.repository}: Item ${item.id}: Anchors at the integration tip: ${singleLine(item.tipAnchorProblems)}`)
+              wanted.push(item)
+            }
+          }
+          findings.push(...(await skippedByTheRule(host, entry.repository, now.getTime(), items)))
+        }
       }
     }
     if (ready > 0) {
-      const wanted: { repository: string; itemLine: string }[] = []
-      for (const entry of room?.ready ?? []) {
-        if (entry.error !== undefined || !(entry.count && entry.count > 0)) continue
-        try {
-          const data = await host.call('status.items', { repository: entry.repository })
-          for (const item of parseStatusItems(entry.repository, data.items)) if (item.kind === 'ready' && !item.awaitsConfirmation) wanted.push(item)
-        } catch {
-          /* unreadable here: every Account counts */
-        }
-      }
       const capable = capableAccounts(workers.accounts, wanted)
       for (const a of capable ?? workers.accounts) if (!a.available) findings.push(`${a.ref} is not available: ${singleLine(a.reason)}`)
       if (room && room.free === 0) findings.push(`${ready} Ready Item${ready === 1 ? '' : 's'} and no free Account (${room.free} of ${room.accounts} free)`)

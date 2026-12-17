@@ -8,10 +8,14 @@ import { readStored } from '@system/artifacts/contract'
 import { z } from 'zod'
 import { claimSchema, workRecordSchema } from '../src/record.ts'
 import { Artifacts } from '@system/artifacts'
-import { memoryBlobStore, memoryRecordTable } from '../../testing/support/memory.ts'
+import { memoryBlobStore, memoryRecordTable, memoryWorkTable } from '../../testing/support/memory.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
 import { readStatus } from '../src/gate.ts'
-import { WorkService } from '../src/index.ts'
+import { Capabilities } from '../src/registry.ts'
+import { directTask } from '../src/workflow.ts'
+import { WorkService, specStore } from '../src/index.ts'
+import { registerRecordKinds } from '../src/operator-records.ts'
+import { projectStatus } from '../src/project-status.ts'
 import { ItemStore, type ItemsTable } from '../src/item-store.ts'
 import { ITEM_KIND, itemSchema } from '../src/item.ts'
 import { GIT_TREE_KIND, TASK_KIND, gitTreeSchema, taskSchema } from '../src/kinds.ts'
@@ -105,16 +109,19 @@ function setup(files: Record<string, string> = { 'src/a.ts': 'export const a = 1
   artifacts.registerKind({ ...TASK_KIND, content: taskSchema })
   artifacts.registerKind({ ...GIT_TREE_KIND, content: gitTreeSchema })
   artifacts.registerKind({ ...ITEM_KIND, content: itemSchema })
+  registerRecordKinds(artifacts)
   const items = memoryItems()
   const counter = new Map<string, { n: number }>()
   const storage = {
-    table: { keys: () => [][Symbol.iterator](), get: () => undefined, newer: () => [] },
+    table: { ...memoryWorkTable(), newer: () => [] },
+    specs: specStore(artifacts, []),
     itemIds: { get: (k: string) => counter.get(k), put: async (k: string, v: { n: number }) => void counter.set(k, v), unreadable: () => false },
     items: items.table,
   }
-  const service = new WorkService(undefined as never, artifacts, storage as never)
+  const capabilities = new Capabilities()
+  const service = new WorkService(capabilities, artifacts, storage as never)
   const store = new ItemStore(items.table, artifacts)
-  return { dir, service, store, artifacts, items, cleanup: seed.cleanup }
+  return { dir, service, capabilities, store, artifacts, items, cleanup: seed.cleanup }
 }
 
 test('itemstore: item.update appends a version and keeps the earlier Artifact readable', async () => {
@@ -284,4 +291,65 @@ test('repositoryKey is the origin URL without reading .system/repository.yaml', 
   } finally {
     seed.cleanup()
   }
+})
+
+test('unattended selection: status reads structured fields, not markers in titles, and a stale or unconfirmed Task creates no Batch branch', async (t) => {
+  const s = setup({ 'src/a.ts': 'export const a = 1\n' })
+  t.after(s.cleanup)
+  const file = { ...fileOf('a-1', 'A (workflow: misleading) - title'), files: [{ path: 'src/a.ts', why: 'edit' }] }
+  const a = (await s.service.writeItem(s.dir, file, 'new', { caller })).artifact!
+  await s.service.operatorRecords.add('confirmation', { subject: a, note: 'checked A' }, caller)
+  const status = () =>
+    projectStatus(s.dir, {
+      records: [],
+      read: (path) => readStatus(path, { items: s.store }),
+      confirmed: (id) => s.service.operatorRecords.all('confirmation').some((c) => c.subject === id),
+    })
+  const selected = (await status()).items[0]!
+  assert.deepEqual(selected.selection, { artifact: a, workflow: 'develop', paths: ['src/a.ts'] })
+  assert.equal(selected.awaitsConfirmation, undefined)
+  const b = (await s.service.writeItem(s.dir, { ...file, branch: 'm/changed', workflow: 'brainstorm' }, 'update', { caller, base: a })).artifact!
+  const changed = (await status()).items[0]!
+  assert.deepEqual(changed.selection, { artifact: b, workflow: 'brainstorm', paths: ['src/a.ts'] })
+  assert.equal(changed.awaitsConfirmation, true)
+  const task = (expected: string) => s.service.newTask('', s.dir, undefined, caller, [], file.id, undefined, expected)
+  await assert.rejects(task(a), /changed/)
+  await assert.rejects(task(b), /confirmation/)
+  assert.equal(git(s.dir, 'ls-remote', '--heads', 'origin', 'refs/heads/m/changed'), '')
+})
+
+test('unattended selection: submit rechecks the Task pin, current row and confirmation in the lane; a receipt survives later edits', async (t) => {
+  const s = setup({ 'src/a.ts': 'export const a = 1\n' })
+  t.after(s.cleanup)
+  const { service, capabilities } = s
+  capabilities.registerWorker({ ref: 'test', capabilities: ['implement'], run: async () => assert.fail('admission must not run a Worker') })
+  const spec = directTask(['implement'], true, capabilities.available())
+  const host = await service.startHost(s.dir)
+  t.after(() => host.close())
+  const lane = host.exclusive.bind(host)
+  const a = (await s.service.writeItem(s.dir, fileOf('a-1', 'A'), 'new', { caller, lane })).artifact!
+  const confirm = (subject: string) => service.operatorRecords.add('confirmation', { subject, note: 'checked' }, caller)
+  await confirm(a)
+  const task = (expected?: string) => service.newTask('', s.dir, undefined, caller, [], 'a-1', undefined, expected)
+  const first = { spec, caller, source: { kind: 'direct-task' as const }, input: (await task(a)).task, expectedItemArtifact: a }
+  // Deterministically edit after the Gate reads A, before submit enters the commit lane.
+  const deciding = host.gate.deciding.bind(host.gate)
+  let b!: string
+  host.gate.deciding = async (...args) => {
+    const decide = await deciding(...args)
+    host.gate.deciding = deciding
+    b = (await s.service.writeItem(s.dir, fileOf('a-1', 'B'), 'update', { caller, lane, base: a })).artifact!
+    return decide
+  }
+  await assert.rejects(host.submit(first), /changed/)
+  const second = { ...first, input: (await task()).task, expectedItemArtifact: b }
+  await assert.rejects(host.submit({ ...second, force: true }), /confirmation/)
+  await confirm(b)
+  await assert.rejects(host.submit({ ...first, expectedItemArtifact: b }), /Task/)
+  assert.deepEqual(host.view.list(), [])
+  const options = { commandId: 'selected-b' }
+  const work = await host.submit(second, options)
+  await s.service.writeItem(s.dir, fileOf('a-1', 'C'), 'update', { caller, lane, base: b })
+  assert.equal((await host.submit(second, options)).id, work.id)
+  assert.equal(host.view.list().length, 1)
 })

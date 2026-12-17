@@ -8,6 +8,7 @@ import type { WorkRecord } from '@system/work'
 import { countedFailedWorks, dshHomeFromEnv, factsOf, isChangeFailure } from '@system/work/contract'
 import type { HostClient } from '@system/host-protocol/client'
 import { readWorkflowFile } from '@system/work/workflow-files'
+import { selectionProblem, type ParsedStatusItem } from './candidates.ts'
 import { acquirePassLock } from './lock.ts'
 import { docsToKeepInStep } from './docs-in-step.ts'
 import type { ItemsIo } from './io.ts'
@@ -45,24 +46,24 @@ function summaryOf(records: WorkRecord[]): { account: string | null; tokens: num
   return { account, tokens, cacheReadShare: splitInputTokens === 0 ? null : cacheReadTokens / splitInputTokens, cost }
 }
 
-/** Resolves the Item's Workflow file and stores its Task: everything a Work needs that does not change the Item's state. */
-export async function prepareWork(
-  host: HostClient,
-  repository: string,
-  id: string,
-  itemLine: string,
-  priorVerdict: string | undefined,
-): Promise<() => Promise<string>> {
-  const workflow = readWorkflowFile(workflowPathFor(repository, itemLine))
-  const instructions = [`Carry out Item ${id}: ${itemLine}`, ...(await docsToKeepInStep(repository, itemLine))].join('\n')
+type Target = Pick<ParsedStatusItem, 'repository' | 'id' | 'itemLine' | 'selection'>
+
+/** The Host writes the pinned Item's authoritative YAML into its Task. A Git-backed Item still uses the line and docs hints. */
+export async function prepareWork(host: HostClient, target: Target, priorVerdict: string | undefined, scheduled: boolean): Promise<() => Promise<string>> {
+  const { repository, id, itemLine, selection } = target
+  const workflow = readWorkflowFile(workflowPathFor(target))
+  const pin = scheduled && selection ? { expectedItemArtifact: selection.artifact } : {}
+  const instructions = selection ? `Carry out Item ${id}` : [`Carry out Item ${id}: ${itemLine}`, ...(await docsToKeepInStep(repository, itemLine))].join('\n')
+  // Status Anchors are a tip hint. The Host checks the actual base, which may be a Batch branch.
   const created = await host.call('task.new', {
     instructions,
+    ...pin,
     repository,
     item: id,
     ...(priorVerdict ? { context: [priorVerdict] } : {}),
   })
   // Item submitrun-2: the Host admits and starts in this one call, so a Pass stopped after it leaves a running Work, never one nobody starts.
-  return async () => (await host.call('work.submit', { ...workflow, input: created.task, run: true })).id
+  return async () => (await host.call('work.submit', { ...workflow, ...pin, input: created.task, run: true })).id
 }
 
 /**
@@ -85,23 +86,16 @@ export async function claimAndSubmit(
   }
 }
 
-async function submitWork(host: HostClient, repository: string, id: string, itemLine: string, priorVerdict: string | undefined): Promise<string> {
-  return (await prepareWork(host, repository, id, itemLine, priorVerdict))()
-}
-
 export async function runAndMaybeRetry(
   host: HostClient,
-  repository: string,
-  id: string,
-  itemLine: string,
+  target: Target,
   firstWorkId: string,
   priorFailedCount: number,
-  includeRepository: boolean,
-  /** Filled with every Work ID as it is submitted, so a caller whose follow rejects still knows them. */
-  works: string[] = [],
-  /** ADR-0049 decision 6c, for a Pass: the retry is submitted only while the Item's current version is confirmed (an update while the first Work ran is not). */
-  confirmedOnly = false,
+  /** ADR-0049 decision 6c: a Pass retries only the same confirmed version and keeps submitted IDs even if following fails. */
+  pass?: { works: string[] },
 ): Promise<ItemCarryResult> {
+  const { repository, id, selection } = target
+  const works = pass?.works ?? []
   works.push(firstWorkId)
   const ran: WorkRecord[] = []
   let outcome = 'failed'
@@ -127,17 +121,33 @@ export async function runAndMaybeRetry(
     failedCount += 1
     if (failedCount >= 2) break
     priorVerdict = factsOf(followed).failedVerdict
-    if (confirmedOnly && (await host.call('status.items', { repository, item: id })).items.find((i) => i.id === id)?.awaitsConfirmation) {
-      reason = `not retried: Item ${id} waits for a confirmation of its current version (artifact.confirm); a Pass takes only a confirmed version`
-      break
+    if (pass) {
+      const status = await host.call('status.items', { repository, item: id })
+      const row = status.items.find((i) => i.id === id)
+      if (row?.awaitsConfirmation) {
+        reason = `not retried: Item ${id} waits for a confirmation of its current version (artifact.confirm); a Pass takes only a confirmed version`
+        break
+      }
+      if (
+        !row?.listed ||
+        row.state === 'done' ||
+        row.blocked ||
+        row.workId ||
+        selectionProblem(status.source, row) ||
+        row.selection?.artifact !== selection?.artifact
+      ) {
+        reason = `not retried: Item ${id} is no longer available at the selected version`
+        break
+      }
     }
-    currentId = await submitWork(host, repository, id, itemLine, priorVerdict)
+    const submit = await prepareWork(host, target, priorVerdict, !!pass)
+    currentId = await submit()
     works.push(currentId)
   }
 
   const { account, tokens, cacheReadShare, cost } = summaryOf(ran)
   return {
-    ...(includeRepository ? { repository } : {}),
+    ...(pass ? { repository } : {}),
     item: id,
     works,
     outcome,
@@ -170,16 +180,18 @@ export async function carryItem(host: HostClient, id: string, repoPath: string, 
 }
 
 async function carryLockedItem(host: HostClient, id: string, repository: string, io: ItemsIo): Promise<number> {
-  const entry = (await host.call('status.items', { repository, item: id })).items.find((i) => i.id === id)
+  const status = await host.call('status.items', { repository, item: id })
+  const entry = status.items.find((i) => i.id === id)
   const skip = (reason: string): number => {
     io.err(`skipping ${id}: ${reason}\n`)
     io.out(`${JSON.stringify({ item: id, works: [], outcome: 'skipped', reason, account: null, tokens: 0, cost: null })}\n`)
     return 1
   }
   if (!entry || !entry.listed) return skip(`Item ${id} has no line in STATUS.md`)
-  const itemLine = entry.line
   if (entry.state === 'done') return skip(`Item ${id} is already done`)
   if (entry.blocked) return skip(`Item ${id} is ${entry.blocked}`)
+  const problem = selectionProblem(status.source, entry)
+  if (problem) return skip(`Item ${id}: ${problem}`)
 
   const listed = (await host.call('work.list', {})).filter((w) => w.item === id)
   const records = (await Promise.all(listed.map((w) => host.call('work.show', { workId: w.id })))).filter((r) => sameRepository(r, repository))
@@ -189,10 +201,13 @@ async function carryLockedItem(host: HostClient, id: string, repository: string,
   const failed = countedFailedWorks(records, Date.now())
   if (failed.length >= 2) return skip(skipReason(id, failed))
 
-  const firstWorkId = await claimAndSubmit(host, { repository, item: id }, entry.claimedBy !== undefined, () =>
-    submitWork(host, repository, id, itemLine, failed.length ? factsOf(failed.at(-1)!).failedVerdict : undefined),
-  )
-  const result = await runAndMaybeRetry(host, repository, id, itemLine, firstWorkId, failed.length, false)
+  // An explicit operator request may take an unconfirmed Item. Only a Pass requests the confirmation gate.
+  const target = { repository, id, itemLine: entry.line, selection: entry.selection }
+  const firstWorkId = await claimAndSubmit(host, { repository, item: id }, entry.claimedBy !== undefined, async () => {
+    const submit = await prepareWork(host, target, failed.length ? factsOf(failed.at(-1)!).failedVerdict : undefined, false)
+    return submit()
+  })
+  const result = await runAndMaybeRetry(host, target, firstWorkId, failed.length)
   const { cacheReadShare: _share, ...json } = result
   io.out(`${JSON.stringify(json)}\n`)
   return result.outcome === 'merged' || result.outcome === 'held' ? 0 : 1

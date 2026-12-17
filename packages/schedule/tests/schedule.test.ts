@@ -6,8 +6,9 @@ import { test } from 'node:test'
 import { git } from '@system/git'
 import { ANCHORS_REQUIRED, RpcError } from '@system/host-protocol'
 import type { HostClient } from '@system/host-protocol/client'
-import { failedWork, mergedWork } from '../../testing/support/records.ts'
+import { failedWork, mergedWork, workRecord } from '../../testing/support/records.ts'
 import { runAndMaybeRetry } from '../src/carry.ts'
+import { carryCheck } from '../src/check.ts'
 import { carryPass } from '../src/pass.ts'
 import { parseSchedule, readSchedule } from '../src/schedule.ts'
 
@@ -134,25 +135,27 @@ test('readSchedule names the file in its errors', () => {
   }
 })
 
-test('anchorfix-2: carryPass builds the Anchor skip reason from error.data.problems even when the message lacks "needs Anchors:"', async () => {
+test('anchorfix-2: carryPass uses the Host Anchor refusal, not the integration-tip warning or the RPC message', async () => {
   const home = mkdtempSync(join(tmpdir(), 'sched-anchorfix2-home-'))
   const repo = mkdtempSync(join(tmpdir(), 'sched-anchorfix2-repo-'))
   await git(repo, ['init', '--quiet'])
   let out = ''
   let err = ''
   const host = {
-    async call(method: string) {
+    async call(method: string, params: { expectedItemArtifact?: string }) {
       if (method === 'status.items')
         return {
           repository: repo,
           ref: 'HEAD',
-          items: [{ id: 'a-1', listed: true, title: 'Item', state: 'todo', line: '[ ] a-1 Item - todo: nobody' }],
+          source: 'store',
+          items: [{ ...storedItem, stale: true, staleReason: ['only a tip hint'] }],
           notes: [],
           missing: false,
         }
       if (method === 'work.list') return []
       if (method === 'workers.list') return { registered: ['claude/a'], accounts: [], room: { accounts: 1, free: 1, unknown: [], ready: [] } }
       if (method === 'task.new') {
+        assert.equal(params.expectedItemArtifact, selection.artifact)
         throw new RpcError(ANCHORS_REQUIRED, 'refused in other words', { problems: ['no Anchor', 'file missing'] })
       }
       if (method === 'artifact.put') return { id: 'sha256:report' }
@@ -233,7 +236,7 @@ test('R9 B3: a Pass does not retry a failed Work of an Item whose current versio
         throw new Error(`unexpected method: ${method}`)
       },
     } as unknown as HostClient
-    return { asked, result: runAndMaybeRetry(host, '/r', 'a-1', '[ ] a-1 One - todo: nobody', 'work:1', 0, true, [], true) }
+    return { asked, result: runAndMaybeRetry(host, { repository: '/r', id: 'a-1', itemLine: '[ ] a-1 One - todo: nobody' }, 'work:1', 0, { works: [] }) }
   }
   const waiting = await run(true)
   const result = await waiting.result
@@ -281,4 +284,124 @@ test('a deferred Item rechecks tracked paths after a merge unblocks another Item
     [2, 'i-2'],
     [3, 'i-3'],
   ])
+})
+
+const selection = { artifact: `sha256:${'b'.repeat(64)}`, workflow: 'review', paths: ['new file.ts'] }
+const storedItem = { id: 'a-1', listed: true, title: 'One', line: 'a-1 (workflow: develop) - todo', state: 'todo', selection }
+
+test('stored Pass pins Task and admission on a resumed Claim and retry; two Items naming a new path wait their turn', async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'sched-store-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  await git(repo, ['init', '--quiet'])
+  const submitted: [number, string, unknown, boolean][] = []
+  let iteration = 0
+  const next = { ...storedItem, id: 'b-1', selection: { ...selection, artifact: `sha256:${'c'.repeat(64)}` } }
+  const host = {
+    async call(method: string, p: { item: string; input: string; expectedItemArtifact?: string; workflow: string }) {
+      if (method === 'status.items') {
+        if (p.item) return { source: 'store', items: [{ ...storedItem, stale: true, staleReason: ['only a tip hint'] }] }
+        iteration++
+        return { source: 'store', items: [{ ...storedItem, state: 'doing', claimedBy: 'scheduled/pass' }, next] }
+      }
+      if (method === 'work.list') return []
+      if (method === 'workers.list') return { registered: ['a', 'b'], accounts: [], room: { accounts: 2, free: 2 } }
+      if (method === 'item.claim') return {}
+      if (method === 'task.new') {
+        submitted.push([iteration, p.item, p.expectedItemArtifact, true])
+        return { task: p.item }
+      }
+      if (method === 'work.submit') {
+        submitted.push([iteration, p.input, p.expectedItemArtifact, /^id: review$/m.test(p.workflow)])
+        return { id: p.input }
+      }
+      if (method === 'artifact.put') return { id: 'sha256:report' }
+      throw new Error(`unexpected method: ${method}`)
+    },
+    wait: async (id: string) => (submitted.length === 2 ? failedWork : mergedWork)(id, { item: { id, repository: repo } }),
+  } as unknown as HostClient
+  const code = await carryPass(host, [repo], { home: repo }, { out: ok, err: ok })
+  assert.deepEqual(submitted, [...Array(4).fill([1, 'a-1', selection.artifact, true]), ...Array(2).fill([2, 'b-1', next.selection.artifact, true])])
+  assert.equal(code, 0)
+})
+
+test('a Pass never retries a missing or replaced stored version, even when the replacement is already confirmed', async () => {
+  for (const items of [[], [{ ...storedItem, selection: undefined }], [{ ...storedItem, selection: { ...selection, artifact: `sha256:${'d'.repeat(64)}` } }]]) {
+    const host = {
+      wait: async (workId: string) => failedWork(workId, { item: { id: 'a-1', repository: '/r' } }),
+      async call(method: string) {
+        assert.equal(method, 'status.items')
+        return { source: 'store', items }
+      },
+    } as unknown as HostClient
+    const result = await runAndMaybeRetry(host, { repository: '/r', id: 'a-1', itemLine: storedItem.line, selection }, 'work:1', 0, { works: [] })
+    assert.deepEqual(result.works, ['work:1'])
+    assert.match(result.reason ?? '', /not retried/)
+  }
+})
+
+test('check refuses missing or unsafe stored selections and uses declared Workflow capabilities, not display markers', async () => {
+  let stderr = ''
+  const host = {
+    async call(method: string) {
+      if (method === 'workers.list')
+        return {
+          room: { accounts: 2, free: 1, ready: [{ repository: '/r', count: 3 }] },
+          accounts: [
+            { ref: 'reviewer', capabilities: ['critique.synthesis', 'repo.read', 'tier.frontier'], available: false, reason: 'offline' },
+            { ref: 'other', capabilities: [], available: false, reason: 'offline' },
+          ],
+        }
+      if (method === 'status.items')
+        return {
+          source: 'store',
+          items: [
+            { ...storedItem, stale: true, staleReason: ['file changed'] },
+            { ...storedItem, id: 'a-2', selection: undefined },
+            { ...storedItem, id: 'a-3', selection: { ...selection, workflow: '../review' } },
+          ],
+        }
+      if (method === 'work.list') return []
+      throw new Error(`unexpected method: ${method}`)
+    },
+  } as unknown as HostClient
+  assert.equal(await carryCheck(host, ['/r'], {}, { out: ok, err: (s) => (stderr += s) }), 1)
+  assert.match(stderr, /a-1: Anchors at the integration tip: file changed/)
+  assert.match(stderr, /a-2: missing or invalid stored Item selection/)
+  assert.match(stderr, /a-3: invalid stored Workflow name/)
+  assert.match(stderr, /reviewer is not available/)
+  assert.doesNotMatch(stderr, /other is not available/)
+})
+
+test('a restart refuses an edited Item when its running Task pins a different version', async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'sched-resume-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const active = workRecord('work:1', { item: { id: 'a-1', repository: repo } })
+    .dispatch('implement')
+    .build()
+  active.state.input = `sha256:${'d'.repeat(64)}`
+  let stderr = ''
+  const seen: string[] = []
+  const host = {
+    async call(method: string) {
+      seen.push(method)
+      if (method === 'status.items')
+        return {
+          source: 'store',
+          items: [
+            { ...storedItem, state: 'doing', workId: active.id },
+            { ...storedItem, id: 'a-2' },
+          ],
+        }
+      if (method === 'work.list') return [{ id: active.id, item: 'a-1', status: 'running' }]
+      if (method === 'work.show') return active
+      if (method === 'artifact.show')
+        return { state: 'stored', envelope: { kind: 'task', schemaVersion: 1, content: { item: 'a-1', context: [`sha256:${'e'.repeat(64)}`] } } }
+      if (method === 'workers.list') return { registered: ['a', 'b'], accounts: [], room: { accounts: 2, free: 1 } }
+      if (method === 'artifact.put') return { id: 'sha256:report' }
+      throw new Error(`unexpected method: ${method}`)
+    },
+  } as unknown as HostClient
+  assert.equal(await carryPass(host, [repo], { home: repo }, { out: ok, err: (s) => (stderr += s) }), 1)
+  assert.match(stderr, /cannot verify the selected version of Item a-1/)
+  assert.ok(!seen.includes('task.new'))
 })

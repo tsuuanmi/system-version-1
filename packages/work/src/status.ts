@@ -254,6 +254,8 @@ export interface ItemState {
   idleClaim?: true
   /** ADR-0049 decision 6c: an Item of the Host's store, not done and with no Work, whose current `item@1` Artifact has no `confirmation@1`; a Pass of the Scheduled session takes only a confirmed version. Set by `projectStatus`. */
   awaitsConfirmation?: true
+  /** Selection data from this exact stored version, never parsed from a display line. */
+  selection?: { artifact: string; workflow: string; paths: string[] }
 }
 
 /** `; outside failures: <n>` over the Works of a done Item, or nothing. */
