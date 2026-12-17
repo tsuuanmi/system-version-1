@@ -137,6 +137,6 @@ System implementation truth.
 
 Run `python3 scripts/docs.py check` and
 `python3 scripts/docs.py sync --check`. On a PR with covered paths run
-`python3 scripts/docs.py impact <base-ref>`. Also run `corepack pnpm check` and the checks of
-the repository's config (`system repo config show <path>`), among them `format` (`corepack pnpm format:check`).
+`python3 scripts/docs.py impact <base-ref>`. Also run `corepack pnpm check`
+(includes `format:check`) and the checks of the repository's config (`system repo config show <path>`).
 Run `corepack pnpm format` to write the formatting before you commit. Report what was not verified.

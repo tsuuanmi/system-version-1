@@ -66,7 +66,7 @@ corepack pnpm build
 alias system='node packages/cli/lib/bin.js'   # the `bin` of packages/cli; an install links its launcher as `system`
 system init      # create the `system` profile under $DSH_HOME (default ~/.dsh)
 system doctor    # check the mounted rows and durable storage
-corepack pnpm check  # build, typecheck, unit tests, offline smoke tests
+corepack pnpm check  # format check, build, typecheck, lint, unit, tools, smoke, smoke:full and web tests
 ```
 
 The source is described in [packages](packages/README.md), [the `system` entry](packages/cli/README.md)

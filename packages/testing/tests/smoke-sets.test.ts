@@ -36,9 +36,10 @@ test('every smoke file is in exactly one of smoke, smoke:full, test:web and the 
   }
 })
 
-test('the check script runs smoke, smoke:full, test and test:tools (the GitHub CI runs pnpm check)', () => {
+test('the check script runs the static checks and every test set used by the Build workflow', () => {
   const steps = [...(scripts.check ?? '').matchAll(/run ([\w:]+)/g)].map((m) => m[1])
-  for (const s of ['smoke', 'smoke:full', 'test', 'test:tools']) assert.ok(steps.includes(s), `check runs ${s}`)
+  for (const s of ['format:check', 'build', 'typecheck', 'lint', 'test', 'test:tools', 'smoke', 'smoke:full', 'test:web'])
+    assert.ok(steps.includes(s), `check runs ${s}`)
 })
 
 test('the scripts take their file sets from scripts/test-sets.ts: no hand-written list of test files, no per-test cap, no fixed concurrency', () => {
@@ -59,9 +60,9 @@ test('the scripts take their file sets from scripts/test-sets.ts: no hand-writte
   }
 })
 
-test("the tags name only files that exist, the web set is the unit set's whole exclusion, ", () => {
+test('the tags name existing files and unit excludes both web and upgrade tests', () => {
   const t = tags()
   for (const f of Object.values(t).flat()) assert.ok(readdirSync(f.slice(0, f.lastIndexOf('/'))).includes(f.slice(f.lastIndexOf('/') + 1)), `${f} exists`)
   const unit = new Set(set('unit'))
-  for (const f of t.web) assert.ok(!unit.has(f), `${f} is not a unit test`)
+  for (const f of [...t.web, ...t.upgrade]) assert.ok(!unit.has(f), `${f} is not a unit test`)
 })

@@ -26,7 +26,7 @@ jobs:
         run: pnpm typecheck
       - name: Lint
         run: pnpm lint
-      - name: Format (the `format` check of the stored config, which `pnpm check` does not run)
+      - name: Format
         run: pnpm format:check
 
   unit:
