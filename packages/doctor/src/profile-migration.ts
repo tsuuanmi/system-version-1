@@ -40,7 +40,7 @@ export function profileMigration(patches: readonly unknown[]): string | undefine
     if (row.insert || (row.id !== OLD_CLI && row.id !== CLI && row.id !== OLD_WEB && row.id !== WEB)) continue
     if (row.id === OLD_WEB || row.id === WEB) {
       const { id: _id, config, ...rest } = row
-      if (row.id === OLD_WEB && rest.name === '@system/web-worker') rest.name = '@system/runtime-web'
+      if (row.id === OLD_WEB && rest.name === '@system/web-worker') rest.name = `@system/${WEB}`
       Object.assign(webFields, rest)
       if (isRecord(config)) {
         // The wait of the old hand-over (`registerWaitSeconds`) is gone with it.
@@ -51,7 +51,7 @@ export function profileMigration(patches: readonly unknown[]): string | undefine
       continue
     }
     const { config, ...rest } = row
-    if (row.id === OLD_CLI && rest.name === '@system/agents') rest.name = '@system/runtime-cli'
+    if (row.id === OLD_CLI && rest.name === '@system/agents') rest.name = `@system/${CLI}`
     const moved = accountsOf(row).filter(isWebAccount)
     webAccounts.push(...moved)
     if (!isRecord(config)) {
