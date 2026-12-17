@@ -324,19 +324,26 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
 
   /**
    * After a merge has been observed: delete the Work's own `system/<work>` branch on the remote, over git like the push and the merge.
-   * Best effort, never the effect's outcome: the result goes into the observed detail. Safe to repeat (replay, reconcile, retry) although
-   * an unknown side effect is never retried blindly: it names one exact ref, and a ref already gone is success.
+   * Delete only the change itself or a pinned merge of it that the observed base already holds.
+   * The lease protects a newer push between this read and deletion. Failure never changes the merge outcome.
    */
-  async function deleteBranch(t: Awaited<ReturnType<typeof target>>): Promise<Record<string, string>> {
+  async function deleteBranch(t: Awaited<ReturnType<typeof target>>, merged: string): Promise<Record<string, string>> {
     const ref = localRef(t.branch)
-    const gone = async () => !(await remoteCommit(t))
     try {
-      if (!t.branch.startsWith('system/') || t.branch === `system/${t.base}`) throw new Error(`${t.branch} is not a System work branch`)
-      if (await gone()) return { branchDeleted: 'true' }
-      await git(t.tree.repository, ['push', '--quiet', t.url, '--delete', ref], t.env)
+      if (!t.branch.startsWith('system/') || t.branch === t.base || t.branch === `system/${t.base}`) throw new Error(`${t.branch} is not a System work branch`)
+      const current = await remoteCommit(t)
+      if (!current) return { branchDeleted: 'true' }
+      if (
+        current !== t.tree.commit &&
+        ((await resolve(t.tree.repository, `refs/system/artifacts/${current}`)) !== current ||
+          !(await holds(t, t.tree.commit, current)) ||
+          !(await holds(t, current, merged)))
+      )
+        throw new Error(`${t.branch} holds ${current}, not the merged change or a pinned merge of it on ${t.base}`)
+      await git(t.tree.repository, ['push', '--quiet', t.url, '--delete', ref, `--force-with-lease=${ref}:${current}`], t.env)
       return { branchDeleted: 'true' }
     } catch (error) {
-      if (await gone().catch(() => false)) return { branchDeleted: 'true' }
+      if ((await remoteCommit(t).catch(() => undefined)) === '') return { branchDeleted: 'true' }
       return { branchDeleted: 'false', branchDeleteReason: (error as Error).message.replace(/\s+/g, ' ').slice(0, 300) }
     }
   }
@@ -488,7 +495,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         return {
           state: 'applied',
           reason: `${t.base} already holds ${change}`,
-          detail: { repository: t.slug, branch: t.branch, commit: change, merged: 'true', mergeCommit: tip, ...(await deleteBranch(t)) },
+          detail: { repository: t.slug, branch: t.branch, commit: change, merged: 'true', mergeCommit: tip, ...(await deleteBranch(t, tip)) },
         }
       let commit = change
       let checkedOn: string | undefined
@@ -588,7 +595,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       return {
         state: 'applied',
         reason: `merged ${change} into ${t.base} as ${commit}${checkedOn ? `, checked on its merge with ${checkedOn.slice(0, 12)}` : ''}${skippedChecks ? `, re-check skipped: disjoint (${skippedChecks.join(', ')})` : ''}${approvedMerge ? ', approved by the operator' : ''}${pushedChecked ? `, pushed the checked merge with ${tip.slice(0, 12)}` : ''}`,
-        detail: { ...detail(t, pull, false, commit), ...(await deleteBranch(t)), ...(checkedOn ? { checkedOn } : {}), ...named(verdicts) },
+        detail: { ...detail(t, pull, false, commit), ...(await deleteBranch(t, commit)), ...(checkedOn ? { checkedOn } : {}), ...named(verdicts) },
       }
     }
     // A push of the last round may have landed although git reported an error: read the base once more (a failed read propagates) before concluding it kept moving.
@@ -597,7 +604,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       return {
         state: 'applied',
         reason: `${t.base} already holds ${change}`,
-        detail: { repository: t.slug, branch: t.branch, commit: change, merged: 'true', mergeCommit: last, ...(await deleteBranch(t)) },
+        detail: { repository: t.slug, branch: t.branch, commit: change, merged: 'true', mergeCommit: last, ...(await deleteBranch(t, last)) },
       }
     return failed(`${t.base} kept moving during ${rounds} merges; run the step again`)
   }
@@ -676,7 +683,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
             return {
               state: 'applied',
               reason: `${t.base} holds ${t.tree.commit}`,
-              detail: { repository: t.slug, branch: t.branch, commit: t.tree.commit, merged: 'true', mergeCommit: tip, ...(await deleteBranch(t)) },
+              detail: { repository: t.slug, branch: t.branch, commit: t.tree.commit, merged: 'true', mergeCommit: tip, ...(await deleteBranch(t, tip)) },
             }
           return { state: 'absent', reason: `${t.base} does not hold ${t.tree.commit}` }
         }
