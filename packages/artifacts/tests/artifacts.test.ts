@@ -265,6 +265,7 @@ test('disposing the artifacts row with a rejecting domain close raises no unhand
   const disposers: Array<() => void> = []
   const domain = { table: () => memoryRecordTable(), close: () => Promise.reject(new Error('disk full')) }
   const ctx = {
+    fiber: { uid: 1 },
     get: (name: string) => (name === 'storageDomain' ? { open: async () => domain } : {}),
     effect: (setup: () => () => void) => void disposers.push(setup()),
     provide: () => {},
@@ -285,4 +286,49 @@ test('disposing the artifacts row with a rejecting domain close raises no unhand
   assert.equal(warnings.length, 1)
   assert.match(warnings[0]!, /system_artifacts/)
   assert.match(warnings[0]!, /disk full/)
+})
+
+test('unload releases the artifacts domain before remount, even when disposed during open', async () => {
+  const { Context } = await import('@deepseek-ai/cordis')
+  const { DomainFacility } = await import('@deepseek-ai/dsh-storage-domain')
+  const row = await import('../src/index.ts')
+  const root = new Context()
+  const opening = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  let closed = 0
+  const kv = {
+    async open() {
+      opening.resolve()
+      await gate.promise
+      return {
+        loadAll: async () => ({ tables: {}, global: null }),
+        async close() {
+          // Complete on the next turn so a fire-and-forget disposer cannot pass.
+          await new Promise((resolve) => setImmediate(resolve))
+          closed++
+        },
+      }
+    },
+  }
+  const domains = new DomainFacility({ storage: { backend: { get: () => ({ kv }) } } } as never, { backend: 'memory' })
+  root.provide('storageDomain', domains)
+  root.provide('attachments', {} as never)
+  try {
+    const starting = root.plugin(row, {})
+    await opening.promise
+    const stopping = starting.dispose()
+    gate.resolve()
+    await stopping
+    assert.equal(closed, 1)
+    assert.equal(domains.get('system_artifacts'), undefined)
+
+    const active = await root.plugin(row, {})
+    assert.ok(root.get('artifacts'))
+    await active.dispose()
+    assert.equal(closed, 2)
+    assert.equal(domains.get('system_artifacts'), undefined)
+  } finally {
+    gate.resolve()
+    await root.fiber.dispose()
+  }
 })

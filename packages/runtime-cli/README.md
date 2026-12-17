@@ -39,6 +39,10 @@ records keep it. Renaming an Account: see the [runbook](../../docs/operations/ac
 
 ### Composition
 
+The row lists Accounts while registering them. A failed startup removes its listings;
+unload unregisters its Workers and listings before waiting for the storage domain to close.
+This does not drain running Attempts.
+
 Every config field, its unit and default are described on `Config` in [src/index.ts](src/index.ts). An Antigravity
 account may set `agyHome`; `quotaGroup` (`gemini` or `3p`) is still accepted and nothing reads it. System runs `agy` only for an attempt, so the Account has no quota reader (`quota: unreadable - no quota reader for <ref>`). Example row:
 
