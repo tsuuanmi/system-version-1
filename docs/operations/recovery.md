@@ -20,11 +20,15 @@ as one set, so that all of it is from one moment:
 
 - `$DSH_HOME/system/state.sqlite` with its `-wal` and `-shm` files;
 - the attachment store the profile configures (`$DSH_HOME/attachments`);
-- the rest of `$DSH_HOME/system` (Account profiles);
+- the remaining durable state under `$DSH_HOME/system`, including repository policy.
+  Exclude live browser profiles and custom `profileDir` paths as described in
+  [web Accounts](accounts-and-workers.md#the-web-account); sign in again after restoration;
 - the repositories, at the same absolute paths: a git-tree Artifact names its
   repository by absolute path, and the pinned refs live in them.
 
 Start the Host again afterwards (`systemctl --user start system`).
+A [code rollback](releases.md#rollback) is a separate operation; it does not
+restore this snapshot.
 
 To restore, stop the Host, put those back (same paths), start the Host, and end
 with the check:

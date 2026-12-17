@@ -3,7 +3,7 @@ id: ADR-0014
 type: decision
 status: accepted
 date: 2026-11-20
-summary: A check may name the events it runs on with GitHub Actions' on, so the heavy checks (upgrade, install-guide) run once per release instead of once per Work; accepted trade-off - a defect only those checks catch can reach dev, and system update still refuses a release whose checks fail.
+summary: Checks use event tiers and path filters. The amendment puts upgrade and install-guide on merge_group as well as release; release checks still gate installation.
 related: [ADR-0003, ADR-0008]
 ---
 

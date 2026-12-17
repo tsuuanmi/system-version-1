@@ -2,7 +2,7 @@
 type: architecture
 status: active
 reviewed: 2026-12-12
-decided-by: [ADR-0003]
+decided-by: [ADR-0003, ADR-0048, ADR-0052]
 covers: [packages/artifacts/src/envelope.ts, packages/artifacts/src/canonical.ts, packages/work/src/kinds.ts]
 ---
 
@@ -67,9 +67,9 @@ and may name a milestone `branch` (`m/<name>`) for publish effects.
 | Package | Kinds | Where defined |
 |---|---|---|
 | `@system/artifacts` | `file@1` (blob bytes) | [`packages/artifacts/src/artifacts.ts`](../../packages/artifacts/src/artifacts.ts) |
-| `@system/work` | `workflow-spec@1`, `task@1`, `item@1`, `git-tree@1`, `verdict@1`, `conversation@1` | [`controller-types.ts`](../../packages/work/src/controller-types.ts), [`kinds.ts`](../../packages/work/src/kinds.ts), [`item.ts`](../../packages/work/src/item.ts), [`conversation.ts`](../../packages/work/src/conversation.ts) |
+| `@system/work` | `workflow-spec@1`, `task@1`, `item@1`, `repo-config@1`, `git-tree@1`, `verdict@1`, `conversation@1` | [`controller-types.ts`](../../packages/work/src/controller-types.ts), [`kinds.ts`](../../packages/work/src/kinds.ts), [`item.ts`](../../packages/work/src/item.ts), [`conversation.ts`](../../packages/work/src/conversation.ts) |
 | `@system/work` (operator records) | `intent@1`, `escaped-defect@1`, `escaped-defect-withdrawal@1`, `confirmation@1`, `release-approval@1` | [`packages/work/src/operator-records.ts`](../../packages/work/src/operator-records.ts) |
-| `@system/verifiers` | `checks@1`, `check-run@1`, `check-run@2` and `check-output@1` (`code.required-checks` writes `@2` and the blobs; `install-check` still writes `check-run@1`), `citation-criteria@1`, `citation-check@1`, `plan-items-criteria@1`, `plan-items-check@1` | [`checks.ts`](../../packages/verifiers/src/checks.ts), [`citations.ts`](../../packages/verifiers/src/citations.ts), [`plan-items.ts`](../../packages/verifiers/src/plan-items.ts) |
+| `@system/verifiers` | `checks@1`, `checks@2`, `check-load@1`, `check-run@1`, `check-run@2` and `check-output@1` (`code.required-checks` writes `@2` and the blobs; `install-check` still writes `check-run@1`), `citation-criteria@1`, `citation-check@1`, `plan-items-criteria@1`, `plan-items-check@1` | [`checks.ts`](../../packages/verifiers/src/checks.ts), [`citations.ts`](../../packages/verifiers/src/citations.ts), [`plan-items.ts`](../../packages/verifiers/src/plan-items.ts) |
 
 ## Determinism: three separate questions
 
@@ -145,16 +145,13 @@ and execution in
   verifiers in [`@system/verifiers`](../../packages/verifiers/README.md) are
   programmatic).
 
-The four registered verifiers—`code.required-checks` (criteria
-`repo-checks-v1`, `repo-checks-v2`, `repo-checks-release-v1`,
-`satisfied-tests-v1`), `release.install-check` (`install-check-v1`),
-`research.citation-check` (`citations-v2` through `citations-v7`; `citations-v1`
-was removed), and `plan.items-check` (`plan-items-v1`)—are documented in
-[`@system/verifiers`](../../packages/verifiers/README.md). Brainstorm may
-succeed with no verifier (Artifact delivery only). `research.citation-check`
-checks quote matching, report completeness and `answered: "full"` (per criteria
-version); semantic verification that every report claim is supported by its
-quote is not implemented.
+The [verifiers package](../../packages/verifiers/README.md) owns the registered
+capabilities and criteria versions. The [research Workflow](../../packages/workflows/research.yaml)
+pins `citations-v9`; under [ADR-0048](../decisions/ADR-0048-a-partial-research-answer-is-held-for-the-operator.md),
+a partial answer that otherwise passes citation checks is inconclusive, not a
+pass. The older supported v7 and v8 criteria fail a partial answer. Citation
+checks do not prove that each claim follows from its source. Brainstorm may
+succeed with no verifier (Artifact delivery only).
 
 ## Decisions, effects and auditability
 

@@ -3,7 +3,7 @@ id: ADR-0016
 type: decision
 status: accepted
 date: 2026-11-27
-summary: A CLI Worker and the Scheduled session run inside one bubblewrap layer as the same OS user, and the operations of the Operator's Authority are served on their own socket that no sandbox binds; this replaces ADR-0011's advisory boundary for unattended work and the Claude Code-only sandbox option.
+summary: A bubblewrap layer isolates Worker attempts from the operator socket. The deterministic Scheduled caller runs outside it; operator operations use a separate socket the Worker cannot reach.
 related: [ADR-0011, ADR-0004, ADR-0007, ADR-0008]
 ---
 

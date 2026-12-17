@@ -95,7 +95,7 @@ verdict about a subject that has since been replaced counts as `stale`, never as
 
 ### `code.required-checks` (version 1)
 
-- **Accepts:** `git-tree`, and a `task` (`checks.yaml` on its own), whose base commit is checked as it is.
+- **Accepts:** `git-tree`, and a `task` (`verify.yaml` on its own), whose base commit is checked as it is.
 - **Criteria:** for a repository with a row in the Host's store (ADR-0052), the `checks` of its approved `repo-config@1` version, stored as `checks@2` (`source` is `{ repository, config }`, `base` the task's base
   commit); no file is read and the `chkparse-1` rule below does not apply. For one without a row (N-1, release N+1 removes it), `.system/checks.yaml` read **from the task's base commit** at admission, stored as `checks@1`; a Worker
   editing that file cannot change the pinned checks. Neither a row nor a file refuses admission naming `system repo add`; so does a file that is invalid. A file holds up to
@@ -199,7 +199,7 @@ subject, and, when the subject names a `parent`, from that parent to the subject
 selected by everything it changed since the base, as well as by its own delta over the previous attempt. A check that
 failed in an earlier verdict of the same verify step in the Work (`VerifyRequest.earlier`, the evidence IDs of its
 non-pass verdicts) runs again whatever the diff selects, marked `(failed earlier)` in the reason. A commit checked as it
-is (`checks.yaml` on its own) runs every check. A skipped check has no `check-run@2`. The verdict's reason lists what
+is (`verify.yaml` on its own) runs every check. A skipped check has no `check-run@2`. The verdict's reason lists what
 ran, with its time, and what was skipped: `run: docs 0.4 s, unit 38.0 s; skipped: smoke`.
 
 A file that defines a stored schema (a `domainTable` or `registerKind` argument) must be in the `upgrade` paths, and every file tsconfig.json includes in the `typecheck` paths: `packages/testing/tests/checks-paths-guard.test.ts` fails otherwise.
@@ -259,7 +259,7 @@ when a later check still runs. `satisfied-tests-v1` always runs in full. Finding
 at admission, naming it.
 
 - `repo-checks-v1`: the rule above.
-- `repo-checks-v2` (`checks.yaml`): v1, except that a run where no check ran, every one limited by `paths` the change
+- `repo-checks-v2` (`verify.yaml`, `integrate.yaml`): v1, except that a run where no check ran, every one limited by `paths` the change
   does not touch, is `inconclusive`: "no check ran: every check in .system/checks.yaml is limited by paths the change
   does not touch". Earlier pins keep v1.
 - `repo-checks-release-v1`: v2 on the event `release` (ct-1), written by `system update`.
@@ -380,9 +380,9 @@ is its scratch directory.
   when its response media type is present, parsed and not text-like (`text/*`, `application/xhtml+xml`,
   `application/json`, `application/xml`, any `+xml` or `+json`; a PDF is not read), or when its status is 300 to 399
   and it has no `Location`. A missing or unparseable Content-Type stays readable. A body longer than `maxBytes` is cut there, and a source whose quote is not confirmed in the part read is unreadable (`error`: `page cut at <maxBytes> bytes`); a quote confirmed in the part read stays confirmed. The page text is decoded with the charset the response names (a byte order mark, else the `charset` of Content-Type, else for HTML a `<meta>` charset in the first 1024 bytes, else UTF-8; an unknown label reads as UTF-8), and `contentHash` stays the hash of the raw bytes. Entities decode in one pass (numeric ones and the common named ones), and a quote is normalised as text, never as markup: its `<...>` is kept, for the minimum length and for matching.
-- **`citations-v7`** (verifier version 10; `research.yaml` and so `canary.yaml` pin it): v6, except that with at least one readable source and a confirmed ratio below `minConfirmedRatio` the verdict is `fail` (cause `below-ratio`, same reason) instead of `inconclusive`, so the Workflow's retry reopens the Worker. With no readable source it stays `inconclusive` (`unreadable`).
-- **`citations-v8`** (verifier version 11; no bundled Workflow pins it yet, by the Q0 rule: citepdf-pin): v7, except that a source whose response media type is `application/pdf` has its text extracted by a PDF-to-text tool and its quote matched on that text by v7's rule. The tool is the verifiers Config `pdfToText` (default `pdftotext`, found on PATH; poppler-utils) run with no shell on the bytes already fetched (so within `maxBytes`), under the Config backstop `pdfToTextTimeoutSeconds` (default 600). A missing tool, a non-zero exit, a timeout or no text makes the source unreadable with an `error` (`pdf: pdftotext not found`, `pdf: pdftotext exited 1`), never a fail. The result's `extractor` records the first line `<tool> -v` printed.
-- **`citations-v9`** (verifier version 12; no bundled Workflow pins it yet, by the Q0 rule: partialhold-pin): v8, except that `"answered": "partial"` is not a problem of the sources file, so the quotes are read and checked by v8's rule and every result is recorded. The checks keep v8's order and outcome; only where v8 would pass, v9 is `inconclusive` with failure cause `partial-answer` (the reason says how many quotes were confirmed), so the Work is held for the operator and not retried. `none`, a missing `answered` and every other problem stay `fail` (`sources-file`).
+- **`citations-v7`** (verifier version 10; retained for pinned older Works): v6, except that with at least one readable source and a confirmed ratio below `minConfirmedRatio` the verdict is `fail` (cause `below-ratio`, same reason) instead of `inconclusive`, so the Workflow's retry reopens the Worker. With no readable source it stays `inconclusive` (`unreadable`).
+- **`citations-v8`** (verifier version 11; pinned by `research-lanes.yaml` and `synthesise.yaml`): v7, except that a source whose response media type is `application/pdf` has its text extracted by a PDF-to-text tool and its quote matched on that text by v7's rule. The tool is the verifiers Config `pdfToText` (default `pdftotext`, found on PATH; poppler-utils) run with no shell on the bytes already fetched (so within `maxBytes`), under the Config backstop `pdfToTextTimeoutSeconds` (default 600). A missing tool, a non-zero exit, a timeout or no text makes the source unreadable with an `error` (`pdf: pdftotext not found`, `pdf: pdftotext exited 1`), never a fail. The result's `extractor` records the first line `<tool> -v` printed.
+- **`citations-v9`** (verifier version 12; pinned by `research.yaml` and reused by `canary.yaml`): v8, except that `"answered": "partial"` is not a problem of the sources file, so the quotes are read and checked by v8's rule and every result is recorded. The checks keep v8's order and outcome; only where v8 would pass, v9 is `inconclusive` with failure cause `partial-answer` (the reason says how many quotes were confirmed), so the Work is held for the operator and not retried. `none`, a missing `answered` and every other problem stay `fail` (`sources-file`).
   - HTTP 4xx/5xx or a fetch error makes a source unreadable: neither confirmed nor wrong. The ratio is over the readable
     sources; with none readable the verdict is `inconclusive`.
   - **Verdicts:** `fail` for a malformed file or an incomplete report; `pass` when the confirmed ratio of the readable

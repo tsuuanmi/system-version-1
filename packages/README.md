@@ -26,9 +26,9 @@ A package depends only on packages of a lower layer ([ADR-0025](../docs/decision
   off-by-default `runtime-web` row: the `web` Runtime (browser, sign-in and
   remote viewer) and the browser dependencies, depended on by nothing in the core.
 - [verifiers](verifiers/README.md) — `@system/verifiers`, the `verifiers` row:
-  `code.required-checks` and `research.citation-check`.
+  `code.required-checks`, `release.install-check`, `research.citation-check` and `plan.items-check`.
 - [effects](effects/README.md) — `@system/effects`, the `effects` row:
-  `git.publish`, push and one pull request, merged only into the `mergeInto` allowlist.
+  `git.publish` (a pull request on GitHub, git alone elsewhere); merge targets must be in `mergeInto`.
 - [bootstrap](bootstrap/README.md) — `@system/bootstrap`, a library: `system bootstrap check|plan`.
 - [cli](cli/README.md) — `@system/cli`, a library: the thin client of the Host, the `system` commands over its socket (no DSH boot).
 - [schedule](schedule/README.md) — `@system/schedule`, a library: carrying Items and Schedule files, the deterministic caller of ADR-0020 (the `system items carry` command line is the CLI's).

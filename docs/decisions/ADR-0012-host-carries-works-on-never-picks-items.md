@@ -3,7 +3,7 @@ id: ADR-0012
 type: decision
 status: superseded-in-part
 date: 2026-11-14
-summary: The Host carries admitted Works on and never picks an Item or creates a Work; picking, writing the Task and submitting is a caller's act (scheduled sessions included); Items stay in each repository (STATUS.md, one file per Item since ADR-0033) with derived state, and a database is reconsidered only on three stated triggers.
+summary: The Host resumes admitted Work; callers, including the Scheduled session, select Items and submit Work. The original repository Item storage decision was superseded by ADR-0033 and ADR-0049.
 related: [architecture/host]
 ---
 
