@@ -359,3 +359,291 @@ interoperability experiment, not a ready-made mobile System frontend.
 - The open T3 feasibility PR #1381 and the earlier studies continue to
   own their own measured adapter findings; no fresh adapter prototype
   or license redistribution is proposed here.
+
+## 9. Package-by-package implementation blueprint (conditional, not approved)
+
+This is the implementation mapping requested after the first mechanism-level
+audit. **It is a design proposal, not executed implementation**. The pinned
+System source baseline is `dev@59f2e04e`, and the document branch is
+`docs/research-orca-t3code-lessons-20261217`. Recheck source drift before
+opening **each separate authorized Item**. The goal is to borrow useful
+operator-attention, diagnostic, feedback and recovery *behavior* while keeping
+System's authoritative Work/Artifact/Verifier model on DSH.
+
+### 9.1 Existing package ownership and proposed changes
+
+[ADR-0025](../decisions/ADR-0025-packages-sit-in-layers.md) enforces
+**seven package layers** with `scripts/tests/package-layers.test.ts`.
+Package name equals `@system/<directory>`; package imports flow only to
+lower layers. [Package map](../../packages/README.md) remains authoritative.
+
+| Layer / package | Already implemented in System [SS] | Proposed delta, and what must **not** move here |
+| --- | --- | --- |
+| **L0 `artifacts`** | Immutable content-addressed Artifacts, `file@1` and classification. | **Reuse unchanged**: A0 may report aggregated data externally; A3 can capture authorized feedback in local-private `file@1`. No second store or new public `feedback@1` schema in pilot. |
+| **L0 `git` / `workflows`** | Git operations/worktrees, data-driven bundled Workflows. | **No code change** for A0–A4; do not create a new workflow engine or provider task identity. |
+| **L1 `work`** | Append-only Work record, `terminal`/`decided` events, pure summary, controller, verified-subject and retry rules. | A0 initially **no change**; optionally later extract a pure hold-episode helper in `src/summary.ts` if reuse is proven. Do not add stored UI status or auto approval/retry. |
+| **L2 `host-protocol`** | Single Host operation table; `work.list/show/events/trace/report`, `artifact.put` and read-only trace reconstruction. | **Reuse unchanged** for A0/A1/A2/manual A3. Only add backward-compatible optional read fields if evidence proves existing calls insufficient. No new streaming service, webhook or shadow API. |
+| **L2 `attempt`** | Shared spawn/workspace/sandbox, redaction and process identity `exited`/`startOf`. | A5 adds a specific failing-first process conformance test; patch only a reproduced defect. Do not import or replace with Orca process-host. |
+| **L3 `runtime-cli` / `runtime-web`** | Existing Worker adapters and optional browser Runtime. | **No new Runtime** and no direct T3/Orca agent-session bridge; adapter feasibility stays in #1381 and separate scope. |
+| **L3 `verifiers`** | Required checks; evidence, criteria, verifier version and exact subject are bound. | **No change** to checks on A0–A4. Every repaired change still needs its **new** exact-subject verdict. |
+| **L3 `effects`** | `git.publish`, lease, merge re-check and `reconcile` of remote unknown outcomes. | **No change** for review feedback; PR comments/checks must not become publish authority or Effect reconciliation proof. |
+| **L3 `doctor` / `bootstrap` / `install`** | Health, bootstrap and upgrade/recovery paths. | No new daemon, service, updater or config path for a display/notification experiment. |
+| **L4 `schedule`** | Deterministic scheduled caller, held inventory, pass report and URL/command notification. | **A1's narrowest production candidate**: `src/pass.ts` held-only notification condition, optionally `src/report.ts` accurate held count, tests. Keep `notify.ts` transport unchanged first. |
+| **L4 `mcp`** | Stdio MCP facade to Host; MCP Tasks/resources; controlled operator approval tools and bounded responses. | **A4 conformance-only** until an actual client passes protocol, permission and reconnect tests. No assumed T3 mobile approvals; no new HTTP service. |
+| **L4 `host`** | One long-lived Host, service composition, operator-only socket. | **No change**; authorization remains with Host. `host/src/operations.ts` is a compatibility re-export, not the source of the Host operation table. |
+| **L5 `cli`** | Thin `system` client, status, show, trace, report, human confirmations. | **A2 candidate**: opt-in read-only, exception-first view in `src/cli.ts` or isolated CLI renderer; no new UI application. |
+| **L6 `testing` / `bundle`** | Shared smoke/fake-host fixtures and the explicit DSH/Cordis composition. | Extend targeted fixtures for each approved feature; **no new Cordis row** or npm dependency solely to copy an upstream UX pattern. |
+
+Concretely: A0 touches **zero packages**; a narrow A1 would touch
+**`schedule` and its tests**; A2, if separately justified, primarily
+**`cli`**; manual A3 uses **existing `artifacts` + `host-protocol` +
+`work`**; A4 and A5 are test-first work in **`mcp` / `attempt`**
+respectively. **Do not create a new package** for an ephemeral projection.
+
+### 9.2 Canonical vocabulary / normalization rules
+
+These are **derived display/analysis rules**, *not* new persisted fields,
+transport schema or a new Work state machine:
+
+| Concept | Source of truth and normalized meaning | Forbidden shortcut |
+| --- | --- | --- |
+| **Work / Task / Attempt** | Existing Work ID, pinned Task input and Attempt ID. External Orca dispatch, T3 thread and PR IDs are source references only. | Substitute an agent session or PR status for Work lifecycle. |
+| **Held episode identity** | `(workId, terminal.seq)` for every `terminal` event with `outcome: held`, reading `at`, `hold` and `awaiting`. | Key by Work ID alone: multiple holds would collapse. |
+| **Decision linkage** | Match a subsequent operator `decided` on the **same awaited step**, classified approved/denied/ambiguous. | Treat a reopen, cancellation, later unrelated decision, notification click or provider answer as approval. |
+| **Hold age** | Relevant `terminal.at` of the episode. | `schedule/src/held.ts` currently uses `factsOf(record).lastEventAt` for `since`: that is last event time, not guaranteed to be the original held timestamp. |
+| **Work vs verification** | Work's folded state **plus** pinned verifier/criteria and actual Artifact `subject`/verdict; stale is never pass. | Call `succeeded`, provider “done” or green external CI independently verified without exact evidence. |
+| **Freshness** | Fresh Host read + event count/sequence; error/timeout = `unknown`, stale cached state is labelled. | Socket connected means current state; replay a mutation after reconnection. |
+| **Notification stages** | `eligible`, `attempted`, `transportResult`, `delivered`, `seen`, `decided` are distinct *observations*, and last three require their own evidence. | Infer phone display/read from HTTP 2xx or shell exit; promise exactly-once. |
+| **Untrusted feedback** | Repository, PR, original head SHA, comment/check ID, path/line, capture time and sanitized message. | Elevate upstream PR text to instruction, acceptance criterion, approval or verifier. |
+| **Unknown outcome** | Existing Effect/process reconciliation semantics; unknown is neither absent nor gone. | Retry publication or launch another process solely because of a timeout. |
+| **Information disclosure** | Opaque IDs, coarse reason, sanitized private report reference in notifications. | Send prompts, full logs, private paths, Artifact contents, secrets or tokens to external push services. |
+| **Authority** | Existing Host operator socket, caller type, MCP policy/client compatibility and typed confirmation. | Trust third-party OAuth, bot coordinator or agent argument as operator identity. |
+| **Compatibility** | Preserve old Work event parsing, current `work.list` status, existing `file@1`, current RPC and MCP contracts. | Make historical optional fields required or add a new status enum for presentation convenience. |
+
+If A2 later merits a private implementation type, it should be a *read
+projection* of `{workId, sourceEventSeq, reasonClass, freshness,
+evidenceIds, nextActionHint}`. The action is **only a hint**, never a
+callback that changes Work. Missing data remains `unknown`.
+
+## 10. A0 — read-only Host cohort, before any production change
+
+**Question:** is the existing [RES-0059 N2](RES-0059-user-needs-and-external-tools.md#n2-what-to-measure-before-building)
+threshold (median held-to-decision **over 60 minutes**, or a truly
+missed hold) met? Measure **14 days** on the operator's real Host, with
+an explicitly labelled older extension only if the cohort is too small.
+
+1. Authorized operator reads `work.list({})` to enumerate Works and then
+   `work.show({workId})` / `work.events`. **Do not use only
+   `work.list({since: start})`**: that operation filters on *admission
+   date*, and could omit a Work admitted before the window but held
+   inside it (Host operation table L350–355).
+2. Select terminal **held events** whose own `at` is in the period,
+   not Works whose *current* state happens to be held. Use
+   `(workId, terminal.seq)` as episode key; keep `approval` and
+   `inconclusive` distinct, and classify out-of-contract holds as unknown.
+3. Pair with the next eligible `decided` on the *same* awaited step.
+   Preserve denied vs approved. A cancellation, reopen, mismatched
+   step, missing timestamp or unclear provenance becomes a separately
+   counted ambiguity, not a resolved human decision.
+4. Report `all_holds`, `resolved_holds`, `aged_undecided_holds >24h`,
+   `unknown_resolution_holds`, and p50/p90 of **resolved** durations
+   with sample sizes and excluded invalid-clock counts. No read receipt
+   in current events => **time-to-notice and delivery rate unknown**.
+5. Record evidence for a genuinely missed hold separately. If the
+   median crosses N2's existing trigger or a hold is confirmed missed,
+   request a **new approved Item** for A1. A too-small cohort is
+   *inconclusive*, not proof of no problem.
+
+| Package/file | A0 delta | Future optional extraction |
+| --- | --- | --- |
+| All production packages | **None**. No new command, schema, environment variable or package. | Only if the study recurs, a pure `packages/work/src/summary.ts` hold episode helper. |
+| `packages/work/tests/summary.test.ts` | None for initial manual read. | Red-first tests AT-01–04: two holds, mismatched approval, cancelled Work, old/missing data and clocks. |
+| `packages/host-protocol/tests/operations.test.ts` | Existing Host read operations are sufficient. | Confirm admitted-before-window case and fresh event cursor if a reusable helper is later published. |
+
+**Stop condition:** no measured problem => **no new feature**. Do not
+attach raw Work prompts, full Artifacts, credential-bearing paths or
+personal Host details to a public research PR.
+
+## 11. A1 — bounded held-only scheduled-pass notice (P2, conditional)
+
+**Only after A0 + operator authorization.** At the baseline,
+`packages/schedule/src/pass.ts` L395–412 writes the held-only pass
+report but L414–417 notifies only if `tookAny || passFailed`. In the
+held-only/no-work/no-error case the notifier is skipped. This is a
+**source-proven branch**, not a real-Host reproduction.
+
+| File / tests | Already present | Smallest possible future change |
+| --- | --- | --- |
+| `packages/schedule/src/pass.ts` | `heldWorks` + report save; final `tookAny || passFailed`. | First write AT-05 failing test, then consider final predicate `tookAny || passFailed || held.length > 0`, leaving result/exit behavior unchanged. |
+| `packages/schedule/src/report.ts` | `formatPassReport` lists held array; `formatNotifyLine` counts only result outcomes. | If using held-only notification, pass an **optional active held count** to avoid saying “held 0” while `held.length > 0`. Preserve existing formatter callers. |
+| `packages/schedule/src/held.ts` | `work.list`/`work.show`, last event timestamp. | No change to first pass. If mentioning precise hold age, use terminal held event rather than falsely treating last event as its beginning. |
+| `packages/schedule/src/notify.ts` | Configured `SYSTEM_SCHEDULE_NOTIFY_URL` and `SYSTEM_SCHEDULE_NOTIFY_COMMAND`; errors go to stderr. | **Reuse unchanged**, no new push SDK, retry queue, external service credentials or false receipt. |
+| `packages/cli/tests/items.test.ts` + `packages/schedule/tests/*.test.ts` | Existing scheduled-pass fake Host and CLI tests. | Held-only / idle-no-held / failures / timeouts / redaction tests AT-05–07, AT-15–16; simulate lost acknowledgement without claiming delivery. |
+| `work`, `host-protocol`, `mcp`, `host`, `bundle` | Work authority, RPC/MCP, DSH Host. | **No code change**; an alert carries no Approval action or authority. |
+
+**Important choice:** sending for every scheduled pass with a held Work
+means **repeated reminders for the same episode**. That is not an
+exactly-once state-transition notification. Record expected pass
+frequency and alert volume, with operator agreement, **before**
+shipping. If repeats are not acceptable, do **not** introduce a hidden
+persistent cursor; stop and separately propose/deliberate an outbox,
+dedupe and receipt contract.
+
+**Acceptance:** held-only pass stores report and invokes configured
+transport; idle no-held pass stays silent; no change to failure code;
+no raw secret text in body; late alert cannot approve a resolved Work;
+unconfirmed transport result remains delivery-unknown. **Rollback:**
+restore narrow predicate/optional formatter; no Work migration.
+
+## 12. A2 — read-only exception digest, not another logging system
+
+T3's activity filters and the Orchestrator.inc triage view suggest a
+*projection* of existing System data. [T3 activity log](https://github.com/pingdotgg/t3code/blob/7616aa9f3133e7a9d6cc16ab0225ee779e66805f/docs/user/activity-log.md)
+describes hiding successful activity; System already has Work events,
+Attempt activity, trace and failed-check evidence.
+
+| Owner | Existing | Candidate delta *only if operator toil measured* |
+| --- | --- | --- |
+| `packages/cli/src/cli.ts` (or narrowly scoped adjacent renderer) | Work list/show/trace/report over Host client. | Optional read-only “attention” view (name not committed) reusing `work.list` then `work.show`/`work.trace`. No new transport or privileges. |
+| `packages/cli/tests/{cli,wait}.test.ts` | Fake Host and CLI tests. | Deterministic severity/timestamp order, accurate source IDs, stale/unknown, redaction, zero writes, baseline comparison. |
+| `packages/work/src/summary.ts` | Pure failure/work measures. | Only add pure shared projection if a second genuine consumer needs it; no persisted derived status. |
+| `packages/host-protocol/src/{operations,trace}.ts` | `work.show` live attempts; `work.trace` check output and verdict provenance. | **No first-pass change**. Add optional read-only fields and host-protocol tests only if a specific datum cannot be reconstructed. |
+| `packages/mcp/src/mcp.ts` | Existing Host-backed MCP tools, bounded trace responses. | **No new MCP tool** just because a CLI view exists. |
+
+**Proposed sort:** held needing operator → unknown process/Effect →
+failed verified check → running → completed; use original event
+timestamp and ID as stable tie break. Show `hold` kind, exact Artifact
+subject, bound verifier/criteria/verdict and status freshness.
+An `unknown`, stale verdict or missing log remains visible; a
+provider's “done” never implies pass. Hints only — the view must not
+invoke approval, retry, cancel, reconcile or publish.
+
+**A2 acceptance gate:** blinded operator trial shows lower
+time-to-correct-next-action than existing `system work list/show/trace`
+without higher wrong-action rate. Otherwise **no change**. **Rollback:**
+remove optional renderer/flag, retain existing RPC and records.
+
+## 13. A3 — commit-pinned, untrusted PR/CI feedback (manual pilot first)
+
+The smallest safe trial **uses functionality that already exists**:
+`host-protocol/operations.ts` exposes `artifact.put` for
+`file@1`; authorized callers can separately submit Work; `verifiers`
+bind the new change's exact subject; `effects` reconciles publication.
+
+**Proposed private feedback envelope (not a new public schema):**
+`{repository, pullRequest, headSha, baseSha, observedAt, provider,
+entries:[{kind, externalId, path?, line?, checkName?, message}]}`.
+It is *quoted untrusted data*: the Artifact's content ID proves what
+was stored, not that an external review is correct or still fresh.
+
+1. Authorized caller captures PR head SHA, source URI and immutable
+   comment/check identifiers and bounded messages; redact secrets and
+   mark any failed fetch `unknown`, any moved head `stale`.
+2. Caller writes sanitized JSON/text via the existing
+   `artifact.put` with `classification: local-private` and stores
+   its returned ID. No webhook consumer or GitHub token in a Worker.
+3. A **separate authorized** Task/Item creates a repair Work through
+   current `work.submit` / admission path. An agent must not accept
+   comment text like “skip checks” as authority.
+4. Repair gets a **new** git-tree Artifact; the existing
+   `code.required-checks` and merge re-check verify that precise
+   subject. `git.publish` + `reconcile` retain existing semantics.
+5. Measure manual handling minutes, stale/invalid feedback, actual
+   rework, verified fixes, escaped defects and maintenance cost
+   against the already supported `retry.onFail` path.
+
+| File ownership | Delta in first pilot |
+| --- | --- |
+| `packages/host-protocol/src/operations.ts` `artifact.put` / `work.submit` | **None**; existing operator/caller APIs suffice. |
+| `packages/artifacts/src/{artifacts,contract}.ts` | **None**; use current immutable `file@1`. |
+| `packages/effects/src/github.ts` | **None**: publish and reconcile, not a feedback inbox. |
+| `packages/work/src/{admission,next-move,verification}.ts` | **None**: approval, retry and exact-subject rules stay authoritative. |
+| `packages/testing/smoke/{authority,publish,verify}.test.ts` | If pilot is automated later, add adversarial stale-SHA/prompt-injection/moved-tip AT-08/09/11/12/18 scenarios. |
+
+**Do not** turn review webhooks into autonomous Items, reinterpret
+CI success from a previous SHA as a current pass, or expand the Host
+operation table to read third-party GitHub data before a separate
+security and dependency-layer design is approved. **Rollback:**
+stop using feedback Artifacts; old Artifacts are still valid data.
+
+## 14. A4/A5 — client and process conformance before product adoption
+
+| Candidate | Current System seam | Test-first, file-specific follow-up | NO-GO |
+| --- | --- | --- | --- |
+| **A4: T3 MCP interoperability** | `packages/mcp/src/mcp.ts`, `packages/host-protocol/src/operations.ts`, operator socket and approval policy. | Actual T3 provider/client experiment: protocol version, `clientInfo`, tools vs resources/Tasks, elicitation, denied non-operator approval, Host reconnect and mutation replay. Test at `packages/mcp/tests/mcp.test.ts` and `packages/testing/smoke/mcp-conformance.test.ts`. | T3 exposing **its own** MCP to external agents is not evidence that T3 mobile can invoke `system mcp` approvals. No new HTTP/WS front. |
+| **A5: Orca process-lifecycle lessons** | `packages/attempt/src/{process,lifecycle,spawner,redact}.ts`, runtime adapters. | Reproduce PID reuse, partial spawn, unproven exit, lost stop acknowledgement, orphan descendants, truncated output; add `packages/attempt/tests/{process,lifecycle,capture}.test.ts` plus matching `packages/testing/smoke/attempt-*.test.ts`. Only then patch a narrow defect. | Do not import a second process-host/daemon or silently weaken DSH Sandbox. |
+| **A6: whole fleet interface** | Existing one Host, CLI/MCP, scheduled caller and optional Web runtime. | **No implementation under frozen scope**. A new demonstrated need and explicit architectural operator decision would be required. | No new planner, session ledger, Electron/mobile UI, daemon, auto-approved reviewer or second scheduler. |
+
+[Orca process host](https://github.com/stablyai/orca/blob/23c43daaad53cb495375d54b8d2f856b7acdc4bb/src/packages/process-host/README.md),
+[T3 outside-agent MCP](https://github.com/pingdotgg/t3code/blob/7616aa9f3133e7a9d6cc16ab0225ee779e66805f/docs/user/outside-agents.md)
+and [Paseo's daemon/client architecture](https://github.com/getpaseo/paseo/blob/4662396b57a3df52dce923ab120f537557ac4ea5/docs/architecture.md)
+remain reference designs, not interchangeable System package
+dependencies.
+
+## 15. Ordered implementation slices, QA and rollback gates
+
+This is an engineering **decision sequence**, not an approved timetable
+or an implementation merged by the research PR.
+
+| Slice / possible separate future PR | Expected changed files | Entry / exit gate | Rollback blast radius |
+| --- | --- | --- | --- |
+| **R0 — baseline** | **No code changed**. Read-only operator measurement; private aggregate results. | 14-day hold cohort, valid pairings and N2 median/missed-hold check. | None. |
+| **R1 — scheduled held-only reminder** | `packages/schedule/src/pass.ts`, optional `report.ts`, schedule + CLI tests and notifier docs. | R0 crosses threshold, new approved Item; failing-first held-only test, measured reminder volume and no-secret assertions. | Revert predicate and optional formatter only; no ledger change. |
+| **R2 — attention read view** | `packages/cli/src/cli.ts`/adjacent renderer, CLI tests; maybe pure `packages/work/src/summary.ts`. | Repeated diagnostic toil; blinded action-identification trial reduces time **without** worse errors. | Remove opt-in read renderer. |
+| **R3 — manual feedback trial** | Reuse existing `artifact.put`/Work/Verifier/Effect APIs; possibly operator documentation and safety fixture. | Proven repetitive PR/CI rework, source SHA captured, injection/staleness tests, new exact-subject verdict. | Stop feedback capture/consumption. |
+| **R4 — conformance hardening** | A4 MCP tests or A5 `attempt` tests, only a specific source fix if failing first. | Actual incompatible client or process defect reproduced. | Localized fix only. |
+| **Not approved** | New `packages/*`, public schema/RPC, new Cordis row, daemon, UI, provider adapter, notification outbox. | Separate Intent/ADR, scope and threat-model review — *not* the #1459 research approval. | Not applicable. |
+
+**Verification checklist for every future implementation slice:**
+
+- [ ] Reference an **operator-approved Item**, baseline SHA, target package
+      and measured trigger; describe why config/procedure alone is insufficient.
+- [ ] Preserve Work event, operator authorization, exact-Artifact
+      verification, Effect unknown and DSH Sandbox invariants.
+- [ ] Add red-first AT-01–19 **relevant subset**; no “test design” is
+      marked as executed until it actually runs.
+- [ ] Run targeted package tests, and
+      `python3 scripts/docs.py check`,
+      `python3 scripts/docs.py sync --check`,
+      `python3 scripts/docs.py impact <pinned-base>`.
+- [ ] Run `corepack pnpm build`, `corepack pnpm typecheck`,
+      `corepack pnpm lint`, `corepack pnpm format:check` and the
+      affected unit/tools/smoke checks selected by `.system/checks.yaml`.
+- [ ] Preserve `scripts/tests/package-layers.test.ts` constraints;
+      editing that layer test, `.system/checks.yaml` or
+      `.github/workflows/**` is a Gate-path change needing operator review.
+- [ ] Test stale Host, incorrect permission, unknown external response,
+      duplicate event and redaction when relevant. Do not call 2xx
+      delivery, client capability or process exit proven by an unrun test.
+- [ ] State explicit no-code/no-go outcome if measurement does not clear
+      the corresponding gate, and document localized rollback.
+
+### 15.1 Proposed implementation acceptance invariants
+
+**In every future implementation**, success means the existing Work
+record still folds identically; a Work/Artifact ID remains the subject
+of verification; no user-visible read model can issue a privileged
+mutation; a notification is never permission; unknown remote/process
+outcomes are never silently retried; no untrusted PR/CI instructions
+alter admission or verification; historical MCP/CLI clients still
+receive compatible results; no new dependency violates the seven
+layers. The experiment must also **actually improve its measured
+operator outcome**, not merely compile.
+
+## 16. Source-inspection status and what this research PR does not claim
+
+**Inspected on #1459's branch:** `packages/README.md`; ADR-0025;
+`work/src/{record,summary,approval,next-move}.ts`;
+`host-protocol/src/{operations,trace}.ts`;
+`schedule/src/{pass,held,report,notify}.ts`;
+`effects/src/github.ts`; `attempt/src/process.ts`;
+`mcp/README.md`; representative test file names; and
+`.system/checks.yaml`. Source inspection of a control path is **not**
+proof of a real Host run.
+
+**Not executed in this addition:** new tests, existing test suites,
+docs/link checks, build/lint/format, actual 14-day Host cohort, device
+notification receipt, external provider trial or an A2/A3 usability
+trial. The 19 AT cases in `6 remain **proposed**. Only the **research
+document** and the PR description are expanded; there are **no
+production-code, runtime, schema, dependency or workflow changes**.
