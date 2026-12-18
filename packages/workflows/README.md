@@ -67,10 +67,24 @@ that is small (ADR-0044 decision 7).
 
 A Worker step requests an Ability (such as `repo.read`, `repo.write` or `web.search`), a Role, a model Tier,
 or a combination. `repo.write` makes the working tree a step’s output. See the [glossary](../../GLOSSARY.md) and [runtime boundary](../runtime-cli/README.md#abilities-and-grants).
-The Host checks the effective capabilities at admission. A preference for another Provider is not a guarantee of
-independent Providers. Capabilities select a Worker; they do not authorize a publish.
+The Host checks effective capabilities at admission. These are
+**eligibility and authority constraints**, not a score of intelligence
+or a declaration that a Task must be broken into one step per skill.
+One Worker may perform a complex, bounded, multi-step Task and
+return one Artifact subject to exact-subject verification.
+Decomposition and cross-provider execution should earn their
+quality/cost benefit; a preference for another Provider does not
+guarantee independent Providers or authorize publication.
 
 ### The bundled Workflows
+
+**Product direction, not a shipped third config:** the operator
+prioritizes `engineering`, `develop` (Development) and `research`
+(Scientific Research) as three reusable Workflow choices sharing
+one Work Controller. An `engineering.yaml` is not bundled yet:
+it must be justified by an actual integration/operations Task
+and its end-to-end, authorized verifier; no new controller is needed.
+See [reuse-first architecture](../../docs/architecture/reuse-first-architecture.md#three-configurable-workflows-one-evidence-substrate).
 
 Choose by the result you need. Each name links to the executable definition. **Scope** means
 [in scope for stable-release qualification](../../docs/requirements/stability.md#frozen-scope), not proof of a
