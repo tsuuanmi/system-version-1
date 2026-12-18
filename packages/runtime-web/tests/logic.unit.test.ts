@@ -199,6 +199,37 @@ test('webPrompt splits a prompt into its header and its fenced body, keeps a sho
   assert.equal(webPrompt({ ...ws, context: [] }, req, 0).body, undefined)
 })
 
+test('webPrompt keeps the shortest safe input fence and splits at the framed input length', () => {
+  const dir = join(root, 'prompt-fences')
+  mkdirSync(dir)
+  const file = join(dir, 'note')
+  const ws = { root: dir, home: dir, inputs: dir, outputs: dir, work: dir, listed: [{ name: 'note', where: file }], context: [] }
+  const req = request({}, ['report'])
+  const tick = '`'
+  for (const [run, width] of [
+    [0, 3],
+    [2, 3],
+    [3, 4],
+    [4, 5],
+    [4096, 4097],
+  ] as const) {
+    const original = 'a' + tick.repeat(Math.min(run, 2)) + '🧪\r\n' + tick.repeat(run) + '\n尾' + tick.repeat(Math.min(run, 3))
+    writeFileSync(file, original)
+    const fence = tick.repeat(width)
+    const framed = ['Inputs (read-only):', '- note:', fence, original, fence, ''].join('\n')
+    for (const threshold of [framed.length - 1, framed.length]) {
+      const split = webPrompt(ws, req, threshold)
+      assert.equal(split.body, '\n' + framed)
+      assert.equal(split.text, split.header + split.body)
+      assert.ok(!split.header.includes(original))
+    }
+    const whole = webPrompt(ws, req, framed.length + 1)
+    assert.equal(whole.body, undefined)
+    assert.equal(whole.text, whole.header)
+    assert.ok(whole.header.includes(framed))
+  }
+})
+
 test('webPrompt inlines valid UTF-8 even with a replacement character, not invalid bytes or NULs', () => {
   const dir = join(root, 'prompt-bytes')
   mkdirSync(dir)

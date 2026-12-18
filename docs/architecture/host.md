@@ -175,6 +175,8 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   socket (`system work retry <work> --step <verify step>`, after the terminal confirmation
   of ADR-0011); approving a release commit is `release.approve`, the same way (`system release approve <commit>`,
   ADR-0019). A closed connection never cancels a Work.
+  After the existing authority checks, a retry blocked by prerequisites names only the pinned step IDs
+  that have neither succeeded nor been skipped. The refusal does not reopen the Work or start an attempt.
 - **Following a Work.** `work.events` takes `{ workId, after }` and returns the
   events after that `seq` with the current status. The CLI polls it every
   second. Ctrl-C detaches the client, and the Work goes on.

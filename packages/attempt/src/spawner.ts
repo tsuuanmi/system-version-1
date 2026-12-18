@@ -4,7 +4,17 @@ import { CLOCKS } from '@system/work/contract'
 import { recordingPid, type Spawner } from './process.ts'
 
 const MAX_CAPTURE_BYTES = 64 * 1024 * 1024
+const MAX_STDERR_BYTES = 64 * 1024
 export const CAPTURE_CUT_MARKER = '[… truncated at 64 MiB spawner capture limit …]'
+
+const STDERR_CUT_MARKER = '[… truncated at 64 KiB spawner capture limit …]'
+
+function rendered(read: { text: string; lossy: boolean } | undefined, marker: string): string {
+  if (!read) return ''
+  if (!read.lossy) return read.text
+  const sep = read.text.length > 0 && !read.text.endsWith('\n') ? '\n' : ''
+  return `${read.text}${sep}${marker}\n`
+}
 
 /** A `Spawner` over the DSH subprocess service, which owns each process range. */
 export function subprocessSpawner(subprocess: SubprocessRuntime): Spawner {
@@ -16,7 +26,7 @@ export function subprocessSpawner(subprocess: SubprocessRuntime): Spawner {
         env: spec.env,
         signal: spec.signal,
         graceMs: spec.graceMs,
-        stdio: { stdin: 'ignore', stdout: { maxBytes: MAX_CAPTURE_BYTES }, stderr: { maxBytes: 64 * 1024 } },
+        stdio: { stdin: 'ignore', stdout: { maxBytes: MAX_CAPTURE_BYTES }, stderr: { maxBytes: MAX_STDERR_BYTES } },
       })
       return {
         // The agent's exit ends the attempt. Its range gets a bounded time to empty (and its output to arrive); what a leaked
@@ -26,14 +36,8 @@ export function subprocessSpawner(subprocess: SubprocessRuntime): Spawner {
           if (!drained) handle.terminate()
           return { exitCode: outcome.exitCode, signal: outcome.signal }
         }),
-        stdout: () => {
-          const read = handle.collected.stdout?.readFrom(0)
-          if (!read) return ''
-          if (!read.lossy) return read.text
-          const sep = read.text.length > 0 && !read.text.endsWith('\n') ? '\n' : ''
-          return `${read.text}${sep}${CAPTURE_CUT_MARKER}\n`
-        },
-        stderr: () => handle.collected.stderr?.readFrom(0).text ?? '',
+        stdout: () => rendered(handle.collected.stdout?.readFrom(0), CAPTURE_CUT_MARKER),
+        stderr: () => rendered(handle.collected.stderr?.readFrom(0), STDERR_CUT_MARKER),
       }
     },
   }

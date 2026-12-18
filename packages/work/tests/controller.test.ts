@@ -455,6 +455,79 @@ test('retry is refused for running or succeeded Work and for an unknown Worker',
   await assert.rejects(() => fresh.controller.retry(failed.id, { worker: 'nobody', caller, reason: 'x' }), /no enabled Worker nobody/)
 })
 
+test('an authorized retry names only the unsettled prerequisites and starts nothing', async () => {
+  const specs = memorySpecs()
+  const launched: string[] = []
+  const h = harness({
+    specs,
+    worker: {
+      async run(request): Promise<WorkerResult> {
+        launched.push(request.stepId)
+        if (request.stepId === 'z-failed') return { status: 'failed', outputs: {}, reason: 'scripted' }
+        const report = id(request.attemptId)
+        specs.stored.add(report)
+        return { status: 'succeeded', outputs: { report } }
+      },
+    },
+  })
+  const spec = resolve(
+    parseWorkflow(`
+schema: system.workflow/v1
+id: retry-blocked
+version: 1
+steps:
+  - id: prepared
+    capabilities: [web.search]
+    outputs: [report]
+    optionalOutputs: [extras]
+  - id: opted-out
+    dependsOn: [prepared]
+    when: $steps.prepared.extras
+    verify: {capability: research.citation-check, subject: $steps.prepared.report, criteria: citations-v8}
+  - id: z-failed
+    dependsOn: [opted-out]
+    capabilities: [web.search]
+    outputs: [report]
+  - id: a-pending
+    dependsOn: [z-failed]
+    capabilities: [web.search]
+    outputs: [report]
+  - id: finish
+    dependsOn: [z-failed, prepared, opted-out, a-pending]
+    verify: {capability: research.citation-check, subject: $steps.prepared.report, criteria: citations-v8}
+`),
+    h.capabilities.available(),
+  )
+  const admitted = await h.controller.admit({ spec, input: await input(h), caller, source: { kind: 'workflow-file' } })
+  const failed = await h.controller.run(admitted.id)
+  assert.equal(failed.state.status, 'failed')
+  assert.deepEqual(Object.fromEntries(Object.entries(failed.state.steps).map(([id, step]) => [id, step.state])), {
+    prepared: 'succeeded',
+    'opted-out': 'skipped',
+    'z-failed': 'failed',
+    'a-pending': 'pending',
+    finish: 'pending',
+  })
+  const before = structuredClone(failed)
+  const agent = { ...caller, type: 'agent' } as const
+  const options = { step: 'finish', reason: 'retry blocked check' }
+  await assert.rejects(() => h.controller.retry(failed.id, { ...options, caller: agent }), {
+    name: 'WorkError',
+    message: `finish is a verify step: only the Operator verifies again, in a terminal with \`system work retry ${failed.id} --step finish\`; tell the operator`,
+  })
+  await assert.rejects(() => h.controller.retry(failed.id, { ...options, caller: agent, verifyAgain: true }), {
+    name: 'WorkError',
+    message: 'only a human verifies again; an agent should tell the operator',
+  })
+  await assert.rejects(() => h.controller.retry(failed.id, { ...options, caller, verifyAgain: true }), {
+    name: 'WorkError',
+    message: 'cannot retry step finish; unsettled prerequisites: a-pending, z-failed',
+  })
+  assert.deepEqual(h.controller.get(failed.id), before, 'the refusals record no reopening or dispatch')
+  assert.deepEqual(launched, ['prepared', 'z-failed'])
+  assert.deepEqual(h.verdicts, [])
+})
+
 test('a Work submitted for one Worker runs its Worker steps only there, and is refused for one that cannot', async () => {
   const h = harness()
   const ran: string[] = []

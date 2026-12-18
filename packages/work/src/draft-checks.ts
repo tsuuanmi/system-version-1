@@ -12,7 +12,7 @@ export interface WorkflowFile {
 export interface DraftChecks {
   /** The draft file text; absent when no step could be translated or the draft fails the schema. */
   draft?: string
-  /** `not translated: <workflow>/<job>/<step>: <why>`, in file order. */
+  /** `not translated: <workflow>/<job>[/<step>]: <why>`, in file order. */
   notTranslated: string[]
   /** `setup, not a check: <workflow>/<job>/<step>: <command>`: plain steps that only install or set up a tool, in file order. */
   setup: string[]
@@ -86,7 +86,13 @@ export function draftChecks(files: WorkflowFile[]): DraftChecks {
     }
     if (!isObj(doc) || !isObj(doc.jobs)) continue
     for (const [jobId, job] of Object.entries(doc.jobs)) {
-      if (!isObj(job) || !Array.isArray(job.steps)) continue
+      if (!isObj(job)) continue
+      // A reusable workflow is called at job level and has no local steps to inspect.
+      if (typeof job.uses === 'string') {
+        notTranslated.push(`not translated: ${workflow}/${jobId}: calls a reusable workflow (job-level uses)`)
+        continue
+      }
+      if (!Array.isArray(job.steps)) continue
       job.steps.forEach((raw: unknown, index: number) => {
         const step = isObj(raw) ? raw : {}
         const label = typeof step.name === 'string' ? step.name : typeof step.uses === 'string' ? step.uses : `step-${index + 1}`

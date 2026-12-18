@@ -515,6 +515,49 @@ test('an attempt that prints nothing for its stall limit is stopped and fails "s
   assert.equal(result.reason, 'attempt stalled: no output for 0.05 minutes')
 })
 
+test('a cancel while preparing launch settles without calling the spawner', async () => {
+  const { artifacts } = memory()
+  const abort = new AbortController()
+  const attempts = join(root, 'attempts-cancel-before-spawn')
+  const ready = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let spawns = 0
+  const worker = agentWorker(
+    account('claude-code', { sandbox: true }),
+    artifacts,
+    {
+      spawn(spec) {
+        spawns++
+        // The pinned DSH subprocess service throws synchronously when asked to spawn with a pre-aborted signal.
+        spec.signal?.throwIfAborted()
+        return processSpawner.spawn(spec)
+      },
+    },
+    attempts,
+    {
+      sandbox: () => ({
+        async confine(argv) {
+          ready.resolve()
+          await release.promise
+          return { argv: [...argv], enforcement: 'full' }
+        },
+      }),
+    },
+  )
+  const req = request({ task: await task(artifacts, 'unused') }, [], abort.signal)
+  const pending = worker.run(req)
+  // Observe an early failure rather than leave the test waiting for a confiner that never starts.
+  const phase = await Promise.race([ready.promise.then(() => 'preparing'), pending.then(() => 'settled')])
+  assert.equal(phase, 'preparing')
+  abort.abort()
+  release.resolve()
+  const result = await pending
+  assert.equal(result.status, 'cancelled')
+  assert.deepEqual(result.outputs, {})
+  assert.equal(spawns, 0)
+  assert.deepEqual(readdirSync(attempts), [], 'no workspace or PID receipt remains')
+})
+
 test('a synchronous spawn failure leaves no budget timer to abort the settled attempt', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { artifacts } = memory()

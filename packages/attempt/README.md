@@ -90,7 +90,8 @@ calls.
 ### Spawning and process identity
 
 -  `Spawner`, `SpawnSpec` ([process.ts](src/process.ts)), `subprocessSpawner`, `lazyVersion` ([spawner.ts](src/spawner.ts)):
-  the spawn seam over the DSH subprocess service, and the lazy `<command> --version` ask.
+  the spawn seam over the DSH subprocess service, and the lazy `<command> --version` ask. The adapter adds a
+  truncation marker only when DSH reports lost bytes, with the limit for that stream (64 MiB for stdout, 64 KiB for stderr).
 -  `recordingPid`, `readIdentity`, `startOf`, `parentOf`, `processAlive`, `exited` ([process.ts](src/process.ts)): the
   identity a
   recording shell writes before it starts the CLI, and the questions asked of a process by ID (Linux `/proc`, never

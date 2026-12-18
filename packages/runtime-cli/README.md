@@ -315,7 +315,7 @@ The directory READMEs are [src/README.md](src/README.md), [src/adapters/README.m
    that refuses to push, and its account's credential only: `CLAUDE_CODE_OAUTH_TOKEN`, or a fresh `CODEX_HOME` holding a
    copy of the account's `auth.json`.
 3. **Run** through the DSH subprocess service, which owns the process range in a user-systemd scope; the argv is each
-   adapter's `invocation()` (see Model Experience). While it runs, its stdout is read every `CLOCKS.attemptProgressMs`
+   adapter's `invocation()` (see Model Experience). A stop during launch preparation settles without spawning. While it runs, its stdout is read every `CLOCKS.attemptProgressMs`
    (0.5 s); when it grew, the attempt reports its progress (the adapter's `progress()`) to the Host, which keeps it in
    memory only.
 4. **Capture**, the same rule for every domain: for a step with `repo.write` in a git workspace the first output slot is
