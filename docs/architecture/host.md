@@ -369,7 +369,8 @@ attempt to do it.
   It does nothing while the `system update` that wrote the record still lives.
 - **Clients.** The thin client retries the connection, and a hello refused as
   upgrading, for 3 s before it says "not running", and a client following a
-  Work opens a closed connection again once. If the connection closes during a write,
+  Work opens a closed connection again once. A late read failure on an old connection
+  does not drop another caller's replacement. If the connection closes during a write,
   the thin client reports the failure without resending it and opens a fresh connection
   for the next call. On a Host restart, `system mcp` reconnects and repeats a read,
   a `once` write with its original `commandId`, or an `idempotent` write as it is;
