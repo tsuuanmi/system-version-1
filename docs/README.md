@@ -9,6 +9,7 @@ recorded with it.
 |---|---|
 | Purpose, scope, vision and stable-release criteria | [Requirements](requirements/README.md) |
 | Boundaries, Workflow, Artifacts and Host recovery | [Architecture](architecture/README.md) |
+| Whole-System diagram, reuse versus build, cost and heterogeneous Workers | [Reuse-first architecture map](architecture/reuse-first-architecture.md) (draft) |
 | Decisions, amendments and alternatives | [ADRs](decisions/README.md) |
 | Evidence, measurements and candidate designs | [Research](research/README.md) |
 | Installation, rollback, Accounts and daily use | [Operations](operations/README.md) |

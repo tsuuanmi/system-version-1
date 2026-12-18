@@ -34,6 +34,13 @@ feature freeze for later versions.
 
 ## The two use cases
 
+The [Product Charter](purpose.md) now names Engineering, Development
+and Scientific Research as three product priorities. This frozen
+stable-release gate still qualifies the two implemented cases below;
+it does not assert that end-to-end Engineering operations, deployment
+or production pipeline reliability have been qualified. No new gate
+or Workflow is created by the product-direction clarification.
+
 A Work counts for one use case, by what is accepted
 ([GLOSSARY](../../GLOSSARY.md)): a statement about the world is
 Scientific Research, the behaviour of software is Software Development.
