@@ -25,7 +25,7 @@ runs was a stub; no provider was used.
 
 ## Proposed decision
 
-The operator decided these on 2026-12-19.
+The operator decided these on 2026-12-19, in two rounds (1 to 7, then 8 to 13).
 
 1. **Behaviour-preserving first.** The first real Engineering work changes a pipeline without changing
    its output (a refactor, an optimisation, a tool replacement). The existing output is the standard.
@@ -46,7 +46,23 @@ The operator decided these on 2026-12-19.
    and test names means the same and is replaced when that text is next changed. "Oracle" is not a
    System term: write "a check of the repository config that compares the output with a pinned digest".
 7. **First targets.** One real-Worker Work on the disposable fixture, then one behaviour-preserving Item
-   on the mtDNA pipeline with its parity fixture.
+   on the DNA repository, whose `regress` check already compares a frozen sample set with recorded
+   output.
+8. **Environment evidence comes from the check.** The check prints the versions of the tools it runs and
+   fails when one differs from the pinned version, so the versions are in the Verdict's evidence. No
+   separate environment record is built.
+9. **When an `engineering` Workflow opens.** Only when an Item must observe a target after an Effect
+   other than `git.publish`. Until then `develop` and `verify` carry the work.
+10. **Output-changing work waits.** It starts after three behaviour-preserving Items have merged, and then
+    in two steps: the operator first moves or narrows the expectation, then the Work runs against it.
+11. **When this first evidence is complete.** One real-Worker Work on the fixture and one DNA Item are
+    merged, each with a `pass` Verdict; the failing control of decision 5 is recorded; the operator's
+    minutes and the cost are written in the Item's result and in the research record that tracks this
+    evidence.
+12. **Worker order.** The first runs use one Worker; the same Task then runs on a second Worker of
+    another provider, to show the evidence does not depend on the provider.
+13. **Decision 4 is an operating rule.** The Host does not enforce the last sentence of decision 4; no
+    code is added for it.
 
 ## Consequences
 
