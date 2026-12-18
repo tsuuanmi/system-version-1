@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -97,7 +98,11 @@ async function scenario(
     })
     await until('the update to wait for the Host', () => /waiting for the Host to drain/.test(logged))
     assert.ok(existsSync(join(base, 'pending-install-check.json')), `no pending record: ${logged}`)
-    driver.kill('SIGKILL')
+    // A sent signal does not prove the updater is gone. The replacement Host
+    // checks ownership once on start and correctly leaves a live updater alone.
+    const driverExited = once(driver, 'exit')
+    assert.equal(driver.kill('SIGKILL'), true, logged)
+    assert.deepEqual(await driverExited, [null, 'SIGKILL'], logged)
     assert.deepEqual(await oldHost.exited, { code: 75, signal: null }, oldHost.stderr())
     const recordFile = join(base, 'pending-install-check.json')
     const setPid = (updatePid: number) => {
@@ -174,10 +179,18 @@ describe('pending install check', { concurrency: true }, () => {
     timeout: 300_000,
   }, async () => {
     await scenario('true', async ({ base, stderr, c2, link }) => {
+      const pending = join(base, 'pending-install-check.json')
       await until(
         'the pending check to be done and its result logged',
-        () => !existsSync(join(base, 'pending-install-check.json')) && /install checks of [0-9a-f]{12} passed: work:/.test(stderr()),
-      )
+        () => !existsSync(pending) && /install checks of [0-9a-f]{12} passed: work:/.test(stderr()),
+      ).catch((error: unknown) => {
+        throw new Error(
+          `pending install check: pending record ${existsSync(pending) ? 'present' : 'absent'}, current ${link()}; Host stderr tail:\n${stderr().slice(-4000)}`,
+          {
+            cause: error,
+          },
+        )
+      })
       assert.match(stderr(), /install checks of [0-9a-f]{12} passed: work:/)
       assert.equal(link(), `releases/${c2}`)
     })

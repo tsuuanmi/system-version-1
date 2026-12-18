@@ -48,7 +48,10 @@ export type TraceEntry =
       stepId: string
       attemptId: string
       account: string
+      /** Legacy condensed field: served model names when available, otherwise the requested model. */
       model?: string
+      requestedModel?: string
+      servedModels?: string[]
       startedAt: string
       endedAt?: string
       durationMs?: number
@@ -396,7 +399,9 @@ export async function traceWork(record: WorkRecord, store: TraceStore): Promise<
       const startMs = Date.parse(event.at)
       const endMs = endedAt ? Date.parse(endedAt) : Number.NaN
       const durationMs = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, endMs - startMs) : undefined
-      const model = observed?.worker?.servedModels?.length ? observed.worker.servedModels.join(', ') : observed?.worker?.model
+      const requestedModel = observed?.worker?.model
+      const servedModels = observed?.worker?.servedModels
+      const model = servedModels?.length ? servedModels.join(', ') : requestedModel
       const log = observed?.log ? await readAttemptLog(observed.log, store) : undefined
       timeline.push({
         kind: 'attempt',
@@ -404,6 +409,8 @@ export async function traceWork(record: WorkRecord, store: TraceStore): Promise<
         attemptId: event.attemptId,
         account: observed?.worker?.ref ?? event.selected,
         ...(model ? { model } : {}),
+        ...(requestedModel ? { requestedModel } : {}),
+        ...(servedModels?.length ? { servedModels } : {}),
         startedAt: event.at,
         ...(endedAt ? { endedAt } : {}),
         ...(durationMs !== undefined ? { durationMs } : {}),

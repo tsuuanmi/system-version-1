@@ -61,6 +61,26 @@ async function run(s: ReturnType<typeof setup>, host: HostClient, { home = s.dir
   }
 }
 
+test('running and held Work skips make no writes or notifications and held points to current options', async (t) => {
+  const s = setup()
+  t.after(() => rmSync(s.dir, { recursive: true, force: true }))
+  mkdirSync(join(s.install, 'schedule-state'), { recursive: true })
+  const before = JSON.stringify({ next: 1, work: 'work:old' })
+  writeFileSync(s.state, before)
+  for (const status of ['running', 'held']) {
+    const current = fakeHost(acknowledged, () => ({ state: { status } }))
+    assert.equal(await run(s, current.host), 0)
+    assert.deepEqual(current.calls, ['work.show'])
+    assert.equal(readFileSync(s.state, 'utf8'), before)
+  }
+  assert.deepEqual(s.out, [
+    '2026-12-14 ask: skipped, Work work:old still running\n',
+    '2026-12-14 ask: skipped, Work work:old held; inspect with system work show work:old\n',
+  ])
+  assert.deepEqual(s.err, [])
+  assert.equal(existsSync(join(s.dir, 'notified')), false)
+})
+
 test('only a missing previous Work lets the Schedule continue after a refused lookup', async (t) => {
   const s = setup()
   t.after(() => rmSync(s.dir, { recursive: true, force: true }))

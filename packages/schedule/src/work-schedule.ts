@@ -76,7 +76,7 @@ export async function fireWorkSchedule(host: HostClient, schedule: WorkSchedule,
   const date = firing.now().toISOString().slice(0, 10)
   const file = join(firing.install, 'schedule-state', `${firing.name}.json`)
   const skipped = (id: string, status: 'running' | 'held') =>
-    io.out(`${date} ${firing.name}: skipped, Work ${id} ${status === 'held' ? 'held, needs the operator' : 'still running'}\n`)
+    io.out(`${date} ${firing.name}: skipped, Work ${id} ${status === 'held' ? `held; inspect with system work show ${id}` : 'still running'}\n`)
   const lock = await acquirePassLock(firing.home, [join(firing.install, 'schedule-state', `${firing.name}.lock`)])
   try {
     if (lock.busy.length) {

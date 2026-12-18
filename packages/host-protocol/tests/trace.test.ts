@@ -290,6 +290,8 @@ test('traceWork records attempts, logs across all three runtimes, failed checks,
   assert.equal(a1.kind, 'attempt')
   assert.equal(a1.account, 'claude-code/a')
   assert.equal(a1.model, 'claude-sonnet-4')
+  assert.equal(a1.requestedModel, 'sonnet')
+  assert.deepEqual(a1.servedModels, ['claude-sonnet-4'])
   assert.equal(a1.durationMs, 5000)
   assert.deepEqual(a1.log?.commands, ['pnpm test'])
   assert.deepEqual(a1.log?.filesRead, ['src/a.ts'])
@@ -311,6 +313,10 @@ test('traceWork records attempts, logs across all three runtimes, failed checks,
 
   const a2 = trace.timeline[3]!
   assert.equal(a2.kind, 'attempt')
+  assert.equal(a2.account, 'codex/a')
+  assert.equal(a2.model, 'gpt-5')
+  assert.equal(a2.requestedModel, 'gpt-5')
+  assert.equal(a2.servedModels, undefined)
   assert.equal(a2.inputs?.previous, HASH_C)
   assert.equal(a2.inputs?.failure, HASH_E)
   assert.deepEqual(a2.log?.commands, ['npm test'])

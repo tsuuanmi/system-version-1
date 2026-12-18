@@ -958,8 +958,14 @@ function formatTrace(trace: WorkTrace): string {
   const lines: string[] = [`work ${trace.id}  status: ${trace.status}  spec: ${trace.specId}${trace.item ? `  item: ${trace.item.id}` : ''}`]
   for (const entry of trace.timeline) {
     if (entry.kind === 'attempt') {
+      const models = [
+        ...(entry.requestedModel ? [`requested model: ${entry.requestedModel}`] : []),
+        ...(entry.servedModels?.length ? [`served models: ${entry.servedModels.join(', ')}`] : []),
+      ]
+      // On the previous release's read-only Host during an upgrade, model's source is not known.
+      if (!models.length && entry.model) models.push(`model: ${entry.model}`)
       lines.push(
-        `attempt ${entry.stepId} (${entry.attemptId})  account: ${entry.account}${entry.model ? `  model: ${entry.model}` : ''}  status: ${entry.status}`,
+        `attempt ${entry.stepId} (${entry.attemptId})  account: ${entry.account}${models.length ? `  ${models.join('  ')}` : ''}  status: ${entry.status}`,
       )
       lines.push(`  start: ${entry.startedAt}${entry.durationMs !== undefined ? `  duration: ${entry.durationMs}ms` : ''}`)
       lines.push(`  usage: ${formatUsage(entry.usage)}`)
