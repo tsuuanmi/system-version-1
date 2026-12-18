@@ -16,6 +16,40 @@ and [RES-0032](../research/RES-0032-intent-artifact-status-ownership-alternative
 
 > Intent drives the work. Evidence determines completion. Humans govern exceptions.
 
+## Product thesis: two domains, one continuously adaptable system
+
+**Purpose.** Convert one operator's bounded Intents into verifiable
+Software Development and Scientific Research outcomes while reducing
+attention and total cost. This elaborates the active
+[Product Charter](purpose.md); it does **not** replace P1-P3.
+
+**Vision.** A durable, replaceable AI work system that absorbs better
+models, tools, scientific methods, protocols and machines over time,
+without rewriting authorized Work, losing evidence or weakening
+acceptance. New capabilities are *candidates* for qualification, never
+automatic permission to install, route, spend or change authority.
+
+**Two equally important product tracks.** Development delivers tested
+software changes and maintainable releases. Scientific Research delivers
+traceable questions, source/data provenance, reproducible methods and
+appropriately qualified findings. Their verification methods differ;
+neither is a sub-mode of the other. Both use one Work/Attempt/Artifact
+control plane.
+
+**Moat to earn.** (1) reliable delegation across interrupted sessions;
+(2) independently inspectable, exact-subject outcomes; (3) measured
+low-friction capability replacement; (4) equal-quality outcomes with
+less total cost and operator attention. Provider access, cheap tokens,
+a plugin count or continuous agent activity alone are not moats.
+
+**Philosophy.** Own the goal, evidence and authority; reuse the rest.
+Prefer the simplest qualified tool or Worker, improve one seam at a
+time, preserve an exit/rollback path, and remove scaffolding when a
+better model or method makes it unnecessary. Read the
+[architecture evolution contract](../architecture/reuse-first-architecture.md#evolution-without-lock-in-a-replaceability-contract)
+for how upgrade readiness would be demonstrated. The stable-release
+usage gate still takes priority over speculative integration.
+
 ## Two primary applications and a stable stopping point
 
 System is intended to be the operator's primary working system for
