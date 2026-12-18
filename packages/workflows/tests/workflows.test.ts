@@ -118,6 +118,13 @@ test('plan.yaml v5 uses the caller-provided schema and current entryTests, and o
   assert.doesNotMatch(text, /\.system\/(item\.schema\.json|repository\.yaml)|STATUS\.md|- \[ \]/)
 })
 
+test('synthesis does not assume source quotes from investigation were checked', async () => {
+  const { readFileSync } = await import('node:fs')
+  const text = readFileSync(join(bundledWorkflowsDir(), 'prompts/synthesise.md'), 'utf8').replace(/\s+/g, ' ')
+  assert.match(text, /Do not assume the supplied quotes have already been checked\./)
+  assert.match(text, /The citation check applies to the merged report and sources\./)
+})
+
 test('citepin: research.yaml pins citations-v9 (partialhold); research-lanes.yaml (each citation step) and synthesise.yaml pin citations-v8 until a held partial answer has been seen on the Host', async () => {
   const { readFileSync } = await import('node:fs')
   const pins = (file: string) => [...readFileSync(join(bundledWorkflowsDir(), file), 'utf8').matchAll(/criteria: (citations-v\d+)/g)].map((m) => m[1])

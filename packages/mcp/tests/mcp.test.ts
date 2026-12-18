@@ -17,7 +17,7 @@ import { fixture } from '../../testing/support/fixture.ts'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
 import { storedItems } from '../../work/tests/stored-items.ts'
-import { NotRunning, RpcError, UPGRADING, VERSION, connect, serve, tableOf } from '../../host-protocol/src/index.ts'
+import { NotRunning, RpcError, UPGRADING, VERSION, connect, paramsSchemaOf, serve, tableOf } from '../../host-protocol/src/index.ts'
 import { createMcpServer } from '../src/mcp.ts'
 import { operations, type Services } from '../../host-protocol/src/operations.ts'
 
@@ -188,8 +188,22 @@ test('the tools are exactly the rows with authority: caller; every operator oper
   assert.ok(operators.length > 0, 'the table has operator operations')
   assert.deepEqual(tools.map((t) => t.name).sort(), open.map(([name]) => name).sort())
   for (const tool of tools) {
-    assert.equal(tool.description, table[tool.name]!.summary)
+    const row = table[tool.name]!
     assert.equal(tool.inputSchema.type, 'object')
+    if (tool.name === 'work.events') {
+      const { page, ...hostProperties } = tool.inputSchema.properties ?? {}
+      const option = page as { type?: string; description?: string } | undefined
+      assert.ok(option)
+      assert.equal(option.type, 'boolean')
+      assert.ok(option.description?.includes('after: nextAfter'))
+      assert.equal(tool.description, `${row.summary} ${option.description}`)
+      const expected = paramsSchemaOf(row)
+      assert.deepEqual(hostProperties, expected.properties)
+      assert.deepEqual(tool.inputSchema.required, expected.required)
+      assert.equal(tool.inputSchema.additionalProperties, expected.additionalProperties)
+    } else {
+      assert.equal(tool.description, row.summary)
+    }
   }
   for (const [name, keys] of Object.entries({
     'work.submit': ['capabilities', 'commandId', 'expectedItemArtifact', 'force', 'input', 'run', 'uses', 'worker', 'workflow'],

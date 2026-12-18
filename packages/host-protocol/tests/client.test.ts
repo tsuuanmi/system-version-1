@@ -26,6 +26,30 @@ test('following a Work reconnects once when the Host closes the connection for a
   assert.equal((followed as { id: string }).id, 'work:x')
 })
 
+test('a late failure of an old Work follower reuses the replacement session', async () => {
+  const old = Promise.withResolvers<never>()
+  const record = { id: 'work:x', state: { status: 'succeeded' } }
+  let opened = 0
+  const open = async () => {
+    const connection = ++opened
+    return client(async (method, params) => {
+      assert.equal((params as { workId: string }).workId, record.id)
+      if (method === 'work.events') return connection === 1 ? old.promise : { events: [], status: 'succeeded' }
+      assert.equal(method, 'work.show')
+      if (connection === 1) throw new NotAnswering('snapshot timed out')
+      return record
+    })
+  }
+  const host = hostClient({ open, err: () => {} })
+  const following = host.wait(record.id)
+  // A concurrent snapshot times out and reconnects before the original events call sees the socket close.
+  await assert.rejects(host.call('work.show', { workId: record.id }), NotAnswering)
+  assert.deepEqual(await host.call('work.show', { workId: record.id }), record)
+  old.reject(new NotRunning('old socket closed'))
+  assert.deepEqual(await following, record)
+  assert.equal(opened, 2)
+})
+
 test('a patient follower releases its abort listeners after reconnecting and finishing', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { signal } = new AbortController()

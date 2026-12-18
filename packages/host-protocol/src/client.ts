@@ -238,20 +238,22 @@ export function hostClient(remote: Remote): HostClient {
     }))
   /** A read goes over the session; while the Host waits on attempts to upgrade to other code, over a read-only one. */
   const read = async (method: string, params?: object, timeout?: number): Promise<unknown> => {
+    let current = link()
     let client: Client
     try {
-      client = await link()
+      client = await current
     } catch (error) {
       if (!(isRpcError(error) && error.code === UPGRADING)) throw error
-      session = undefined
-      client = await readOnly()
+      current = readOnly()
+      client = await current
     }
     try {
       return await client.call(method, params, timeout)
     } catch (error) {
-      if (isNotRunning(error) || isNotAnswering(error)) {
-        session = undefined
-        reading = undefined
+      // A parallel caller may already have replaced this session. Only its own failure can evict the replacement.
+      if (hostDidNotAnswer(error)) {
+        if (session === current) session = undefined
+        if (reading === current) reading = undefined
       }
       throw error
     }
@@ -288,15 +290,11 @@ export function hostClient(remote: Remote): HostClient {
             said = true
             remote.err('system: the Host is away (its unit is starting or restarting); the Work goes on, waiting for it\n')
           }
-          session = undefined
-          reading = undefined
           await new Promise<void>((done) => setTimeout(done, delay))
           delay = Math.min(delay * 2, Math.max(BACKOFF_CAP_MS, remote.retryMs ?? 0))
           continue
         }
         if (patient ? (remote.reconnectMs !== undefined && Date.now() - since > remote.reconnectMs) || signal?.aborted : tries >= 1) throw error
-        session = undefined
-        reading = undefined
         if (patient) {
           await new Promise<void>((resolve) => {
             const done = () => {

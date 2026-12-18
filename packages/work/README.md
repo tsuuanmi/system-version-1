@@ -188,7 +188,7 @@ every Work-changing decision through a commit lane.
 |---|---|
 | [`src/workflow.ts`](src/workflow.ts) | Parse (`yaml`, duplicate keys refused), zod schema, Sub-workflows joined (`uses`, from the files `resolve` is given), preflight, resolve, and the direct Task's implicit spec. Pure. |
 | [`src/record.ts`](src/record.ts) | Event and state schemas and the pure `fold`. |
-| [`src/registry.ts`](src/registry.ts) | `Capabilities`: register Workers and verifiers, route by capability, then (for a step's `preferOtherProvider`) by preference, then by quota headroom, with a reason for every candidate. The ranking is [`src/headroom.ts`](src/headroom.ts) (pure); the rule is in the [agents README](../runtime-cli/README.md#routing-by-headroom). |
+| [`src/registry.ts`](src/registry.ts) | `Capabilities`: register Workers and verifiers, route by capability, then (for a step's `preferOtherProvider`) by preference, then by quota headroom, with a reason for every candidate. Each disposer removes only its own registration, once. The ranking is [`src/headroom.ts`](src/headroom.ts) (pure); the rule is in the [agents README](../runtime-cli/README.md#routing-by-headroom). |
 | [`src/controller.ts`](src/controller.ts) | `WorkController`: admit, replay, the record's `append` and `finish`, and one-line methods that call the concern modules below with itself as their `Core` ([`controller-types.ts`](src/controller-types.ts), with the controller's public types). No domain-specific branch. |
 | [`src/drive.ts`](src/drive.ts) | A Work's lock, the advance loop, drain and hold of Workers, cancel and retry. |
 | [`src/step-dispatch.ts`](src/step-dispatch.ts) | One turn: the next move, and each ready step sent to its Worker, verify or effect path. |
@@ -264,7 +264,7 @@ slot (a capable Account that is full, or over its quota ceiling, is passed over 
 report or a slot to be freed. An Account is a Worker's `ref`; a `WorkerPort` offers `maxConcurrentAttempts` (absent means 1; set per Account in the `runtime-cli` or `runtime-web` row) and an optional `gone(attemptId)`. It also carries the Account's view for
 `system workers`: `status()`, `quota()` and `version()`
 ([ADR-0018](../../docs/decisions/ADR-0018-runtimes-plug-into-the-worker-registry.md) decision 1), read by
-`Capabilities.accounts()`, and optionally `signIn(step)` and `recheck()`
+`Capabilities.accounts()`. A new or replaced Account has unreadable quota for an in-flight listing, never a reading from an old registration. The port optionally offers `signIn(step)` and `recheck()`
 ([ADR-0018](../../docs/decisions/ADR-0018-runtimes-plug-into-the-worker-registry.md) decision 2), called by ref
 through `Capabilities.operateOn`; a Worker without one is "not supported by runtime X". A slot is reserved in the lane
 before `dispatched` is appended and released after `observed` is. A verifier step takes a check slot of the verifier

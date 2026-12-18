@@ -7,8 +7,8 @@ import { createMcpServer, taskOf } from '../src/mcp.ts'
 
 const at = '2026-12-15T00:00:00.000Z'
 const later = '2026-12-15T00:01:00.000Z'
-const project = (state: Record<string, unknown>) => {
-  const record = Object.freeze({ id: 'work:held-1', state: Object.freeze({ ...state }) })
+const project = (state: Record<string, unknown>, events?: Parameters<typeof taskOf>[1]['events']) => {
+  const record = Object.freeze({ id: 'work:held-1', state: Object.freeze({ ...state }), events })
   const before = JSON.stringify(record)
   const task = taskOf(record.id, record, at, later)
   // A projection only: the Work record is not changed (frozen, and equal after).
@@ -17,11 +17,11 @@ const project = (state: Record<string, unknown>) => {
 }
 
 test('taskproj-1: a held Work is a working Task named by the Work ID, whose statusMessage says what it awaits', () => {
-  const task = project({ status: 'held', awaiting: 'publish', reason: 'verification passed; awaiting operator approval' })
+  const task = project({ status: 'held', awaiting: 'publish' }, [{ type: 'terminal', outcome: 'held', hold: 'approval' }])
   assert.deepEqual(task, {
     taskId: 'work:held-1',
     status: 'working',
-    statusMessage: 'held, awaiting publish',
+    statusMessage: 'held at publish: awaiting operator approval; inspect work.show',
     createdAt: at,
     lastUpdatedAt: later,
     ttlMs: null,
@@ -30,7 +30,48 @@ test('taskproj-1: a held Work is a working Task named by the Work ID, whose stat
 })
 
 test('taskproj-2: a held Work with no awaited step still says it is held', () => {
-  assert.equal(project({ status: 'held' }).statusMessage, 'held, awaiting a decision')
+  assert.equal(project({ status: 'held' }).statusMessage, 'held: inspect work.show for the blocker')
+})
+
+test('a resumed Tasks poll distinguishes operator approval, inconclusive evidence and an unspecified hold', async () => {
+  const taskId = 'work:held-1'
+  const _meta = { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/tasks': {} } } }
+  for (const [hold, awaiting, expected] of [
+    ['approval', 'publish', 'held at publish: awaiting operator approval; inspect work.show'],
+    ['inconclusive', 'accept', 'held at accept: inconclusive verification needs operator review; inspect work.show'],
+    ['inconclusive', undefined, 'held: inconclusive verification needs operator review; inspect work.show'],
+    [undefined, 'repair', 'held at repair: inspect work.show for the blocker'],
+  ]) {
+    const record = {
+      id: taskId,
+      state: { status: 'held', awaiting, reason: 'a detailed diagnostic not meant for the Task summary' },
+      events: [
+        { type: 'admitted', at },
+        { type: 'terminal', outcome: 'held', at, hold: 'approval' }, // A past hold is never today's reason.
+        { type: 'reopened', at },
+        { type: 'terminal', outcome: 'held', at: later, hold },
+      ],
+    }
+    const session = createMcpServer('/nonexistent', async () => ({
+      async call(method, params) {
+        assert.equal(method, 'work.show')
+        assert.deepEqual(params, { workId: taskId })
+        return record
+      },
+      close() {},
+    }))
+    try {
+      const reply = await session.tasks({ id: 1, method: 'tasks/get', params: { taskId, _meta } })
+      assert.ok(reply && 'result' in reply)
+      assert.equal(reply.result.taskId, taskId)
+      assert.equal(reply.result.status, 'working')
+      assert.equal(reply.result.statusMessage, expected)
+      assert.equal(reply.result.createdAt, at)
+      assert.equal(reply.result.lastUpdatedAt, later)
+    } finally {
+      await session.close()
+    }
+  }
 })
 
 test('taskproj-3: held, running and ended stay apart: running is working with no message, ended states are terminal', () => {

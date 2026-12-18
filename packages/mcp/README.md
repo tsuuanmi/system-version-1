@@ -69,6 +69,11 @@ says `idempotent`: a `commandId` made by this server is fresh per call, so a rep
 `structuredContent` beside the text; a result that is not an object (a list, a text) is the `result` property of one.
 A test fails for a caller row without a `result` schema.
 
+`workers.list` reads Account status but is not an offline inventory lookup: it can refresh quota through the Runtime,
+including the [Claude Code fallback probe](../runtime-cli/README.md#quota). `credentials.status` returns metadata for a
+named credential, not its value. `workers.loginWait` can also cancel an already-started sign-in (ADR-0038); that is not a
+read-only operation. Direct or cookie-based sign-in, profile moves, and secret entry remain outside MCP.
+
 `work_submit`'s and `milestone_merge`'s `workflow` may be a bundled Workflow's name, the path of a Workflow `.yaml` or
 `.yml` file on this machine (`~` expanded, read as `--workflow` reads it, with the Sub-workflows beside it), or the
 Workflow's contents. `milestone.merge` without a `workflow` runs the bundled `merge` Workflow. A file that cannot be
@@ -85,7 +90,7 @@ ADR-0038): each does what an operator command does after its terminal confirmati
 | `approval.decide` | `system approve` / `system deny`: one decision and one reason for one or several held Works | `approval.heldWork` |
 | `work.verifyAgain` | `system work retry <work> --step <verify step>` | `approval.verifyAgain` |
 | `release.approve` | `system release approve <commit>`: returns `{ approval }`, a `release-approval@1` Artifact | `approval.releaseApprove` |
-| `workers.recheck` | `system workers recheck <ref>`: returns `{ ready, state, detail }` (ADR-0038) | `approval.accounts` |
+| `workers.recheck` | `system workers recheck <ref>`: browser readiness or clearing a CLI Account's local mark after the provider issue is resolved; returns `{ ready, state, detail }` (ADR-0038) | `approval.accounts` |
 | `workers.loginRemote` | `system workers login <ref> --remote`: returns `{ url, port, ssh, expiresAt }` (ADR-0038) | `approval.accounts` |
 
 - **Metadata as the table's.** The five carry a `title` and the same annotations (`annotationsOf`: writes, not idempotent, not open-world) and an `outputSchema`; the four that forward a row take it from that row's `result`.
@@ -121,6 +126,10 @@ event times for `createdAt` and `lastUpdatedAt`, before any trimming for display
 | `tasks/get` or `tasks/cancel`: Host unavailable, handshake refused, handler failed or invalid Work record (wrong ID, unknown status or missing event times) | `-32603`; the client can poll again, without assuming the Work ended |
 | `tasks/get` or `tasks/cancel`: Host operation refused (`REFUSED`), including an unknown task ID | `-32602` `no task <id>` |
 | `tasks/*` without the extension | -32021 |
+
+For a held Work the Task message distinguishes approval, inconclusive verification and a hold with no recorded
+category. Read `work.show` for the blocker and the current Work record; a status message does not grant authority
+or settle any Verdict.
 
 A `work.submit` that does not offer the extension gets the Work record as before. The adapter answers these requests
 before the SDK's server (SDK 2.5.0 has no runtime for the extension) and goes when typescript-sdk issue #2189 ships one.
@@ -164,7 +173,8 @@ A session outlives `system update`:
 - **A call survives a Host restart.** A call that finds the connection closed reconnects once with the version handshake
   and is sent again only when its repeat is idempotent: a read, an `idempotent` write, or a `once` write with its `commandId` (made here when the
   caller gave none, so the Host answers a repeat from its receipt). Any other write (for example `item.claim`, `task.new`,
-  `milestone.merge`) reports the error and the next call reconnects.
+  `milestone.merge`) reports the error and the next call reconnects. A late failure from a previous connection
+  does not discard its replacement.
 - **Older code recovers.** When the Host refuses this process's code, `openCurrent` in
   [`@system/host-protocol/client`](../host-protocol/src/client.ts) says hello again with the client of the code under
   `$SYSTEM_CODE` (the install's `current` link, imported by its real path resolved on every call, since Node pins a
@@ -230,12 +240,21 @@ to follow up; the Host and the CLI keep everything. A cut result is an error res
 and no `structuredContent`, which is whole or absent (the SDK client does not check an error result against the `outputSchema`);
 a result within the bound has `structuredContent` and no `isError`. `artifact.cat` through MCP reads 24,000 bytes unless
 `maxBytes` says otherwise, and its `offset` and `maxBytes` read the rest. Any Work record (`work.show`, also as a resource, and the Work writes: `work.submit`, `work.run`, `work.retry`, `work.cancel`, `work.verifyAgain`)
-(`shownResult`) drops its oldest events first and reports `omittedEvents` and a note, and only a record that still does not fit is cut; `work.events` returns them.
+(`shownResult`) drops its oldest events first and reports `omittedEvents` and a note, and only a record that still does not fit is cut; `work.events` reads the full history.
 Only a read can be suggested again: a new write may get a fresh `commandId`. A cut Work write points to
 `system work show <id>`; for `milestone.merge` the marker includes the integration Work ID even if the list of
-Items fills the result. A cut `item.new` or `item.update` points to `system items show <id>` for the current YAML. The marker for
-`work.events` says to call it again with `after` set to the last `seq` read; for `work.trace`, to read the log or
-check-run IDs with `artifact.cat` or run `system work trace`.
+Items fills the result. A cut `item.new` or `item.update` points to `system items show <id>` for the current YAML.
+A cut `artifact.show` points to `system artifact show <id>` for the full envelope and occurrences. For `work.trace`,
+read the log or check-run IDs with `artifact.cat` or run `system work trace`.
+
+With `work.events` and `page: true`, MCP returns the longest prefix of complete events that fits in 32 KiB
+of UTF-8 JSON, including page fields. While `hasMore` is true, repeat the read for the same Work with
+`after: nextAfter` even if `status` is terminal: status is the current Host state, not a claim that the page
+includes every event. If the first unread event cannot fit, the call errors without advancing the cursor;
+use `system work show <id>` for the full record. Without this option `work.events` still returns `{ events, status }`
+or a marked cut error pointing to the page option. The Host operation and `system schema` have no `page`
+parameter; only MCP applies it at presentation time. This bounds the serialized result, not the entire MCP
+envelope (which also carries a text copy), and does not change how many events the Host reads or sends to MCP.
 
 ### Tests
 

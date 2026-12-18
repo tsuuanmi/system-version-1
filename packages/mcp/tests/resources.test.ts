@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { InMemoryTransport, type JSONRPCMessage, UriTemplate } from '@modelcontextprotocol/server'
+import { NotRunning } from '@system/host-protocol'
+import { VERDICT_KIND, verdictSchema } from '@system/work'
+import { operations, type Services } from '../../host-protocol/src/operations.ts'
+import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { createMcpServer } from '../src/mcp.ts'
 
-async function request(t: TestContext, method: string, params: Record<string, unknown>, open: Parameters<typeof createMcpServer>[1]) {
+async function sessionRequest(t: TestContext, open: Parameters<typeof createMcpServer>[1]) {
   const session = createMcpServer('/nonexistent', open)
   const [peer, server] = InMemoryTransport.createLinkedPair()
   await session.server.connect(server)
@@ -11,17 +15,29 @@ async function request(t: TestContext, method: string, params: Record<string, un
     await peer.close()
     await session.close()
   })
-  const reply = new Promise<JSONRPCMessage>((resolve) => {
-    peer.onmessage = resolve
-  })
+  let requestId = 0
+  const pending = new Map<number, (message: JSONRPCMessage) => void>()
+  peer.onmessage = (message) => {
+    if (!('id' in message) || typeof message.id !== 'number') return
+    pending.get(message.id)?.(message)
+    pending.delete(message.id)
+  }
   await peer.start()
   const _meta = {
     'io.modelcontextprotocol/protocolVersion': '2026-07-28',
     'io.modelcontextprotocol/clientInfo': { name: 'stub', version: '0' },
     'io.modelcontextprotocol/clientCapabilities': {},
   }
-  await peer.send({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta } })
-  return reply
+  return async (method: string, params: Record<string, unknown>) => {
+    const id = ++requestId
+    const reply = new Promise<JSONRPCMessage>((resolve) => pending.set(id, resolve))
+    await peer.send({ jsonrpc: '2.0', id, method, params: { ...params, _meta } })
+    return reply
+  }
+}
+
+async function request(t: TestContext, method: string, params: Record<string, unknown>, open: Parameters<typeof createMcpServer>[1]) {
+  return (await sessionRequest(t, open))(method, params)
 }
 
 test('resources/read round-trips SDK template variables exactly once and echoes the requested URI', async (t) => {
@@ -63,6 +79,40 @@ test('resources/read rejects malformed percent encoding before calling the Host'
   assert.deepEqual(response.error.data, { uri })
 })
 
+test('Account MCP metadata distinguishes CLI recheck from browser-only sign-in without changing access', async (t) => {
+  const response = await request(t, 'tools/list', {}, async () => ({
+    async call(method) {
+      assert.equal(method, 'approval.policy')
+      return { clients: ['stub'], accounts: true, confirm: false }
+    },
+    close() {},
+  }))
+  assert.ok('result' in response)
+  const tools = response.result.tools as {
+    name: string
+    description: string
+    inputSchema: { properties: Record<string, { description?: string }> }
+    annotations?: { readOnlyHint?: boolean }
+    _meta?: Record<string, unknown>
+  }[]
+  const recheck = tools.find(({ name }) => name === 'workers.recheck')!
+  const signIn = tools.find(({ name }) => name === 'workers.loginRemote')!
+  assert.match(recheck.description, /CLI Account/)
+  assert.match(recheck.description, /does not sign in/)
+  assert.match(recheck.inputSchema.properties.ref!.description!, /CLI or browser Account/)
+  assert.match(signIn.inputSchema.properties.ref!.description!, /browser Account, `web\/<site>\/<name>`/)
+  for (const tool of [recheck, signIn]) {
+    assert.deepEqual(Object.keys(tool.inputSchema.properties), ['ref'])
+    assert.equal(tool._meta?.['anthropic/requiresUserInteraction'], true)
+    assert.equal(tool.annotations?.readOnlyHint, false)
+  }
+  for (const name of ['workers.list', 'credentials.status']) {
+    assert.equal(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint, true, name)
+  }
+  assert.equal(tools.find((tool) => tool.name === 'workers.loginWait')?.annotations?.readOnlyHint, false)
+  for (const name of ['workers.login', 'workers.move', 'credentials.set']) assert.ok(!tools.some((tool) => tool.name === name), name)
+})
+
 test('resources/read never labels an oversized Item list fragment as JSON', async (t) => {
   const uri = 'system://items/project'
   const response = await request(t, 'resources/read', { uri }, async () => ({
@@ -73,6 +123,172 @@ test('resources/read never labels an oversized Item list fragment as JSON', asyn
   assert.equal(response.error.code, -32603)
   assert.deepEqual(response.error.data, { uri })
   assert.match(response.error.message, /items\.query/)
+})
+
+test('work.events pages complete UTF-8 events, including concurrent appends, until no more remain', async (t) => {
+  const workId = 'work:example'
+  const event = (seq: number) => ({ seq, type: 'attempt-progress', detail: '🧪'.repeat(3000) })
+  const events = [0, 1, 2, 3].map(event)
+  let status = 'running'
+  const open: Parameters<typeof createMcpServer>[1] = async () => ({
+    async call(method, params) {
+      assert.equal(method, 'work.events')
+      const { after = -1 } = params as { after?: number }
+      assert.deepEqual(params, { workId, ...(after === -1 ? {} : { after }) })
+      return { events: events.filter((event) => event.seq > after), status }
+    },
+    close() {},
+  })
+  const read = async (args: object) => {
+    const reply = await request(t, 'tools/call', { name: 'work.events', arguments: { workId, ...args } }, open)
+    assert.ok('result' in reply)
+    return reply.result
+  }
+  const legacy = await read({})
+  assert.equal(legacy.isError, true)
+  assert.equal(legacy.structuredContent, undefined)
+  assert.match((legacy.content as { text: string }[])[0]!.text, /page: true/)
+  const all: ReturnType<typeof event>[] = []
+  let after: number | undefined
+  for (let page = 0; page < 3; page++) {
+    const result = await read({ page: true, ...(after === undefined ? {} : { after }) })
+    assert.equal(result.isError, undefined, 'paged calls return complete structured content')
+    const text = (result.content as { text: string }[])[0]!.text
+    assert.ok(Buffer.byteLength(text) <= 32 * 1024)
+    assert.deepEqual(JSON.parse(text), result.structuredContent)
+    const value = result.structuredContent as { events: typeof events; status: string; hasMore: boolean; nextAfter?: number }
+    assert.equal(value.status, status)
+    assert.ok(value.events.length > 0)
+    all.push(...value.events)
+    assert.equal(value.hasMore, page < 2)
+    assert.equal(value.nextAfter, value.hasMore ? value.events.at(-1)!.seq : undefined)
+    after = value.nextAfter
+    if (page === 0) {
+      events.push(event(4))
+      status = 'succeeded'
+      // A stale/repeated read replays the same prefix and cursor; only the current Work status changes.
+      const replay = await read({ page: true })
+      assert.equal(replay.isError, undefined)
+      assert.deepEqual(replay.structuredContent, { ...value, status })
+    }
+  }
+  assert.deepEqual(all, events)
+  const tail = await read({ after: 4, page: false })
+  assert.deepEqual(tail.structuredContent, { events: [], status })
+  const empty = await read({ after: 4, page: true })
+  assert.deepEqual(empty.structuredContent, { events: [], status, hasMore: false })
+  const invalid = await read({ page: 'true' })
+  assert.equal(invalid.isError, true)
+  assert.match((invalid.content as { text: string }[])[0]!.text, /page must be a boolean/)
+})
+
+test('work.events stops at an oversized next event without advancing beyond it', async (t) => {
+  const workId = 'work:example'
+  const first = { seq: 0 }
+  const events = [first, { seq: 1, detail: 'event detail '.repeat(3000) }, { seq: 2 }]
+  const status = 'running'
+  const open: Parameters<typeof createMcpServer>[1] = async () => ({
+    async call(method, params) {
+      assert.equal(method, 'work.events')
+      const { after = -1 } = params as { after?: number }
+      assert.deepEqual(params, { workId, ...(after === -1 ? {} : { after }) })
+      return { events: events.filter((event) => event.seq > after), status }
+    },
+    close() {},
+  })
+  const initial = await request(t, 'tools/call', { name: 'work.events', arguments: { workId, page: true } }, open)
+  assert.ok('result' in initial)
+  assert.equal(initial.result.isError, undefined)
+  assert.deepEqual(initial.result.structuredContent, { events: [first], status, hasMore: true, nextAfter: first.seq })
+  const reply = await request(t, 'tools/call', { name: 'work.events', arguments: { workId, after: first.seq, page: true } }, open)
+  assert.ok('result' in reply)
+  assert.equal(reply.result.isError, true)
+  assert.equal(reply.result.structuredContent, undefined)
+  const message = (reply.result.content as { text: string }[])[0]!.text
+  assert.match(message, /event 1.*system work show/)
+  assert.ok(!message.includes('event detail'))
+})
+
+test('an oversized Artifact read points to the full envelope by exact ID, not an impossible narrower query', async (t) => {
+  const { artifacts } = memoryArtifacts({ ...VERDICT_KIND, content: verdictSchema })
+  const { id } = await artifacts.put({
+    ...VERDICT_KIND,
+    producer: { type: 'verifier', ref: 'pilot/check' },
+    classification: 'local-private',
+    content: {
+      subject: `sha256:${'a'.repeat(64)}`,
+      criteria: `sha256:${'b'.repeat(64)}`,
+      capability: 'report.check',
+      verifier: { ref: 'pilot/check', version: '1' },
+      verdict: 'inconclusive',
+      reason: 'evidence '.repeat(4000),
+      evidence: [],
+    },
+  })
+  const ids: string[] = []
+  const open: Parameters<typeof createMcpServer>[1] = async () => ({
+    async call(method, params) {
+      assert.equal(method, 'artifact.show')
+      const parsed = operations({} as Services)['artifact.show'].params!.parse(params) as { id: string }
+      ids.push(parsed.id)
+      return artifacts.get(parsed.id)
+    },
+    close() {},
+  })
+  const ask = (id: string) => request(t, 'tools/call', { name: 'artifact.show', arguments: { id } }, open)
+  const reply = await ask(id)
+  assert.ok('result' in reply)
+  assert.equal(reply.result.isError, true)
+  assert.equal(reply.result.structuredContent, undefined)
+  const marker = (reply.result.content as { text: string }[])[0]!.text.split('\n').at(-1)!
+  assert.ok(marker.includes(`system artifact show ${id}`), marker)
+  assert.ok(!marker.includes('narrower arguments'), marker)
+
+  const invalid = await ask('not-an-artifact-id')
+  assert.ok('result' in invalid)
+  assert.equal(invalid.result.isError, true)
+  assert.equal(invalid.result.structuredContent, undefined)
+  assert.ok(!(invalid.result.content as { text: string }[])[0]!.text.includes('system artifact show'))
+  assert.deepEqual(ids, [id], 'the malformed ID did not reach the Artifact lookup')
+})
+
+test('a late failure on an old Work read reuses the replacement MCP Host connection', async (t) => {
+  const workId = 'work:example'
+  const started = Promise.withResolvers<void>()
+  const old = Promise.withResolvers<never>()
+  let opened = 0
+  const request = await sessionRequest(t, async () => {
+    const connection = ++opened
+    return {
+      async call(method, params) {
+        assert.equal(method, 'work.events')
+        const { after } = params as { after: number }
+        assert.deepEqual(params, { workId, after })
+        if (connection === 1 && after === 0) {
+          started.resolve()
+          return old.promise
+        }
+        if (connection === 1) throw new NotRunning('the old Host closed the connection')
+        return { events: [{ seq: after + 1 }], status: 'running' }
+      },
+      close() {},
+    }
+  })
+  const read = async (after: number) => {
+    const reply = await request('tools/call', { name: 'work.events', arguments: { workId, after, page: true } })
+    assert.ok('result' in reply)
+    assert.equal(reply.result.isError, undefined)
+    assert.deepEqual(reply.result.structuredContent, { events: [{ seq: after + 1 }], status: 'running', hasMore: false })
+  }
+  const late = read(0)
+  await started.promise
+  try {
+    await read(1)
+  } finally {
+    old.reject(new NotRunning('the old Host closed the connection'))
+    await late
+  }
+  assert.equal(opened, 2, 'the late reply must not evict an unrelated healthy replacement')
 })
 
 async function verifyAgain(t: TestContext, record: { id: string; state: object; events: object[] }) {

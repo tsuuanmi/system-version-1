@@ -39,7 +39,7 @@ import {
 } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import type { Caller } from '@system/work'
-import { CLOCKS, TERMINAL } from '@system/work/contract'
+import { CLOCKS, TERMINAL, contentIdSchema } from '@system/work/contract'
 import {
   NotRunning,
   REFUSED,
@@ -61,18 +61,35 @@ import { isWorkflowName } from '@system/workflows'
 /** A code's operation table, for its shapes only (no handler runs here). */
 const tableOfCode = ({ operations, tableOf }: Code): Methods => tableOf(operations({} as Services))
 
+const EVENTS = 'work.events'
+const PAGE_EVENTS = 'Set `page: true` to get complete events in pages. While `hasMore` is true, call again with `after: nextAfter`, regardless of `status`.'
+
 /** The MCP tools of a code's table: one per row with `authority: 'caller'`. */
 export const toolsOf = (code: Code) =>
   Object.entries(tableOfCode(code))
     .filter(([name, row]) => row.authority === 'caller' && !HOST_ONLY.has(name))
-    .map(([name, row]) => ({
-      name,
-      description: row.summary,
-      inputSchema: paramsSchemaOf(row),
-      outputSchema: outputSchemaOf(row),
-      title: annotationsOf(name, row).title,
-      annotations: annotationsOf(name, row),
-    }))
+    .map(([name, row]) => {
+      const inputSchema = paramsSchemaOf(row)
+      const outputSchema = outputSchemaOf(row)
+      if (name === EVENTS) {
+        // An MCP presentation option, not a new Host parameter. Keep both the Host row and legacy result unchanged.
+        inputSchema.properties = { ...(inputSchema.properties as object), page: { type: 'boolean', description: PAGE_EVENTS } }
+        if (outputSchema)
+          outputSchema.properties = {
+            ...(outputSchema.properties as object),
+            hasMore: { type: 'boolean', description: 'Present in paged mode. If true, more events from this read remain.' },
+            nextAfter: { type: 'integer', description: 'Present only when hasMore is true; the seq of the last complete event.' },
+          }
+      }
+      return {
+        name,
+        description: name === EVENTS ? `${row.summary} ${PAGE_EVENTS}` : row.summary,
+        inputSchema,
+        outputSchema,
+        title: annotationsOf(name, row).title,
+        annotations: annotationsOf(name, row),
+      }
+    })
 
 /** Rows of the table that are the Host's answers to this server itself, not tools. */
 const HOST_ONLY = new Set(['approval.policy'])
@@ -216,7 +233,7 @@ always do.
 - \`approval.decide\`: approve or deny held Works;
 - \`work.verifyAgain\`: ask a verify step of a Work again;
 - \`release.approve\`: approve a commit of the integration branch for release;
-- \`workers.recheck\`: recheck a browser Account (\`system workers recheck <ref>\`);
+- \`workers.recheck\`: check browser Account readiness, or clear a CLI Account's local mark after the provider issue is resolved (\`system workers recheck <ref>\`);
 - \`workers.loginRemote\`: sign a browser Account in remotely (\`system workers login <ref> --remote\`).
 Print the terminal command only where the tool is not listed, or the client
 denied the call without asking (a \`claude -p\` or scheduled session). Never try
@@ -263,11 +280,33 @@ function boundShow(record: unknown): unknown {
   return trimmed(low)
 }
 
+/** A contiguous prefix of complete events, bounded by its actual UTF-8 JSON size, including the continuation. */
+function eventPage(result: unknown) {
+  const { events, status } = result as { events: { seq: number }[]; status: string }
+  const empty = { events: [], status, hasMore: false }
+  let bytes = sizeOf(empty)
+  let count = 0
+  for (const [i, event] of events.entries()) {
+    bytes += sizeOf(event) + (i === 0 ? 0 : 1) // JSON array separator.
+    if (bytes > RESULT_BOUND) break
+    const cursorBytes = i === events.length - 1 ? 0 : sizeOf({ hasMore: true, nextAfter: event.seq }) - sizeOf({ hasMore: false })
+    if (bytes + cursorBytes <= RESULT_BOUND) count = i + 1
+  }
+  if (count === events.length) return { ...empty, events }
+  if (count === 0) throw new Error(`work.events: event ${events[0]!.seq} does not fit in an MCP page; use \`system work show <id>\` for the full record`)
+  return { events: events.slice(0, count), status, hasMore: true, nextAfter: events[count - 1]!.seq }
+}
+
 /** Only reads can be recommended again: a new write can get a fresh commandId. */
-function cutHint(tool: string, result: unknown, read: boolean): string {
+function cutHint(tool: string, result: unknown, read: boolean, requestedId?: unknown): string {
   if (tool === 'artifact.cat') return 'call `artifact.cat` with `offset` and a smaller `maxBytes` to read the rest'
+  if (tool === 'artifact.show') {
+    // The only argument is the exact ID; there is no narrower query for an inline envelope.
+    const id = contentIdSchema.safeParse(requestedId)
+    return `run \`system artifact show ${id.success ? id.data : '<id>'}\` in the CLI for the full envelope and occurrences`
+  }
   if (tool === 'work.show') return 'call `work.events` for the events or run `system work show <id>` for the full record'
-  if (tool === 'work.events') return 'call `work.events` again with `after` set to the last `seq` you read'
+  if (tool === EVENTS) return 'call `work.events` with `page: true` for complete events, or run `system work show <id>` for the full record'
   if (tool === 'work.trace') return 'call `artifact.cat` on the log or check-run IDs, or run `system work trace` in the CLI'
   if (tool === 'item.new' || tool === 'item.update') return 'the Item was stored; run `system items show <id>` for its current YAML'
   if (tool === 'milestone.merge') {
@@ -279,13 +318,13 @@ function cutHint(tool: string, result: unknown, read: boolean): string {
 }
 
 /** The text of a tool result: itself when within the bound, else its first bytes and a marker line with the full size and how to follow up. */
-function cutText(result: unknown, tool: string, read: boolean): { text: string; cut: boolean } {
+function cutText(result: unknown, tool: string, read: boolean, requestedId?: unknown): { text: string; cut: boolean } {
   const text = JSON.stringify(result) ?? 'null'
   const size = Buffer.byteLength(text)
   if (size <= RESULT_BOUND) return { text, cut: false }
   // Leave only an incomplete final code point buffered. A literal U+FFFD belongs to the result.
   const kept = new TextDecoder('utf-8', { ignoreBOM: true }).decode(Buffer.from(text).subarray(0, RESULT_BOUND), { stream: true })
-  const rest = cutHint(tool, result, read)
+  const rest = cutHint(tool, result, read, requestedId)
   return { text: `${kept}\n[cut: the result is ${size} bytes, the first ${Buffer.byteLength(kept)} are shown; ${rest}]`, cut: true }
 }
 
@@ -302,7 +341,7 @@ const metaOf = (name: string) => {
   return { title: annotations.title, annotations, _meta: { 'anthropic/requiresUserInteraction': true } }
 }
 
-/** The tools whose prompt `approval.confirm: false` takes away (ADR-0045); the two account tools open a browser and keep it. */
+/** The tools whose prompt `approval.confirm: false` takes away (ADR-0045); the two account tools keep it. */
 const NO_PROMPT = new Set(['approval.decide', 'work.verifyAgain', 'release.approve'])
 const withoutPrompt = <T extends object>(tool: T): T => {
   const { _meta: _dropped, ...rest } = tool as T & { _meta?: unknown }
@@ -375,20 +414,20 @@ const RECHECK = 'workers.recheck'
 const LOGIN_REMOTE = 'workers.loginRemote'
 const LOGIN_WAIT = 'workers.loginWait'
 
-/** The input of the two account tools: one browser Account. */
-const ACCOUNT_INPUT = {
+/** The same required ref for both tools; the descriptions name their different supported Accounts. */
+const accountInput = (description: string) => ({
   type: 'object' as const,
-  properties: { ref: { type: 'string', minLength: 1, description: 'The Account, `web/<site>/<name>`.' } },
+  properties: { ref: { type: 'string', minLength: 1, description } },
   required: ['ref'],
   additionalProperties: false,
-}
+})
 
-/** The tool `workers.recheck` (ADR-0038 decision 1): a quarantined or cooling-down browser Account rechecked. */
+/** The tool `workers.recheck` (ADR-0038 decision 1): check a browser Account or reset a CLI Account's local mark. */
 const recheckTool = {
   name: RECHECK,
   description:
-    'Recheck a browser Account that is quarantined or cooling down, like `system workers recheck <ref>`: its profile opens headed on a private display and the sign-in is checked; nothing is sent. Returns `{ ready, state, detail }`. The client asks the person to confirm every call; it is sent to the Host as a human caller with channel `mcp`.',
-  inputSchema: ACCOUNT_INPUT,
+    'Recheck a registered Account, like `system workers recheck <ref>`. For a quarantined or cooling-down browser Account, check sign-in and chat readiness without sending a prompt. For a CLI Account, clear its local locked or signed-out mark only after the provider issue is resolved; this does not sign in, contact the provider, or change its restrictions. Returns `{ ready, state, detail }`. The client asks the person to confirm every call; it is sent to the Host as a human caller with channel `mcp`.',
+  inputSchema: accountInput('The registered CLI or browser Account ref.'),
   outputSchema: outputOf('workers.recheck'),
   ...metaOf('workers.recheck'),
 }
@@ -398,7 +437,7 @@ const loginRemoteTool = {
   name: LOGIN_REMOTE,
   description:
     'Start a remote sign-in of a browser Account, like `system workers login <ref> --remote`: returns `{ url, port, ssh, expiresAt }`; the operator tunnels to the port over SSH. The client asks the person to confirm every call; it is sent to the Host as a human caller with channel `mcp`.',
-  inputSchema: ACCOUNT_INPUT,
+  inputSchema: accountInput('The browser Account, `web/<site>/<name>`.'),
   outputSchema: outputOf('workers.loginRemote'),
   ...metaOf('workers.loginRemote'),
 }
@@ -537,16 +576,23 @@ export function createMcpServer(
     toolsChanged()
   }
   let session: Promise<Client> | undefined
-  const link = () =>
-    (session ??= open(who, newCode).catch((error) => {
-      session = undefined
+  // A late failure of an old request must not evict the session another request opened in its place.
+  const forget = (connected: Promise<Client> | undefined) => {
+    if (connected !== undefined && session === connected) session = undefined
+  }
+  const link = () => {
+    if (session) return session
+    const connected = open(who, newCode).catch((error) => {
+      forget(connected)
       // A refused hello is not a refusal of the Work lookup: no operation was sent.
       if (answeredRefusal(error)) throw new Error(error.message, { cause: error })
       throw error
-    }))
+    })
+    return (session = connected)
+  }
   /** A failure as the message the client reads; a lost connection is opened again by the next call. */
-  const failed = (error: unknown): Error => {
-    if (!(error instanceof RpcError)) session = undefined
+  const failed = (error: unknown, connected?: Promise<Client>): Error => {
+    if (!(error instanceof RpcError)) forget(connected)
     const failure = explain(error, home)
     if (!(failure instanceof Error)) return new Error(String(failure))
     // A lost connection says why (the Host stopped or was restarted), so a session can tell it from a Host that never ran.
@@ -738,24 +784,27 @@ export function createMcpServer(
     const dated = DATED.has(method) && !('date' in given) ? { ...given, date: new Date().toISOString() } : given
     const params = withCommandId(row, dated, 'mcp-')
     const again = repeatable(row, params)
+    let connected: Promise<Client> | undefined
     let client: Client
     try {
-      client = await link()
+      connected = link()
+      client = await connected
     } catch (error) {
-      throw failed(error)
+      throw failed(error, connected)
     }
     try {
       return await client.call(method, params, undefined, signal)
     } catch (error) {
       if (signal?.aborted) throw error
-      if (!lost(error) || !again) throw failed(error)
-      session = undefined
+      if (!lost(error) || !again) throw failed(error, connected)
+      forget(connected)
     }
     try {
-      return await (await link()).call(method, params, undefined, signal)
+      connected = link()
+      return await (await connected).call(method, params, undefined, signal)
     } catch (error) {
       if (signal?.aborted) throw error
-      throw failed(error)
+      throw failed(error, connected)
     }
   }
   /** Tasks need the original event times, before shownResult trims long Work records. */
@@ -778,7 +827,13 @@ export function createMcpServer(
         if (name === VERIFY_AGAIN) return shownResult(name, result)
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: (result ?? {}) as Record<string, unknown> }
       }
-      return shownResult(name, await callerTool(name, given, cancelled))
+      if (name === EVENTS && Object.hasOwn(given, 'page')) {
+        const { page, ...args } = given
+        if (typeof page !== 'boolean') throw new Error('work.events: page must be a boolean')
+        const result = await callerTool(name, args, cancelled)
+        return shownResult(name, page ? eventPage(result) : result)
+      }
+      return shownResult(name, await callerTool(name, given, cancelled), given.id)
     } catch (error) {
       return toolError(error)
     }
@@ -791,12 +846,13 @@ export function createMcpServer(
   const shownResult = (
     name: string,
     result: unknown,
+    requestedId?: unknown,
   ): { content: { type: 'text'; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean } => {
     // A Work record (the result of any Work write or of work.show) is trimmed to the bound; any other result over it is cut (i-146).
     const work = name === 'work.show' || isWorkRecord(result)
     const shown = work ? boundShow(result) : result
     const method = methods.get(name)
-    const { text, cut } = cutText(shown, work ? 'work.show' : name, method?.read === true)
+    const { text, cut } = cutText(shown, work ? 'work.show' : name, method?.read === true, requestedId)
     if (cut) return { isError: true, content: [{ type: 'text' as const, text }] }
     return {
       content: [{ type: 'text' as const, text }],
@@ -918,10 +974,13 @@ export function createMcpServer(
   }
 }
 
+type TaskEvent = { at?: string; type?: string; outcome?: string; hold?: string }
+type TaskState = { status?: string; awaiting?: string; reason?: string }
+
 /** The Host supplies event times; neither replay nor a reconnect starts a new task clock. */
 function taskFromRecord(value: unknown) {
   if (!isWorkRecord(value)) return undefined
-  const record = value as { id: string; events: { at?: string }[]; state: { status: string; awaiting?: string; reason?: string } }
+  const record = value as { id: string; events: TaskEvent[]; state: TaskState & { status: string } }
   const terminal: ReadonlySet<string> = TERMINAL
   if (record.state.status !== 'running' && !terminal.has(record.state.status)) return undefined
   const first = record.events[0]?.at
@@ -931,14 +990,28 @@ function taskFromRecord(value: unknown) {
 }
 
 /** A Work's status as the fields of a task (ADR-0037 decision 2): a running or held Work is `working`; a succeeded or failed Work is `completed`, a failed one with `isError` on its result; a cancelled Work is `cancelled`, with its reason as the `statusMessage` (changed 2026-12-10, Item mcptask-3). */
-export function taskOf(taskId: string, record: { state?: { status?: string; awaiting?: string; reason?: string } }, createdAt: string, lastUpdatedAt: string) {
+export function taskOf(taskId: string, record: { state?: TaskState; events?: readonly TaskEvent[] }, createdAt: string, lastUpdatedAt: string) {
   const status = record.state?.status
   const ended = status !== undefined && status !== 'running' && status !== 'held'
+  let statusMessage: string | undefined
+  if (status === 'held') {
+    const terminal = record.events?.findLast((event) => event?.type === 'terminal')
+    const hold = terminal?.outcome === 'held' ? terminal.hold : undefined
+    const phase = record.state?.awaiting ? `held at ${record.state.awaiting}` : 'held'
+    // Report only the current typed hold; raw reasons may contain evidence or private diagnostic details.
+    statusMessage =
+      hold === 'approval'
+        ? `${phase}: awaiting operator approval; inspect work.show`
+        : hold === 'inconclusive'
+          ? `${phase}: inconclusive verification needs operator review; inspect work.show`
+          : `${phase}: inspect work.show for the blocker`
+  } else if (status === 'cancelled') {
+    statusMessage = record.state?.reason
+  }
   return {
     taskId,
     status: status === 'cancelled' ? ('cancelled' as const) : ended ? ('completed' as const) : ('working' as const),
-    ...(status === 'held' ? { statusMessage: `held, awaiting ${record.state?.awaiting ?? 'a decision'}` } : {}),
-    ...(status === 'cancelled' && record.state?.reason ? { statusMessage: record.state.reason } : {}),
+    ...(statusMessage ? { statusMessage } : {}),
     createdAt,
     lastUpdatedAt,
     ttlMs: null,

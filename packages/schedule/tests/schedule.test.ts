@@ -11,7 +11,7 @@ import { runAndMaybeRetry } from '../src/carry.ts'
 import { carryCheck } from '../src/check.ts'
 import { heldWorks } from '../src/held.ts'
 import { carryPass } from '../src/pass.ts'
-import { formatPassReport } from '../src/report.ts'
+import { formatNotifyLine, formatPassReport } from '../src/report.ts'
 import { parseSchedule, readSchedule } from '../src/schedule.ts'
 import { carrySchedule } from '../src/scheduled.ts'
 import { capableAccounts } from '../src/workflow-choice.ts'
@@ -373,6 +373,30 @@ test('stored Pass pins Task and admission on a resumed Claim and retry; two Item
   const code = await carryPass(host, [repo], { home: repo }, { out: ok, err: ok })
   assert.deepEqual(submitted, [...Array(4).fill([1, 'a-1', selection.artifact, true]), ...Array(2).fill([2, 'b-1', next.selection.artifact, true])])
   assert.equal(code, 0)
+})
+
+test('a Pass notice separates interrupted following and non-merge successes from failed Works', () => {
+  const results = ['detached', 'stopped', 'failed', 'held', 'skipped', 'merged'].map((outcome, i) => ({
+    item: `i-${i}`,
+    works: [`work:${i}`],
+    outcome,
+    account: null,
+    tokens: 0,
+    cost: null,
+  }))
+  assert.equal(
+    formatNotifyLine('2026-12-18', ['/w/System'], results, 'sha256:report', 'observer closed'),
+    '2026-12-18 System: merged 1, held 1, failed 1, skipped 1, interrupted 2, report sha256:report, cause: observer closed',
+  )
+  assert.equal(
+    formatNotifyLine('2026-12-18', ['/w/System'], results.slice(2), undefined, undefined),
+    '2026-12-18 System: merged 1, held 1, failed 1, skipped 1, report none',
+  )
+  const completedReport = { item: 'i-6', works: ['work:6'], outcome: 'succeeded', account: null, tokens: 0, cost: null }
+  assert.equal(
+    formatNotifyLine('2026-12-18', ['/w/System'], [...results, completedReport], 'sha256:report', undefined),
+    '2026-12-18 System: merged 1, held 1, failed 1, skipped 1, interrupted 2, succeeded without merge 1, report sha256:report',
+  )
 })
 
 test('a Pass report keeps multiline paths and literal pipes inside their Markdown columns', () => {

@@ -188,17 +188,55 @@ test('nothing is published unless the required verdict passed on that exact subj
   assert.equal(unsure.remote.applies + failing.remote.applies, 0)
 })
 
-// sysfix-5: a retry of a held Work's Worker step keeps its change, as an automatic reopen does.
-test('work.retry of the implement step of a Work held for an inconclusive verdict hands the held change on as previous', async () => {
+// sysfix-5: a replacement Worker gets the held change, but not its Verdict.
+test('work.retry hands the held change to another Worker and verifies its new subject before publish', async () => {
   const w = world()
   const c = controller(w, { verdict: 'inconclusive' })
   const held = await c.run((await admit(c, w)).id)
   assert.equal(held.state.status, 'held')
-  const change = held.state.steps.implement!.outputs.change
-  assert.ok(change)
-  await c.retry(held.id, { caller: human, reason: 'again', step: 'implement' })
+  const previous = held.state.steps.implement!.outputs.change
+  const original = held.events.find((event) => event.type === 'verified')
+  assert.ok(previous && original?.verdictId)
+  assert.equal(original.subject, previous)
+  c.capabilities.registerWorker({
+    ref: 'replacement',
+    capabilities: ['repo.write', 'develop.implement', 'tier.standard'],
+    async run(request) {
+      w.calls.push({ stepId: request.stepId, inputs: { ...request.inputs } })
+      return { status: 'succeeded', outputs: { change: w.store(`change/${request.attemptId}`, 'git-tree') } }
+    },
+  })
+
+  const resumed = await c.retry(held.id, { caller: human, reason: 'take over', step: 'implement', worker: 'replacement' })
+  assert.equal(resumed.id, held.id)
+  assert.equal(w.rows.size, 1)
+  assert.equal(resumed.state.status, 'held')
+  const workers = resumed.events.filter((event) => event.type === 'dispatched').filter((event) => event.stepId === 'implement')
+  assert.deepEqual(
+    workers.map(({ selected }) => selected),
+    ['coder', 'replacement'],
+  )
+  assert.notEqual(workers[0]!.attemptId, workers[1]!.attemptId)
   assert.equal(w.calls.length, 2)
-  assert.equal(w.calls[1]!.inputs.previous, change)
+  assert.equal(w.calls[1]!.inputs.previous, previous)
+  const reopened = resumed.events.findLast((event) => event.type === 'reopened')
+  assert.ok(reopened)
+  assert.ok(reopened.reset?.includes('integrate.checks'))
+  assert.deepEqual([reopened.worker, reopened.previous], ['replacement', previous])
+  const current = resumed.events.findLast((event) => event.type === 'verified')
+  assert.ok(current?.verdictId)
+  assert.ok(original.seq < reopened.seq && reopened.seq < current.seq)
+  assert.notEqual(current.verdictId, original.verdictId)
+  assert.notEqual(current.subject, previous)
+  assert.equal(current.subject, resumed.state.steps.implement!.outputs.change)
+  assert.equal(current.criteria, original.criteria)
+  const verdict = JSON.parse(w.contents.get(current.verdictId)!) as Verdict
+  assert.deepEqual(
+    [verdict.subject, verdict.criteria, verdict.verifier, verdict.verdict],
+    [current.subject, current.criteria, original.verifier, 'inconclusive'],
+  )
+  assert.equal((JSON.parse(w.contents.get(original.verdictId)!) as Verdict).subject, previous)
+  assert.equal(w.remote.applies, 0)
 })
 
 test('an inconclusive verdict held before publish: approve publishes once and accepts with no second hold; deny fails; an agent is refused', async () => {
