@@ -4,6 +4,8 @@
 
 **Work persists. Workers change. Humans govern.**
 
+> **Build for the best tools of tomorrow, using the best tools available today.**
+
 System manages work continuity, authorization and verifiable outcomes across
 different Worker runtimes. It runs on a **DSH/Cordis host and plugin foundation**:
 the active service composition is deliberately small, while optional
@@ -37,6 +39,12 @@ See [MCP clients](docs/operations/mcp-clients.md).
 
 ## Product principle: stand on the shoulders of giants
 
+**Never assume existing AI cannot do the job.** Start by evaluating
+whether current models, agents and proven software can accomplish the
+*whole intended outcome*. Reuse the result when it meets the evidence,
+cost and safety requirements; build a new capability only for an observed
+gap. Future models may remove the need for today's scaffolding.
+
 System should **reuse existing AI products, models, runtimes, protocols,
 scientific tools and the operator's qualified computing resources** rather
 than rebuilding them. The target is an Anthropic-style research and
@@ -61,11 +69,13 @@ qualification of new Workers. The [draft Vision](docs/requirements/vision.md#sta
 records the product ambition. No additional UI, scheduler, orchestration
 engine, background research mission or package is authorized by this principle.
 
-**Two primary products, one control plane:** Software Development
-(delivering verified software) and Scientific Research (delivering
-traceable, appropriately validated findings). Both use Work, Attempt,
-Artifact and Verifier; each defines its own evidence and acceptance.
-Neither is a minor variant of the other.
+**Two priority directions, one domain-agnostic control plane:**
+**Software Development / Engineering** includes applications, tools,
+services, workflows, pipelines, automations and reusable components;
+**Scientific Research** delivers traceable, appropriately validated
+findings. Both use Work, Attempt, Artifact and Verifier, but each result
+has its own evidence and acceptance. Neither is a sub-mode of the other.
+The common engine should not contain a separate controller for either.
 
 **Always ready to evolve:** new models, tools, methods and runtimes
 should be easy to evaluate, opt into, replace or retire through stable
@@ -105,10 +115,13 @@ change; see the [replaceability contract](docs/architecture/reuse-first-architec
 
 **What work is supported today?**
 
-- **Software Development:** the `develop` Workflow produces and
-  verifies scoped repository changes, such as applications, pipelines,
-  websites, workflows and automations. Publication follows repository
-  policy and operator authority.
+- **Software Development / Engineering:** the current `develop`
+  Workflow produces and verifies scoped repository changes used to
+  build applications, tools, services, workflows, pipelines and
+  automations. A successful code check does **not** establish a
+  deployed application or working production pipeline; integration,
+  execution and operational acceptance require separately proven
+  capabilities. Publication follows repository policy and authority.
 - **Scientific Research:** the `research` Workflows turn a scoped question
   into a cited, inspectable result. Use them for literature and tool
   comparisons, method review, bioinformatics tooling or workflow
