@@ -3,161 +3,205 @@ id: RES-0067
 type: research
 status: active
 date: 2026-12-18
-summary: Source-anchored study of SangGold97/agent-loop against Claude Projects as the operator's current coordinator and System's Work, Artifact, Verification and Effects contracts; distinguishes useful reliability mechanisms from redundant meta-agent scaffolding, with bounded evidence gates and no implementation proposal.
-related: [ADR-0012, ADR-0013, ADR-0016, ADR-0020, ADR-0044, ADR-0049, ADR-0052, RES-0025, RES-0026, RES-0027, RES-0053, RES-0057, RES-0059, RES-0065, RES-0066]
+summary: Source-anchored review of SangGold97/agent-loop at b77cc1a0 against the Claude coordinator over System MCP on dev 39c4ed09 - no meta-agent, inbox, session resume or mid-turn channel; one code-level gap (a quota-limited or restart-lost Worker attempt's partial output is not handed to the next attempt) to measure on the Host before any change; context handoff and criticism already have owners.
+related: [ADR-0007, ADR-0012, ADR-0013, ADR-0016, ADR-0020, ADR-0044, ADR-0049, RES-0017, RES-0026, RES-0027, RES-0053, RES-0055, RES-0056, RES-0057, RES-0059, RES-0066]
 ---
 
-# agent-loop versus a Claude Projects coordinator: what System should learn, not rebuild
+# agent-loop versus the Claude coordinator over System: what System should learn
 
-**Research, 2026-12-18.** Documentation-only; neither a product adoption decision nor permission to implement.
-This study follows [ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md): a smarter model should
-make model-weakness scaffolding unnecessary, while durable work state, exact-subject evidence,
-authority, and effect reconciliation become more valuable. The operator already coordinates System
-through Claude Projects and MCP and reports that this works well. That observation is specific to
-the operator's workflow, **not** an independently verified product guarantee for Claude Projects.
+**Research, 2026-12-18 (revised the same day after an independent review).** Documentation only: no Item,
+package, MCP tool, ADR change or implementation is proposed or authorised here.
 
-**Question:** When Claude Projects already supplies a capable coordinator and System already owns
-the durable Work lifecycle, which *mechanisms* of agent-loop would deliver a measured improvement
-without building a second coordinator, scheduler, ledger, UI, sandbox or runtime?
+**Question.** The operator coordinates System from Claude Projects over System MCP and reports that this works
+(operator observation, not a tested guarantee of Claude Projects). agent-loop puts a second, model-driven
+coordinator (its *meta-work*) between the human and the Workers. Which of its *mechanisms*, if any, would make
+the existing path more reliable, efficient, observable or verifiable, under
+[ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md)'s test: would a model twice as capable make the
+mechanism unnecessary, or more valuable?
 
-**Short answer:** **Do not integrate agent-loop as a whole and do not implement its meta-agent.**
-Investigate only narrower failure/recovery and context-handoff hypotheses where existing System
-records cannot yet answer the operator's need. Most of the apparent advantages are already
-implemented by System or are model-directed workflow scaffolding. No new package or Item is authorized.
+**Answer.**
 
-## 1. Sources, snapshots, evidence levels
+1. **Keep architecture A (human → Claude coordinator → System MCP → Work/Attempt → Workers → Artifacts →
+   Verifiers).** agent-loop's meta-work, advisor, `plan.md` handoff and pursue hook are model-reasoning
+   scaffolding that a better coordinator makes less necessary; System already owns the durable half (ledger,
+   Artifacts, Verdicts, Effects) and owns it with stronger contracts than agent-loop (section 4).
+2. **One code-level gap was found, not yet a demonstrated problem.** When a Worker attempt ends `limited`
+   (quota) or is lost to a Host restart, the work it already did is not handed to the next attempt, which
+   starts from the original inputs (section 5.1). agent-loop keeps a cut-off Worker's uncommitted work and
+   tells it to continue. Whether this costs System anything real is unmeasured: the next step is a read-only
+   query of Host records (opportunity L1), not code.
+3. Everything else is already implemented, already owned by another record, rejected by an accepted ADR, or
+   unverified with no observed need (section 6).
 
-- **Upstream snapshot [US]:** [SangGold97/agent-loop at b77cc1a0](https://github.com/SangGold97/agent-loop/tree/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1)
-  (2026-12-18 UTC; MIT; `pyproject.toml` declares v0.1.0). Read repository tree, README,
-  AGENTS.md and named source/test files, not just project descriptions.
-- **System snapshot [SS]:** `dev` at `39c4ed09c1a6dee3edc7cd2a5b5089c989d270cc`
-  (2026-12-18); AGENTS.md, ADR-0044, RES-0059/0057/0066 and source-tree paths.
-- **[UD]** Upstream README claim; **[US]** inspected upstream code; **[UT]** upstream test
-  inspected, **not executed**; **[SS]** System source/doc inspected; **[X]** measured comparison
-  on a real System Host or live provider. **There is no [X] evidence in this study.**
-- The public repository and test files were read via GitHub; neither project was installed or
-  executed here. Actual Claude Projects beta thread scheduling, context carryover, provider
-  quota/account settings and local System MCP tool behavior were not reproduced. Their parity
-  must not be inferred from a feature name. No operator Accounts, Host store or Work evidence
-  were accessed.
+## 1. Sources and evidence levels
 
-Primary upstream code anchors (all pinned to the snapshot):
+- **Upstream:** [SangGold97/agent-loop at `b77cc1a0`](https://github.com/SangGold97/agent-loop/tree/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1)
+  (MIT, `pyproject.toml` v0.1.0), cloned and read file by file; tests read, **not executed**. Below, `U:` is
+  `https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/`.
+- **System:** `dev` at `39c4ed09`, the PR's merge base and still the tip of `dev` when this revision was
+  written. System anchors are `path:line` at that commit.
+- Tags: **[UR]** upstream README/AGENTS.md claim only; **[UC]** upstream code read; **[UT]** upstream test read;
+  **[SC]** System code read; **[ST]** System test read (name quoted); **[X]** observed on a real Host or
+  provider. **This study has no [X] evidence.** No Host store, Work record, Account or provider was accessed,
+  and neither project's tests were run here; CI results on the PR are for the documentation change only.
 
-| Mechanism | Source | What source establishes |
+## 2. Review of the first draft
+
+The first draft (`fccd677`) reached the right top-level conclusion; its evidence needed these corrections.
+
+| First-draft claim | Verdict | What the source shows |
 | --- | --- | --- |
-| Goal inbox / retry / interruption | [engine.py:L1633-L1790](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/agentloop/engine.py#L1633-L1790), [db.py](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/agentloop/db.py) | SQLite inbox states `consumed=0` (queued), `2` (in-flight), `1` (consumed); different paths for refused vs token-consuming limited turns |
-| Session rotation / context handoff | [engine.py:L1677-L1824](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/agentloop/engine.py#L1677-L1824) | New meta-work session after compaction threshold; prior session updates `plan.md` |
-| Role prompts and independent advice | [meta/AGENTS.md](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/templates/workspace/meta/AGENTS.md), [engine.py:L2134-L2318](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/agentloop/engine.py#L2134-L2318) | Meta-work / advisor / chat separation; advisor can form a view before seeing the meta plan |
-| CLI normalization / middle-of-turn delivery | [adapters/base.py](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/agentloop/adapters/base.py), [mailbox.py](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/agentloop/mailbox.py) | Normalized streamed events, optional live input or hook mailbox by CLI |
-| Verification and completion | [engine.py:L2548-L2612](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/agentloop/engine.py#L2548-L2612), [test_e2e.py](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/tests/test_e2e.py) | `verify:` commands run on integration tree for `success`; tests cover edited verify output and full fake-agent goal |
-| Git, guard and host resources | [gitops.py](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/agentloop/gitops.py), [guard.py](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/agentloop/guard.py), [runner.py](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/agentloop/runner.py), [infra.py](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/agentloop/infra.py) | Branch/worktree isolation, mistake-oriented hook, per-turn systemd scopes, NVIDIA sampling and resource pool |
-| Pursue / challenge | [engine.py:L1871-L1917](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/agentloop/engine.py#L1871-L1917), [pursue.py](https://github.com/SangGold97/agent-loop/blob/b77cc1a0bf1d56f11c4aaa419a1cf2bd3e2bbdb1/agentloop/pursue.py) | Claude-only Stop hook prompts more work while work remains; quick termination can trigger advisor |
+| Inbox states `0/2/1` live in `db.py` | Correct meaning, wrong place | `db.py:27-29` only defaults `consumed` to 0; state 2 exists only in `engine.py` (`500`, `1292`, `1362-1364`, `1662`, `1672`) [UC]. A separate `deferred` axis was omitted. |
+| `engine.py:L1633-L1790` covers interruption and recovery | Partly | That is the meta loop and its retry/backoff. Restart recovery is `engine.py:494-550` [UC] and has no test. |
+| Upstream "distinguishes a refusal before tokens from a cut-off after tokens" | Qualify | Only for the meta-work (`engine.py:1738-1755`) [UC][UT `test_meta_turn_cut_off_by_usage_limit_is_not_repeated`]. Workers and advisors resume the same vendor session either way (`engine.py:129-135`, `2469-2478`). Detection is an English regex over the error **and the model's own final text** (`adapters/base.py:110-143`, `runner.py:286`); Claude's structured `rate_limit_event` is turned back into a string for that regex (`adapters/claude.py:84-88`). AGENTS.md forbids this pattern for System. |
+| "Nothing is lost" style resilience | Contradicted | README says nothing is lost on a crash [UR] (`README.md:66-68`); startup drops all pending mail (`engine.py:502-504`) and a Worker's digest can be lost between `engine.py:1509-1513` and `2434` [UC]. |
+| Context handoff "possibly reuse a bounded view" | Sharpen | Upstream rotation resumes **provider sessions** and a model-written `plan.md` (`engine.py:1683-1700`, `1792-1823`). [ADR-0020](../decisions/ADR-0020-the-scheduled-session-is-a-deterministic-caller.md) already decided a Worker's session is never resumed; the draft did not cite it. |
+| Quota/refusal: "audit narrowly" | Done | Section 5.1 names the gap at `path:line`. |
+| `Engine.done` success can close with no `verify:` line | Confirmed | `engine.py:2582-2610` [UC]; `test_meta_work_rotates_after_its_compactions` closes `success` on a goal with no verify line (`tests/test_e2e.py:1164-1177`) [UT]. |
+| PR body: checks not run, cloud could not reach the remote | Outdated | The checks were run for this revision; results are on the PR. |
+| Section 5 "review tasks for the coordinator" | Removed | Carried out in this revision. |
 
-## 2. The overlap is the meta-agent, not the durable guarantees
+## 3. Architectures A, B and C
 
-| Responsibility | Current operator path | agent-loop path | System ownership rule |
-| --- | --- | --- | --- |
-| Reason about a goal, choose next question | Claude Projects coordinator (operator-observed) | One `meta-work` owns a goal | Caller/model chooses; Host does not pick an Item (ADR-0012) |
-| Delegate work / ask for independent view | Claude threads and System MCP | `loop spawn/send/advise` | Reuse caller decisions and registered Workers; do not make a new planner or graph |
-| Continue between chat sessions | Claude context plus persisted System Work/Artifacts | `plan.md`, memory, rotation and inbox | Session is replaceable; Work/Artifact remain authoritative |
-| Survive failure and quota reset | System Work/Attempt recovery, quota routing and effects | Goal inbox and retry loop | Only System records Work status and reconciles unknown effects |
-| Judge code/research completion | System verifier bound to exact subject/criteria/version | Meta `done` plus configured `verify:` command | Agent assertions are claims, not a Verdict |
-| See status on phone/desktop | Existing Claude client over System MCP | Bundled FastAPI web UI | Do not add another UI or daemon to System |
+**A** (current): human → Claude coordinator → System MCP → Work/Attempt → Workers → Artifacts → Verifiers.
+**B** (agent-loop): human → meta-work → Workers → digests → integration branch → `verify:` → report.
+**C**: A, with a mechanism from B only where a measured gap in an existing package justifies it.
 
-This comparison is **responsibility-level**, not a claim that all Claude Projects beta behaviors
-are implemented or equivalent to the upstream systemd/CLI runner. See
-[RES-0059](RES-0059-user-needs-and-external-tools.md) for measured operator needs and
-[RES-0066](RES-0066-agent-operator-attention-and-feedback.md) for attention/feedback mechanisms.
+1. **Does B have what A lacks?** Of the durable capabilities, only two: a cut-off Worker continues from its
+   own work (5.1), and a running Worker can be messaged mid-turn (`runner.py:208-248`, `mailbox.py`) [UC][UT].
+   System has no mid-turn channel (`packages/attempt/src/spawner.ts:19` opens stdin `ignore`) [SC].
+   Everything else in B is reasoning (planning, advice, pursuit) that A's coordinator already does.
+2. **Reasoning vs platform.** Reasoning: meta-work turns, advisor, inverse-check, pursue texts, `plan.md`,
+   memory curation. Platform: inbox, turn outcome classification, worktrees and merge, resource pool, `done`
+   gate. System is the platform half; ADR-0012 keeps selection with the caller.
+3. **What fades with better models:** pursue (a model that stops early is the weakness it compensates),
+   challenge, the advisor's "form your own view first" prompt, `plan.md` rotation (larger context and better
+   compaction), the regex guard's nudges.
+4. **What stays valuable:** keeping work done before an interruption, typed outcomes, exact-subject
+   verification, effect reconciliation, resource admission. All have an owner in System already.
+5. **A second meta-agent would duplicate** planning (with the coordinator), state (`inbox`, `plan.md` and
+   SQLite beside the Work ledger), scheduling (its retry/backoff loop beside routing and Schedules) and
+   authority (its `done` beside Verdicts and Approvals). Rejected.
+6. **Existing packages suffice** for every candidate in section 6; none needs a new package.
+7. **Claude Projects is needed only for reasoning.** L1, L4 and L5 are Host behaviour and need no coordinator.
+   L2 is the coordinator's own practice over existing MCP reads. L3 is a coordinator/Worker prompt practice.
 
-The product test from ADR-0044: **if tomorrow's model were twice as capable, would the feature
-be deleted or become more valuable?** A new meta-agent's prompt loop, required `plan.md` memory
-layer or mandatory pursue nudges likely becomes disposable scaffolding. The typed status,
-artifact lineage, verification subject, approval and effect reconciliation do not.
+## 4. Completion and verification: B is weaker, not different in kind
 
-## 3. Mechanism assessment: reuse / test / reject
+Upstream `success` requires a non-empty report and runs the goal's `verify:` lines on the integration tree
+(`engine.py:2548-2610`, parser `digest.py:66-75`) [UC]; with no such line it closes unverified [UT]. The
+report's mapping of criteria to evidence is an instruction to the model only (`templates/workspace/meta/AGENTS.md:96-98`) [UR].
+The advisor's output is an inbox event that gates nothing (`engine.py:2218-2228`), and the inverse-check nudge
+proceeds on the second call (`guard.py:329-386`) [UC]. A human then accepts the report.
 
-| Candidate | System seam and what is already held | Disposition | Missing observation that could change it |
-| --- | --- | --- | --- |
-| Meta-work orchestration, advisor/challenge as new runtime | Caller owns selection (ADR-0012); one Work ledger; existing Worker registry | **Reject** as parallel coordinator; optional human-invoked second opinion already fits current workflows | Evidence Claude+MCP cannot route an authorized Work, not just a model mistake |
-| SQLite goal inbox, jobs, independent scheduler | `packages/work`, `packages/effects`, existing schedule and MCP Tasks (ADR-0020, ADR-0037) | **Do not port**; inspect specific event-loss/recovery cases instead | A reproduced loss or bad replay not covered by current records |
-| Quota-aware refused vs interrupted turns | `packages/runtime-cli/src/adapters/`, `packages/work/src/headroom.ts` and recovery; [RES-0059](RES-0059-user-needs-and-external-tools.md) | **Audit narrowly** for typed completion/unknown-outcome distinctions | Real trace where a token-consuming cut-off is wrongly handled as pre-execution refusal or vice versa |
-| Context handoff on compaction | Work and Artifact IDs, caller notes, session-disposable rule; [ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md) | **Measure first**; possibly reuse existing bounded Artifact/context view | Recorded Work where losing critical context causes retry or wrong decision; a prompt summary is not evidence |
-| Worker digests / streamed normalized CLI events | `packages/runtime-cli` adapters, Attempt outputs, [RES-0053](RES-0053-parallel-coding-agent-mechanisms.md) | **Audit existing fields**, not another event protocol | Provider emits a useful typed signal System discards and a real failure follows |
-| Git worktree merge / success gate | `packages/attempt`, `packages/git`, `packages/verifiers` and exact-subject Verdicts (RES-0057) | **Keep System**; upstream weaker as a verification contract | A reproducible merge defect in System's already pinned checks |
-| Inverse-check prompt/skill | Existing research/review and verifiers; [ADR-0013](../decisions/ADR-0013-models-decide-what-to-try.md) | **Optional skill experiment**, never an accepting oracle | Fewer false negatives / Escaped defects with no corresponding time and token harm |
-| Pursue Stop-hook / mid-turn notes | Claude coordinator and Work status; no model-loop ownership in System | **Defer**; Claude-only pursue is scaffolding, hook-specific | Measured avoidable early stops in real Works after controlling for model capability |
-| RAM/VRAM budgeted detached jobs | Existing host/Attempt execution and [RES-0055](RES-0055-host-memory-and-spawn-cost.md) | **Conditional Linux-host study**, not a new runner/scheduler | OOM/contention on a real operator workload that existing host mechanisms cannot resolve |
-| PreToolUse regex guard and no-agent-push policy | System Sandbox, authorization and Effects (ADR-0016); no regex over CLI English output (AGENTS.md) | **Do not copy as a security boundary** | None: upstream explicitly designs for mistakes rather than adversaries |
+System binds each Verdict to a subject content ID, criteria, verifier ref and version
+(`packages/work/src/record.ts:199-228`), counts it only while the subject is the current output
+(`next-move.ts:45-50`), holds on `inconclusive` and fails on `fail`/`error` (`next-move.ts:177-179`, `207-233`)
+[SC]. There is nothing to import; [RES-0057](RES-0057-verification-research.md) owns verification.
 
-**Verification difference (source-confirmed [US]):** `Engine.done` requires a nonempty report
-and runs parsed `verify:` commands only for `success`. If no commands were declared, its
-loop over verify commands is empty; a success path can still close. The agent writes the
-criterion-to-evidence narrative. This is not equivalent to System's exact Artifact-ID,
-pinned criteria, verifier-version and evidence checks ([RES-0057](RES-0057-verification-research.md)).
-Upstream tests with fake agents [UT] do not show live-provider correctness or longitudinal ROI.
+## 5. The three priorities
 
-**Recovery difference (source-confirmed [US], not parity-proven):** upstream distinguishes a
-quota refusal before any tokens from a cut-off after tokens; retries and in-flight inbox
-marking are visible. That alone is **not** proof of exactly-once effects, atomic
-commit-and-ack, or correct post-crash replay. System's rule stays: an unknown Effect
-outcome is never blindly retried (AGENTS.md).
+### 5.1 Priority A: interruption and recovery
 
-**Security and portability:** upstream says its PreToolUse guard stops common mistakes,
-not malicious execution; full sandboxing, macOS and multi-host workers are roadmap items.
-It runs scoped CLI turns via systemd, and tracks GPU resources via NVIDIA tooling.
-Neither that guard nor host-resource policy should bypass System's own sandbox and gate.
+| Case | agent-loop [UC] | System on `dev` [SC][ST] |
+| --- | --- | --- |
+| Refused before work (quota, auth) | Meta: `limited_until` with zero tokens requeues the events, no turn spent (`engine.py:1746-1755`). Workers: same path as below. | Typed: `api_error_status` 429/401 (`runtime-cli/src/adapters/claude-code.ts:148-161`), Antigravity `RESOURCE_EXHAUSTED`/`UNAUTHENTICATED`, vendor text only at `vendor-text.ts` as fallback. A quota failure becomes `limited`: the Account is out until `resetsAt` (5 h default), the step returns to `pending` without spending a retry (`work/src/worker-attempt.ts:340-351`, `record.ts:498-500`). Test: "an attempt that failed on a quota limit is recorded as limited…" (`work/tests/controller.test.ts:984`). |
+| Interrupted after progress | Meta: events acked, told to go on (`engine.py:1738-1745`). Worker: work kept on its branch and the session resumed with "Continue the same task… your uncommitted work was saved on your branch" (`engine.py:129-135`, `2469-2478`) [UT `test_worker_cut_off_by_usage_limit_resumes_at_reset`]. | **Not distinguished from refused.** The adapter keeps the partial output and the `observed` event records it (`worker-attempt.ts:326`, `360`), but the fold returns before `s.partial` is set (`record.ts:498-500`; the same for Outside-retryable failures at `502-504`), and the next dispatch reads only `reopening` (`worker-attempt.ts:25-26`), so it starts from the original inputs. No test covers a limited attempt's partial. |
+| Operator cancel | `stopped`: events kept, deferred (`engine.py:1767`). | `cancelled` wins over every other end (`attempt/src/lifecycle.ts:271`); partial kept and handed on as `previous` by `work.retry` (`drive.ts:298-316`). Tests: "a cancel during an attempt keeps its partial output, and retry hands it on as previous" (`controller.test.ts:544`); "Codex takes over cancelled Claude work from the partial Artifact… with no transcript" (`runtime-cli/tests/agent.test.ts:909`). |
+| Unknown outcome | None: error, timeout and nonzero exit all count as a failure and redeliver (`engine.py:1769-1788`). | A Worker prompt is an attempt, not an Effect (AGENTS.md), so it is redone, not reconciled. Effects record intent before apply and reconcile `intended`/`unknown` on start, never re-applying blindly (`work/src/effects-run.ts:42-52`, `208-213`; `effects/src/github.ts:706-738`) [ST `effects.test.ts`, `host.test.ts`]. Upstream has no Effect concept; its push is a human request (`engine.py:1948-1959`). |
+| Stall | Whole-turn `turn_timeout_min` (`runner.py:253-263`), a fixed limit. | No progress for N (output growth), per Account (`runtime-cli/src/agent.ts:313-325`, `index.ts:121-130`), as AGENTS.md asks. |
+| Context rotation | Compaction count (`engine.py:1683-1700`), default off. | Not applicable: each attempt is one CLI run; sessions are never resumed (ADR-0020). |
+| Restart with work in flight | Turn scopes killed, no reattach; interrupted Workers listed in a notice, not resumed; worktrees kept (`engine.py:494-550`). No restart test. | `attempt-lost` on start; a live process that is verifiably its own is ended, then the step is dispatched again (`work/src/host.ts:198-244`, `slots.ts:113-148`) [ST "…live process is verified as its own is ended at start and dispatched again as a restart", `host.test.ts:574`]. Ending it removes the attempt directory and worktree with no capture (`runtime-cli/src/agent.ts:158-187`): **the work is discarded**. |
 
-## 4. Bounded research / evaluation protocol (no implementation now)
+**Conclusion.** System's classification is typed and its Effects are reconciled; agent-loop's is an English
+regex, it has no unknown-outcome state, and its inbox is at-least-once with no idempotency key. agent-loop is
+weaker on every recovery contract except one: it does not throw away a cut-off Worker's work. In System that
+loss is confirmed in source for `limited` attempts, Outside-retryable failures and restart-lost attempts; how
+often it happens and what it costs is not known (no [X]). The transferable idea is *hand the captured partial
+on as `previous`*, which System already does for a cancel. Resuming the provider session, agent-loop's way,
+stays rejected by ADR-0020.
 
-These checks are **questions**, not a new feature roadmap. Use existing Work, Artifact,
-Attempt, Verdict and real-Host observations; never create a second event store or a
-replay framework to answer them.
+### 5.2 Priority B: context handoff and continuity
 
-| Gate | Comparison / evidence to collect | Success condition for a follow-up proposal | Stop / rollback |
-| --- | --- | --- | --- |
-| G0: overlap | Read the current System adapter/recovery paths, tests and a real failure record; label Documented / Implemented / Tested / Verified on Host | One concrete missing behavior, exact `path:line` and a failing scenario | If already held, link to the existing owner and close as duplicate |
-| G1: interruption | Classify a small set of real stopped/limited CLI Attempts: refused-before-work, interrupted-after-progress, unknown effect, reconnect | A distinct misclassification with evidence showing wrong Work outcome or repeat | No new parser of provider English by default; prefer structured signals; honor AGENTS.md exceptions |
-| G2: handoff | Compare current Claude+MCP continuation with an optional Artifact-backed, bounded state brief using actual interrupted Works | Lower operator re-explanation or retry count **without** new unverifiable acceptance or duplicate authority | Remove brief if neutral/worse, as ADR-0044 requires; do not persist raw chats as canonical facts |
-| G3: inverse-check | Optional skill on a matched Work sample, with control; compare independent evidence and false-negative decisions | Quality improvement measured by verifier outcomes / Escaped defects, not more tokens or longer answers alone | Disable if operator effort, elapsed time or token use grows without verified gain |
-| G4: resource pressure | Only if Linux workstation jobs actually contend: inspect RAM/VRAM and child-process terminations before/after an existing host control | Fewer reproduced OOM/lost jobs with unchanged authorization, cancellation and provenance | No GPU provider dependency or background service just for the study |
+What must survive a coordinator or Worker session, and where it already lives:
 
-Prefer ADR-0044's **next 20 real Works** to a synthetic claim of superiority. Record
-first-Work merges, Escaped defects, repeated operator interventions, resumptions that
-needed human re-explanation, and time to reach an exact-subject Verdict. Denominators,
-model/version, workspace, configuration and censored/held Works matter. A paired
-experiment requires comparable Work difficulty and evidence; otherwise report it as
-observational. Do not assert effect sizes or promise improved success from source inspection.
+| Information | Home in System | Rebuildable through MCP |
+| --- | --- | --- |
+| What was asked and why | Item (`item@1` Artifact, ADR-0049), Intent | `items.show`, `items.history` |
+| What happened | Work events: dispatched, observed, verified, reopened, effects | `work.show`, `work.events`, `work.trace`, `work.report` |
+| What was produced | Immutable Artifacts, partials included | `artifact.show`, `artifact.cat` |
+| Whether it is accepted | Verdicts bound to subject and criteria | `work.show` |
+| What remains | Item state, held Works, Approvals | `status.items`, `work.list` |
 
-A result may be promoted from **Research** to a proposal only with: the failing real
-Work/Attempt or explicit operator need; why an existing package cannot solve it; exact
-source/test anchors; the smallest modification to that existing seam; a red-first
-regression test, security/authority treatment, rollback and an ADR-0044 removal trigger.
-Any accepted behavior change needs its normal separate PR and governance.
+(Operations at `packages/host-protocol/src/operations.ts`; MCP tools mirror them, `packages/mcp/README.md:64-70`.)
+agent-loop's handoff is the old session rewriting `plan.md` and the new one reading it plus `loop ls`
+(`engine.py:1529-1550`, `1792-1823`): a mutable, model-written summary with no provenance, the thing the
+Artifact-first invariant rules out as authority. A Worker in System receives Artifacts (`previous`, `failure`,
+`base`) and never a transcript (`next-move.ts:98-165`, `drive.ts:298-316`). **No memory subsystem or handoff
+brief is justified.** The open question is only whether coordinators actually use these reads after a session
+change; that is measured by L2.
 
-## 5. Review tasks for the System coordinator
+### 5.3 Priority C: independent criticism
 
-1. Re-read this pinned upstream snapshot and verify each [US] finding against the linked
-   source; flag README-only claims and review any HEAD drift since `b77cc1a0`.
-2. Read current `packages/runtime-cli`, `packages/work`, `packages/attempt`,
-   `packages/effects` and `packages/verifiers` source/tests before calling anything missing.
-   Avoid relying on old research snapshots as current implementation evidence.
-3. Check [RES-0053](RES-0053-parallel-coding-agent-mechanisms.md),
-   [RES-0057](RES-0057-verification-research.md),
-   [RES-0059](RES-0059-user-needs-and-external-tools.md) and
-   [RES-0066](RES-0066-agent-operator-attention-and-feedback.md) for duplication.
-4. Return a concise candidate matrix (`already held` / `measured gap` / `unverified` /
-   `rejected`), and request real-Host observations only where G0 passes.
-5. Recommend **no implementation** unless the operator explicitly settles a
-   measured, bounded need. Do not create Items, packages, new MCP tools, a scheduler,
-   UI, coordinator, plan graph or a second ledger from this document alone.
+agent-loop's advisor is a second session, on its own worktree, told to form a view before reading the
+meta-work's account, with a one-time reminder, not a block (`guard.py:333-363`) [UC][UT]. Its advice is
+data. The inverse-check skill is prose plus a nudge [UR][UC]. Neither is a Verdict, which agrees with
+[ADR-0013](../decisions/ADR-0013-models-decide-what-to-try.md) (a model may block, never accept; a Model check runs in shadow until
+measured). The measurement already exists: RES-0057's shadow review of 2026-12-15 (one frontier Worker, ten
+recorded Escaped defects found, one false alarm, with the biases RES-0057 lists). An advisor is the same
+measurement with a second model. **No runtime change.** Inverse-check may be tried as a prompt practice
+(L3) only inside RES-0057's protocol, scored on Escaped defects and false alarms, never on reasoning volume.
 
-## 6. Not verified
+## 6. Findings matrix
 
-- Upstream's claimed self-driving goal completion, user-facing success rate, multi-day
-  stability or superiority to Claude Projects; none has been independently measured.
-- Equivalence of Claude Projects beta threading/mid-turn control with agent-loop's
-  CLI/Stop-hook mechanics; no controlled comparison was run.
-- Real-Host quota traces or memory/GPU measurements for this study; no provider or
-  account was exercised, and no local code/test suite was executed.
-- Whether a current System build already exposes every quota/handoff signal described
-  here: G0 must verify at today's source/test state before proposing a change.
+Class: **I** implemented in System · **G** implemented with a code-level gap · **U** potentially useful,
+unverified · **R** redundant or incompatible.
+
+| Mechanism | Upstream [UC/UT] | System [SC/ST] | Class | Recommendation |
+| --- | --- | --- | --- | --- |
+| Meta-work coordinator | `engine.py:1633-1790` | Caller selects (ADR-0012); Claude coordinator | R | Reject |
+| Goal inbox, retry/backoff | `engine.py:494-550`, `1633-1790`; `db.py` | One Work ledger (`record.ts`), routing, Schedule | R | Reject (second ledger) |
+| Refused vs cut-off, typed | `engine.py:1738-1755` (regex `base.py:110-143`) | Typed fields `failure.ts:39-65`, adapters | I (typing) | Keep System's |
+| Cut-off Worker keeps its work | `engine.py:129-135`, `2469-2478` | `record.ts:498-504`, `worker-attempt.ts:25-26` | **G** | Research: L1 |
+| Restart keeps worktrees | `engine.py:494-550` | `agent.ts:158-187`, `host.ts:198-244` | **G** | Research: L1 |
+| Provider session resume / rotation | `engine.py:1683-1823` | Rejected by ADR-0020 | R | Reject |
+| `plan.md` handoff, memory curation | `engine.py:1529-1550`, meta skills | Artifacts + MCP reads (5.2) | R | Reject; measure use (L2) |
+| Mid-turn delivery | `runner.py:208-248`, `mailbox.py` | None (`spawner.ts:19`); cancel + retry with `previous` | U | Defer (below) |
+| Advisor / challenge | `engine.py:1901-1916`, `2134-2316` | RES-0057 shadow review, ADR-0013 | I (as measurement) | No change |
+| Inverse-check skill | `skills/inverse-check/SKILL.md`, `guard.py:329-386` | None as a prompt | U | Optional practice in RES-0057 (L3) |
+| Pursue Stop hook | `pursue.py`, `engine.py:1871-1899` | None, by design | R | Reject (model-weakness scaffolding) |
+| Per-call token count of a stopped turn | `adapters/claude.py:107-114` | Recorded as `usageGap` (`claude-code.ts:121-128`) | U | Defer (L4) |
+| RAM/GPU pool, OOM kill order | `engine.py:725-1039`, `runner.py:166-195`, `infra.py:87-98` | CPU PSI admission only (`work/src/pressure.ts`); memory in RES-0055 | U | Defer (L5) |
+| Worktrees, merge, push | `gitops.py` (`--no-verify` snapshots, stderr regex at `270`) | `@system/git`, merge queue in `git.publish` with lease (`effects/src/github.ts:14-36`) | I (stronger) | Keep System's |
+| PreToolUse guard | `guard.py` (regex, fails open `395-396`) | DSH Sandbox, ADR-0016 Gate | R | Reject as a boundary |
+| `done` + `verify:` | `engine.py:2548-2610` | Exact-subject Verdicts (section 4) | I (stronger) | Keep System's |
+| Retro report | `retro.py` | `work.report`, `work.trace`, Outside measure | I | No change |
+| Web UI | `server.py`, `web/` | Claude client over MCP; RES-0066 | R | Reject |
+
+Mid-turn delivery is deferred, not adopted: a message injected into a running Worker is an input that is not an
+Artifact, so the Work could no longer be replayed from recorded inputs; cancel plus retry with `previous`
+already redirects a Worker without losing its work (tested above). Reopen only if Host records show cancels made
+solely to redirect, and then as a recorded input, not a side channel.
+
+## 7. Ranked learning opportunities
+
+Each needs a measured need before an Item; a no-change outcome closes it.
+
+| # | Opportunity | Minimum next step | Benefit if real | Risk | Test strategy if built | Adoption gate | Removal condition |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| L1 | Hand a `limited`, Outside-retried or restart-lost attempt's captured partial to the next attempt as `previous` | Read-only query of the Host store over the last 30 days: `observed` events with `limited: true` or an Outside cause **and** a non-empty `partial`, `attempt-lost` events, and for each the next attempt's outcome, duration and tokens | Less repeated Worker time on long steps; fewer Works redone after a release restart | A partial cut mid-edit may mislead the next Worker (same contract as cancel: unaccepted input, verified anyway); restart capture adds work to Host start | Red first in `packages/work/tests/controller.test.ts`: "a limited attempt's partial is handed to the next attempt as previous"; restart case in `host.test.ts` | At least 5 such attempts with a non-empty partial in 30 days, or one Work whose redo changed its outcome; then a `packages/work` change (no new package, no new event kind), documented in `docs/architecture/host.md:228-234` | Providers stop cutting attempts mid-run (no limited partial in a release window) |
+| L2 | Coordinator rehydration through existing MCP reads | On the next 10 coordinator session changes, record whether state was rebuilt from `work.*`/`items.*` reads alone or the operator had to re-explain | Confirms no handoff feature is needed | None (observation) | n/a | Build nothing unless at least 3 of 10 need re-explanation that a recorded Artifact would have answered; then improve MCP server instructions first (`packages/mcp`) | Closed by the observation |
+| L3 | Inverse-check as a prompt practice for reviewers and the coordinator | Add it as an arm of RES-0057's shadow review only if that review is re-run | Fewer false acceptances | More tokens and time for no gain | Matched cases from `docs/research/review-evalset/` | Better recall at equal or fewer false alarms on the same cases; otherwise drop | Next model change per ADR-0044 (try without) |
+| L4 | Count tokens of a stopped/stalled Claude attempt from per-call stream events | Only if `work.report` cost questions need it: count `usageGap` attempts in Host records | Complete cost accounting | Needs `--include-partial-messages`; more stream parsing | Adapter fixture in `runtime-cli/tests` | `usageGap` on more than 10% of attempts in a release window | The CLI reports usage on a killed run |
+| L5 | Memory/GPU admission for research workloads | Wait for a Scientific Research Work that runs GPU or memory-heavy jobs; RES-0055 owns host memory | Fewer OOM kills | Platform coupling (NVIDIA, systemd) | n/a | A recorded OOM or GPU contention that `admission.maxCpuPressure` and slots did not prevent | n/a |
+
+## 8. Not verified
+
+- Every L1-L5 frequency: no Host record was read. L1 may find the gap never happens in practice.
+- Upstream behaviour beyond its fake-agent tests: no live provider, no restart, no measured success rate.
+- Claude Projects' own continuity (threads, memory, project files): operator-observed only.
+- `claude-code.ts:153` falls back to vendor text over `result.result`, which can be the model's final text, when
+  no `api_error_status` is present; whether a real failure takes that path was not checked.
+- [RES-0053](RES-0053-parallel-coding-agent-mechanisms.md) line 148 says System resumes a Worker's CLI session
+  where the Runtime supports it; ADR-0020 and the adapters (no session ID is parsed) say otherwise. That record,
+  not this one, should be corrected.
