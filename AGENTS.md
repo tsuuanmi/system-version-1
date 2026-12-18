@@ -75,6 +75,15 @@ For unfamiliar or complex features, research existing open-source projects on Gi
     [PLAN.md](PLAN.md) as a trend ([ADR-0015](docs/decisions/ADR-0015-changeability-is-measured-not-budgeted.md));
     changeability is judged by first-Work merges, recurring failures and time to resolution.
   - Never let docs restate what code, tests or another doc already say.
+- **Evolve by replacement, not accumulation:** keep Software Development
+  and Scientific Research as independent primary applications of one
+  Work/Artifact/Verifier control plane. Before adopting a new AI model,
+  agent harness, tool, standard or method, compare reuse/no-change,
+  validate the capability contract on pinned tasks, quantify cost and
+  operator effort, test real-Host recovery, and document rollback. A
+  discovered release is not automatic authority to install or enable.
+  Follow the [reuse-first evolution contract](docs/architecture/reuse-first-architecture.md#evolution-without-lock-in-a-replaceability-contract),
+  accepted ADRs and the stable release gate.
 - **Fast, testable feedback** (Charter 12):
   - Every behavior change comes with a test that failed first.
   - A new CLI command or MCP tool has a smoke test through a real Host: three
