@@ -35,6 +35,30 @@ depend on a particular thread or device. This is the operator's working
 setup, not a promise that every new cloud thread inherits MCP access.
 See [MCP clients](docs/operations/mcp-clients.md).
 
+## Product principle: stand on the shoulders of giants
+
+System should **reuse existing AI products, models, runtimes, protocols,
+scientific tools and the operator's qualified computing resources** rather
+than rebuilding them. The target is an Anthropic-style research and
+development system with **more heterogeneous Workers and lower *measured*
+total cost per verified outcome**, not the greatest agent count. This is
+a product hypothesis, **not** a demonstrated cost advantage or a claim
+that System reproduces Anthropic's internal biology platform.
+
+Claude Projects remains the current client/coordinator; System retains
+the durable Work/Artifact/Verifier authority and routes permitted,
+capability-matched work to configured Accounts. A Professor-like role
+may help plan difficult parallel research, but it proposes Artifacts
+rather than owning Items or admission. Reuse deterministic domain tools
+and existing infrastructure before spending expensive model reasoning.
+Subscription access and existing hardware are neither free nor
+unbounded; provider terms, data permissions, recovery, independent
+evidence and the full operator/compute cost remain binding.
+
+See the [evidence, alternatives and cost-aware research-machine tests](docs/requirements/vision.md#stand-on-the-shoulders-of-giants-reuse-first-earn-the-economics)
+in the draft Vision. No additional UI, scheduler, orchestration engine,
+background research mission or package is authorized by this principle.
+
 ## Four product goals
 
 1. **Work from anywhere.** Use an existing MCP client to submit, resume
