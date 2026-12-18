@@ -134,9 +134,9 @@ like a sign-in and never leaves the profile in use in two places.
   on the command's stdin and stdout), through an `executablePath` wrapper. Nothing listens on a port of the Machine.
 - **Profile and lock:** `<home>/web/<site>/<name>` and a lock file beside it, held with `flock` by the command for as long as anything it
   started lives. A held lock refuses the launch; `SingletonLock` is removed only while the flock is held.
-- **Lost link:** the `ssh` ending is a dead Chrome, and its open tabs fail with the code `machine_link` (`adapter`, cause `machine-link`).
+- **Lost link:** when the `ssh` connection ends, the open tabs fail with the code `machine_link` (`adapter`, cause `machine-link`).
   `gone` is true only when the Machine's flock can be taken, and `end` ends only the processes that hold the lock file.
-- **Not yet:** a sign-in (`login`, `login --remote`) on a Machine, moving a profile between Machines, and a cap of browsers per Machine.
+- **Sign-in and profile placement:** a Machine supports remote viewer or cookie-import sign-in and an Operator CLI profile move. A local display window is not available for a Machine Account. See the [Machines runbook](../../docs/operations/machines.md#signing-in-an-account-on-a-machine). There is no separate per-Machine browser cap.
 
 ### Concurrency: one Chrome, a tab per attempt
 
