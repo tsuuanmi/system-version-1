@@ -121,8 +121,9 @@ test('past Works and their Artifacts read in full after their Provider is remove
   // The same Works and their Verdicts as the MCP client reads them, before the Provider goes.
   const viaMcpBefore = new Map<string, Shown>()
   for (const id of works) viaMcpBefore.set(id, await mcp('work.show', { workId: id }))
-  const verdictIds = [...records.values()].flatMap((record) => record.events.filter((e) => e.type === 'verified').map((e) => e.verdictId as string))
-  assert.ok(verdictIds.length >= works.length, 'each Work has a stored Verdict')
+  const verdictsOf = (record: Shown) => record.events.filter((e) => e.type === 'verified').map((e) => e.verdictId as string)
+  for (const [id, record] of records) assert.ok(verdictsOf(record).length > 0, `${id} has a stored Verdict`)
+  const verdictIds = [...records.values()].flatMap(verdictsOf)
   const verdictsBefore = new Map<string, unknown>()
   for (const id of verdictIds) verdictsBefore.set(id, await mcp('artifact.show', { id }))
 
@@ -151,7 +152,8 @@ test('past Works and their Artifacts read in full after their Provider is remove
         [verdict.envelope.id, verdict.envelope.kind, verdict.envelope.content.subject, verdict.envelope.content.criteria, verdict.envelope.content.verdict],
         [verified.verdictId, 'verdict', verified.subject, verified.criteria, verified.verdict],
       )
-      assert.deepEqual(verdict.envelope.content.evidence ?? [], verified.evidence ?? [])
+      assert.ok(verified.evidence?.length > 0, `${verified.verdictId} has evidence`)
+      assert.deepEqual(verdict.envelope.content.evidence, verified.evidence)
       assert.deepEqual(verdict, verdictsBefore.get(verified.verdictId))
     }
   }
