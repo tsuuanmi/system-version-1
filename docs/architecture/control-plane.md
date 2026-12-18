@@ -2,7 +2,8 @@
 type: architecture
 status: active
 reviewed: 2026-12-15
-decided-by: [ADR-0001, ADR-0004]
+implements: [requirements/purpose]
+decided-by: [ADR-0001, ADR-0002, ADR-0003, ADR-0004, ADR-0012, ADR-0017, ADR-0018, ADR-0025, ADR-0044, ADR-0049]
 covers: [packages/bundle/cordis.patch.yml]
 ---
 

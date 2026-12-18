@@ -2,7 +2,7 @@
 type: architecture
 status: draft
 reviewed: 2026-12-03
-related: [requirements/vision, ADR-0001, ADR-0002, ADR-0003, ADR-0017, ADR-0025, RES-0033]
+related: [requirements/vision, architecture/control-plane, ADR-0017, ADR-0025, RES-0033, RES-0060]
 ---
 
 # Everything Is A Plugin: composable capabilities, tested seams

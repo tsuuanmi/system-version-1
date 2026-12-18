@@ -3,7 +3,7 @@ id: ADR-0011
 type: decision
 status: superseded-in-part
 date: 2026-11-14
-summary: A CLI call is a human only at a terminal (SYSTEM_CALLER=human no longer lifts a pipe to human), and retrying a verify step asks the same typed confirmation as `system approve`; the human/agent boundary within one OS user stays advisory until Workers run as another user.
+summary: "Requires a terminal for human CLI calls and typed confirmation; ADR-0036 adds MCP as a separate Approval channel."
 supersedes: [ADR-0004]
 ---
 

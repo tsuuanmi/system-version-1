@@ -4,7 +4,8 @@ type: decision
 status: accepted
 date: 2026-12-13
 summary: "While the operator is System's only user, a profile switch `approval.confirm: false` lists `approval.decide`, `work.verifyAgain` and `release.approve` through `system mcp` without `anthropic/requiresUserInteraction`, so the calling session decides and gives its reason with no per-call prompt; the switch is temporary, defaults to true, and every call is still recorded with channel `mcp`; `workers.recheck` and `workers.loginRemote` keep the prompt."
-related: [ADR-0036, ADR-0038, ADR-0039]
+supersedes: [ADR-0036]
+related: [ADR-0038, ADR-0039]
 ---
 
 # Approvals through `system mcp` may skip the prompt

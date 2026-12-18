@@ -26,6 +26,10 @@ After `system update`, the server uses `execve` to follow the install's `current
 Start `system mcp` with a Host listening on the home's socket. The [CLI](../cli/README.md) entry
 `bin.ts` imports `runMcp`; this library does not import the CLI. No DSH boot or [Cordis row](../bundle/cordis.patch.yml).
 
+For client setup, follow [Using System from an agent](../../docs/operations/using-system.md#using-system-from-an-agent).
+Coming back to a session? [Inspect the existing Work](../work/README.md#inspect-an-existing-work)
+by ID rather than submitting another one.
+
 | Feature | What `system mcp` serves | Section |
 |---|---|---|
 | Tools | one per caller operation of the Host, and five approval tools where allowed | [Tools](#tools), [Approval tools](#approval-tools) |

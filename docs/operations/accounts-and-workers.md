@@ -3,7 +3,8 @@ type: operations
 status: active
 reviewed: 2026-11-28
 summary: The profile config, Accounts and their slots, and the Antigravity and web Workers.
-covers: [packages/bundle/system-web-canary.service, packages/bundle/system-web-canary.timer]
+covers: [packages/runtime-web/src/config.ts, packages/bundle/system-web-canary.service, packages/bundle/system-web-canary.timer]
+decided-by: [ADR-0018, ADR-0030, ADR-0052]
 ---
 
 # Accounts and Workers

@@ -32,6 +32,20 @@ Other packages import `@system/work` (an explicit export list in [src/index.ts](
 `@system/work/contract` and `@system/work/workflow-files`; the Host and the CLI reach Works through
 the `Host` class and `WorkService`.
 
+### Inspect an existing Work
+
+1. Read the record using the original Work ID: `system work show <id>`, MCP `work.show`, or the
+   [Work resource](../mcp/README.md#resources). [Following and detaching](../../docs/operations/using-system.md#following-a-work-and-detaching)
+   explains why disconnecting does not cancel it.
+2. If held, read the reason and awaiting step when recorded. An approval needs the operator;
+   inconclusive verification needs review, not automatic approval. The CLI prints available
+   actions. See [holds and decisions](#effects-and-decisions) and
+   [operator approval](../../docs/operations/recovery.md#a-gate-path-change-is-held).
+3. Read the relevant step's output IDs and the `verified` event's `verdictId`, if recorded.
+   Open them with `artifact.show` or `system artifact show <id>`. A [Verdict binds to an exact subject
+   and criteria](../../docs/architecture/artifact-verification.md#verification-capability-contract),
+   not just a Work ID or branch name.
+
 ### Composition
 
 The row in [`packages/bundle/cordis.patch.yml`](../bundle/cordis.patch.yml):

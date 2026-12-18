@@ -2,8 +2,9 @@
 type: operations
 status: active
 reviewed: 2026-11-27
-summary: Following a Work, the Item files of a project, and using System from an agent.
+summary: Following a Work, viewing a project's stored Items, and using System from an agent.
 covers: [packages/cli/src/row.ts, packages/cli/src/client.ts]
+decided-by: [ADR-0016, ADR-0021, ADR-0027, ADR-0035, ADR-0036, ADR-0049, ADR-0052]
 ---
 
 # Using System
@@ -27,7 +28,7 @@ Tests can shorten [default waits](../../packages/work/src/clocks.ts):
 
 - Client: `SYSTEM_WAIT_RECONNECT_MS` (otherwise unbounded per `work wait` outage),
   `SYSTEM_WAIT_RETRY_MS`, `SYSTEM_CALL_TIMEOUT_MS`, `SYSTEM_CONNECT_RETRY_MS`
-  (no Host response). On [`UPGRADING`](../architecture/host.md#the-protocol),
+  (no Host response). On [`UPGRADING`](../architecture/host.md#commands),
   `system` warns once on stderr and keeps waiting.
 - Host: `SYSTEM_UPGRADE_POLL_MS`.
 - Pass: `SYSTEM_SCHEDULE_HOST_WAIT_MS` and `SYSTEM_SCHEDULE_HOST_WAIT_INTERVAL_MS`.

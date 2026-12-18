@@ -2,7 +2,8 @@
 type: architecture
 status: active
 reviewed: 2026-12-12
-decided-by: [ADR-0003, ADR-0048, ADR-0052]
+implements: [requirements/purpose]
+decided-by: [ADR-0003, ADR-0027, ADR-0048, ADR-0052]
 covers: [packages/artifacts/src/envelope.ts, packages/artifacts/src/canonical.ts, packages/work/src/kinds.ts]
 ---
 

@@ -2,7 +2,7 @@
 type: architecture
 status: draft
 reviewed: 2026-12-18
-related: [requirements/vision, requirements/purpose, architecture/control-plane, architecture/plugin-composition-principles, ADR-0012, ADR-0017, ADR-0018, ADR-0020, ADR-0025]
+related: [requirements/vision, requirements/purpose, requirements/stability, architecture/control-plane, architecture/plugin-composition-principles, ADR-0012, ADR-0017, ADR-0018, ADR-0020, ADR-0025, ADR-0044]
 ---
 
 # Reuse-first architecture: a heterogeneous, cost-disciplined System

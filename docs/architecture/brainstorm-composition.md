@@ -4,6 +4,7 @@ status: active
 reviewed: 2026-12-07
 decided-by: [ADR-0002, ADR-0003]
 covers: [packages/workflows/brainstorm.yaml]
+related: [architecture/workflow-composition]
 ---
 
 # Brainstorm as a Workflow composition, not a Team engine

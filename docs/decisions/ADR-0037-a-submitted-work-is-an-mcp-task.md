@@ -4,7 +4,8 @@ type: decision
 status: accepted
 date: 2026-12-10
 summary: "When the client offers the MCP Tasks extension on a work_submit call, system mcp answers with a task whose ID is the Work ID; tasks/get reads the Work from the Host and gives its result when it ends, tasks/cancel cancels it; a thin adapter of System's own serves this until the TypeScript SDK ships a server runtime for the 2026-07-28 Tasks extension."
-related: [ADR-0035, ADR-0034, ADR-0036]
+supersedes: [ADR-0035]
+related: [ADR-0034, ADR-0036]
 ---
 
 # A submitted Work is an MCP task

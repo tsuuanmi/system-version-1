@@ -3,7 +3,7 @@ id: ADR-0033
 type: decision
 status: superseded-in-part
 date: 2026-12-09
-summary: "An Item is one YAML file per Item in its repository, validated by the zod schema item@1, with a generated JSON Schema; its state is computed from Works; Claims can be released; MCP is the main way to write Items and to query status, with typed output and subscribable Item resources; STATUS.md is migrated once and read for one more release."
+summary: "Introduced item@1, derived Item state, and Claim release. ADR-0049 replaces repository Item files; ADR-0035 removes Item resource subscriptions."
 related: [ADR-0019, ADR-0029]
 ---
 

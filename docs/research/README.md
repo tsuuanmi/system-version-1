@@ -1,10 +1,15 @@
 # Research
 
-This area contains evidence, comparisons and rejected alternatives, **not**
-binding requirements or current implementation claims. Findings can be
-promoted through proposals and decisions, or retired with retained summaries.
+Research records evidence and alternatives, not requirements or shipped behavior.
+Use [ADRs](../decisions/README.md) for decisions and the
+[retirement ledger](../governance/retired.md) for moved or superseded studies.
 
-The generated index below is the authoritative list of current research.
+- **Adopt a mechanism:** [Catalog](RES-0025-agent-orchestration-landscape-20261203.md),
+  [package map](RES-0026-orchestration-package-integration-map.md),
+  [evaluation protocol](RES-0027-orchestration-adoption-experiments.md).
+- **Review operator needs:** [Needs matrix](RES-0059-user-needs-and-external-tools.md#needs-matrix),
+  [attention and recovery experiments](RES-0066-agent-operator-attention-and-feedback.md).
+- **Check what a pass proves:** [Verification evidence](RES-0057-verification-research.md#1-what-a-pass-proves-today).
 
 <!-- docs:begin index:research -->
 - [RES-0015 — What System can take from Orca](RES-0015-orca-study.md) — active — What System can port or learn from Orca (stablyai/orca, MIT) in four rounds - round 1 (2026-11-26, commit 196cf89, nine Research Works and five subagent studies), round 2 (2026-11-26, the day's own failures, six Works and seven studies), round 3 (2026-12-07, nothing to port) and round 4 (2026-12-10, commit b3008630, fourteen Works and an upgrade plan) - with the Items the operator settled from them and what was not taken.

@@ -3,7 +3,8 @@ type: operations
 status: active
 reviewed: 2026-11-27
 summary: Updating the installed release, rolling it back, and the dev branch.
-covers: [packages/install/bin/update.mjs]
+covers: [packages/install/bin/update.mjs, packages/install/src/release.ts]
+decided-by: [ADR-0008, ADR-0014, ADR-0019]
 ---
 
 # Releases

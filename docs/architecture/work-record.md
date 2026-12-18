@@ -2,7 +2,8 @@
 type: architecture
 status: active
 reviewed: 2026-11-27
-decided-by: [ADR-0002]
+implements: [requirements/purpose]
+decided-by: [ADR-0002, ADR-0003, ADR-0027, ADR-0028, ADR-0036]
 covers: [packages/work/src/record.ts]
 ---
 

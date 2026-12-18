@@ -2,7 +2,8 @@
 type: architecture
 status: active
 reviewed: 2026-11-30
-decided-by: [ADR-0002, ADR-0006, ADR-0008, ADR-0027]
+implements: [requirements/purpose]
+decided-by: [ADR-0002, ADR-0003, ADR-0004, ADR-0006, ADR-0008, ADR-0020, ADR-0027, ADR-0028, ADR-0049]
 covers: [packages/work/src/workflow.ts, packages/workflows/*.yaml]
 ---
 

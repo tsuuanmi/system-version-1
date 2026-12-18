@@ -3,7 +3,9 @@ type: operations
 status: active
 reviewed: 2026-12-14
 summary: How to add a Machine, another computer a web Account's browser runs on over ssh, and how to check it.
-related: [operations/accounts-and-workers, decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh]
+related: [operations/accounts-and-workers]
+decided-by: [ADR-0040]
+covers: [packages/runtime-web/src/machine.ts]
 ---
 
 # Adding a Machine

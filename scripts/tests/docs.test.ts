@@ -212,6 +212,15 @@ describe('docs.py check: walks', () => {
 
 // Item brief-1: `scripts/docs.py trace <source path>` lists the docs whose `covers:` includes it.
 describe('docs.py trace', () => {
+  test('direct trace shows relationship and direction without traversing the graph', () => {
+    const run = spawnSync('python3', ['scripts/docs.py', 'trace', 'ADR-0001', '--direct'], { encoding: 'utf8' })
+    assert.equal(run.status, 0, run.stderr)
+    assert.match(run.stdout, /^docs\/decisions\/ADR-0001-control-plane-on-dsh\.md \[ADR-0001\]$/m)
+    assert.match(run.stdout, /decided-by <- docs\/architecture\/control-plane\.md/)
+    assert.doesNotMatch(run.stdout, /ADR-0052-a-repository-needs-no-system-directory/)
+    assert.equal(spawnSync('python3', ['scripts/docs.py', 'trace', 'missing', '--direct']).status, 3)
+  })
+
   test('docs.py trace of a covered source path lists its covering doc; an unknown path exits 3', () => {
     const run = spawnSync('python3', ['scripts/docs.py', 'trace', 'packages/cli/src/host-program.ts'], { encoding: 'utf8' })
     assert.equal(run.status, 0, run.stderr)
@@ -290,6 +299,45 @@ describe('docs.py check: typed edges', () => {
     })
     assert.notEqual(run.status, 0)
     assert.match(run.stderr, /DOC-RET-002 docs\/governance\/retired\.md: RES-0017 is also a live document docs\/research\/RES-0017-paseo-paradev-study\.md/)
+  })
+
+  test('scalar metadata rejects lists and malformed calendar dates', () => {
+    const path = 'docs/architecture/control-plane.md'
+    const run = check((root) => {
+      const doc = join(root, path)
+      const source = readFileSync(doc, 'utf8')
+      writeFileSync(doc, source.replace('type: architecture', 'type: [architecture, decision]').replace(/^reviewed: .*/m, 'reviewed: 2026-02-30'))
+    })
+    assert.equal(run.status, 1)
+    assert.match(run.stderr, /DOC-ID-003 docs\/architecture\/control-plane\.md: type must be one nonempty value/)
+    assert.match(run.stderr, /DOC-ID-003 docs\/architecture\/control-plane\.md: reviewed must be a date in YYYY-MM-DD/)
+  })
+
+  test('resolved typed targets must be the correct kind and covers must match files', () => {
+    const run = check((root) => {
+      const path = join(root, 'docs/architecture/orphan-edge.md')
+      writeFileSync(
+        path,
+        [
+          '---',
+          'type: architecture',
+          'implements: [architecture/host]',
+          'decided-by: [requirements/purpose]',
+          'evidence: [ADR-0001]',
+          'covers: [architecture/host]',
+          '---',
+          '',
+          '# Edge',
+          '',
+        ].join('\n'),
+      )
+      appendFileSync(join(root, 'docs/architecture/README.md'), '\n- [Edge](orphan-edge.md)\n')
+    })
+    assert.equal(run.status, 1)
+    assert.match(run.stderr, /implements must target requirement: architecture\/host/)
+    assert.match(run.stderr, /decided-by must target decision: requirements\/purpose/)
+    assert.match(run.stderr, /evidence must target research: ADR-0001/)
+    assert.match(run.stderr, /unresolved covers: architecture\/host/)
   })
 
   test('a document with a related edge passes', () => {

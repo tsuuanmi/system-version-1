@@ -1,7 +1,7 @@
 ---
 id: ADR-0013
 type: decision
-status: accepted
+status: superseded-in-part
 date: 2026-11-20
 summary: Models decide what to try; deterministic checks decide what is accepted. A model may choose what to try next and may block (fail or inconclusive), never accept; every model decision is an Artifact; Triage v1 only writes a diagnosis and a hold recommendation; a Model check runs in shadow until its precision is measured.
 related: [architecture/host]

@@ -4,7 +4,8 @@ type: decision
 status: accepted
 date: 2026-12-10
 summary: "An Approval through `system mcp` is confirmed by a standard MCP form elicitation (an `input_required` result) when the client declares `elicitation.form`, and a held Work's MCP task reads `input_required` with the same form; the decision is taken from the person's answer, not from the model's arguments; `anthropic/requiresUserInteraction` stays only for a listed client that declares no elicitation."
-related: [ADR-0036, ADR-0037, ADR-0038, ADR-0016, ADR-0011]
+supersedes: [ADR-0036, ADR-0038]
+related: [ADR-0037, ADR-0016, ADR-0011]
 ---
 
 # An Approval through `system mcp` is confirmed by a form elicitation

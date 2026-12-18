@@ -2,8 +2,10 @@
 type: operations
 status: active
 reviewed: 2026-12-10
-summary: What each MCP client and session kind offers `system mcp` (Tasks, elicitation, the per-call prompt), measured.
-related: [ADR-0035, ADR-0036, ADR-0037, ADR-0039]
+summary: Measured MCP client behavior and how to reopen a Work and read its evidence.
+related: [ADR-0039, ADR-0054]
+decided-by: [ADR-0035, ADR-0036, ADR-0037, ADR-0045]
+covers: [packages/mcp/src/mcp.ts, scripts/mcp-client-probe.mjs]
 ---
 
 # MCP clients

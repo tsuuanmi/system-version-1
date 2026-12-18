@@ -3,7 +3,7 @@ id: ADR-0004
 type: decision
 status: superseded-in-part
 date: 2026-11-05
-summary: Fix the MVP-0 operating choices — single operator, human-only approval, external agent Workers in per-attempt worktrees, Work state in the DSH storage hub, System-owned push/PR effects, and deferred sandboxing.
+summary: "Records the first operating decisions on the Operator, Workers, and Work storage. Follow the replacement table for entry points, Approval, credentials, and publishing."
 related: [ADR-0001, ADR-0002, ADR-0003, ADR-0005, ADR-0006]
 ---
 

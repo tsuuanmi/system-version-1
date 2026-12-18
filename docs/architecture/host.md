@@ -2,7 +2,8 @@
 type: architecture
 status: active
 reviewed: 2026-11-07
-decided-by: [ADR-0007, ADR-0012]
+implements: [requirements/purpose]
+decided-by: [ADR-0007, ADR-0012, ADR-0016, ADR-0028, ADR-0035, ADR-0036, ADR-0037, ADR-0038, ADR-0045, ADR-0049, ADR-0052]
 covers: [packages/host-protocol/src/*.ts, packages/work/src/host.ts, packages/work/src/host-lock.ts, packages/work/src/lane.ts, packages/work/src/controller.ts, packages/work/src/drive.ts, packages/work/src/step-dispatch.ts, packages/work/src/worker-attempt.ts, packages/work/src/verifier-attempt.ts, packages/work/src/effects-run.ts, packages/work/src/approval.ts, packages/work/src/slots.ts, packages/work/src/outside.ts, packages/work/src/failure.ts]
 ---
 

@@ -3,7 +3,8 @@ type: operations
 status: active
 reviewed: 2026-11-29
 summary: Installing System on a new machine and running its Host as a user service.
-covers: [scripts/install.sh, packages/cli/src/bin.ts, packages/install/bin/service.mjs, packages/host-protocol/src/socket.ts, packages/host/src/serve.ts]
+covers: [scripts/install.sh, packages/cli/src/bin.ts, packages/install/bin/service.mjs, packages/install/src/init.ts, packages/host-protocol/src/socket.ts, packages/host/src/serve.ts]
+decided-by: [ADR-0016, ADR-0024]
 ---
 
 # Install and update

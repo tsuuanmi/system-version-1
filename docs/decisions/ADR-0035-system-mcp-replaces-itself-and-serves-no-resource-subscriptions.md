@@ -3,8 +3,8 @@ id: ADR-0035
 type: decision
 status: superseded-in-part
 date: 2026-12-10
-summary: "`system mcp` replaces itself with the new release's server by execve (no front process) and serves no resource subscriptions, only readable resources and the toolsListChanged listen (the Host's work.watch, work.unwatch and work.changed go with them); Works are not MCP tasks while no client of System follows one."
-related: [ADR-0034, ADR-0033]
+summary: "Replaces the MCP process with execve and removes resource subscriptions; toolsListChanged remains. ADR-0037 replaces the original decision not to serve MCP Tasks."
+supersedes: [ADR-0033, ADR-0034]
 ---
 
 # `system mcp` replaces itself and serves no resource subscriptions

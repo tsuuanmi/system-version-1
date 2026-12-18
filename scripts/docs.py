@@ -32,6 +32,9 @@ RELATIONS = ("implements", "decided-by", "covers", "verified-by",
 FIELDS = {"id", "type", "status", "date", "created", "summary", "owners",
           "reviewed", "implementation", "family", "family-labels", "unverified",
           *RELATIONS}
+DATE_FIELDS = {"date", "created", "reviewed"}
+SCALAR_FIELDS = {"type", "status", "id", "summary", *DATE_FIELDS}
+TARGET_KINDS = {"implements": "requirement", "decided-by": "decision", "evidence": "research"}
 PROFILE_FIELDS = {"level", "areas", "id-prefixes", "source-roots",
                   "forbidden-names", "ledger", "reachability-depth",
                   "review-days", "max-lines", "reviewed", *RELATIONS}
@@ -261,9 +264,17 @@ class Graph:
         for doc in self.docs:
             path = f"docs/{doc.rel}"
             allowed = PROFILE_FIELDS if doc.rel == PROFILE else FIELDS
-            for key in doc.meta:
+            for key, values in doc.meta.items():
                 if key not in allowed:
                     self.errors.append(f"DOC-ID-001 {path}: unknown field {key}")
+                elif key in SCALAR_FIELDS and (len(values) != 1 or not values[0]):
+                    self.errors.append(f"DOC-ID-003 {path}: {key} must be one nonempty value")
+                elif key in DATE_FIELDS:
+                    try:
+                        if date.fromisoformat(values[0]).isoformat() != values[0]:
+                            raise ValueError
+                    except ValueError:
+                        self.errors.append(f"DOC-ID-003 {path}: {key} must be a date in YYYY-MM-DD")
             if doc.kind == "":
                 if doc.rel != "README.md":
                     self.errors.append(f"DOC-ID-001 {path}: no document type")
@@ -294,8 +305,12 @@ class Graph:
                         fnmatch.fnmatch(name, target) for name in self.repository_files()
                     ):
                         continue
-                    if self.resolve(target) is None:
+                    dest = None if relation == "covers" else self.resolve(target)
+                    if dest is None:
                         self.errors.append(f"DOC-LNK-005 {path}: unresolved {relation}: {target}")
+                    elif relation in TARGET_KINDS and dest.kind != TARGET_KINDS[relation]:
+                        self.errors.append(
+                            f"DOC-LNK-005 {path}: {relation} must target {TARGET_KINDS[relation]}: {target}")
 
     def check_typed_edges(self) -> None:
         """Every document under docs/ declares at least one typed edge; routers and the ledger are excepted."""
@@ -384,7 +399,7 @@ class Graph:
             print("\n".join(self.errors), file=sys.stderr)
         return int(bool(self.errors or (check and changed)))
 
-    def trace(self, target: str) -> int:
+    def trace(self, target: str, direct: bool = False) -> int:
         name = target[len("docs/"):] if target.startswith("docs/") else target
         name = name[: -len(".md")] if name.endswith(".md") else name
         source = self.resolve(name)
@@ -400,13 +415,25 @@ class Graph:
             print(f"Unknown document or ID: {target}", file=sys.stderr)
             return EXIT_UNKNOWN
         adjacency: dict[str, set[str]] = defaultdict(set)
+        edges: set[str] = set()
         for doc in self.docs:
             for field in RELATIONS:
                 for name in doc.meta.get(field, []):
-                    dest = self.resolve(name)
-                    if dest:
+                    dest = None if field == "covers" else self.resolve(name)
+                    if direct:
+                        if doc.rel == source.rel:
+                            target_label = f"docs/{dest.rel}" if dest else name
+                            edges.add(f"{field} -> {target_label}")
+                        if dest and dest.rel == source.rel:
+                            edges.add(f"{field} <- docs/{doc.rel}")
+                    elif dest:
                         adjacency[doc.rel].add(dest.rel)
                         adjacency[dest.rel].add(doc.rel)
+        if direct:
+            print(f"docs/{source.rel}" + (f" [{source.doc_id}]" if source.doc_id else ""))
+            for edge in sorted(edges):
+                print(f"  {edge}")
+            return 0
         seen = {source.rel}
         queue = deque([source.rel])
         while queue:
@@ -491,6 +518,7 @@ def main() -> int:
     sync.add_argument("--check", action="store_true")
     trace = sub.add_parser("trace")
     trace.add_argument("target")
+    trace.add_argument("--direct", action="store_true", help="show only immediate typed relationships")
     impact = sub.add_parser("impact")
     impact.add_argument("base")
     impact.add_argument("--waivers", help="file with docs-unchanged: <path> — <reason> lines")
@@ -502,7 +530,7 @@ def main() -> int:
         if opts.command == "sync":
             return graph.sync(opts.check)
         if opts.command == "trace":
-            return graph.trace(opts.target)
+            return graph.trace(opts.target, direct=opts.direct)
         if opts.command == "impact":
             return graph.impact(opts.base, opts.waivers)
     except (OSError, ValueError) as exc:

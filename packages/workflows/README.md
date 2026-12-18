@@ -32,6 +32,11 @@ A caller submits a Workflow by its bare name (`research`, the file `research.yam
 system work submit --workflow research --input <artifactId>
 ```
 
+Choose a [bundled Workflow](#the-bundled-workflows) first. For a custom one, see the
+[authoring convention](#authoring-convention) and
+[admission rules](../../docs/architecture/workflow-composition.md). After submission,
+keep the Work ID for [status and evidence](../work/README.md#inspect-an-existing-work).
+
 [`packages/runtime-web/bin/web-canary`](../runtime-web/bin/web-canary) runs `canary` on a fixed question for the `web`
 Accounts ([accounts and workers](../../docs/operations/accounts-and-workers.md#the-web-canary)).
 
