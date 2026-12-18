@@ -1,4 +1,4 @@
-/** The tests of scripts/docs.py: impact, check (typed edges, walks) and trace, one describe each. */
+/** The package index and scripts/docs.py: impact, check (typed edges, walks) and trace. */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -6,6 +6,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { git } from '../../packages/testing/support/repo.ts'
+import { packages } from '../affected.ts'
+
+test('packages/README.md links each package README once under its manifest name', () => {
+  const index = readFileSync('packages/README.md', 'utf8')
+  const entries = index.matchAll(/^[-*+] +\[[^\]\n]+\]\(([^)\n]+)\)[^`\n]*`([^`\n]+)`/gm)
+  const listed = Array.from(entries, ([, link, name]) => [link, name])
+  const expected = packages().map(({ dir, name }) => [`${dir}/README.md`, name])
+  assert.deepEqual(listed.sort(), expected.sort())
+})
 
 // Item dc-1: `scripts/docs.py impact <base>` (what the `docs` check runs against SYSTEM_CHECK_BASE) fails a change
 // that edits a covered path without its doc (DOC-IMP-001), passes when a commit of `<base>..HEAD` carries a `Docs-Unchanged:` trailer
