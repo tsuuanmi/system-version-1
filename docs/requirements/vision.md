@@ -16,50 +16,52 @@ and [RES-0032](../research/RES-0032-intent-artifact-status-ownership-alternative
 
 > Intent drives the work. Evidence determines completion. Humans govern exceptions.
 
-## Product thesis: two domains, one continuously adaptable system
+## Product thesis: two priorities, technology-agnostic outcomes
 
-**Purpose.** Convert one operator's bounded Intents into verifiable
-Software Development and Scientific Research outcomes while reducing
-attention and total cost. This elaborates the active
-[Product Charter](purpose.md); it does **not** replace P1-P3.
+> **Build for the best tools of tomorrow, using the best tools available today.**
 
-**Vision.** A durable, replaceable AI work system that absorbs better
-models, tools, scientific methods, protocols and machines over time,
-without rewriting authorized Work, losing evidence or weakening
-acceptance. New capabilities are *candidates* for qualification, never
-automatic permission to install, route, spend or change authority.
+**Purpose.** Turn bounded Intents into accepted **Software Development**
+(applications, tools, workflows, pipelines and automations) and
+**Scientific Research** (traceable, reproducible findings) outcomes
+with less attention and total cost. These are primary directions,
+**not hard-coded domains** of the Work engine. This elaborates the
+[active Charter](purpose.md), not P1-P3.
 
-**Two equally important product tracks.** Development delivers tested
-software changes and maintainable releases. Scientific Research delivers
-traceable questions, source/data provenance, reproducible methods and
-appropriately qualified findings. Their verification methods differ;
-neither is a sub-mode of the other. Both use one Work/Attempt/Artifact
-control plane.
+**Vision.** A durable AI work system that incorporates or replaces
+models, tools, methods and environments as they improve, without
+losing Work, proof or authority. An outcome is not defined by whether
+it produces source code: each deliverable needs its own acceptance.
 
-**Moat to earn.** (1) reliable delegation across interrupted sessions;
-(2) independently inspectable, exact-subject outcomes; (3) measured
-low-friction capability replacement; (4) equal-quality outcomes with
-less total cost and operator attention. Provider access, cheap tokens,
-a plugin count or continuous agent activity alone are not moats.
+**No capability-deficit premise.** Never justify System by asserting
+that Claude, ChatGPT, other agents or future models *cannot* do
+something. First test the best available authorized tool end-to-end;
+reuse it when sufficient. Build only for measured gaps in continuity,
+evidence, authorization, interoperability, cost or reliability.
+Remove workaround scaffolding when better AI makes it unnecessary.
+See [ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md).
 
-**Philosophy.** Own the goal, evidence and authority; reuse the rest.
-Prefer the simplest qualified tool or Worker, improve one seam at a
-time, preserve an exit/rollback path, and remove scaffolding when a
-better model or method makes it unnecessary. Read the
-[architecture evolution contract](../architecture/reuse-first-architecture.md#evolution-without-lock-in-a-replaceability-contract)
-for how upgrade readiness would be demonstrated. The stable-release
-usage gate still takes priority over speculative integration.
+**Moat to earn.** Reliable delegation across interruptions, inspectable
+evidence-backed outcomes, low-friction replacement of capabilities,
+and equal-quality results at lower measured total cost/operator effort.
+More agents, frameworks or features are not themselves a moat.
+
+**Philosophy.** Own Intent/Work/evidence/authority; reuse the rest.
+Prefer the simplest qualified path and preserve rollback. Let better
+AI make System *simpler*, not perpetually more complicated. See the
+[replaceability contract](../architecture/reuse-first-architecture.md#evolution-without-lock-in-a-replaceability-contract).
+The stable-release gate takes priority over speculative integration.
 
 ## Two primary applications and a stable stopping point
 
-System is intended to be the operator's primary working system for
-**Software Development** and **Scientific Research**. Both share one
-durable Work/Artifact/Verifier control plane but use different
-domain-specific acceptance evidence. Development must prove the
-requested code behavior on the exact result; Scientific Research must
-preserve question, sources or dataset provenance, method,
-reproducibility where applicable, uncertainty and limitations.
-Neither a green test nor a citation alone proves an entire outcome.
+System prioritizes **Software Development** and **Scientific
+Research** without hard-coding either into its shared
+Work/Artifact/Verifier control plane. Development encompasses
+applications, tools, services, workflows, pipelines and automations;
+proof may include tests, integration behavior, deployment checks or
+operational evidence on the exact deliverable. Scientific Research
+preserves questions, sources/data provenance, method, reproducibility,
+uncertainty and limitations. Neither a green test nor a citation alone
+proves an entire outcome.
 
 The long-term planner, structured Intent schema and multi-project graph
 are **not** blockers for the initial stable release. The
