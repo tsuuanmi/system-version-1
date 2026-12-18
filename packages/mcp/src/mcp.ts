@@ -233,7 +233,7 @@ always do.
 - \`approval.decide\`: approve or deny held Works;
 - \`work.verifyAgain\`: ask a verify step of a Work again;
 - \`release.approve\`: approve a commit of the integration branch for release;
-- \`workers.recheck\`: recheck a browser Account (\`system workers recheck <ref>\`);
+- \`workers.recheck\`: check browser Account readiness, or clear a CLI Account's local mark after the provider issue is resolved (\`system workers recheck <ref>\`);
 - \`workers.loginRemote\`: sign a browser Account in remotely (\`system workers login <ref> --remote\`).
 Print the terminal command only where the tool is not listed, or the client
 denied the call without asking (a \`claude -p\` or scheduled session). Never try
@@ -336,7 +336,7 @@ const metaOf = (name: string) => {
   return { title: annotations.title, annotations, _meta: { 'anthropic/requiresUserInteraction': true } }
 }
 
-/** The tools whose prompt `approval.confirm: false` takes away (ADR-0045); the two account tools open a browser and keep it. */
+/** The tools whose prompt `approval.confirm: false` takes away (ADR-0045); the two account tools keep it. */
 const NO_PROMPT = new Set(['approval.decide', 'work.verifyAgain', 'release.approve'])
 const withoutPrompt = <T extends object>(tool: T): T => {
   const { _meta: _dropped, ...rest } = tool as T & { _meta?: unknown }
@@ -409,20 +409,20 @@ const RECHECK = 'workers.recheck'
 const LOGIN_REMOTE = 'workers.loginRemote'
 const LOGIN_WAIT = 'workers.loginWait'
 
-/** The input of the two account tools: one browser Account. */
-const ACCOUNT_INPUT = {
+/** The same required ref for both tools; the descriptions name their different supported Accounts. */
+const accountInput = (description: string) => ({
   type: 'object' as const,
-  properties: { ref: { type: 'string', minLength: 1, description: 'The Account, `web/<site>/<name>`.' } },
+  properties: { ref: { type: 'string', minLength: 1, description } },
   required: ['ref'],
   additionalProperties: false,
-}
+})
 
-/** The tool `workers.recheck` (ADR-0038 decision 1): a quarantined or cooling-down browser Account rechecked. */
+/** The tool `workers.recheck` (ADR-0038 decision 1): check a browser Account or reset a CLI Account's local mark. */
 const recheckTool = {
   name: RECHECK,
   description:
-    'Recheck a browser Account that is quarantined or cooling down, like `system workers recheck <ref>`: its profile opens headed on a private display and the sign-in is checked; nothing is sent. Returns `{ ready, state, detail }`. The client asks the person to confirm every call; it is sent to the Host as a human caller with channel `mcp`.',
-  inputSchema: ACCOUNT_INPUT,
+    'Recheck a registered Account, like `system workers recheck <ref>`. For a quarantined or cooling-down browser Account, check sign-in and chat readiness without sending a prompt. For a CLI Account, clear its local locked or signed-out mark only after the provider issue is resolved; this does not sign in, contact the provider, or change its restrictions. Returns `{ ready, state, detail }`. The client asks the person to confirm every call; it is sent to the Host as a human caller with channel `mcp`.',
+  inputSchema: accountInput('The registered CLI or browser Account ref.'),
   outputSchema: outputOf('workers.recheck'),
   ...metaOf('workers.recheck'),
 }
@@ -432,7 +432,7 @@ const loginRemoteTool = {
   name: LOGIN_REMOTE,
   description:
     'Start a remote sign-in of a browser Account, like `system workers login <ref> --remote`: returns `{ url, port, ssh, expiresAt }`; the operator tunnels to the port over SSH. The client asks the person to confirm every call; it is sent to the Host as a human caller with channel `mcp`.',
-  inputSchema: ACCOUNT_INPUT,
+  inputSchema: accountInput('The browser Account, `web/<site>/<name>`.'),
   outputSchema: outputOf('workers.loginRemote'),
   ...metaOf('workers.loginRemote'),
 }
@@ -968,10 +968,13 @@ export function createMcpServer(
   }
 }
 
+type TaskEvent = { at?: string; type?: string; outcome?: string; hold?: string }
+type TaskState = { status?: string; awaiting?: string; reason?: string }
+
 /** The Host supplies event times; neither replay nor a reconnect starts a new task clock. */
 function taskFromRecord(value: unknown) {
   if (!isWorkRecord(value)) return undefined
-  const record = value as { id: string; events: { at?: string }[]; state: { status: string; awaiting?: string; reason?: string } }
+  const record = value as { id: string; events: TaskEvent[]; state: TaskState & { status: string } }
   const terminal: ReadonlySet<string> = TERMINAL
   if (record.state.status !== 'running' && !terminal.has(record.state.status)) return undefined
   const first = record.events[0]?.at
@@ -981,14 +984,28 @@ function taskFromRecord(value: unknown) {
 }
 
 /** A Work's status as the fields of a task (ADR-0037 decision 2): a running or held Work is `working`; a succeeded or failed Work is `completed`, a failed one with `isError` on its result; a cancelled Work is `cancelled`, with its reason as the `statusMessage` (changed 2026-12-10, Item mcptask-3). */
-export function taskOf(taskId: string, record: { state?: { status?: string; awaiting?: string; reason?: string } }, createdAt: string, lastUpdatedAt: string) {
+export function taskOf(taskId: string, record: { state?: TaskState; events?: readonly TaskEvent[] }, createdAt: string, lastUpdatedAt: string) {
   const status = record.state?.status
   const ended = status !== undefined && status !== 'running' && status !== 'held'
+  let statusMessage: string | undefined
+  if (status === 'held') {
+    const terminal = record.events?.findLast((event) => event?.type === 'terminal')
+    const hold = terminal?.outcome === 'held' ? terminal.hold : undefined
+    const phase = record.state?.awaiting ? `held at ${record.state.awaiting}` : 'held'
+    // Report only the current typed hold; raw reasons may contain evidence or private diagnostic details.
+    statusMessage =
+      hold === 'approval'
+        ? `${phase}: awaiting operator approval; inspect work.show`
+        : hold === 'inconclusive'
+          ? `${phase}: inconclusive verification needs operator review; inspect work.show`
+          : `${phase}: inspect work.show for the blocker`
+  } else if (status === 'cancelled') {
+    statusMessage = record.state?.reason
+  }
   return {
     taskId,
     status: status === 'cancelled' ? ('cancelled' as const) : ended ? ('completed' as const) : ('working' as const),
-    ...(status === 'held' ? { statusMessage: `held, awaiting ${record.state?.awaiting ?? 'a decision'}` } : {}),
-    ...(status === 'cancelled' && record.state?.reason ? { statusMessage: record.state.reason } : {}),
+    ...(statusMessage ? { statusMessage } : {}),
     createdAt,
     lastUpdatedAt,
     ttlMs: null,

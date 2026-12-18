@@ -76,6 +76,40 @@ test('resources/read rejects malformed percent encoding before calling the Host'
   assert.deepEqual(response.error.data, { uri })
 })
 
+test('Account MCP metadata distinguishes CLI recheck from browser-only sign-in without changing access', async (t) => {
+  const response = await request(t, 'tools/list', {}, async () => ({
+    async call(method) {
+      assert.equal(method, 'approval.policy')
+      return { clients: ['stub'], accounts: true, confirm: false }
+    },
+    close() {},
+  }))
+  assert.ok('result' in response)
+  const tools = response.result.tools as {
+    name: string
+    description: string
+    inputSchema: { properties: Record<string, { description?: string }> }
+    annotations?: { readOnlyHint?: boolean }
+    _meta?: Record<string, unknown>
+  }[]
+  const recheck = tools.find(({ name }) => name === 'workers.recheck')!
+  const signIn = tools.find(({ name }) => name === 'workers.loginRemote')!
+  assert.match(recheck.description, /CLI Account/)
+  assert.match(recheck.description, /does not sign in/)
+  assert.match(recheck.inputSchema.properties.ref!.description!, /CLI or browser Account/)
+  assert.match(signIn.inputSchema.properties.ref!.description!, /browser Account, `web\/<site>\/<name>`/)
+  for (const tool of [recheck, signIn]) {
+    assert.deepEqual(Object.keys(tool.inputSchema.properties), ['ref'])
+    assert.equal(tool._meta?.['anthropic/requiresUserInteraction'], true)
+    assert.equal(tool.annotations?.readOnlyHint, false)
+  }
+  for (const name of ['workers.list', 'credentials.status']) {
+    assert.equal(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint, true, name)
+  }
+  assert.equal(tools.find((tool) => tool.name === 'workers.loginWait')?.annotations?.readOnlyHint, false)
+  for (const name of ['workers.login', 'workers.move', 'credentials.set']) assert.ok(!tools.some((tool) => tool.name === name), name)
+})
+
 test('resources/read never labels an oversized Item list fragment as JSON', async (t) => {
   const uri = 'system://items/project'
   const response = await request(t, 'resources/read', { uri }, async () => ({

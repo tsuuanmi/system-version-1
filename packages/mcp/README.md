@@ -69,6 +69,11 @@ says `idempotent`: a `commandId` made by this server is fresh per call, so a rep
 `structuredContent` beside the text; a result that is not an object (a list, a text) is the `result` property of one.
 A test fails for a caller row without a `result` schema.
 
+`workers.list` reads Account status but is not an offline inventory lookup: it can refresh quota through the Runtime,
+including the [Claude Code fallback probe](../runtime-cli/README.md#quota). `credentials.status` returns metadata for a
+named credential, not its value. `workers.loginWait` can also cancel an already-started sign-in (ADR-0038); that is not a
+read-only operation. Direct or cookie-based sign-in, profile moves, and secret entry remain outside MCP.
+
 `work_submit`'s and `milestone_merge`'s `workflow` may be a bundled Workflow's name, the path of a Workflow `.yaml` or
 `.yml` file on this machine (`~` expanded, read as `--workflow` reads it, with the Sub-workflows beside it), or the
 Workflow's contents. `milestone.merge` without a `workflow` runs the bundled `merge` Workflow. A file that cannot be
@@ -85,7 +90,7 @@ ADR-0038): each does what an operator command does after its terminal confirmati
 | `approval.decide` | `system approve` / `system deny`: one decision and one reason for one or several held Works | `approval.heldWork` |
 | `work.verifyAgain` | `system work retry <work> --step <verify step>` | `approval.verifyAgain` |
 | `release.approve` | `system release approve <commit>`: returns `{ approval }`, a `release-approval@1` Artifact | `approval.releaseApprove` |
-| `workers.recheck` | `system workers recheck <ref>`: returns `{ ready, state, detail }` (ADR-0038) | `approval.accounts` |
+| `workers.recheck` | `system workers recheck <ref>`: browser readiness or clearing a CLI Account's local mark after the provider issue is resolved; returns `{ ready, state, detail }` (ADR-0038) | `approval.accounts` |
 | `workers.loginRemote` | `system workers login <ref> --remote`: returns `{ url, port, ssh, expiresAt }` (ADR-0038) | `approval.accounts` |
 
 - **Metadata as the table's.** The five carry a `title` and the same annotations (`annotationsOf`: writes, not idempotent, not open-world) and an `outputSchema`; the four that forward a row take it from that row's `result`.
@@ -121,6 +126,10 @@ event times for `createdAt` and `lastUpdatedAt`, before any trimming for display
 | `tasks/get` or `tasks/cancel`: Host unavailable, handshake refused, handler failed or invalid Work record (wrong ID, unknown status or missing event times) | `-32603`; the client can poll again, without assuming the Work ended |
 | `tasks/get` or `tasks/cancel`: Host operation refused (`REFUSED`), including an unknown task ID | `-32602` `no task <id>` |
 | `tasks/*` without the extension | -32021 |
+
+For a held Work the Task message distinguishes approval, inconclusive verification and a hold with no recorded
+category. Read `work.show` for the blocker and the current Work record; a status message does not grant authority
+or settle any Verdict.
 
 A `work.submit` that does not offer the extension gets the Work record as before. The adapter answers these requests
 before the SDK's server (SDK 2.5.0 has no runtime for the extension) and goes when typescript-sdk issue #2189 ships one.

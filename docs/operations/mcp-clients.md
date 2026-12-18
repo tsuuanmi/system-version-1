@@ -46,6 +46,67 @@ To have `approval.decide`, `work.verifyAgain` and `release.approve` listed witho
 in the `work` plugin's config in the profile and restart the Host (ADR-0045); to turn the prompt back on, remove the key or
 set it to `true` and restart. `workers.recheck` and `workers.loginRemote` keep the prompt either way.
 
+## Reopen a Work and follow its evidence
+
+Use the installed `system mcp` stdio server and the same Host. A replacement
+client does not need a previous session transcript. Keep the Work ID; if all
+you have is an Item ID, resolve its version in its repository with `items.show`.
+Find matching repository and Item entries in `work.list` (or the Item resource)
+and choose the intended Work; the current Item may have more than one Work. Don't create another Work
+to recover the old one.
+
+1. Call `work.show({ workId })` or read `system://work/<id>` (URI-encode the ID).
+   Inspect the durable state, the latest terminal event and the current
+   `awaiting` step. `live` shows current Worker observations only. A typed
+   approval hold needs the Operator; an inconclusive Verdict needs review
+   of its subject and evidence, not blanket approval. If the reason/actor is
+   not recorded, report that uncertainty. A failed read is not a failed Work.
+2. Use the same Work ID and a sequence cursor with `work.events`. The draft
+   [complete-event page decision](../decisions/ADR-0054-mcp-can-page-complete-work-events.md)
+   adds `page: true`: read through `hasMore` with `after: nextAfter`, even when
+   the status is terminal. If a client or release lacks paging, use the
+   full local CLI record when needed; don't invent a last sequence from cut text.
+3. Read output IDs in `state.results`, and the exact `verdictId` and subject
+   from the relevant `verified` event. Open the Verdict with `artifact.show({ id })`
+   and check that subject, criteria, verifier and outcome match the current
+   evidence. If a reference is absent or unreadable, say what is unknown.
+   Avoid reading raw log or blob content unless needed for the task. An output,
+   earlier Verdict, or success message is not proof of the current subject;
+   check for a later reopen before reusing evidence.
+
+The SDK Tools/Resources calls above are reads. MCP Tasks are optional and use
+the existing Work ID; the extension is not a second queue or a guarantee that
+the client can answer approvals. Before any operation that can decide or
+change a Work, discover the current tool list and use the existing Host policy
+and the human confirmation route. Client names are self-reported and a client
+can ignore the existing prompt annotation. Do not extend account/Operator
+actions to arbitrary SDK clients based on discovery alone; the Host policy
+and socket boundary still apply, and the standardized confirmation flow in
+ADR-0039 is not yet the runtime implementation.
+
+## Accounts and Machines
+
+One product operation should have one authority and one result, whether the
+caller uses CLI or SDK MCP. This does not turn local initialization, a Host
+socket handshake, credential entry or release switching into ordinary caller
+tools.
+
+| Intent | Current surface | Boundary |
+| --- | --- | --- |
+| Inspect an Account | `workers.list`, `credentials.status` | Status, unknown and quota where available; never the credential. A quota read may refresh the provider's reading. |
+| Confirm an Account recheck or start remote browser sign-in | Policy-gated `workers.recheck` / `workers.loginRemote`, then `workers.loginWait` | Human confirmation as configured and an authorized client/Operator socket. The human enters sign-in data in the viewer, not in the MCP conversation. |
+| Import a cookie, move the profile or store a credential | Existing Operator administration | Not an ordinary MCP setting or file transfer; a browser profile is a credential. |
+| See or pair controlling devices | No System device roster or pairing flow | A caller device is not the execution Host or a configured remote Web Machine. Reconnecting the client is not moving a Work or opening remote shell access. |
+
+Compare Orca's [device and server management](https://orca.dev/docs/remote-servers)
+with T3 Code's [remote clients and environments](https://t3.codes/docs/remote-access).
+For System, validate a read-only inventory of configured execution Machines
+with explicit unknown status before proposing enrollment or revocation. An
+inventory would not confer access or report a probe it did not run. Remote
+control or secret-bearing operations need their own reviewed permission and
+transport boundary. [MCP SDK elicitation](https://ts.sdk.modelcontextprotocol.io/v2/servers/elicitation)
+keeps data collected by a sign-in URL out of the MCP exchange.
+
 ## Measuring a row
 
 Start [`scripts/mcp-client-probe.mjs`](../../scripts/mcp-client-probe.mjs) from the client under test

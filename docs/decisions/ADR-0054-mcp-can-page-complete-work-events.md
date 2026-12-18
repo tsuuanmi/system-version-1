@@ -1,5 +1,5 @@
 ---
-id: ADR-0053
+id: ADR-0054
 type: decision
 status: proposed
 date: 2026-12-18

@@ -84,6 +84,18 @@ Work owns durable replay; Attempt owns capture and process evidence; Artifacts a
 
 **Validation plan:** compare source and baseline first, then a failing synthetic test or a read-only consumer; only after equivalent positive/negative behavior measure replay freshness, diagnostic time and error rates. Real provider or deployment qualification is a separate authorized step. No result here claims production readiness.
 
+### Threads, Work and device ownership
+
+A [T3 Thread](https://t3.codes/docs/thread-sidebar) is a conversation with a task context and an optional worktree. [Claude Code](https://code.claude.com/docs/en/how-claude-code-works) resumes a saved provider session; [Claude Projects](https://code.claude.com/docs/en/claude-projects) groups coordinating and task conversations. They solve a different continuity problem from the System Work ledger.
+
+| Need | Closest System component | What it does not mean |
+| --- | --- | --- |
+| Reopen the status and evidence of one execution | **Work** and recorded events; the Work ID is also the negotiated MCP Task ID | Does not recover a provider transcript or start another Work |
+| Follow a durable goal or deliverable across multiple executions | **Intent / Item** and its immutable version; a **Task** pins the brief and selected inputs | Not a sidebar thread or shared conversation memory |
+| Recover a failed provider invocation | **Attempt** plus exact Artifacts and a new Attempt where safe | Not the same provider session; `conversation@1` is a recorded snapshot, not a remote resume API |
+
+The first operator-facing experiment is a read-only reconnect: pin repo, Item version and Work ID; find the current wait and open its exact subject, Artifact or Verdict. Follow the [MCP operator sequence](../operations/mcp-clients.md#reopen-a-work-and-follow-its-evidence). Verify zero new Work/Attempt creation on reconnect and no private summary export. Measure time to choose the right action against the current flow. Do not build another chat store or assume a cloud Claude Project inherits a local MCP endpoint.
+
 ### Package decisions: keep, learn, conditional port, reject
 
 This is the integration decision index for all 19 current workspace packages, not a new list of features. O/T identifiers refer to the pinned mechanism rows in this report. A blank implementation recommendation is written as **no port now**. An experiment is not an authorization: use an existing seam, configuration, and test suite; preserve authority, defaults and the no-new-workflow constraint. The original source audit is against the pinned System baseline above. The evidence column reconciles it with draft head `d5db2cb3` and explicitly scoped follow-up changes; a proposed test is not evidence of a run. Prioritize a demonstrated mismatch, then a test-only lesson, then measured substitution; stop if the cheaper native change wins.
