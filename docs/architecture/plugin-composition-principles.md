@@ -203,6 +203,15 @@ of today's model is not a lasting architectural requirement; compare
 an end-to-end baseline, retain only the durable evidence/authority gap,
 and plan to remove workarounds when better capabilities arrive.
 
+**Capabilities gate eligibility, not task competence.** Do not
+turn a Worker's declared Ability/Role/Tier into a claim it can
+successfully solve an end-to-end problem, or force a multi-agent
+decomposition just because several capabilities exist. Validate
+whole-task outcomes under the same authorized scope, and retain
+a single qualified Worker when it is sufficient. Provider-agnostic
+Work/Artifact/evidence must remain portable across supported clients
+and adapters; the operator owns provider choice.
+
 A capability is not replaceable because it implements a TypeScript
 interface. Demonstrate a frozen input/output contract, pinned
 dependency/model/tool version, qualified abilities, safe admission and
