@@ -210,8 +210,8 @@ with the reason as input; `@system/work` and [workflows](../workflows/README.md)
 - **One provider** — `git.publish` is the only effect; it records a pull request on GitHub only. A GitLab or Bitbucket
   pull request is not opened (ADR-0043); such a remote is published over git alone.
 - **One merge at a time** — the batch mode (ct-3) was removed (ct-4); a profile with `mergeBatchSize` stops the Host.
-- **Three merge rounds** — a base that keeps moving while the merge is checked is merged and checked again at most three
-  times.
+- **Bounded merge rounds** — if the base moves during checks, the verifier rechecks against the new tip, up to the configured
+  `mergeRounds` backstop (default 20; see Configuration above).
 - **No GitHub CI wait** — System merges on its own verifier's pass, not on GitHub's CI (ADR-0008).
 - **Branch protection** — a rule requiring pull requests refuses the push, which is `failed`.
 - **Unknown outcomes** — never retried; they hold the Work for the operator.

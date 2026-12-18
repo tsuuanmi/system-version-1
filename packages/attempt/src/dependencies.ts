@@ -13,6 +13,7 @@ import { delimiter, dirname, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { git, isAncestor } from '@system/git'
 import { repoRef, tip } from '@system/work/contract'
+import { liesIn } from './sandbox.ts'
 
 const run = promisify(execFile)
 
@@ -132,7 +133,4 @@ export async function linkDependencies(work: string, deps: Dependencies, signal?
 }
 
 /** Whether `abs` is in the cache's source: under the tree but not inside any `node_modules`. */
-const isWorkspace = (abs: string, tree: string) => {
-  const r = relative(tree, abs)
-  return !r.startsWith('..') && !r.split(sep).includes('node_modules')
-}
+const isWorkspace = (abs: string, tree: string) => liesIn(tree, abs) && !relative(tree, abs).split(sep).includes('node_modules')
