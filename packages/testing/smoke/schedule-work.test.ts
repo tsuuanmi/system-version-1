@@ -84,7 +84,7 @@ test('firings of a work Schedule take the questions in order and wrap, and a fir
   assert.equal(existsSync(sent), false)
 })
 
-test('a firing while the last Work is held says it is held', async () => {
+test('a firing while the last Work is held points to its current options without starting another Work', async () => {
   // The Workflow ends at an operator approval: the Work is held and never moves by itself.
   writeFileSync(hold, '')
   writeFileSync(
@@ -105,9 +105,10 @@ test('a firing while the last Work is held says it is held', async () => {
   const position = readFileSync(join(install, 'schedule-state', 'stuck.json'), 'utf8')
   const skipped = fire(file)
   assert.equal(skipped.status, 0, skipped.stderr)
-  assert.match(skipped.stdout, new RegExp(`^\\d{4}-\\d\\d-\\d\\d stuck: skipped, Work ${stuck} held, needs the operator\\n$`))
+  assert.match(skipped.stdout, new RegExp(`^\\d{4}-\\d\\d-\\d\\d stuck: skipped, Work ${stuck} held; inspect with system work show ${stuck}\\n$`))
   assert.deepEqual(works(), before)
   assert.equal(readFileSync(join(install, 'schedule-state', 'stuck.json'), 'utf8'), position)
+  assert.equal(existsSync(sent), false)
 })
 
 test("a question with {base} is stored with the full SHA of the Task's base commit", async () => {

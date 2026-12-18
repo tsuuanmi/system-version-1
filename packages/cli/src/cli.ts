@@ -100,7 +100,8 @@ function roomLine(room: NonNullable<WorkersView['room']>): string {
 type QuotaView = AccountView['quota'] & { observedAt?: string; source?: string }
 
 /** `quota: 5h 18% (resets 23:03), 7d 10%, read 2 min ago`, ending ` (from the last attempt)` for a reading told by an attempt's rate-limit event, or why it is unreadable. Reset times are local. */
-export function quotaLine(quota: QuotaView, now: number): string {
+export function quotaLine(quota: QuotaView | undefined, now: number): string {
+  if (!quota) return 'quota: unknown - no reading reported'
   if ('unreadable' in quota) return `quota: unreadable - ${quota.unreadable}`
   const at = (iso: string): string => {
     const d = new Date(iso)
@@ -115,6 +116,7 @@ export function quotaLine(quota: QuotaView, now: number): string {
     const w = quota.windows[name]
     if (w) parts.push(`${label} ${w.percentUsed}%${w.resetsAt && !Number.isNaN(Date.parse(w.resetsAt)) ? ` (resets ${at(w.resetsAt)})` : ''}`)
   }
+  if (!parts.length) return 'quota: unreadable - no window reported'
   const observed = Date.parse(quota.observedAt ?? '')
   if (Number.isNaN(observed)) parts.push('read time unknown')
   else {
@@ -361,12 +363,13 @@ export function buildProgram(
           if (a.capabilities?.length) io.out(`  capabilities: ${a.capabilities.join(', ')}\n`)
           const models = Object.entries(a.models ?? {})
           if (models.length) io.out(`  models: ${models.map(([tier, model]) => `${tier}=${model}`).join(', ')}\n`)
-          if (a.quota) io.out(`  ${quotaLine(a.quota, Date.now())}\n`)
-          const on = (busy ?? []).filter((b) => b.account === a.ref)
-          if (on.length)
+          io.out(`  ${quotaLine(a.quota, Date.now())}\n`)
+          const on = busy?.filter((b) => b.account === a.ref)
+          if (!on) io.out('  activity unknown\n')
+          else if (on.length)
             for (const b of on)
               io.out(`  busy: ${b.work} ${b.item ?? '-'} (${b.repository ?? '-'}) step ${b.step} since ${b.since}${b.uncertain ? ' uncertain' : ''}\n`)
-          else io.out('  free\n')
+          else io.out(a.available ? '  free\n' : '  idle (unavailable)\n')
         }
         if (room) io.out(`${roomLine(room)}\n`)
         return 0
@@ -955,8 +958,14 @@ function formatTrace(trace: WorkTrace): string {
   const lines: string[] = [`work ${trace.id}  status: ${trace.status}  spec: ${trace.specId}${trace.item ? `  item: ${trace.item.id}` : ''}`]
   for (const entry of trace.timeline) {
     if (entry.kind === 'attempt') {
+      const models = [
+        ...(entry.requestedModel ? [`requested model: ${entry.requestedModel}`] : []),
+        ...(entry.servedModels?.length ? [`served models: ${entry.servedModels.join(', ')}`] : []),
+      ]
+      // On the previous release's read-only Host during an upgrade, model's source is not known.
+      if (!models.length && entry.model) models.push(`model: ${entry.model}`)
       lines.push(
-        `attempt ${entry.stepId} (${entry.attemptId})  account: ${entry.account}${entry.model ? `  model: ${entry.model}` : ''}  status: ${entry.status}`,
+        `attempt ${entry.stepId} (${entry.attemptId})  account: ${entry.account}${models.length ? `  ${models.join('  ')}` : ''}  status: ${entry.status}`,
       )
       lines.push(`  start: ${entry.startedAt}${entry.durationMs !== undefined ? `  duration: ${entry.durationMs}ms` : ''}`)
       lines.push(`  usage: ${formatUsage(entry.usage)}`)
@@ -997,6 +1006,10 @@ function formatTrace(trace: WorkTrace): string {
       for (const check of entry.failedChecks) {
         const exit = check.exitCode !== null ? `exit ${check.exitCode}` : `signal ${check.signal}`
         lines.push(`  failed check: ${check.name} (${check.id})  ${exit}${check.timedOut ? ' (timed out)' : ''}  cmd: ${check.run}`)
+        if (check.leftovers?.length) {
+          const count = check.leftovers.length
+          lines.push(`    left running: ${count} ${count === 1 ? 'process' : 'processes'}`)
+        }
         if (check.stdoutTail.trim()) {
           lines.push('    stdout tail:')
           for (const line of check.stdoutTail.trimEnd().split('\n')) lines.push(`      ${line}`)

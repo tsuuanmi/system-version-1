@@ -48,6 +48,38 @@ test('a late abort preserves the command exit and only an unconfirmed drain requ
   }
 })
 
+test('stderr reports its capture limit only when DSH reports a lossy read', async () => {
+  for (const [text, lossy, expected] of [
+    ['complete diagnostic\n', false, 'complete diagnostic\n'],
+    ['tail', true, 'tail\n[… truncated at 64 KiB spawner capture limit …]\n'],
+    ['', false, ''],
+  ] as const) {
+    const subprocess = {
+      spawn(spec: Parameters<SubprocessRuntime['spawn']>[0]) {
+        assert.deepEqual(spec.stdio, { stdin: 'ignore', stdout: { maxBytes: 64 * 1024 * 1024 }, stderr: { maxBytes: 64 * 1024 } })
+        return {
+          done: Promise.resolve({ exitCode: 1, signal: null }),
+          waitForExit: async () => true,
+          collected: {
+            stdout: { readFrom: () => ({ text: 'unchanged stdout', lossy: false }) },
+            stderr: { readFrom: () => ({ text, lossy }) },
+          },
+        }
+      },
+    } as unknown as SubprocessRuntime
+    const command = subprocessSpawner(subprocess).spawn({
+      argv: ['fake'],
+      cwd: process.cwd(),
+      env: {},
+      signal: new AbortController().signal,
+      graceMs: 123,
+    })
+    await command.done
+    assert.equal(command.stdout(), 'unchanged stdout')
+    assert.equal(command.stderr(), expected)
+  }
+})
+
 test('a failed or truncated version probe cannot become the cached executor version', async () => {
   const probes = [
     { exitCode: 1, text: 'not installed', lossy: false },

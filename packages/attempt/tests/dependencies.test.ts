@@ -28,6 +28,7 @@ function repo(lock: string): string {
       '.gitignore': 'node_modules/\n',
       'packages/a/package.json': '{"name":"@s/a"}',
       'packages/b/package.json': '{"name":"@s/b"}',
+      '..local/package.json': '{"name":"@s/local"}',
     },
   }).dir
 }
@@ -41,6 +42,8 @@ async function install(dir: string): Promise<void> {
   mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true })
   writeFileSync(join(dir, 'node_modules', '.bin', 'tool'), '#!/bin/sh\n')
   symlinkSync('.pnpm/left-pad@1/node_modules/left-pad', join(dir, 'node_modules', 'left-pad'))
+  mkdirSync(join(dir, 'node_modules', '@s'))
+  symlinkSync('../../..local', join(dir, 'node_modules', '@s', 'local'))
   mkdirSync(join(dir, 'packages', 'a', 'node_modules', '@s'), { recursive: true })
   symlinkSync('../../../b', join(dir, 'packages', 'a', 'node_modules', '@s', 'b'))
   symlinkSync('../../../node_modules/.pnpm/left-pad@1/node_modules/left-pad', join(dir, 'packages', 'a', 'node_modules', 'left-pad'))
@@ -71,12 +74,21 @@ test('two Attempts on one base install no package the second time; their worktre
   const second = await attempt(repository, 'two', cache)
   try {
     assert.equal(installs, 1, 'the second Attempt installs nothing')
-    for (const ws of [first, second]) {
+    for (const [name, ws] of [
+      ['first', first],
+      ['second', second],
+    ] as const) {
       assert.equal(readFileSync(join(ws.work, 'node_modules', 'left-pad', 'index.js'), 'utf8'), 'built')
       assert.equal(readFileSync(join(ws.work, 'packages', 'a', 'node_modules', 'left-pad', 'index.js'), 'utf8'), 'built')
       assert.ok(existsSync(join(ws.work, 'node_modules', '.bin', 'tool')))
       // A workspace link resolves to the worktree's own source, not the cache's copy.
       assert.equal(realpathSync(join(ws.work, 'packages', 'a', 'node_modules', '@s', 'b')), realpathSync(join(ws.work, 'packages', 'b')))
+      // A component beginning with dots is still inside the checkout when it is not exactly '..'.
+      const manifest = join(ws.work, '..local', 'package.json')
+      const changed = JSON.stringify({ name: '@s/local', description: name })
+      writeFileSync(manifest, changed)
+      assert.equal(readFileSync(join(ws.work, 'node_modules', '@s', 'local', 'package.json'), 'utf8'), changed)
+      assert.equal(readFileSync(join(ws.dependencies!, '..local', 'package.json'), 'utf8'), '{"name":"@s/local"}')
       assert.ok(lstatSync(join(ws.work, 'node_modules')).isDirectory() && !lstatSync(join(ws.work, 'node_modules')).isSymbolicLink())
       assert.ok(ws.dependencies?.startsWith(cache))
     }

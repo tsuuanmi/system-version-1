@@ -299,6 +299,8 @@ async function attempt(
         if (ws.checks) env.SYSTEM_CHECKS = ws.checks
         // pnpm puts its store on the project's device, and the hidden home is another one: keep it inside the attempt, the one place that is writable.
         if (account.sandbox) env.npm_config_store_dir = join(ws.root, '.pnpm-store')
+        // Staging and confinement can await. DSH rejects a pre-aborted spawn before creating a process handle.
+        if (ctx.signal.aborted) return {}
         const spawned = spawner.spawn({ argv, cwd: ws.work, env, signal: ctx.signal, graceMs, drainMs, pidFile: pidFile(attemptsDir, request.attemptId) })
         // Over budget is stopped through the lifecycle's abort, and fails with what was spent.
         const budget = account.attemptBudget

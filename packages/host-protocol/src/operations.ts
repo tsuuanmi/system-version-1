@@ -394,7 +394,7 @@ export function operations(services: Services) {
       authority: 'caller',
       result: anObject,
       summary:
-        'What happened to a Work, in order, from stored Artifacts and events: per Attempt its step, Account, model, start, duration, usage and parsed Attempt log (commands run, files read and written, final statement; or the log ID and size only when it has no such events), each verdict with failed `check-run` output tails, each `reopened` event, each effect, and the terminal outcome. Through MCP, results over 32 KiB are cut with a marker.',
+        'What happened to a Work, in order, from stored Artifacts and events: per Attempt its step, Account, requested and reported served models when recorded, start, duration, usage and parsed Attempt log (commands run, files read and written, final statement; or the log ID and size only when it has no such events), each verdict with failed `check-run` output tails, each `reopened` event, each effect, and the terminal outcome. Through MCP, results over 32 KiB are cut with a marker.',
       params: z.object({ workId }).strict(),
       handler(host, p) {
         const record = known(host, p.workId)

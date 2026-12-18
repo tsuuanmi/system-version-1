@@ -139,11 +139,13 @@ What it does step by step is the header of [bin/update.mjs](bin/update.mjs); the
 remote-tracking ref of the release branch of the repository's config (`--config <file>` or the Host's approved config), else its local ref; default `origin/main`, `main`;
 `--release <ref>`), updates it to the commit under check (`--commit <ref>`, else the working tree) and
 reverts. It passes when the update ends on the new commit with its `afterInstall` Verdict passed, the revert ends on the
-last release, the skill link is there, and the previous release's own `work show` reads the Work the new release's
+last release, and the previous release's own `work show` reads the Work the new release's
 `afterInstall` check wrote (a release that cannot read a record fails there, naming the Work). It also needs the new
 release to write a `commands` row with `defect.add` and a commandId before the revert (i-52) and, when the last release
 has `packages/work/src/tolerant.ts`, a Work carrying a key it does not know to make `update --to` refuse with `current`
-unchanged (i-51). Other options:
+unchanged (i-51). The temporary home's owned skill link is checked after revert. If both pins ship the skill,
+the update must land on a nonempty `SKILL.md` matching the new Git blob; the same byte check runs after revert
+whenever the previous release ships it. Other options:
 `--repository <dir>` (rehearse another repository, as the test of configured branch names does),
 `--add-check-key <name>` (a key the running release refuses), `--keep` (keep the scratch directory). With
 `--release-cache <dir>` the last release is built once per commit: a rehearsal that finds the entry copies the built tree

@@ -138,6 +138,23 @@ test('an npm job drafts npm test only, even beside a directory and an unreadable
   assert.deepEqual(plan.setup, ['setup, not a check: node/test/Install: npm ci'])
 })
 
+test('a reusable workflow call is reported at the job, without changing the draft of plain steps', async () => {
+  const plain = await bootstrapPlan(repository({ 'node.yml': NPM }), async () => undefined)
+  const caller =
+    NPM +
+    `  delegated:
+    uses: upstream/templates/.github/workflows/checks.yml@v1
+    with:
+      suite: unit
+`
+  const plan = await bootstrapPlan(repository({ 'node.yml': caller }), async () => undefined)
+  const notice = 'not translated: node/delegated: calls a reusable workflow (job-level uses)'
+  assert.deepEqual(plan.notTranslated, [notice])
+  assert.equal(plan.draft, plain.draft)
+  assert.deepEqual(plan.setup, plain.setup)
+  assert.ok(plan.text.includes(notice + '\n'), plan.text)
+})
+
 test('inherited settings are not lost when drafting checks, and job settings stay local', async () => {
   const plan = await bootstrapPlan(
     repository({

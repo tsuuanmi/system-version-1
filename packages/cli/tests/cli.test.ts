@@ -465,7 +465,9 @@ test('work trace prints the trace in order and --json prints the same as data; a
         stepId: 'implement',
         attemptId: 'a1',
         account: 'claude-code/1',
-        model: 'sonnet',
+        model: 'claude-sonnet-4',
+        requestedModel: 'sonnet',
+        servedModels: ['claude-sonnet-4'],
         startedAt: '2026-11-28T00:00:01.000Z',
         durationMs: 1200,
         status: 'succeeded',
@@ -478,7 +480,7 @@ test('work trace prints the trace in order and --json prints the same as data; a
         attemptId: 'v1',
         at: '2026-11-28T00:00:03.000Z',
         verdict: 'fail',
-        reason: 'unit failed',
+        reason: 'required checks did not pass',
         subject: 'sha256:sub1',
         failedChecks: [
           {
@@ -492,21 +494,59 @@ test('work trace prints the trace in order and --json prints the same as data; a
             stdoutTail: 'fail out',
             stderrTail: 'fail err',
           },
+          {
+            id: 'sha256:cr2',
+            name: 'web',
+            run: 'pnpm test:web',
+            commit: 'abc',
+            exitCode: 0,
+            signal: null,
+            timedOut: false,
+            leftovers: ['chrome pid 23', 'Xvfb pid 24'],
+            stdoutTail: '',
+            stderrTail: '',
+          },
         ],
       },
-      { kind: 'terminal', at: '2026-11-28T00:00:04.000Z', outcome: 'failed', reason: 'unit failed', results: {} },
+      { kind: 'terminal', at: '2026-11-28T00:00:04.000Z', outcome: 'failed', reason: 'required checks did not pass', results: {} },
     ],
   }
   const host = fakeHost({ 'work.trace': () => sampleTrace })
   const text = await system(['work', 'trace', 'work:t1'], host)
   assert.match(text.out, /attempt implement \(a1\)/)
+  assert.match(text.out, /account: claude-code\/1  requested model: sonnet  served models: claude-sonnet-4/)
   assert.match(text.out, /log: sha256:log1 \(42 bytes\)/)
   assert.doesNotMatch(text.out, /commands:|files read:|files written:|final:/)
   assert.match(text.out, /failed check: unit \(sha256:cr1\)/)
   assert.match(text.out, /fail err/)
+  assert.match(text.out, /failed check: web \(sha256:cr2\)  exit 0  cmd: pnpm test:web\n    left running: 2 processes\n/)
+  assert.equal(text.out.match(/left running:/g)?.length, 1)
   assert.match(text.out, /outcome: failed/)
   const json = await system(['work', 'trace', 'work:t1', '--json'], host)
   assert.deepEqual(JSON.parse(json.out), sampleTrace)
+})
+
+test('work trace never labels a requested or older Host model as served', async () => {
+  const requested = { model: 'gpt-5', requestedModel: 'gpt-5' }
+  const previousHost = { model: 'claude-sonnet-4' }
+  const data = {
+    id: 'work:models',
+    status: 'succeeded',
+    specId: 'sha256:spec',
+    timeline: [requested, previousHost].map((fields, index) => ({
+      ...fields,
+      kind: 'attempt',
+      stepId: 'implement',
+      attemptId: 'a' + index,
+      account: index === 0 ? 'codex/1' : 'claude-code/1',
+      status: 'succeeded',
+      startedAt: '2026-11-28T00:00:01.000Z',
+    })),
+  }
+  const traced = await system(['work', 'trace', 'work:models'], fakeHost({ 'work.trace': () => data }))
+  assert.match(traced.out, /account: codex\/1  requested model: gpt-5  status: succeeded/)
+  assert.match(traced.out, /account: claude-code\/1  model: claude-sonnet-4  status: succeeded/)
+  assert.doesNotMatch(traced.out, /served models:/)
 })
 
 test('work trace prints, under a citation verdict, the sources confirmed, not confirmed and unreadable and the ratio against the minimum', async () => {

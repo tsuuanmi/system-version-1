@@ -294,7 +294,8 @@ export async function reopen(core: Core, workId: string, options: RetryOptions):
   if (options.verifyAgain && !isVerifyStep(step)) throw new WorkError(`${step.id} is not a verify step; retry it with work.retry`)
   if (!isWorkerStep(step) && options.worker)
     throw new WorkError(`${step.id} is ${isVerifyStep(step) ? 'a verify' : 'an effect'} step; --worker names Workers only`)
-  if (!(step.dependsOn ?? []).every((d) => settled(record.state, d))) throw new WorkError(`step ${step.id} depends on steps that have not succeeded`)
+  const blockers = (step.dependsOn ?? []).filter((d) => !settled(record.state, d))
+  if (blockers.length) throw new WorkError(`cannot retry step ${step.id}; unsettled prerequisites: ${blockers.join(', ')}`)
   // A cancelled or failed attempt leaves its partial output; a step that succeeded (a Work held at publish or for an inconclusive verdict) leaves its change.
   const kept = record.state.steps[step.id]!
   const previous = kept.state === 'succeeded' && isWorkerStep(step) ? kept.outputs[step.outputs[0]!] : Object.values(kept.partial ?? {})[0]

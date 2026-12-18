@@ -22,7 +22,15 @@ export interface WebPrompt {
 export function webPrompt(ws: Workspace, request: WorkerRequest, attachMinChars: number): WebPrompt {
   const fenced = (text: string) => {
     let ticks = 3
-    while (text.includes('`'.repeat(ticks))) ticks += 1
+    // Each match can only extend the fence. Consume its whole run before moving the search cursor.
+    for (let from = 0; ; ) {
+      const start = text.indexOf('`'.repeat(ticks), from)
+      if (start === -1) break
+      let end = start + ticks
+      while (text[end] === '`') end += 1
+      ticks = end - start + 1
+      from = end + 1
+    }
     return `${'`'.repeat(ticks)}\n${text}\n${'`'.repeat(ticks)}`
   }
   const inline = (items: Workspace['listed'] | Workspace['context']) =>

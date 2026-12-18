@@ -412,6 +412,14 @@ test('a Pass report keeps multiline paths and literal pipes inside their Markdow
   assert.ok(lines.includes(String.raw`Repositories: /w/one\\\|two three`))
 })
 
+test('a Pass report directs the operator to inspect a held Work, not approve or deny it', () => {
+  const since = '2026-12-18T10:00:00Z'
+  const report = formatPassReport('2026-12-18', ['/w/A'], [], [], [{ item: 'a-1', id: 'work:held', repository: '/w/A', since }])
+  assert.match(report, /## Held Works/)
+  assert.match(report, /a-1.*work:held.*held since 2026-12-18T10:00:00Z.*system work show work:held/)
+  assert.doesNotMatch(report, /system (?:approve|deny)/)
+})
+
 test('a Pass records why a failed Work was not retried, with the submitted Work still listed', async (t) => {
   const repo = mkdtempSync(join(tmpdir(), 'sched-report-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))

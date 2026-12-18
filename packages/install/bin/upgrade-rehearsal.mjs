@@ -24,7 +24,7 @@
 //   tree (and the pnpm store it filled) and runs no `pnpm install` or `pnpm build` for it. Both installs use one pnpm store in the scratch directory.
 import { spawn, spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -60,6 +60,42 @@ const sh = (command, args, { cwd = repo, env = process.env, input } = {}) => {
 }
 const git = (...args) => sh('git', args)
 const gitIn = (cwd, env, ...args) => sh('git', args, { cwd, env })
+
+const ITEM_SKILL = '.agents/skills/item-line'
+
+function itemSkillBlob(commit) {
+  const entry = git('ls-tree', commit, '--', `${ITEM_SKILL}/SKILL.md`)
+  if (!entry) return undefined // A prior release need not ship this skill.
+  const [mode, type, blob] = entry.split(/\s+/, 4)
+  if ((mode !== '100644' && mode !== '100755') || type !== 'blob' || !blob)
+    throw new Failed(`release ${commit.slice(0, 12)} does not track a regular item-line SKILL.md`)
+  return blob
+}
+
+/** Only the rehearsal's temporary HOME; verify the owned link and the exact bytes of the active release. */
+function checkItemSkill(home, install, commit, blob) {
+  const skill = join(home, '.claude', 'skills', 'item-line')
+  const linked = (() => {
+    try {
+      return readlinkSync(skill)
+    } catch {
+      return undefined
+    }
+  })()
+  if (linked !== join(install, 'current', ITEM_SKILL)) throw new Failed(`the update did not link the skill item-line: ${skill} is ${linked ?? 'missing'}`)
+  if (!blob) return // Preserve the link check even if this pinned release has no skill to read.
+  const file = join(skill, 'SKILL.md')
+  try {
+    if (realpathSync(file) !== join(realpathSync(install), 'releases', commit, ITEM_SKILL, 'SKILL.md') || !statSync(file).isFile())
+      throw new Error('not a regular file in the expected release')
+    const bytes = readFileSync(file)
+    if (!bytes.toString('utf8').trim()) throw new Error('empty file')
+    if (sh('git', ['hash-object', '--stdin'], { input: bytes }) !== blob) throw new Error('content differs from the pinned Git blob')
+  } catch (error) {
+    throw new Failed(`item-line SKILL.md check failed on release ${commit.slice(0, 12)}: ${error.code ?? error.message}`)
+  }
+  log(`ok: item-line SKILL.md matches the pinned release ${commit.slice(0, 12)}`)
+}
 
 /** The repository's approved config: `--config <file>`, else the Host's (`system repo config show <repository> --approved`; `SYSTEM_BIN` names another `system`). */
 function loadConfig() {
@@ -161,6 +197,8 @@ async function rehearse(scratch) {
   const ref = await releaseRef(names)
   const old = git('rev-parse', ref)
   const next = rehearsalCommit(scratch, old)
+  const oldSkill = itemSkillBlob(old)
+  const nextSkill = itemSkillBlob(next)
   log(`the last release is ${ref} ${old.slice(0, 12)}; the commit under check, as rehearsed, ${next.slice(0, 12)}`)
   const origin = join(scratch, 'origin.git')
   const install = join(scratch, 'i')
@@ -313,6 +351,8 @@ console.log(done.items)
     if (existsSync(join(install, PENDING)))
       throw new Failed('the update kept the new release but its afterInstall Verdict did not pass (the Install record is still there)')
     log(`ok: current is ${next.slice(0, 12)} and its afterInstall checks passed`)
+    // The previous release ran the update. Only require the skill when both ends ship it.
+    if (oldSkill && nextSkill) checkItemSkill(env.HOME, install, next, nextSkill)
     // The Work the afterInstall check wrote: the update logs `...passed: <Work ID>` (its own format, update.mjs).
     const installWork = updated.output
       .split('\n')
@@ -403,17 +443,8 @@ console.log(first.defect)`,
     const hadChecks = Object.hasOwn(config, 'afterInstall')
     if (hadChecks && existsSync(join(install, PENDING)))
       throw new Failed('the revert switched to the previous release but its afterInstall Verdict did not pass (the Install record is still there)')
-    // The revert ran the new release's `system update`, which links the skill item-line through `current` (ADR-0029 decision 5).
-    const skill = join(env.HOME, '.claude', 'skills', 'item-line')
-    const linked = (() => {
-      try {
-        return readlinkSync(skill)
-      } catch {
-        return undefined
-      }
-    })()
-    if (linked !== join(install, 'current', '.agents', 'skills', 'item-line'))
-      throw new Failed(`the update did not link the skill item-line: ${skill} is ${linked ?? 'missing'}`)
+    // The new release ran the revert and must restore the link; the target supplies the expected bytes.
+    checkItemSkill(env.HOME, install, old, oldSkill)
     // The previous release's own CLI (`current` is back on it): it reads the Work the new release wrote.
     const shown = spawnSync(process.execPath, [cliNow(), 'work', 'show', installWork], { env, encoding: 'utf8', maxBuffer: 1 << 28 })
     const record = (() => {

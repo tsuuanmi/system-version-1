@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { z } from 'zod'
+import { Context } from '@deepseek-ai/cordis'
+import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
+import * as artifactsRow from '@system/artifacts'
 import type { WorkRecord } from '@system/work'
 import { fold } from '@system/work/contract'
 import { memoryArtifacts, memoryWorkTable } from '../../testing/support/memory.ts'
 import { checkStore, formatStoreReport } from '../src/store-check.ts'
+import * as doctorRow from '../src/index.ts'
 
 const operator = { type: 'operator', ref: 'tester' } as const
 const NOTE = { kind: 'note', schemaVersion: 1, content: z.object({ text: z.string() }).strict() }
@@ -159,16 +163,45 @@ test('a Work a newer release wrote is named by ID in `unreadable`, and the rest 
   assert.deepEqual([clean.ok, clean.unreadable], [true, []])
 })
 
-test('an Artifact a newer release wrote is named by ID in `unreadable`, and the rest is still walked', async () => {
-  const { artifacts } = memoryArtifacts(NOTE)
-  const report = await checkStore({
-    works: memoryWorkTable(),
-    artifacts,
-    newerArtifacts: [{ id: `sha256:${'a'.repeat(64)}`, kind: 'unreadable', details: 'does not read at envelope.kind' }],
+test('the store walk counts mixed-release hydrated Artifacts and reads only the available blobs', async (t) => {
+  const { artifacts, records, blobs } = memoryArtifacts()
+  const file = { kind: 'file', schemaVersion: 1, mediaType: 'text/plain', classification: 'public', producer: operator } as const
+  const frozen = await artifacts.putBytes({ ...file, data: Buffer.from('old') })
+  const unreadable = await artifacts.putBytes({ ...file, data: Buffer.from('not readable') })
+  const healthy = await artifacts.putBytes({ ...file, data: Buffer.from('good') })
+  const raw = {
+    ...Object.fromEntries(records.rows),
+    [frozen.id]: { ...records.rows.get(frozen.id)!, future: true },
+    [unreadable.id]: { ...records.rows.get(unreadable.id)!, envelope: { ...unreadable, kind: 7 } },
+  }
+  // Real DSH hydration and Artifacts row; the KV snapshot and attachment bytes are in memory.
+  const kv = {
+    open: async () => ({
+      loadAll: async () => ({ tables: { artifacts: raw }, global: null }),
+      close: async () => undefined,
+    }),
+  }
+  const read = t.mock.fn(async function* ({ attachmentId }: { attachmentId: string }) {
+    const data = blobs.objects.get(attachmentId)
+    assert.ok(data)
+    yield data
   })
-  assert.equal(report.ok, false)
-  assert.deepEqual(report.unreadable, [`sha256:${'a'.repeat(64)}`])
-  assert.ok(report.problems.some((p) => p.includes('sha256:aaaa') && p.includes('newer release')))
+  const root = new Context()
+  t.after(() => root.fiber.dispose())
+  root.provide('storageDomain', new DomainFacility({ storage: { backend: { get: () => ({ kv }) } } } as never, { backend: 'memory' }))
+  root.provide('attachments', { readFileStream: read } as never)
+  root.provide('work', { records: memoryWorkTable, newer: () => [] } as never)
+  await root.plugin(artifactsRow, {})
+  await root.plugin(doctorRow, {})
+
+  const report = await root.get('doctor')!.checkStore()
+  assert.deepEqual([report.ok, report.artifacts, report.blobs, report.bytes], [false, 3, 2, 7])
+  assert.deepEqual(report.unreadable, [frozen.id, unreadable.id])
+  assert.deepEqual(report.problems, [
+    `Artifact ${frozen.id}: written by a newer release (frozen: keys this release does not know: future)`,
+    `Artifact ${unreadable.id}: written by a newer release (unreadable: does not read at envelope.kind)`,
+  ])
+  assert.deepEqual(read.mock.calls.map((call) => call.arguments[0].attachmentId).sort(), [frozen.blob!.attachmentId, healthy.blob!.attachmentId].sort())
 })
 
 test('a Work naming an Artifact a newer release wrote is not told its Artifact is not stored', async () => {
