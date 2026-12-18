@@ -375,7 +375,7 @@ test('stored Pass pins Task and admission on a resumed Claim and retry; two Item
   assert.equal(code, 0)
 })
 
-test('a Pass notice separates interrupted following from failed Works', () => {
+test('a Pass notice separates interrupted following and non-merge successes from failed Works', () => {
   const results = ['detached', 'stopped', 'failed', 'held', 'skipped', 'merged'].map((outcome, i) => ({
     item: `i-${i}`,
     works: [`work:${i}`],
@@ -391,6 +391,11 @@ test('a Pass notice separates interrupted following from failed Works', () => {
   assert.equal(
     formatNotifyLine('2026-12-18', ['/w/System'], results.slice(2), undefined, undefined),
     '2026-12-18 System: merged 1, held 1, failed 1, skipped 1, report none',
+  )
+  const completedReport = { item: 'i-6', works: ['work:6'], outcome: 'succeeded', account: null, tokens: 0, cost: null }
+  assert.equal(
+    formatNotifyLine('2026-12-18', ['/w/System'], [...results, completedReport], 'sha256:report', undefined),
+    '2026-12-18 System: merged 1, held 1, failed 1, skipped 1, interrupted 2, succeeded without merge 1, report sha256:report',
   )
 })
 

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { InMemoryTransport, type JSONRPCMessage, UriTemplate } from '@modelcontextprotocol/server'
+import { NotRunning } from '@system/host-protocol'
 import { createMcpServer } from '../src/mcp.ts'
 
-async function request(t: TestContext, method: string, params: Record<string, unknown>, open: Parameters<typeof createMcpServer>[1]) {
+async function sessionRequest(t: TestContext, open: Parameters<typeof createMcpServer>[1]) {
   const session = createMcpServer('/nonexistent', open)
   const [peer, server] = InMemoryTransport.createLinkedPair()
   await session.server.connect(server)
@@ -11,17 +12,29 @@ async function request(t: TestContext, method: string, params: Record<string, un
     await peer.close()
     await session.close()
   })
-  const reply = new Promise<JSONRPCMessage>((resolve) => {
-    peer.onmessage = resolve
-  })
+  let requestId = 0
+  const pending = new Map<number, (message: JSONRPCMessage) => void>()
+  peer.onmessage = (message) => {
+    if (!('id' in message) || typeof message.id !== 'number') return
+    pending.get(message.id)?.(message)
+    pending.delete(message.id)
+  }
   await peer.start()
   const _meta = {
     'io.modelcontextprotocol/protocolVersion': '2026-07-28',
     'io.modelcontextprotocol/clientInfo': { name: 'stub', version: '0' },
     'io.modelcontextprotocol/clientCapabilities': {},
   }
-  await peer.send({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta } })
-  return reply
+  return async (method: string, params: Record<string, unknown>) => {
+    const id = ++requestId
+    const reply = new Promise<JSONRPCMessage>((resolve) => pending.set(id, resolve))
+    await peer.send({ jsonrpc: '2.0', id, method, params: { ...params, _meta } })
+    return reply
+  }
+}
+
+async function request(t: TestContext, method: string, params: Record<string, unknown>, open: Parameters<typeof createMcpServer>[1]) {
+  return (await sessionRequest(t, open))(method, params)
 }
 
 test('resources/read round-trips SDK template variables exactly once and echoes the requested URI', async (t) => {
@@ -157,6 +170,45 @@ test('work.events stops at an oversized next event without advancing beyond it',
   const message = (reply.result.content as { text: string }[])[0]!.text
   assert.match(message, /event 1.*system work show/)
   assert.ok(!message.includes('event detail'))
+})
+
+test('a late failure on an old Work read reuses the replacement MCP Host connection', async (t) => {
+  const workId = 'work:example'
+  const started = Promise.withResolvers<void>()
+  const old = Promise.withResolvers<never>()
+  let opened = 0
+  const request = await sessionRequest(t, async () => {
+    const connection = ++opened
+    return {
+      async call(method, params) {
+        assert.equal(method, 'work.events')
+        const { after } = params as { after: number }
+        assert.deepEqual(params, { workId, after })
+        if (connection === 1 && after === 0) {
+          started.resolve()
+          return old.promise
+        }
+        if (connection === 1) throw new NotRunning('the old Host closed the connection')
+        return { events: [{ seq: after + 1 }], status: 'running' }
+      },
+      close() {},
+    }
+  })
+  const read = async (after: number) => {
+    const reply = await request('tools/call', { name: 'work.events', arguments: { workId, after, page: true } })
+    assert.ok('result' in reply)
+    assert.equal(reply.result.isError, undefined)
+    assert.deepEqual(reply.result.structuredContent, { events: [{ seq: after + 1 }], status: 'running', hasMore: false })
+  }
+  const late = read(0)
+  await started.promise
+  try {
+    await read(1)
+  } finally {
+    old.reject(new NotRunning('the old Host closed the connection'))
+    await late
+  }
+  assert.equal(opened, 2, 'the late reply must not evict an unrelated healthy replacement')
 })
 
 async function verifyAgain(t: TestContext, record: { id: string; state: object; events: object[] }) {

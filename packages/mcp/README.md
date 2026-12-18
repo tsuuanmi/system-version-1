@@ -164,7 +164,8 @@ A session outlives `system update`:
 - **A call survives a Host restart.** A call that finds the connection closed reconnects once with the version handshake
   and is sent again only when its repeat is idempotent: a read, an `idempotent` write, or a `once` write with its `commandId` (made here when the
   caller gave none, so the Host answers a repeat from its receipt). Any other write (for example `item.claim`, `task.new`,
-  `milestone.merge`) reports the error and the next call reconnects.
+  `milestone.merge`) reports the error and the next call reconnects. A late failure from a previous connection
+  does not discard its replacement.
 - **Older code recovers.** When the Host refuses this process's code, `openCurrent` in
   [`@system/host-protocol/client`](../host-protocol/src/client.ts) says hello again with the client of the code under
   `$SYSTEM_CODE` (the install's `current` link, imported by its real path resolved on every call, since Node pins a

@@ -168,7 +168,9 @@ Artifact and prints its ID on stdout. Read it with `system artifact cat <id>`.
 
 A pass exits non-zero when the Host does not answer, a repository's status cannot be read, no free Account is
 available, an Item it took ended failed, or following a Work was interrupted. The notifier reports detaching or stopping
-a follow as `interrupted`, not as a failed Work; follow the Work ID to learn its outcome. On the `--schedule` path, the pass asks the Host for up to 5 minutes before
+a follow as `interrupted`, not as a failed Work; follow the Work ID to learn its outcome. A Work with a recorded success
+but no merge is counted as `succeeded without merge`; this does not imply the Item is done or the Pass exited zero.
+On the `--schedule` path, the pass asks the Host for up to 5 minutes before
 giving up (a Host that answers "upgrading" is alive: the 5 minutes start again), and every failure
 (the Host does not answer, the Schedule file does not parse, or an uncaught error) sends
 one notifier line with the cause and exits 1. A pass that finds an earlier pass still running is not a failure (exits 0)

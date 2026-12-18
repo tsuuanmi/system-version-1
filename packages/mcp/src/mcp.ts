@@ -571,16 +571,23 @@ export function createMcpServer(
     toolsChanged()
   }
   let session: Promise<Client> | undefined
-  const link = () =>
-    (session ??= open(who, newCode).catch((error) => {
-      session = undefined
+  // A late failure of an old request must not evict the session another request opened in its place.
+  const forget = (connected: Promise<Client> | undefined) => {
+    if (connected !== undefined && session === connected) session = undefined
+  }
+  const link = () => {
+    if (session) return session
+    const connected = open(who, newCode).catch((error) => {
+      forget(connected)
       // A refused hello is not a refusal of the Work lookup: no operation was sent.
       if (answeredRefusal(error)) throw new Error(error.message, { cause: error })
       throw error
-    }))
+    })
+    return (session = connected)
+  }
   /** A failure as the message the client reads; a lost connection is opened again by the next call. */
-  const failed = (error: unknown): Error => {
-    if (!(error instanceof RpcError)) session = undefined
+  const failed = (error: unknown, connected?: Promise<Client>): Error => {
+    if (!(error instanceof RpcError)) forget(connected)
     const failure = explain(error, home)
     if (!(failure instanceof Error)) return new Error(String(failure))
     // A lost connection says why (the Host stopped or was restarted), so a session can tell it from a Host that never ran.
@@ -772,24 +779,27 @@ export function createMcpServer(
     const dated = DATED.has(method) && !('date' in given) ? { ...given, date: new Date().toISOString() } : given
     const params = withCommandId(row, dated, 'mcp-')
     const again = repeatable(row, params)
+    let connected: Promise<Client> | undefined
     let client: Client
     try {
-      client = await link()
+      connected = link()
+      client = await connected
     } catch (error) {
-      throw failed(error)
+      throw failed(error, connected)
     }
     try {
       return await client.call(method, params, undefined, signal)
     } catch (error) {
       if (signal?.aborted) throw error
-      if (!lost(error) || !again) throw failed(error)
-      session = undefined
+      if (!lost(error) || !again) throw failed(error, connected)
+      forget(connected)
     }
     try {
-      return await (await link()).call(method, params, undefined, signal)
+      connected = link()
+      return await (await connected).call(method, params, undefined, signal)
     } catch (error) {
       if (signal?.aborted) throw error
-      throw failed(error)
+      throw failed(error, connected)
     }
   }
   /** Tasks need the original event times, before shownResult trims long Work records. */
