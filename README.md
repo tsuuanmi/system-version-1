@@ -61,6 +61,19 @@ qualification of new Workers. The [draft Vision](docs/requirements/vision.md#sta
 records the product ambition. No additional UI, scheduler, orchestration
 engine, background research mission or package is authorized by this principle.
 
+**Two primary products, one control plane:** Software Development
+(delivering verified software) and Scientific Research (delivering
+traceable, appropriately validated findings). Both use Work, Attempt,
+Artifact and Verifier; each defines its own evidence and acceptance.
+Neither is a minor variant of the other.
+
+**Always ready to evolve:** new models, tools, methods and runtimes
+should be easy to evaluate, opt into, replace or retire through stable
+contracts, versioned inputs, real-Host tests and rollback. "Ready" is
+not auto-installation or switching unverified workers mid-Work. Preserve
+the operator's authority and recorded evidence when implementations
+change; see the [replaceability contract](docs/architecture/reuse-first-architecture.md#evolution-without-lock-in-a-replaceability-contract).
+
 ## Four product goals
 
 1. **Work from anywhere.** Use an existing MCP client to submit, resume
