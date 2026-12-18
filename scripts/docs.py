@@ -21,7 +21,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
@@ -33,10 +33,10 @@ FIELDS = {"id", "type", "status", "date", "created", "summary", "owners",
           "reviewed", "implementation", "family", "family-labels", "unverified",
           *RELATIONS}
 DATE_FIELDS = {"date", "created", "reviewed"}
-SCALAR_FIELDS = {"type", "status", "id", "summary", *DATE_FIELDS}
+SCALAR_FIELDS = {"type", "status", "id", "summary", "archive-url", *DATE_FIELDS}
 TARGET_KINDS = {"implements": "requirement", "decided-by": "decision", "evidence": "research"}
 PROFILE_FIELDS = {"level", "areas", "id-prefixes", "source-roots",
-                  "forbidden-names", "ledger", "reachability-depth",
+                  "forbidden-names", "ledger", "archive-url", "reachability-depth",
                   "review-days", "max-lines", "reviewed", *RELATIONS}
 STATUSES = {
     "proposal": {"draft", "proposed", "accepted", "rejected", "implementing",
@@ -322,18 +322,24 @@ class Graph:
                 self.errors.append(
                     f"DOC-GRF-001 docs/{doc.rel}: no typed edge in front matter ({', '.join(RELATIONS)})")
 
+    def ledger_rows(self) -> list[list[str]]:
+        ledger = first(self.profile, "ledger")
+        path = DOCS / ledger
+        if not path.is_file():
+            return []
+        rows = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.lstrip().startswith("|"):
+                continue
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if cells[0] not in ("id", "") and not set(cells[0]) <= {"-", ":"}:
+                rows.append(cells)
+        return rows
+
     def check_ledger_ids(self) -> None:
         """An ID in the first column of a ledger row is retired: no live document may still carry it."""
         ledger = first(self.profile, "ledger")
-        if not ledger:
-            return
-        path = ROOT / "docs" / ledger
-        if not path.is_file():
-            return
-        for line in path.read_text(encoding="utf-8").splitlines():
-            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-            if not line.lstrip().startswith("|") or not cells or cells[0] in ("id", "") or set(cells[0]) <= {"-", ":"}:
-                continue
+        for cells in self.ledger_rows():
             live = self.by_id.get(cells[0])
             if live and live.rel != ledger:
                 self.errors.append(f"DOC-RET-002 docs/{ledger}: {cells[0]} is also a live document docs/{live.rel}")
@@ -358,7 +364,31 @@ class Graph:
             if doc.rel not in visited:
                 self.errors.append(f"DOC-GRF-002 docs/{doc.rel}: unreachable from docs/README.md")
 
+    def generate_archive(self, kind: str) -> str:
+        prefix = self.prefixes.get(kind)
+        if not prefix:
+            raise ValueError(f"unknown archive type: {kind}")
+        base = first(self.profile, "archive-url")
+        if base and not re.fullmatch(r"https://[^\s()]+", base):
+            raise ValueError("archive-url must be an HTTPS blob URL prefix")
+        rows = []
+        for cells in sorted(self.ledger_rows(), key=lambda row: row[0]):
+            if len(cells) != 6 or not re.fullmatch(re.escape(prefix) + r"-\d{4}", cells[0]):
+                continue
+            doc_id, title, _, _, _, original = cells
+            link = MARKDOWN_LINK.fullmatch(original)
+            locator = re.fullmatch(r"`([0-9a-f]{7,40}):([^`]+)`", original)
+            if link:
+                original = f"[Git file]({link.group(1)})"
+            elif base and locator:
+                commit, path = locator.groups()
+                original = f"[Git file]({base.rstrip('/')}/{commit}/{quote(path, safe='/')})"
+            rows.append(f"- **{doc_id}** — {title} · {original}\n")
+        return "".join(rows)
+
     def generate(self, doc: Document, name: str) -> str:
+        if name.startswith("archive:"):
+            return self.generate_archive(name[len("archive:"):])
         if not name.startswith("index:"):
             raise ValueError(f"unsupported generated block: {name}")
         kind = name[len("index:"):]

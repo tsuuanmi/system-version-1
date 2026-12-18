@@ -58,7 +58,7 @@ Supported keys: type, status, id, date, created, summary, owners, reviewed,
 implements, decided-by, covers, verified-by, supersedes, evidence, family,
 related, implementation, unverified, family-labels. The repository profile adds
 level, areas, id-prefixes, source-roots, forbidden-names, ledger,
-reachability-depth, review-days, max-lines.
+reachability-depth, review-days, max-lines and optional archive-url.
 
 | Type | Valid status |
 |---|---|

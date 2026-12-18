@@ -1,8 +1,8 @@
 # Research
 
 Research records evidence and alternatives, not requirements or shipped behavior.
-Use [ADRs](../decisions/README.md) for decisions and the
-[retirement ledger](../governance/retired.md) for moved or superseded studies.
+Use [ADRs](../decisions/README.md) for decisions and
+the [retired research list](#retired-research) for moved or superseded studies.
 
 - **Adopt a mechanism:** [Catalog](RES-0025-agent-orchestration-landscape-20261203.md),
   [package map](RES-0026-orchestration-package-integration-map.md),
@@ -42,3 +42,38 @@ Use [ADRs](../decisions/README.md) for decisions and the
 - [RES-0066 — Agent operator attention, feedback and recovery: what System can learn without another control plane](RES-0066-agent-operator-attention-and-feedback.md) — active — Source-anchored comparison of Orca, T3 Code and six peers against System's current Work, MCP, notification, recovery and verification seams; tests and measured gates for attention and feedback without another daemon.
 - [RES-0067 — What System can take from T3 Code without replacing packages](RES-0067-t3-code-portability-map.md) — active — Pinned T3 Code source-to-package portability map for current System; actionable small adaptations, conditional ports, explicit ownership boundaries, and parity tests without an adapter, dependency, or workflow change.
 <!-- docs:end index:research -->
+
+## Retired research
+
+Status and successors: [retirement ledger](../governance/retired.md).
+
+<details>
+<summary>Open retired research</summary>
+
+<!-- docs:begin archive:research -->
+- **RES-0001** — Audit baseline from a reference harness · [Git file](https://github.com/tsuuanmi/System/blob/f752e79/docs/research/RES-0001-audit-baseline.md)
+- **RES-0002** — MVP selection assessment · [Git file](https://github.com/tsuuanmi/System/blob/f752e79/docs/research/RES-0002-mvp-assessment.md)
+- **RES-0003** — DSH-hosted control plane: evidence and experiments · [Git file](https://github.com/tsuuanmi/System/blob/073df4000ee01dbed744f85b5b65ce504ebcf236/docs/research/RES-0003-dsh-control-plane-evaluation.md)
+- **RES-0004** — Reference audit: workflows, artifacts, verification and plugins · [Git file](https://github.com/tsuuanmi/System/blob/f752e79/docs/research/RES-0004-reference-workflow-artifact-audit.md)
+- **RES-0005** — MVP-0 plugin and component reuse audit · [Git file](https://github.com/tsuuanmi/System/blob/f752e79/docs/research/RES-0005-plugin-reuse-audit.md)
+- **RES-0006** — Brainstorm-first feasibility: three Worker executions, two existing runtimes · [Git file](https://github.com/tsuuanmi/System/blob/f752e79/docs/research/RES-0006-brainstorm-workflow-feasibility.md)
+- **RES-0007** — PR #2 source review: Brainstorm, concurrency and next evaluation · [Git file](https://github.com/tsuuanmi/System/blob/f752e79/docs/research/RES-0007-brainstorm-and-concurrency-review.md)
+- **RES-0008** — Brainstorm evaluation (B3): five briefs, three arms · [Git file](https://github.com/tsuuanmi/System/blob/97a1adb2756e31eed15434fb9916b83dd2fa7255/docs/research/RES-0008-brainstorm-evaluation.md)
+- **RES-0009** — Web driver inspection (WW step 2, first part) · [Git file](https://github.com/tsuuanmi/System/blob/073df4000ee01dbed744f85b5b65ce504ebcf236/docs/research/RES-0009-web-driver-inspection.md)
+- **RES-0012** — Reuse-first research of 2026-11-14 · [Git file](https://github.com/tsuuanmi/System/blob/073df4000ee01dbed744f85b5b65ce504ebcf236/docs/research/RES-0012-reuse-first-research-2026-11-14.md)
+- **RES-0014** — What kind of system System should be · [Git file](https://github.com/tsuuanmi/System/blob/073df4000ee01dbed744f85b5b65ce504ebcf236/docs/research/RES-0014-what-system-should-be.md)
+- **RES-0016** — What System can take from Orca, round 2 · [Git file](https://github.com/tsuuanmi/System/blob/eac186623f86bc0f2382a80018911ec24f9f8ccf/docs/research/RES-0016-orca-study-round-2.md)
+- **RES-0018** — Review, verification and source control at Anthropic, against System · [Git file](https://github.com/tsuuanmi/System/blob/2c4e0fe12942224599e0f4fc4b60aaf4d589bd8b/docs/research/RES-0018-anthropic-review-verification-source-control.md)
+- **RES-0019** — Model review replay (rev-1) · [Git file](https://github.com/tsuuanmi/System/blob/2c4e0fe12942224599e0f4fc4b60aaf4d589bd8b/docs/research/RES-0019-model-review-replay.md)
+- **RES-0020** — Review eval set (evalset-1) · [Git file](https://github.com/tsuuanmi/System/blob/2c4e0fe12942224599e0f4fc4b60aaf4d589bd8b/docs/research/RES-0020-review-eval-set.md)
+- **RES-0030** — Orchestration Atlas maintenance screen · [Git file](https://github.com/tsuuanmi/System/blob/c6276472250943b02559ebc272e10f0f01c4a3fd/docs/research/RES-0030-active-orchestrator-maintenance-screen.md)
+- **RES-0031** — Verification first: define Done before executing · [Git file](https://github.com/tsuuanmi/System/blob/2c4e0fe12942224599e0f4fc4b60aaf4d589bd8b/docs/research/RES-0031-definition-of-done-evidence-assurance.md)
+- **RES-0034** — Verification audit: what a pass proves today · [Git file](https://github.com/tsuuanmi/System/blob/2c4e0fe12942224599e0f4fc4b60aaf4d589bd8b/docs/research/RES-0034-verification-production-readiness-audit.md)
+- **RES-0035** — Verification evaluation: Software Development and Scientific Research · [Git file](https://github.com/tsuuanmi/System/blob/2c4e0fe12942224599e0f4fc4b60aaf4d589bd8b/docs/research/RES-0035-verification-evaluation-protocol.md)
+- **RES-0045** — MCP 2026 source-anchored compatibility audit and migration design · [Git file](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/RES-0045-mcp-2026-source-audit.md)
+- **RES-0046** — What System can take from Orca, round 4: an upgrade plan · [Git file](https://github.com/tsuuanmi/System/blob/eac186623f86bc0f2382a80018911ec24f9f8ccf/docs/research/RES-0046-orca-study-round-4.md)
+- **RES-0050** — Research agents, citation checks and provenance standards: what System's research path can take · [Git file](https://github.com/tsuuanmi/System/blob/2c4e0fe12942224599e0f4fc4b60aaf4d589bd8b/docs/research/RES-0050-research-agents-citation-and-provenance.md)
+- **RES-0051** — Verification, evidence and CI standards System could reuse (research, 2026-12-12) · [Git file](https://github.com/tsuuanmi/System/blob/2c4e0fe12942224599e0f4fc4b60aaf4d589bd8b/docs/research/RES-0051-verification-and-ci-standards.md)
+<!-- docs:end archive:research -->
+
+</details>

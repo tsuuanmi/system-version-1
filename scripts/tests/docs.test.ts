@@ -352,3 +352,52 @@ describe('docs.py check: typed edges', () => {
     assert.equal(run.status, 0, run.stderr)
   })
 })
+
+test('docs.py sync lists retired files by kind with Git permalinks and detects drift', () => {
+  const root = mkdtempSync(join(tmpdir(), 'docs-retired-'))
+  const run = (...args: string[]) => spawnSync('python3', ['scripts/docs.py', 'sync', ...args], { cwd: root, encoding: 'utf8' })
+  try {
+    mkdirSync(join(root, 'scripts'))
+    mkdirSync(join(root, 'docs/governance'), { recursive: true })
+    cpSync('scripts/docs.py', join(root, 'scripts/docs.py'))
+    writeFileSync(
+      join(root, 'docs/governance/documentation.md'),
+      [
+        '---',
+        'areas: [governance=governance]',
+        'id-prefixes: [decision=ADR, research=RES]',
+        'ledger: governance/retired.md',
+        'archive-url: https://example.org/project/blob/',
+        '---',
+        '',
+        '# Profile',
+        '',
+      ].join('\n'),
+    )
+    writeFileSync(
+      join(root, 'docs/governance/retired.md'),
+      [
+        '| id | title | outcome | superseded-by | retired | full-text |',
+        '|---|---|---|---|---|---|',
+        '| ADR-0002 | An old decision | superseded | ADR-0010 | 2026-12-18 | `abc1234:docs/decisions/old.md` |',
+        '| ADR-0004 | Linked original | superseded | ADR-0010 | 2026-12-18 | [pinned original](https://example.org/project/blob/def1234/docs/decisions/linked.md) |',
+        '| RES-0003 | A study | concluded | RES-0010 | 2026-12-18 | `def1234:docs/research/old.md` |',
+        '| runbook | Old runbook | retired | operations | 2026-12-18 | `abc1234:docs/runbook.md` |',
+        '',
+      ].join('\n'),
+    )
+    const router = join(root, 'docs/README.md')
+    writeFileSync(router, '# Archive\n\n<!-- docs:begin archive:decision -->\n<!-- docs:end archive:decision -->\n')
+    assert.equal(run('--check').status, 1)
+    const synced = run()
+    assert.equal(synced.status, 0, synced.stderr)
+    const text = readFileSync(router, 'utf8')
+    assert.match(text, /\*\*ADR-0002\*\* — An old decision/)
+    assert.match(text, /https:\/\/example\.org\/project\/blob\/abc1234\/docs\/decisions\/old\.md/)
+    assert.match(text, /\[Git file\]\(https:\/\/example\.org\/project\/blob\/def1234\/docs\/decisions\/linked\.md\)/)
+    assert.doesNotMatch(text, /RES-0003|runbook/)
+    assert.equal(run('--check').status, 0)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

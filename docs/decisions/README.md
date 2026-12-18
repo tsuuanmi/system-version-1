@@ -5,7 +5,7 @@ Start with [requirements](../requirements/README.md) for intent or
 [architecture](../architecture/README.md) for the current design.
 
 For a partially superseded ADR, follow its amendment table; unlisted decisions
-still stand. For retired ADRs, use the [ledger](../governance/retired.md).
+still stand. See [retired ADRs](#retired-adrs) for original Git files.
 
 <!-- docs:begin index:decision -->
 - [ADR-0001 — Control plane on DSH/Cordis](ADR-0001-control-plane-on-dsh.md) — accepted — Select System as a durable work control plane, DSH/Cordis as host and configurable plugin foundation, and two workflow-agnostic MVP proofs.
@@ -59,3 +59,18 @@ still stand. For retired ADRs, use the [ledger](../governance/retired.md).
 - [ADR-0052 — A repository needs no `.system` directory](ADR-0052-a-repository-needs-no-system-directory.md) — accepted — A repository System works on needs no `.system/` directory: its checks, gate paths and branch settings move into the Host's store as one versioned `repo-config@1` Artifact per repository (one row names the current version, as ADR-0049 keeps Items); admission pins the checks from that Artifact instead of a file at the base commit; a change of the checks is an operator command with an operator Approval, not a gated commit; the Worker reads its pinned checks from its Task; the move takes two releases and the repository files are imported once, then ignored.
 - [ADR-0054 — MCP can page complete Work events](ADR-0054-mcp-can-page-complete-work-events.md) — proposed — Add opt-in complete-event pages to the existing MCP work.events presentation, while leaving the Host query and unpaged callers unchanged.
 <!-- docs:end index:decision -->
+
+## Retired ADRs
+
+Status and successors: [retirement ledger](../governance/retired.md).
+
+<details>
+<summary>Open retired ADRs</summary>
+
+<!-- docs:begin archive:decision -->
+- **ADR-0009** — Goals and Orchestrators · [Git file](https://github.com/tsuuanmi/System/blob/97a1adb2756e31eed15434fb9916b83dd2fa7255/docs/decisions/ADR-0009-goals-and-orchestrators.md)
+- **ADR-0010** — The core budget, measured from OC · [Git file](https://github.com/tsuuanmi/System/blob/4f6cb243f59581379e1e3babd8cd38708531dd81/docs/decisions/ADR-0010-core-budget-rebaselined.md)
+- **ADR-0022** — Package split proposal for `@system/app` · [Git file](https://github.com/tsuuanmi/System/blob/c6276472250943b02559ebc272e10f0f01c4a3fd/docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md)
+<!-- docs:end archive:decision -->
+
+</details>

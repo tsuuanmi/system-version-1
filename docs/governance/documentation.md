@@ -5,6 +5,7 @@ id-prefixes: [proposal=PROP, research=RES, decision=ADR]
 source-roots: [packages]
 forbidden-names: [archive, archives, deprecated, history, legacy, old, temp, temporary]
 ledger: governance/retired.md
+archive-url: https://github.com/tsuuanmi/System/blob/
 reachability-depth: 3
 review-days: 365
 max-lines: 500
@@ -129,3 +130,10 @@ Before removing an eligible document, rewrite inbound links, record its
 successor, disposition and last live commit/path in the [ledger](retired.md),
 and follow the [retirement procedure](documentation-architecture.md#6-retention-lifecycle-and-evidence).
 Never reuse its ID.
+
+Run `docs.py sync` to refresh the retired lists in
+[Decisions](../decisions/README.md#retired-adrs),
+[Research](../research/README.md#retired-research), and the
+[docs router](../README.md#retired-proposals). These are views of the ledger,
+not second records. The optional `archive-url` turns its older
+`commit:path` entries into Git links. Use full commit SHAs for new rows.
