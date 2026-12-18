@@ -1075,6 +1075,16 @@ test('idle: a claimed Item with no Work, or a Work that neither runs nor waits, 
   await controller.run(work.id)
 })
 
+test('idle: parallel Works become idle at the latest event instant across time zones', () => {
+  const ref = { id: 'df-3', repository: '/project' }
+  const first = workRecord('work:first', { item: ref, at: '2026-11-28T00:00:00Z' }).at('2026-11-28T02:00:00Z').dispatch('task').build()
+  const second = workRecord('work:second', { item: ref, at: '2026-11-28T01:00:00Z', forced: true }).build()
+  second.events[0]!.at = '2026-11-28T08:00:00+07:00' // 01:00 UTC, before the first Work's dispatch
+  const [state] = itemStates({ items: ITEMS }, ref.repository, [second, first], () => [], { item: ref.id })
+  assert.equal(state?.idleSince, '2026-11-28T02:00:00.000Z')
+  assert.ok(state?.line.endsWith('; idle since 2026-11-28T02:00:00.000Z'))
+})
+
 test('idle: a held Work awaits a human and is not reported idle', async () => {
   const dir = await repository()
   const { controller, task, admit } = setup()

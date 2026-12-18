@@ -217,6 +217,11 @@ export async function captureTree(repository: string, worktree: string, base: st
 /** The exit status of a failed git call, whatever its message says. */
 const code = (e: unknown) => (e instanceof GitError ? e.exitCode : undefined)
 
+// A gitlink names a commit that can be absent from this repository. On a failed type lookup,
+// only the exact tree entry can distinguish that case from an unreadable blob.
+const entryArgs = (rev: string, path: string) => ['--literal-pathspecs', 'ls-tree', '--full-tree', '-z', '--end-of-options', rev, '--', path]
+const gitlink = (oid: string, path: string) => `160000 commit ${oid}\t${path}\0`
+
 /**
  * The content of `path` at `rev`, or undefined when that path (or rev) does not exist. Absent is told by git's own status:
  * `rev-parse --verify --quiet <rev>:<path>` exits 1 for a missing path or rev and 128 for a real failure (not a repository,
@@ -226,7 +231,13 @@ export async function readAt(repo: string, rev: string, path: string): Promise<s
   if (rev === '') return undefined // :path would read the mutable index instead of a revision.
   const oid = await verify(repo, `${rev}:${path}`)
   if (oid === undefined) return undefined
-  return (await git(repo, ['cat-file', '-t', oid])).trim() === 'blob' ? git(repo, ['cat-file', 'blob', oid]) : undefined
+  try {
+    if ((await git(repo, ['cat-file', '-t', oid])).trim() !== 'blob') return undefined
+  } catch (error) {
+    if (code(error) === 128 && (await git(repo, entryArgs(rev, path))) === gitlink(oid, path)) return undefined
+    throw error
+  }
+  return git(repo, ['cat-file', 'blob', oid])
 }
 
 /**
@@ -278,7 +289,13 @@ export function readAtSync(repo: string, rev: string, path: string): string | un
   if (rev === '') return undefined
   const oid = verifySync(repo, `${rev}:${path}`)
   if (oid === undefined) return undefined
-  return gitSync(repo, ['cat-file', '-t', oid]).trim() === 'blob' ? gitSync(repo, ['cat-file', 'blob', oid]) : undefined
+  try {
+    if (gitSync(repo, ['cat-file', '-t', oid]).trim() !== 'blob') return undefined
+  } catch (error) {
+    if (code(error) === 128 && gitSync(repo, entryArgs(rev, path)) === gitlink(oid, path)) return undefined
+    throw error
+  }
+  return gitSync(repo, ['cat-file', 'blob', oid])
 }
 
 /** Every file of the tree at `rev` (`ls-tree -r -z --full-tree`, a format git specifies): mode, type (`blob`, or `commit` for a submodule), object id and path. */

@@ -327,6 +327,23 @@ test('readAt tells an absent path or rev from a failure', async () => {
   }
 })
 
+test('a submodule is not a file even when its commit exists only in another repository', async (t) => {
+  const parent = makeRepo({ files: { 'a.txt': 'one' } })
+  t.after(() => parent.cleanup())
+  const other = makeRepo({ files: { 'b.txt': 'two' } })
+  t.after(() => other.cleanup())
+  parent.git('update-index', '--add', '--cacheinfo', '160000', other.git('rev-parse', 'HEAD'), 'vendor')
+  parent.git('commit', '-qm', 'pin vendor')
+  assert.deepEqual(await readManyAt(parent.dir, 'HEAD', ['vendor', 'a.txt']), [undefined, 'one'])
+  assert.equal(await readAt(parent.dir, 'HEAD', 'vendor'), undefined)
+  assert.equal(readAtSync(parent.dir, 'HEAD', 'vendor'), undefined)
+  // Missing file data is still an error; a type lookup failure alone is not proof of a submodule.
+  const input = `100644 blob ${other.git('rev-parse', 'HEAD:b.txt')}\tmissing.txt\n`
+  const tree = (await git(parent.dir, ['mktree', '--missing'], {}, { input })).trim()
+  await assert.rejects(readAt(parent.dir, tree, 'missing.txt'), GitError)
+  assert.throws(() => readAtSync(parent.dir, tree, 'missing.txt'), GitError)
+})
+
 test('reading many paths at a revision takes one git process and tells text, a missing path, a directory and a missing revision apart', async () => {
   const { dir } = repo()
   const outside = mkdtempSync(join(tmpdir(), 'system-notrepo-'))

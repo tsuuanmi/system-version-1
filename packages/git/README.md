@@ -56,7 +56,8 @@ Reads that tell "absent" from a failure by git's own exit status, never by messa
 
 - `readAt(repo, rev, path)` is the file's content, or `undefined` when the path or rev does not exist
   (`rev-parse --verify --quiet rev:path` exits 1, a real failure 128). An empty revision counts as missing,
-  never as a request to read the staging area;
+  never as a request to read the staging area. Directories and submodules are not files and return
+  `undefined`, even when a submodule commit is absent locally;
 - `readManyAt(repo, rev, paths)` is `readAt` for many paths with one process (`cat-file --batch`), one result per path;
   paths containing LF or ending in CR use individual reads to preserve the exact filename. As with `readAt`,
   an embedded NUL in a revision or path rejects the read instead of selecting a shorter name;

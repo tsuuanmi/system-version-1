@@ -256,6 +256,19 @@ test('bytes are stored before their record; a crash between them is repaired by 
   assert.equal(stored.blob?.bytes, 5)
 })
 
+test('a wrong saved byte count cannot strand an unreadable record or prevent a correct retry', async () => {
+  const { artifacts, records, blobs } = store()
+  const file = { kind: 'file', schemaVersion: 1, data: new Uint8Array([7]), mediaType: 'text/plain', classification: 'public', producer: worker } as const
+  const save = blobs.save
+  blobs.save = async (data) => ({ ...(await save(data)), bytes: 0 })
+  await refusedWith('invalid-content', () => artifacts.putBytes(file))
+  assert.equal(records.rows.size, 0)
+  blobs.save = save
+  const stored = await artifacts.putBytes(file)
+  assert.deepEqual(await artifacts.readBytes(stored.id), file.data)
+  assert.equal(blobs.objects.size, 1)
+})
+
 test('a restored record pointing to another valid attachment cannot return those bytes for the requested ID', async () => {
   const { artifacts, records } = store()
   const file = { kind: 'file', schemaVersion: 1, mediaType: 'application/octet-stream', classification: 'public', producer: worker } as const

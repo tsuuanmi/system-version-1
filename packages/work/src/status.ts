@@ -201,7 +201,7 @@ function idleSince(active: WorkRecord[], claim: Claim | undefined, live: ((workI
   return idle.length === active.length
     ? idle
         .map((r) => factsOf(r).lastEventAt)
-        .sort()
+        .sort((a, b) => Date.parse(a) - Date.parse(b))
         .at(-1)
     : undefined
 }

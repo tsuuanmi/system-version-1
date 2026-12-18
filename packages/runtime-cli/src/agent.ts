@@ -302,6 +302,10 @@ async function attempt(
         const spawned = spawner.spawn({ argv, cwd: ws.work, env, signal: ctx.signal, graceMs, drainMs, pidFile: pidFile(attemptsDir, request.attemptId) })
         // Over budget is stopped through the lifecycle's abort, and fails with what was spent.
         const budget = account.attemptBudget
+        const overBudget = (input: number | undefined) =>
+          budget?.inputTokens !== undefined && input !== undefined && input > budget.inputTokens
+            ? `over budget: input tokens (${input} of ${budget.inputTokens})`
+            : undefined
         const budgetTimer =
           budget?.minutes === undefined ? undefined : setTimeout(() => ctx.stop(`over budget: ${budget.minutes} minutes`), budget.minutes * 60_000)
         stdout = spawned.stdout
@@ -316,8 +320,8 @@ async function attempt(
           ctx.activity()
           const progress = read(out)
           request.progress?.(progress)
-          if (budget?.inputTokens !== undefined && (progress.inputTokens ?? 0) > budget.inputTokens)
-            ctx.stop(`over budget: input tokens (${progress.inputTokens} of ${budget.inputTokens})`)
+          const over = overBudget(progress.inputTokens)
+          if (over) ctx.stop(over)
         }, CLOCKS.attemptProgressMs)
         watch.unref()
         const done = await spawned.done.finally(() => {
@@ -365,9 +369,11 @@ async function attempt(
             ...(parsed.usageGap ? { usageGap: parsed.usageGap } : {}),
           }
         }
+        // The last turn may arrive between polls. Finish the last line at EOF; aborting now would discard the reported usage.
+        const over = budget?.inputTokens === undefined ? undefined : overBudget(read(out.endsWith('\n') ? out : out + '\n').inputTokens)
         return {
-          ...(parsed.message ? { message: parsed.message } : {}),
-          ...finalResult,
+          ...(over ? { failure: over } : finalResult),
+          ...(!over && parsed.message ? { message: parsed.message } : {}),
           summary,
           usage: parsed.usage,
           ...(parsed.usageGap ? { usageGap: parsed.usageGap } : {}),

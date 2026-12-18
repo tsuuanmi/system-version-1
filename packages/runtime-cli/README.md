@@ -245,7 +245,8 @@ the prompt also tells it to run the checks that apply before it finishes.
 
 `attemptBudget` (decision 2) stops an attempt through the same abort as a cancel, and fails it with
 `over budget: input tokens (<n> of <limit>)` or `over budget: <m> minutes`; its partial output is kept. Input tokens
-count cache reads, from the progress read off the stream (`inputTokens`), checked each time the stream grows.
+count cache reads, from the progress read off the stream (`inputTokens`). The Runtime checks as the stream grows and
+once more before accepting a successful exit. At exit it keeps reported usage rather than aborting a finished CLI.
 `attemptStallMinutes` (default 60) stops an attempt whose stream has not grown for that long and fails it
 `attempt stalled: no output for <n> minutes`; an attempt that keeps working is never cut. `attemptTimeoutMinutes` is an
 optional wall-clock backstop with no default, since a run's length depends on load and on the number of checks.

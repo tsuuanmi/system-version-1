@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdirSync, readdirSync, renameSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { parseChecksFile } from '@system/work/contract'
@@ -211,8 +211,10 @@ test('only uses: steps give an empty draft and a note', async () => {
   assert.match(plan.text, /not translated: pages\/deploy\//)
 })
 
-test('the plan prints the sections and the commands in order, and writes nothing', async () => {
-  const dir = repository({ 'ci.yml': PLAIN })
+test('the plan prints every section and writes nothing even for a repository name starting with a dash', async () => {
+  const original = repository({ 'ci.yml': PLAIN })
+  const dir = join(original, '..', '-project')
+  renameSync(original, dir)
   const before = readdirSync(dir, { recursive: true }).join() + git(dir, 'for-each-ref')
   const { text } = await bootstrapPlan(dir)
   const at = ['== files ==', '== checks ==', '== draft checks ==', '== commands =='].map((h) => {

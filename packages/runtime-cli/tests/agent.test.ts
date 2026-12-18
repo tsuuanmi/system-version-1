@@ -536,6 +536,24 @@ test('a synchronous spawn failure leaves no budget timer to abort the settled at
   assert.equal(signal?.aborted, false)
 })
 
+test('a CLI finishing between polls still fails over budget and keeps its reported usage', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { artifacts } = memory()
+  const codexHome = join(root, 'budget-codex')
+  mkdirSync(codexHome)
+  writeFileSync(join(codexHome, 'auth.json'), '{}')
+  const run = async (inputTokens: number) => {
+    const worker = agentWorker(account('codex', { codexHome, attemptBudget: { inputTokens } }), artifacts, processSpawner, join(root, 'attempts-budget-final'))
+    return worker.run(request({ task: await task(artifacts, 'FAKE:outputs') }, ['report']))
+  }
+  const result = await run(99)
+  assert.equal(result.status, 'failed')
+  assert.equal(result.reason, 'over budget: input tokens (100 of 99)')
+  assert.equal(result.usage?.inputTokens, 100)
+  assert.ok(result.partial?.report)
+  assert.equal((await run(100)).status, 'succeeded')
+})
+
 test('an attempt over its budget is stopped and fails "over budget", its partial output kept', { timeout: 120_000 }, async () => {
   const { artifacts } = memory()
   const tokens = agentWorker(account('claude-code', { attemptBudget: { inputTokens: 100 } }), artifacts, processSpawner, join(root, 'attempts-budget'))

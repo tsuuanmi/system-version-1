@@ -5,7 +5,7 @@
  */
 import { execFile } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { toplevel } from '@system/git'
@@ -22,7 +22,7 @@ interface BootstrapPlan extends DraftChecks {
 
 export async function bootstrapPlan(path: string, readConfig?: (top: string) => Promise<RepoConfigFile | undefined>): Promise<BootstrapPlan> {
   const top = await toplevel(path)
-  const files = await promisify(execFile)('python3', [join(ROOT, 'scripts', 'bootstrap_docs.py'), '--out', top, '--name', basename(top), '--plan'], {
+  const files = await promisify(execFile)('python3', [join(ROOT, 'scripts', 'bootstrap_docs.py'), '--out', top, '--plan'], {
     maxBuffer: 1 << 20,
   }).then(
     (r) => r.stdout,

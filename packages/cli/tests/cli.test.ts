@@ -343,6 +343,11 @@ test('work report sends the UTC instants it announces for zoneless timestamps, l
   assert.equal(JSON.parse(zoned.out).sinceUtc, undefined)
   assert.equal(zoned.err, '')
   assert.deepEqual(seen[0], { since: '2026-11-18' })
+  // Date.parse treats both forms as local time on a non-UTC Host.
+  const range = await system(['work', 'report', '--since', ' 2026-11-18 ', '--until', '2026-11-18t12:30:00'], host)
+  assert.deepEqual(seen[3], { since: '2026-11-18', until: '2026-11-18T12:30:00.000Z' })
+  assert.equal(JSON.parse(range.out).sinceUtc, '2026-11-18T00:00:00.000Z')
+  assert.match(range.err, /--until .*UTC: 2026-11-18T12:30:00\.000Z/)
 })
 
 const heldRecord = (id: string) =>

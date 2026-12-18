@@ -166,12 +166,14 @@ export interface SelectOptions {
 
 /** Date.parse reads a date as UTC, but a timestamp without a zone in the Host's local time. Send the instant we announce. */
 function reportBound(text: string): { value: string; utc?: string } {
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(text)
-  if (!date && !/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text)) return { value: text }
-  const at = new Date(date ? text : `${text.replace(' ', 'T')}Z`)
+  // A padded date falls back to local-time parsing too. Normalize only recognized zoneless bounds.
+  const bound = text.trim()
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(bound)
+  if (!date && !/^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(bound)) return { value: text }
+  const at = new Date(date ? bound : `${bound.replace(/[t ]/, 'T')}Z`)
   if (Number.isNaN(at.getTime())) return { value: text }
   const utc = at.toISOString()
-  return { value: date ? text : utc, utc }
+  return { value: date ? bound : utc, utc }
 }
 
 /** What a package that depends on this one gets to add commands with (`@system/schedule` adds `items`); no cycle, since this package imports none of them. */

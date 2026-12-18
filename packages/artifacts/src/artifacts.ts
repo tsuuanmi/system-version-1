@@ -142,7 +142,10 @@ export class Artifacts {
     // Invalid metadata must not leave an orphan attachment: there is no blob garbage collection.
     const metadata = blobMetadataSchema.safeParse(input)
     if (!metadata.success) throw new ArtifactError('invalid-content', describeIssues(metadata.error))
+    const bytes = input.data.byteLength
     const saved = await this.blobs.save(input.data)
+    // A bad length would make the immutable record unreadable and block a correct retry of this same ID.
+    if (saved.bytes !== bytes) throw new ArtifactError('invalid-content', `saved attachment reports ${saved.bytes} bytes, expected ${bytes}`)
     return this.store(metadata.data, { blob: { ...saved, mediaType: metadata.data.mediaType } })
   }
 
