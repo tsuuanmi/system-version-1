@@ -28,13 +28,14 @@ A stronger model should make scaffolding removable, not permanent.
 System owns Work identity and acceptance; it does not need to own
 a model loop, project UI, plugin manager, another scheduler or framework.
 
-**Engineering, Development and Scientific Research are three product
-priorities, not three controllers, stored enums or mandatory agent
-teams.** Their outputs can be created by one qualified Worker,
-deterministic tools or many bounded steps. Their acceptance oracles
-differ, and one Intent can span several. A `system.workflow/v1`
-Workflow is System's execution configuration, *not* the workflow
-or pipeline delivered to the operator.
+**Engineering, Development and Scientific Research are three
+configurable Workflow directions, not three controllers, new stored
+enums or mandatory agent teams.** `develop` and `research` ship today;
+a distinct `engineering` Workflow is proposed and must earn a real
+end-to-end qualification before being called implemented. An Intent
+can admit Work with more than one Workflow. A `system.workflow/v1`
+Workflow is execution configuration, *not* a workflow or pipeline
+delivered to the operator.
 
 **Economic hypothesis:** at comparable accepted quality, System can
 lower full outcome cost and human coordination by reusing tools and
@@ -114,6 +115,30 @@ Source map: [control-plane](control-plane.md#core-concepts-and-who-owns-them),
 [effects](../../packages/effects/README.md),
 [plugin boundaries](plugin-composition-principles.md).
 
+## Three configurable Workflows, one evidence substrate
+
+| Product Workflow | Status | Typical Task | Output/acceptance boundary |
+| --- | --- | --- | --- |
+| `engineering` | **Proposed only** | Integrate, operate or optimize an authorized system, pipeline, automation or infrastructure | Executable end-to-end behavior, data correctness, reliability, operational checks and safe effects |
+| `develop` | **Implemented** (bundled) | Build/modify an application, API, tool, service or component | Exact repository change, required checks and permitted publication; no automatic production acceptance |
+| `research` | **Implemented** (bundled) | Answer a scoped scientific/technical question using authorized sources | Inspectable report and source checks; citation correctness does not establish scientific truth |
+
+These are **Workflow configurations over one Work Controller**, not
+separate domain code paths, multiple ledgers or provider-specific
+orchestration engines. A future `engineering.yaml` should be
+introduced only when an operator-approved real Task and its verifier
+can prove operational behavior. Reuse existing direct Task
+and `develop`/verification composition until that need is demonstrated.
+The currently frozen [stable-release scope](../requirements/stability.md)
+does not grow automatically when product language changes.
+
+**Workflow granularity is independent of task granularity.** Each of
+the three may use one Worker with a broad, bounded multi-step brief
+or a versioned DAG with independent handoffs. The user need not
+choose how many agents or steps the Work should use. The caller
+chooses the appropriate admitted Workflow/Task and keeps Item
+selection; the Host owns the admitted Work, not a new planner.
+
 ## Reusable roles and workflows: not another agent hierarchy
 
 | Role | How to compose it | Current vs target |
@@ -124,14 +149,27 @@ Source map: [control-plane](control-plane.md#core-concepts-and-who-owns-them),
 | Critic / replicator | Another read-only investigation or registered Verifier checks pinned claims and evidence. | Configurable verification exists; scientific independent replication is a domain-specific future test. |
 | Publisher | Verified result produces an allowed effect or an inspectable report. | Existing effect gates and some publication paths; no automatic public scientific claim. |
 
-**Default orchestration rule:** one capable Worker first. Use a
-deterministic tool when it can answer the question reliably. Introduce
-a separate Professor or parallel Workers only when decomposition has
-independent subquestions, the result value justifies overhead, and
-paired evaluation shows benefit. A critic must provide independent
-evidence or an explicit counterexample, not merely another model's
-agreement. All model outputs are proposals or observations until
-validated by the relevant criterion.
+**Default orchestration rule: one Worker may solve the whole
+multi-step problem.** Do not split work merely because the task
+contains several stages, spans domains or can be parallelized.
+First compare an authorized **end-to-end** run by one qualified
+AI/tool with the same acceptance, budget and evidence conditions.
+Let its own internal planning and tooling work without treating
+transient substeps as separate System Works. Decompose only for
+measured quality, cost, isolation, independence or reliability gains.
+Professor and parallel Workers are optional, not mandatory roles.
+A critic must bring evidence, not just another model's agreement.
+
+**Capabilities have a narrow meaning:** the current registry uses
+declared Abilities, Roles and model tiers to decide *eligibility*
+and permission scope at admission/dispatch. They are **neither
+a test of intelligence nor a list of the user's subtasks**. A
+`repo.read`-eligible agent might solve a complicated multi-step
+research problem in one authorized Attempt; a `research`-role
+label does not show that it can deliver a scientifically valid result.
+Use end-to-end evaluation, verified outcomes and operational fit
+to qualify competence. Never skip a required ability or grant new
+tools merely to route a seemingly competent model.
 
 **End-to-end example, research:** caller pins question and permitted
 sources -> (optional) Professor produces plan Artifact -> caller submits
@@ -165,6 +203,29 @@ before proposing any new package. A logical role is not a reason to
 add a physical plugin or layer. An external orchestrator may be used as
 a *worker* within System boundaries but cannot replace System's ledger,
 approvals or acceptance semantics.
+
+## Provider portability: flexibility belongs to the operator
+
+**Provider-agnostic Work, not imaginary interchangeable models.**
+The operator may use Claude Projects now, move to another qualified
+MCP/CLI client later, or choose Claude, Codex, Antigravity, a supported
+web Worker or future local models for admitted Work. No provider
+owns the canonical Intent, Work events, Artifacts, Verifier criteria
+or operator authority. A Work created through one client should
+remain inspectable and recoverable through another supported client.
+A different qualified Worker may take a *new Attempt* without
+changing the original evidence or silent effect semantics.
+
+**Prove portability rather than assert it:** (1) record Work and
+criteria through client A; (2) disconnect client A; (3) read identical
+IDs/evidence through client B; (4) on an eligible failed Attempt,
+retry with another provider without reauthorizing broader scope;
+(5) verify exact-subject results and reconcile uncertain effects;
+(6) disable the former runtime and show that records stay readable.
+Preserve data residency, account permissions and provider terms.
+Supported adapters may differ in abilities, pricing and tools;
+capability matching remains an authorization/compatibility guard,
+not a competence ranking or guarantee of task completion.
 
 ## Evolution without lock-in: a replaceability contract
 
@@ -256,10 +317,10 @@ whether a novel method is scientifically justified. One Intent can
 reuse Artifacts and methods from all three; never duplicate authoritative
 Work or invent separate runtime subclasses to represent these lenses.
 
-A current `develop` Work plus code checks does not claim a deployed
-or monitored Engineering outcome; `research.citation-check` does not
-claim scientific validity. The three directions **do not create three
-new bundled Workflows or change the existing stable-release gate**.
+A current `develop` Work plus code checks does not claim
+deployed or monitored Engineering outcomes; `research.citation-check`
+does not claim scientific validity. The **third** Workflow is a future
+configuration, not shipped by updating this draft architecture.
 
 ### Cross-track scenarios to validate
 
