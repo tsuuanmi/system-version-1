@@ -9,7 +9,8 @@ in the Host's store (`system repo config show <path>`; ADR-0052).
 
 ## Read before changing
 
-1. Read the [Product Charter](docs/requirements/purpose.md) (it holds the MVP scope).
+1. Read [how the operator uses System today](README.md#how-the-operator-uses-system-today)
+   and the [Product Charter](docs/requirements/purpose.md) (it holds the MVP scope).
 2. Read the [documentation router](docs/README.md), the
    [local governance profile](docs/governance/documentation.md) and the
    [decisions index](docs/decisions/README.md), which is the list of ADRs

@@ -4,10 +4,6 @@
 
 **Work persists. Workers change. Humans govern.**
 
-**Primary use cases:** Software Development and Scientific Research.
-After the MVP the aim is to use System for real work in both, not to
-keep extending it ([Charter](docs/requirements/purpose.md), philosophy 14).
-
 System manages work continuity, authorization and verifiable outcomes across
 different Worker runtimes. It runs on a **DSH/Cordis host and plugin foundation**:
 the active service composition is deliberately small, while optional
@@ -25,6 +21,67 @@ merged when its base is on the `mergeInto` allowlist, `dev`; `main` stays the
 operator's, ADR-0008). `system approve` is for a human at a terminal. The
 original MVP-0 plan is kept at
 [its pinned commit](https://github.com/tsuuanmi/System/blob/709942819e56c57452bf72c2db019c845fca1d74/PLAN.md) as history.
+
+## How the operator uses System today
+
+The operator works in **Claude Projects and the Claude app**, from a
+workstation, laptop or phone, and reaches the System Host through the
+configured **MCP** connection. A main Claude thread acts as coordinator:
+it takes the initial request, breaks it into smaller threads within the
+project and uses Claude's project context and memory. Claude supplies the
+interface and the conversation. System owns the durable Work record,
+Artifacts, Verdicts and authorization, so the actual outcome does not
+depend on a particular thread or device. This is the operator's working
+setup, not a promise that every new cloud thread inherits MCP access.
+See [MCP clients](docs/operations/mcp-clients.md).
+
+## Four product goals
+
+1. **Work from anywhere.** Use an existing MCP client to submit, resume
+   and review Work. Claude Projects already meets the operator's interface
+   and coordination needs. A custom UI like Orca or T3 Code, a second
+   coordinator and another project-memory system are not priorities.
+2. **Use authorized capacity beyond one caller account.** The Claude
+   coordinator is still limited by its Claude account. Execution is
+   separate: System can use configured Worker Accounts and supported
+   runtimes, including Claude Code, Codex and Website Workers. The
+   [web runtime](packages/runtime-web/README.md) is qualified for
+   research on supported sites; it is not a general coding runtime.
+   Provider limits and terms still apply, and unknown quota is not
+   spare quota. See [Accounts and Workers](docs/operations/accounts-and-workers.md).
+3. **Run each step where it belongs.** The operator has data-local
+   servers, a GPU workstation, an always-on Mac and VPS capacity.
+   Send a step only where its capabilities, data permissions and
+   purpose fit; private data stays in its authorized environment.
+   That is the target, not a claim of fleet scheduling. Today a
+   configured [remote Machine](docs/operations/machines.md) can run
+   a web Account's browser; remote CLI attempts and checks are not
+   yet supported by that mechanism.
+4. **Turn an Intent into a deliverable.** The caller takes the initial
+   idea and agrees on scope and acceptance where needed. The intended
+   experience is to step away while System progresses, tests, evaluates
+   and proposes follow-up within those bounds. On return, review the
+   product, its evidence and any decision still needed, not the agent
+   transcripts. Intent-level planning and acceptance remain future work.
+
+**What work is supported today?**
+
+- **Software Development:** the `develop` Workflow produces and
+  verifies scoped repository changes, such as applications, pipelines,
+  websites, workflows and automations. Publication follows repository
+  policy and operator authority.
+- **Scientific Research:** the `research` Workflows turn a scoped question
+  into a cited, inspectable result. Use them for literature and tool
+  comparisons, method review, bioinformatics tooling or workflow
+  optimization. A research result is not automatically a validated
+  scientific finding; the required evidence depends on the question.
+
+**The proposed moat is reliable delegation over days**, not running more
+agents. A Work can outlive a client session, and the operator should be
+able to return to the deliverable and the exact evidence for it. The
+[Charter](docs/requirements/purpose.md) defines today's scope; the
+[draft Vision](docs/requirements/vision.md) covers the longer-term
+experience and the proposed pilot for proactive work selection.
 
 ## Read and contribute
 
