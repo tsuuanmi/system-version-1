@@ -19,10 +19,22 @@ const asInstall = (base: string): string => {
   return join(base, 'as-install')
 }
 
-const until = async (what: string, ok: () => boolean, ms = 90_000) => {
-  const end = Date.now() + ms
+/** Where a watched process has exited: its description, or undefined while it lives. */
+type Watch = () => string | undefined
+
+/**
+ * Wait until `ok` holds. A wait goes on while the processes it `watch`es live; when one exits first the wait fails at once, naming it.
+ * Only a wait with nothing to watch has a backstop (SYSTEM_SMOKE_WAIT_MS, default one hour): no process can be watched there.
+ */
+const until = async (what: string, ok: () => boolean, ...watch: Watch[]) => {
+  const backstop = Number(process.env.SYSTEM_SMOKE_WAIT_MS ?? 3_600_000)
+  const end = Date.now() + backstop
   while (!ok()) {
-    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`)
+    for (const w of watch) {
+      const gone = w()
+      if (gone !== undefined && !ok()) assert.fail(`${gone} while waiting for ${what}`)
+    }
+    if (watch.length === 0 && Date.now() > end) assert.fail(`no progress backstop reached waiting for ${what}`)
     await new Promise((resolve) => setTimeout(resolve, 200))
   }
 }
@@ -37,6 +49,7 @@ async function scenario(
     link: () => string | undefined
     rerun: () => Promise<number | null>
     running: Promise<number | null> | undefined
+    hostGone: () => string | undefined
     works: () => string[]
   }) => Promise<void>,
   { hostFirst = false, rerunFirst = false }: { hostFirst?: boolean; rerunFirst?: boolean } = {},
@@ -95,7 +108,15 @@ async function scenario(
     driver.stderr.on('data', (d) => {
       logged += d
     })
-    await until('the update to wait for the Host', () => /waiting for the Host to drain/.test(logged))
+    let driverGone: string | undefined
+    driver.on('exit', (code, signal) => {
+      driverGone = `the update driver exited (code ${code}, signal ${signal}): ${logged}`
+    })
+    await until(
+      'the update to wait for the Host',
+      () => /waiting for the Host to drain/.test(logged),
+      () => driverGone,
+    )
     assert.ok(existsSync(join(base, 'pending-install-check.json')), `no pending record: ${logged}`)
     driver.kill('SIGKILL')
     assert.deepEqual(await oldHost.exited, { code: 75, signal: null }, oldHost.stderr())
@@ -107,6 +128,7 @@ async function scenario(
     // With hostFirst the Host starts while an updater is alive (this test), so it leaves the check; the updater then dies.
     if (hostFirst) setPid(process.pid)
     let rerunPid: number | undefined
+    let rerunGone: string | undefined
     const rerun = () =>
       new Promise<number | null>((resolve) => {
         const again = spawn(
@@ -122,7 +144,10 @@ async function scenario(
           { env: cli.env, stdio: 'ignore' },
         )
         rerunPid = again.pid
-        again.on('exit', (code) => resolve(code))
+        again.on('exit', (code, signal) => {
+          rerunGone = `the rerun exited (code ${code}, signal ${signal})`
+          resolve(code)
+        })
       })
     // Nobody is left to verify: the unit (here, the test) just starts the Host on `current`.
     // With rerunFirst the rerun finishes the check of the dead updater before the Host starts, so it must name itself in the record.
@@ -131,10 +156,20 @@ async function scenario(
       await until(
         'the rerun to name itself in the Install record',
         () => rerunPid !== undefined && JSON.parse(readFileSync(recordFile, 'utf8')).updatePid === rerunPid,
+        () => rerunGone,
       )
     const host = await cli.start()
+    let hostGone: string | undefined
+    void host.exited.then((e) => {
+      hostGone = `the Host exited (${JSON.stringify(e)}): ${host.stderr()}`
+    })
     if (hostFirst) {
-      await new Promise((resolve) => setTimeout(resolve, 3000))
+      // The Host's first answer: it serves, so its start (and the check it would run) is past while the updater lives.
+      await until(
+        'the Host to answer',
+        () => cli.run(['work', 'list']).status === 0,
+        () => hostGone,
+      )
       assert.ok(existsSync(recordFile), 'the Host ran the check of a live updater')
       const dead = spawn(process.execPath, ['-e', '0'])
       await new Promise((resolve) => dead.on('exit', resolve))
@@ -143,6 +178,7 @@ async function scenario(
     await check({
       rerun,
       running,
+      hostGone: () => hostGone,
       // `work list` names the pinned spec, not the Workflow, so the install-check Works are the ones whose step is `install` (the release check Work of the killed update is another).
       works: () =>
         cli
@@ -173,10 +209,11 @@ describe('pending install check', { concurrency: true }, () => {
   test('an update killed while it waits for the drain: the Host that starts on the new release runs the install check, and keeps it when it passes', {
     timeout: 300_000,
   }, async () => {
-    await scenario('true', async ({ base, stderr, c2, link }) => {
+    await scenario('true', async ({ base, stderr, c2, link, hostGone }) => {
       await until(
         'the pending check to be done and its result logged',
         () => !existsSync(join(base, 'pending-install-check.json')) && /install checks of [0-9a-f]{12} passed: work:/.test(stderr()),
+        hostGone,
       )
       assert.match(stderr(), /install checks of [0-9a-f]{12} passed: work:/)
       assert.equal(link(), `releases/${c2}`)
@@ -195,6 +232,7 @@ describe('pending install check', { concurrency: true }, () => {
           return {}
         }
       }
+      // The Host upgrades away after the switch back and exits, so it cannot be watched here: the backstop applies.
       await until(
         'current to be switched back and the failure logged',
         () =>
