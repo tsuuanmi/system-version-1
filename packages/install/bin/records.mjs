@@ -144,7 +144,10 @@ export function acquireUpdateLock(install, { pid = process.pid, commit, alive = 
   const holderOf = (text) => {
     try {
       const parsed = JSON.parse(text)
-      return isObject(parsed) && typeof parsed.pid === 'number' ? parsed : undefined
+      // process.kill needs a signed 32-bit pid; a rejected probe is not evidence of a dead updater.
+      if (!isObject(parsed) || !Number.isInteger(parsed.pid) || parsed.pid <= 0 || parsed.pid >= 2 ** 31) return undefined
+      if (parsed.commit !== undefined && typeof parsed.commit !== 'string') return undefined
+      return parsed
     } catch {
       return undefined
     }

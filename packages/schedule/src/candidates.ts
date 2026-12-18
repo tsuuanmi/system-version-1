@@ -7,6 +7,8 @@ import { canonicalRepo } from './repository.ts'
 
 export type StatusItems = Result<'status.items'>
 
+export const scheduleClaimant = (name?: string): string => `scheduled/${name || 'pass'}`
+
 type StatusRow = StatusItems['items'][number]
 
 /** A stored version selects the Workflow and path set as one unit; only Git-backed Items use the human line. */

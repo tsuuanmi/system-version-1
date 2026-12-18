@@ -138,24 +138,34 @@ test('an npm job drafts npm test only, even beside a directory and an unreadable
   assert.deepEqual(plan.setup, ['setup, not a check: node/test/Install: npm ci'])
 })
 
-test('run defaults are not lost when drafting checks, and job defaults stay local', async () => {
+test('inherited settings are not lost when drafting checks, and job settings stay local', async () => {
   const plan = await bootstrapPlan(
     repository({
       'app.yml': `defaults: { run: { working-directory: app } }
 jobs:
   test: { runs-on: ubuntu-latest, steps: [{ run: npm test }] }
 `,
+      'node.yml': `env: { NODE_ENV: test }
+jobs:
+  test: { runs-on: ubuntu-latest, steps: [{ run: npm test }] }
+`,
       'tools.yml': `jobs:
+  suite:
+    runs-on: ubuntu-latest
+    env: { SUITE: unit }
+    steps: [{ run: 'npm run "$SUITE"' }]
   script:
     runs-on: ubuntu-latest
     defaults: { run: { shell: python } }
     steps: [{ run: import unittest }]
-  plain: { runs-on: ubuntu-latest, steps: [{ run: npm run lint }] }
+  plain: { runs-on: ubuntu-latest, env: {}, steps: [{ run: npm run lint }] }
 `,
     }),
   )
   assert.deepEqual(plan.notTranslated, [
     'not translated: app/test/step-1: it inherits defaults.run.working-directory',
+    'not translated: node/test/step-1: it inherits workflow env',
+    'not translated: tools/suite/step-1: it inherits job env',
     'not translated: tools/script/step-1: it inherits defaults.run.shell',
   ])
   const parsed = parseChecksFile(plan.draft!)

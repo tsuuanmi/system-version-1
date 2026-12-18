@@ -1,6 +1,7 @@
 // The projection of a Work record onto an MCP Task (Tasks extension, 2026-07-28): `taskOf` reads the record and stores nothing.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { RpcError } from '@system/host-protocol'
 import { CLOCKS } from '@system/work/contract'
 import { createMcpServer, taskOf } from '../src/mcp.ts'
 
@@ -75,5 +76,30 @@ test('Tasks submit, command replay and poll use the same Work events, including 
     assert.deepEqual(calls, ['work.submit', 'work.submit', 'work.show'])
   } finally {
     await session.close()
+  }
+})
+
+test('Tasks report Host handler failures as internal errors, not a missing task', async () => {
+  const taskId = 'work:submitted'
+  const _meta = { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/tasks': {} } } }
+  for (const [method, failing] of [
+    ['tasks/get', 'work.show'],
+    ['tasks/cancel', 'work.show'],
+    ['tasks/cancel', 'work.cancel'],
+  ] as const) {
+    const session = createMcpServer('/nonexistent', async () => ({
+      async call(name) {
+        if (name === failing) throw new RpcError(-32603, 'store unavailable')
+        assert.equal(name, 'work.show')
+        return { id: taskId, state: { status: 'running' }, events: [{ at }] }
+      },
+      close() {},
+    }))
+    try {
+      const reply = await session.tasks({ id: 1, method, params: { taskId, _meta } })
+      assert.deepEqual(reply, { error: { code: -32603, message: 'store unavailable' } }, failing)
+    } finally {
+      await session.close()
+    }
   }
 })

@@ -35,6 +35,7 @@ Import `git`, `gitSync` and the helpers below from `@system/git`. Every git call
   minimal environment (`PATH` and `HOME` of the caller, else `/usr/bin:/bin` and `/`); a failure is a
   `GitError` that names the command and directory in its message (for humans: read its `exitCode`,
   `stdout` and `stderr` instead). `gitSync` is the same call, blocking, for a synchronous interface.
+  An empty working directory is rejected before running git. Use `.` to select the current directory explicitly.
   (The plain `.mjs` files of `packages/install/bin` run before anything is built and keep their own calls.)
 - A call has no wall-clock bound: a call that makes progress is never killed. A transfer that stalls is
   stopped by git (`GIT_HTTP_LOW_SPEED_LIMIT` 1000 B/s for `GIT_HTTP_LOW_SPEED_TIME` 60 s) and by ssh

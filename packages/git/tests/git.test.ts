@@ -49,6 +49,11 @@ test('git runs in a directory and names the failure', async () => {
   try {
     assert.equal((await git(dir, ['rev-parse', 'HEAD'])).trim(), base)
     await assert.rejects(git(dir, ['rev-parse', '--verify', 'nope^{commit}']), /git rev-parse in .* failed/)
+    // Git treats -C '' as no directory change. Reject it before starting Git, even outside a checkout.
+    const missingDir = (error: unknown) => error instanceof GitError && error.exitCode === undefined
+    await assert.rejects(git('', ['--version']), missingDir)
+    assert.throws(() => gitSync('', ['--version']), missingDir)
+    await assert.rejects(readManyAt('', 'HEAD', ['a.txt']), missingDir)
   } finally {
     rmSync(dirname(dir), { recursive: true, force: true })
   }

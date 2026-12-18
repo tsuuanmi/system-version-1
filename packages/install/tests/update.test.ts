@@ -6,7 +6,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSy
 import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 import { launcherText } from '../bin/service.mjs'
-import { HOLD, PENDING } from '../bin/records.mjs'
+import { acquireUpdateLock, HOLD, LOCK as UPDATE_LOCK, PENDING } from '../bin/records.mjs'
 import { finishPending, hasAfterInstall, update } from '../bin/update.mjs'
 import { initInstall } from '../src/init.ts'
 
@@ -171,6 +171,22 @@ function pendingIn(written: Map<string, string>): boolean {
   const text = written.get(`/i/${PENDING}`)
   return text !== undefined && typeof JSON.parse(text).previous === 'string'
 }
+
+test('an invalid update lock is reported and kept, not probed or taken over as stale', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'install-lock-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, UPDATE_LOCK)
+  for (const holder of [{ pid: 1.5 }, { pid: 0 }, { pid: -1 }, { pid: 2 ** 31 }, { pid: 42, commit: 7 }]) {
+    const text = JSON.stringify(holder)
+    writeFileSync(path, text)
+    const m = machine({ current: OLD })
+    const acquireLock = () => acquireUpdateLock(dir, { alive: () => assert.fail(`probed an invalid lock: ${text}`) })
+    assert.equal(await update({ ...m.deps, install: dir, acquireLock }), 1, text)
+    assert.deepEqual(m.ran, [])
+    assert.equal(readFileSync(path, 'utf8'), text)
+    assert.ok(m.log.join('\n').includes(path))
+  }
+})
 
 test('a new commit of main is built, checked by a System Work on that commit, then made current; the Host is asked until it runs it', async () => {
   const m = machine({ current: OLD })

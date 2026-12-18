@@ -53,7 +53,7 @@ import {
   type Methods,
 } from '@system/host-protocol'
 import { operations, type Services } from '@system/host-protocol/operations'
-import { explain, hostDidNotAnswer, operatorId, repeatable, rowsOf, withCommandId, type Code, type Row } from '@system/host-protocol/client'
+import { explain, operatorId, repeatable, rowsOf, withCommandId, type Code, type Row } from '@system/host-protocol/client'
 import { readWorkflowFile } from '@system/work/workflow-files'
 import { releaseEntry } from '@system/install/service'
 import { isWorkflowName } from '@system/workflows'
@@ -476,10 +476,10 @@ interface Request {
 /** What the adapter answers: a result or an error. */
 type Answer = { result: Record<string, unknown> } | { error: { code: number; message: string; data?: unknown } }
 
-/** A refusal the Host answered (not UPGRADING, which is a Host that did not answer): this process's RpcError, or one of another release's class (same name, as `client.ts` matches it). */
+/* Only REFUSED is a refusal. Handler failures and upgrades say nothing about whether a Work exists.
+ * Another release's client uses its own RpcError class (as in host-protocol/client). */
 const answeredRefusal = (error: unknown): error is RpcError =>
-  !hostDidNotAnswer(error) &&
-  (error instanceof RpcError || (error instanceof Error && error.constructor.name === 'RpcError' && typeof (error as { code?: unknown }).code === 'number'))
+  (error instanceof RpcError || (error instanceof Error && error.constructor.name === 'RpcError')) && (error as RpcError).code === REFUSED
 
 /** The MCP Tasks extension of 2026-07-28, in `capabilities.extensions` and in a request's `clientCapabilities`. */
 const TASKS = 'io.modelcontextprotocol/tasks'
@@ -832,7 +832,7 @@ export function createMcpServer(
         // A Work already ended is left as it is; the next tasks/get reports its real end.
         if (status === 'running' || status === 'held') await forwarded('work.cancel', { workId: taskId, reason: 'cancelled through MCP tasks/cancel' })
       } catch (error) {
-        if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${(error as Error).message}`)
+        if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${error.message}`)
         return refuse(-32603, (error as Error).message)
       }
       return { result: { resultType: 'complete' } }
@@ -841,9 +841,8 @@ export function createMcpServer(
     try {
       record = await forwarded('work.show', { workId: taskId }, cancelled)
     } catch (error) {
-      // The Host answered and refused (it knows no such Work): the ID names no task. Anything else is a Host that does not answer.
-      if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${(error as Error).message}`)
-      // No answer: a JSON-RPC error, never a terminal status, so the client polls again while the Work goes on.
+      if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${error.message}`)
+      // A Host outage or handler failure is not a terminal status: the client can poll again.
       return refuse(-32603, (error as Error).message)
     }
     const task = taskFromRecord(record)
@@ -874,7 +873,7 @@ export function createMcpServer(
         return { data: boundShow(await forwarded('work.show', { workId }, cancelled)), tool: 'work.show' }
       } catch (error) {
         // A refused handshake is not a missing resource.
-        if (answeredRefusal(error) && error.code === REFUSED && isDeepStrictEqual(error.data, { missingWork: workId }))
+        if (answeredRefusal(error) && isDeepStrictEqual(error.data, { missingWork: workId }))
           throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message, { uri })
         throw error
       }

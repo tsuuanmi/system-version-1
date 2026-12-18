@@ -560,8 +560,14 @@ test('a page of the session’s own is never taken for a foreign one, whenever i
   const chrome = new FakeContext()
   chrome.lateEvents = true
   const { session: s } = session(chrome)
-  const [a, b] = await Promise.all([s.tab(), s.tab()])
-  await settle()
+  const a = await s.tab()
+  // Deliver the first tab's deferred page event while the second tab is opening.
+  const open = chrome.newPage.bind(chrome)
+  chrome.newPage = async () => {
+    await settle()
+    return open()
+  }
+  const b = await s.tab()
   await settle()
   assert.equal((a.page as unknown as FakePage).closed, false)
   assert.equal((b.page as unknown as FakePage).closed, false)

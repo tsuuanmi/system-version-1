@@ -8,7 +8,7 @@ import { ANCHORS_REQUIRED, ITEM_FINISHED, NotAnswering, NotRunning, RpcError, UP
 import { CLOCKS, TASK_KIND, countedFailedWorks, dshHomeFromEnv, factsOf } from '@system/work/contract'
 import type { Task, WorkRecord } from '@system/work'
 import { errorLine, explain, type HostClient } from '@system/host-protocol/client'
-import { namedPaths, parseStatusItems, trackedFiles, type ParsedStatusItem, type StatusItems } from './candidates.ts'
+import { namedPaths, parseStatusItems, scheduleClaimant, trackedFiles, type ParsedStatusItem, type StatusItems } from './candidates.ts'
 import { claimAndSubmit, prepareWork, runAndMaybeRetry, skipReason, type ItemCarryResult } from './carry.ts'
 import { heldWorks, type HeldWork } from './held.ts'
 import type { ItemsIo } from './io.ts'
@@ -83,7 +83,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
   }
 
   try {
-    const me = `scheduled/${options.name || 'pass'}`
+    const me = scheduleClaimant(options.name)
     const waitForHostMs = options.waitForHostMs ?? 0
     const waitIntervalMs = options.waitIntervalMs ?? Math.min(CLOCKS.scheduleHostWaitIntervalMs, waitForHostMs || CLOCKS.scheduleHostWaitIntervalMs)
     let hostAnswered = false

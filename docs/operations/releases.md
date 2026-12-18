@@ -18,7 +18,8 @@ a *stable release* is a product question, answered by the
 
 `system update [--wait <minutes>] [--to <release>]` runs one at a time on an install (the file
 `~/.system/update.lock`: the pid and commit of the update that runs): another one that finds it alive
-exits 1 naming the holder and changes nothing. It moves the install to the newest commit of
+exits 1 naming the holder and changes nothing. A malformed lock is reported and left in place,
+not taken over as stale. The update moves the install to the newest commit of
 `main`, and only to code that passed its own checks on this machine:
 
 - it fetches `main` (the commit already current is nothing to do); for a new

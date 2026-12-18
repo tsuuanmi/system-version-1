@@ -2,7 +2,7 @@
 import { basename } from 'node:path'
 import { dshHomeFromEnv, countedFailedWorks } from '@system/work/contract'
 import { explain, type HostClient } from '@system/host-protocol/client'
-import { parseStatusItems, type ParsedStatusItem } from './candidates.ts'
+import { parseStatusItems, scheduleClaimant, type ParsedStatusItem } from './candidates.ts'
 import { skipReason } from './carry.ts'
 import { HELD_FINDING_MS, heldLine, heldWorks } from './held.ts'
 import type { ItemsIo } from './io.ts'
@@ -34,10 +34,16 @@ async function skippedByTheRule(host: HostClient, repository: string, now: numbe
  * repository's status reads, how many Items are Ready, which Accounts can take them) and is silent when all is well.
  * Otherwise it says each finding on stderr, sends one line to the notifier and returns 1.
  */
-export async function carryCheck(host: HostClient, repoPaths: string[], options: { now?: () => Date; home?: string }, io: ItemsIo): Promise<number> {
+export async function carryCheck(
+  host: HostClient,
+  repoPaths: string[],
+  options: { now?: () => Date; home?: string; name?: string },
+  io: ItemsIo,
+): Promise<number> {
   // Each repository once, by canonical path, in the order first named, as a Pass reads them.
   const repos = [...new Set(repoPaths.map((path) => canonicalRepo(path)))]
   const now = (options.now ?? (() => new Date()))()
+  const me = scheduleClaimant(options.name)
   const findings: string[] = []
   let ready = 0
   try {
@@ -49,7 +55,9 @@ export async function carryCheck(host: HostClient, repoPaths: string[], options:
       else if (entry.count !== undefined) {
         ready += entry.count
         const data = await host.call('status.items', { repository: entry.repository })
-        const items = parseStatusItems(entry.repository, data).filter((i) => i.kind === 'ready' && !i.awaitsConfirmation)
+        const items = parseStatusItems(entry.repository, data).filter(
+          (i) => !i.awaitsConfirmation && (i.kind === 'ready' || (i.kind === 'claimed' && i.claimedBy === me)),
+        )
         // The Host already subtracts Items with two recent failures from its count, even when that leaves zero.
         const skipped = await skippedByTheRule(host, entry.repository, now.getTime(), items)
         findings.push(...skipped.values())

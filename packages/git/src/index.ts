@@ -110,10 +110,17 @@ function failure({
   return new GitError(`git ${args[0]} in ${dir} failed: ${said}`, exitCode, (e.stdout ?? '').toString(), stderr)
 }
 
+function gitArgs(dir: string, args: string[]): string[] {
+  // Git silently ignores -C '' and would operate on the caller's checkout instead.
+  if (dir === '') throw new GitError(`git ${args[0]} failed: empty working directory`, undefined, '', '')
+  return ['-C', dir, ...SAFE, ...args]
+}
+
 export async function git(dir: string, args: string[], env: Record<string, string> = {}, options: GitOptions = {}): Promise<string> {
   const { timeoutMs, maxBuffer = Infinity, input } = options
+  const command = gitArgs(dir, args)
   try {
-    const call = run('git', ['-C', dir, ...SAFE, ...args], {
+    const call = run('git', command, {
       env: environment(env),
       maxBuffer,
       ...(timeoutMs === undefined ? {} : { timeout: timeoutMs, killSignal: 'SIGKILL' as const }),
@@ -130,8 +137,9 @@ export async function git(dir: string, args: string[], env: Record<string, strin
 
 /** `git`, blocking: for the few places that cannot wait (a synchronous interface). The same environment and errors, with no options. */
 export function gitSync(dir: string, args: string[], env: Record<string, string> = {}): string {
+  const command = gitArgs(dir, args)
   try {
-    return execFileSync('git', ['-C', dir, ...SAFE, ...args], {
+    return execFileSync('git', command, {
       env: environment(env),
       maxBuffer: Infinity,
       encoding: 'utf8',
@@ -233,7 +241,7 @@ export async function readManyAt(repo: string, rev: string, paths: string[]): Pr
     else batched.push({ path, i })
   }
   if (batched.length === 0) return out
-  const args = ['-C', repo, ...SAFE, 'cat-file', '--batch']
+  const args = gitArgs(repo, ['cat-file', '--batch'])
   let stdout: Buffer
   try {
     const call = run('git', args, { env: environment({}), maxBuffer: Infinity, encoding: 'buffer' })

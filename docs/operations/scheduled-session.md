@@ -136,7 +136,8 @@ firing as a Pass fails (stderr, one notifier line, exit 1); a corrupt state file
 
 ## The check before a pass
 
-`system items carry --schedule <file> --check` starts nothing. It asks `workers.list` once, for each repository of the Schedule once (by canonical path, in the order first named), and reports any of:
+`system items carry --schedule <file> --check` starts nothing. It asks `workers.list` once, for each repository of the Schedule once (by canonical path, in the order first named).
+It checks Ready Items and Claims the Pass would resume (only its own `scheduled/<name>`), and reports any of:
 
 - the Host does not answer;
 - a repository's status cannot be read;

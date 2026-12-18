@@ -418,8 +418,9 @@ export class BrowserSession {
         gen.dead = true
       })
       context.on('page', (page) => {
+        if (gen.own.has(page)) return // A previous tab's event can arrive during the next open.
         if (gen.opening) gen.opening.push(page)
-        else if (!gen.own.has(page)) this.foreign(gen, page)
+        else this.foreign(gen, page)
       })
       const inherited = context.pages()
       // A blank page of the session's own stays for the life of Chrome: closing the last page of a headed window may end the browser.

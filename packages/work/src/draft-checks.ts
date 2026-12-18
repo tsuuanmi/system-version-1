@@ -29,6 +29,8 @@ const slug = (s: string): string =>
     .replace(/^-+|-+$/g, '')
 const has = (v: unknown, re: RegExp): boolean => re.test(JSON.stringify(v) ?? '')
 
+const setsEnv = (scope: Obj): boolean => 'env' in scope && (!isObj(scope.env) || Object.keys(scope.env).length > 0)
+
 /** Why a step cannot be a plain check, or undefined when it can. */
 function why(workflow: Obj, job: Obj, step: Obj): string | undefined {
   if (isObj(job.strategy) && 'matrix' in job.strategy) return 'the job has a matrix'
@@ -38,6 +40,8 @@ function why(workflow: Obj, job: Obj, step: Obj): string | undefined {
   if (has(step, /secrets\./)) return 'it uses secrets'
   if (has(step, /\$\{\{/)) return 'it uses a ${{ }} expression'
   for (const key of ['if', 'env', 'working-directory', 'shell']) if (key in step) return `it sets ${key}`
+  if (setsEnv(job)) return 'it inherits job env'
+  if (setsEnv(workflow)) return 'it inherits workflow env'
   for (const defaults of [job.defaults, workflow.defaults]) {
     if (!isObj(defaults) || !isObj(defaults.run)) continue
     for (const key of ['working-directory', 'shell']) if (key in defaults.run) return `it inherits defaults.run.${key}`

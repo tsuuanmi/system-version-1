@@ -36,6 +36,7 @@ import { basename, dirname, join } from 'node:path'
 import {
   acquireUpdateLock,
   installCheckPending,
+  LOCK,
   readInstallRecord,
   removeHold,
   removeInstallRecord,
@@ -438,6 +439,10 @@ export async function update({ to, acquireLock = acquireUpdateLock, ...deps }) {
   // Item i-91: one update at a time on an install; a second refuses and changes nothing. The lock ends however the update ends.
   const lock = acquireLock(deps.install, { commit: to })
   if (!lock.held) {
+    if (lock.holder.pid === -1) {
+      deps.log(`cannot identify the holder of ${join(deps.install, LOCK)}; nothing was changed`)
+      return 1
+    }
     deps.log(
       `another system update (pid ${lock.holder.pid}${lock.holder.commit ? `, ${lock.holder.commit.slice(0, 12)}` : ''}) holds this install; nothing was changed`,
     )

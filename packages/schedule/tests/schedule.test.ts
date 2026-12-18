@@ -11,6 +11,7 @@ import { runAndMaybeRetry } from '../src/carry.ts'
 import { carryCheck } from '../src/check.ts'
 import { carryPass } from '../src/pass.ts'
 import { parseSchedule, readSchedule } from '../src/schedule.ts'
+import { carrySchedule } from '../src/scheduled.ts'
 import { capableAccounts } from '../src/workflow-choice.ts'
 
 const ok = () => undefined
@@ -420,7 +421,11 @@ test('a Pass does not retry a missing, replaced (even confirmed) or separately c
   }
 })
 
-test('check reports two recent failures but never counts a skipped Item when matching Accounts', async () => {
+test('check reports two recent failures for Ready Items and its own interrupted Claim, excluding skipped Items from Account matching', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'sched-check-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const file = join(home, 'daily.yaml')
+  writeFileSync(file, 'kind: items\nrepositories: [/r]\nat: daily\n')
   const item = { id: storedItem.id, repository: '/r' }
   const works = ['work:1', 'work:2'].map((id) => ({ id, item: item.id, status: 'failed' }))
   const items = [storedItem]
@@ -436,10 +441,24 @@ test('check reports two recent failures but never counts a skipped Item when mat
     },
   } as unknown as HostClient
   let stderr = ''
-  const check = () => carryCheck(host, [item.repository], { now: () => new Date('2026-11-29T00:00:00Z') }, { out: ok, err: (s) => (stderr += s) })
+  const check = () => carrySchedule(host, file, { home, check: true, now: () => new Date('2026-11-29T00:00:00Z') }, { out: ok, err: (s) => (stderr += s) })
   assert.equal(await check(), 1)
   assert.match(stderr, /a-1 already has 2 failed Works \(work:1, work:2\)/)
   assert.doesNotMatch(stderr, /no free Account/)
+
+  const claimed = { ...storedItem, state: 'doing', claimedBy: 'scheduled/daily', awaitsConfirmation: false }
+  items[0] = claimed
+  stderr = ''
+  assert.equal(await check(), 1)
+  assert.match(stderr, /a-1 already has 2 failed Works \(work:1, work:2\)/)
+  stderr = ''
+  claimed.awaitsConfirmation = true
+  assert.equal(await check(), 0)
+  claimed.awaitsConfirmation = false
+  claimed.claimedBy = 'scheduled/other'
+  assert.equal(await check(), 0)
+  assert.equal(stderr, '')
+  items[0] = storedItem
 
   // The free reviewer can run only the skipped Item, not the Ready one.
   stderr = ''

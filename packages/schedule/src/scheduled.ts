@@ -44,17 +44,12 @@ export async function carrySchedule(host: HostClient, file: string, options: Car
       throw new Error(`Schedule file ${basename(file)} has a name the Claim refuses: use only letters, digits, '.', '_' and '-' before .yaml`)
     const schedule = readSchedule(file)
     if (schedule.kind === 'work' && options.check) throw new Error('a work Schedule has no check')
-    if (schedule.kind === 'items' && options.check) return await carryCheck(host, schedule.repositories, { home, now }, io)
+    if (schedule.kind === 'items' && options.check) return await carryCheck(host, schedule.repositories, { home, now, name: scheduleName }, io)
     const waitForHostMs = options.waitForHostMs ?? positiveEnvMs('SYSTEM_SCHEDULE_HOST_WAIT_MS') ?? CLOCKS.scheduleHostWaitMs
     const waitIntervalMs = options.waitIntervalMs ?? positiveEnvMs('SYSTEM_SCHEDULE_HOST_WAIT_INTERVAL_MS')
     if (schedule.kind === 'work')
       return await fireWorkSchedule(host, schedule, { name: scheduleName, install: installDir(), home, now, waitForHostMs, waitIntervalMs }, io)
-    return await carryPass(
-      host,
-      schedule.repositories,
-      { maxParallel: schedule.maxParallel, home, now, waitForHostMs, waitIntervalMs, name: basename(file, '.yaml') || file },
-      io,
-    )
+    return await carryPass(host, schedule.repositories, { maxParallel: schedule.maxParallel, home, now, waitForHostMs, waitIntervalMs, name: scheduleName }, io)
   } catch (error) {
     const explained = explain(error, home)
     const message = explained instanceof Error ? explained.message : String(explained)
