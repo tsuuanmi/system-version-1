@@ -112,14 +112,14 @@ the identity of the task or force unsafe effect replay.
 **P2 — Workflow generality.** The core stays the same; what differs with the
 nature of the work is the Workflow, the Role and the Verifier. A kind of work
 enters System when its result has a Verifier and a durable Artifact
-or authorized delivery effect. **Engineering, Development and Scientific
-Research** are the three nonexclusive product directions
-([GLOSSARY](../../GLOSSARY.md)), not three new core engines or stored
-Work kinds. The currently implemented Workflows and tests remain
-Software Engineering (`develop`) and Research (`research`).
-A standalone Engineering outcome requires its own acceptance evidence;
-the existing stable-release gate still qualifies two workflows/use
-cases, not a new Engineering runtime or deployment guarantee.
+or authorized delivery effect. **Engineering, Development and Scientific Research** are three
+configurable Workflow directions, not separate controllers, stored
+Work kinds or mandatory multi-agent teams
+([GLOSSARY](../../GLOSSARY.md)). The currently implemented
+configurations remain `develop` and `research`; `engineering`
+is a **proposed third Workflow**, awaiting a real use case and
+outcome-specific operational verification. The frozen stable-release
+gate qualifies only existing Development/Research behaviors.
 The `research` Workflows answer a question from cited sources: their
 verifier checks that quotations are at their URLs, not that a claim
 follows from them. An analysis is a `develop` Work in a repository whose
@@ -128,7 +128,9 @@ required checks re-run it.
 **P3 — Bounded autonomy.** Authorized routine work advances without an
 approval for every command; privileged or uncertain effects are subject to
 explicit policy and operator authority. Autonomy is never permission to
-evade policy.
+evade policy. A single eligible Worker may perform a multi-step Task
+without mandatory decomposition; whether it *can* deliver that outcome
+is established by evidence, not declared capability labels.
 
 ## Philosophy
 
@@ -192,12 +194,13 @@ evade policy.
    passes; a feature without a real blocking use case belongs to a
    later version. The gate is the [stable release page](stability.md).
 15. **Build for the best tools of tomorrow, using the best tools
-   available today** (operator, 2026-12-18): never justify System by
-   assuming today's or tomorrow's AI cannot do the work. Reuse and
-   evaluate available AI products end-to-end first; invest in durable
-   Intent, Work, evidence, authority and accepted-outcome measurement.
-   Remove temporary orchestration or prompts when better tools make
-   them unnecessary. This extends **Build for a smarter model**
+   available today** (operator, 2026-12-18): **Build less. Reuse more.
+   Verify outcomes. Stay replaceable. Do not build the wheel.** Never
+   assume existing AI cannot solve a multi-step Task. Qualify the
+   best available authorized end-to-end path first; do not force
+   decomposition, and do not equate declared capabilities with
+   demonstrated competence. Let users change providers without
+   losing Work or evidence. Remove superseded orchestration scaffolding
    ([ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md)).
 
 ## Success means
