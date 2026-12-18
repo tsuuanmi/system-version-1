@@ -99,8 +99,9 @@ not taken over as stale. The update moves the install to the newest commit of
   Work of the verifier `release.install-check`, with the installed `system` on
   PATH, and prints the Work ID (a Verdict bound to the commit). When one fails
   it switches `current` back to the release before, asks the Host to run it, and
-  names the failed check. A `git show` of that file that ends non-zero stops the
-  update and `update --to` alike with status 1 and `current` unchanged. Releases other than the current one and the one
+  names the failed check. Before the switch, if `system repo config show <repository> --approved`
+  fails or its output lacks a `checks` list, both `update` and `update --to` stop with status 1 and
+  `current` unchanged. Releases other than the current one and the one
   before are removed. If the updater cannot read a release's `.git` file, it reports
   the error, keeps that release and continues cleaning up the others;
 - `~/.system/pending-install-check.json` is the Install record

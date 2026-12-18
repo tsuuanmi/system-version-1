@@ -620,6 +620,19 @@ test('upgrade: a failed read of the approved config stops the update and leaves 
   assert.ok(m.log.some((l) => l.includes('approved config') && l.includes('128') && l.includes('system repo add')))
 })
 
+test('upgrade and revert stop before the switch when a successful approved config query returns no checks list', async () => {
+  for (const stored of ['', 'not a config', '[]', 'checks: null']) {
+    for (const to of [undefined, OLD]) {
+      const current = to === undefined ? OLD : SHA
+      const m = machine({ current, releases: [OLD, SHA], stored })
+      assert.equal(await update({ ...m.deps, ...(to ? { to } : {}) }), 1, JSON.stringify({ stored, to }))
+      assert.equal(m.links.get('/i/current'), `releases/${current}`)
+      assert.ok(!m.written.has('/i/bin/system') && !pendingIn(m.written))
+      assert.ok(m.log.some((line) => line.includes('approved config')))
+    }
+  }
+})
+
 test("update reads afterInstall checks from the running Host's repo-config@1", async () => {
   const stored = 'checks:\n  - name: x\n    run: "true"\nafterInstall:\n  - name: answers\n    run: system ping\n'
   const m = machine({ current: OLD, stored })

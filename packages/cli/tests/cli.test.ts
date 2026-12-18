@@ -76,7 +76,7 @@ test('cat-1: artifact cat reads in parts to the end, and --offset and --max-byte
   assert.equal(calls, beforeInvalid)
 })
 
-test('task new refuses repository refs without --repo instead of storing an unpinned Task', async () => {
+test('task new rejects conflicting instruction sources and repository refs without --repo before storing a Task', async () => {
   const seen: unknown[] = []
   const host = fakeHost({
     'task.new': (params) => {
@@ -85,6 +85,11 @@ test('task new refuses repository refs without --repo instead of storing an unpi
     },
   })
   const args = ['task', 'new', '--text', 'x']
+  for (const [text, file] of [
+    ['x', ''],
+    ['', import.meta.filename],
+  ] as const)
+    await assert.rejects(system(['task', 'new', '--text', text, '--file', file], host), /exactly one of --text and --file/)
   for (const flag of ['--ref', '--against']) await assert.rejects(system([...args, flag, 'HEAD'], host), /--repo/)
   await system(args, host)
   await system([...args, '--repo', '.', '--ref', 'HEAD', '--against', 'HEAD^'], host)

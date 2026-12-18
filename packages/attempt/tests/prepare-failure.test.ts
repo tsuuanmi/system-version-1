@@ -3,7 +3,7 @@
  * propagates the original error, and never enters the turn; the Attempt's signal reaches the dependency install.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -152,6 +152,16 @@ test('i-33: runAttempt cleans failed preparation and forwards an already-aborted
   assert.equal(before.length, 1)
   await attempt('ok2', done.signal, { dependencies: { cache: cache4, install: async () => assert.fail('cached') } })
   assert.deepEqual(readdirSync(cache4), before)
+
+  // A restored tree without its completion marker is not a concurrent install's successful publication.
+  rmdirSync(join(cache4, before[0]!, 'done'))
+  const incomplete = await attempt('incomplete', new AbortController().signal, {
+    dependencies: { cache: cache4, install: async () => undefined },
+  })
+  assert.equal(incomplete.turned, false, 'never start the Worker on an unfinished cache tree')
+  assert.equal((incomplete.outcome as NodeJS.ErrnoException)?.syscall, 'rename')
+  assert.deepEqual(readdirSync(cache4), before, 'remove only our staging directory')
+  assert.equal(existsSync(incomplete.dir), false)
 
   // carried-change rejection after the worktree exists
   const carried = await attempt('carry', new AbortController().signal, {

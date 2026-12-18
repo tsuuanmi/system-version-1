@@ -14,7 +14,7 @@ import { Capabilities, type WorkerRequest } from '../src/registry.ts'
 import { ItemGate } from '../src/gate.ts'
 import { storedItems } from './stored-items.ts'
 import { isChangeFailure } from '../src/failures.ts'
-import { countedFailedWorks, itemLines, itemStates, readyCount, workStatus, type Item } from '../src/status.ts'
+import { countedFailedWorks, itemLines, itemNote, itemStates, readyCount, workStatus, type Item } from '../src/status.ts'
 import type { ItemFile } from '../src/item.ts'
 import type { LiveAttempt } from '../src/live.ts'
 import { directTask, type ResolvedSpec } from '../src/workflow.ts'
@@ -742,6 +742,24 @@ test("the takeover context opens with the Item's line and marks an earlier Work 
   const note = specs.tasks.get(second.state.input!)!.note!
   assert.match(note, /^\[ \] df-3 The status of a project - todo: nobody\n/, "opens with the Item's line")
   assert.match(note, new RegExp(`- ${first.id} failed[^\\n]*\\n(  Task[^\\n]*\\n)?  changed nothing`))
+})
+
+test('a takeover can use the change a retry left after an earlier no-change attempt', () => {
+  const ref = { id: 'df-3', repository: '/project' }
+  const work = workRecord('work:retry', { item: ref, source: { kind: 'workflow-file' } })
+    .dispatch('implement')
+    .observe('implement', { status: 'failed', extra: { failure: { kind: 'no-change' } } })
+    .finish('failed')
+    .event({ type: 'reopened', stepId: 'implement', caller, reason: 'try again' })
+    .dispatch('implement')
+    .observe('implement', { outputs: { change: CHANGE } })
+    .dispatch('checks', { executor: 'verifier' })
+    .verify('checks', { subject: CHANGE, verdict: 'fail' })
+    .finish('failed')
+    .build()
+  const note = itemNote(ref, [work], memory().commitOf, { items: ITEMS })
+  assert.ok(note.includes(`change: Artifact ${CHANGE}, commit ${COMMIT}`))
+  assert.doesNotMatch(note, /changed nothing/)
 })
 
 test('a session can claim an Item before it submits a Work: status shows who and since when, and a Work for the Item takes the claim over', async () => {

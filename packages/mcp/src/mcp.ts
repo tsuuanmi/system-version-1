@@ -540,6 +540,8 @@ export function createMcpServer(
   const link = () =>
     (session ??= open(who, newCode).catch((error) => {
       session = undefined
+      // A refused hello is not a refusal of the Work lookup: no operation was sent.
+      if (answeredRefusal(error)) throw new Error(error.message, { cause: error })
       throw error
     }))
   /** A failure as the message the client reads; a lost connection is opened again by the next call. */

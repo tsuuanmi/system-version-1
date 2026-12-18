@@ -445,7 +445,8 @@ export function buildProgram(
     .option('--force', 'store the Task although its Item is Blocked (comes after Items not done)')
     .action((options: { text?: string; file?: string; repo?: string; ref?: string; context: string[]; item?: string; against?: string; force?: boolean }) => {
       select(async () => {
-        if (Boolean(options.text) === Boolean(options.file)) throw new Error('give exactly one of --text and --file')
+        if (options.text === '' || options.file === '' || (options.text === undefined) === (options.file === undefined))
+          throw new Error('give exactly one of --text and --file')
         if (!options.repo && (options.ref !== undefined || options.against !== undefined)) throw new Error('--ref and --against require --repo')
         const instructions = options.text ?? readFileSync(options.file!, 'utf8')
         const created = await host.call(

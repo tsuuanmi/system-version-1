@@ -100,20 +100,19 @@ export async function checkStore({ works, artifacts, newer = [], newerArtifacts 
   const problem = (text: string) => {
     report.problems.push(text)
   }
-  const present = new Map<string, boolean>()
-  const isStored = (id: string): boolean => {
-    let stored = present.get(id)
-    if (stored === undefined) {
-      try {
-        // An Artifact a newer release wrote is stored, only unreadable here (i-50); only a missing one is not stored.
-        const state = artifacts.get(id).state
-        stored = state === 'stored' || state === 'unreadable'
-      } catch {
-        stored = false
-      }
-      present.set(id, stored)
+  const lookups = new Map<string, string | null>()
+  const lookupProblem = (id: string): string | null => {
+    const cached = lookups.get(id)
+    if (cached !== undefined) return cached
+    let detail: string | null
+    try {
+      // An Artifact a newer release wrote is stored, only unreadable here (i-50); only a missing one is not stored.
+      detail = artifacts.get(id).state === 'missing' ? 'is not stored' : null
+    } catch (error) {
+      detail = `could not be read: ${error instanceof Error ? error.message : String(error)}`
     }
-    return stored
+    lookups.set(id, detail)
+    return detail
   }
   for (const { id, kind, details } of newer) {
     report.works += 1
@@ -139,9 +138,11 @@ export async function checkStore({ works, artifacts, newer = [], newerArtifacts 
     }
     const seen = new Set<string>()
     for (const { id, role } of namedArtifacts(record)) {
-      if (seen.has(id) || isStored(id)) continue
+      if (seen.has(id)) continue
+      const detail = lookupProblem(id)
+      if (!detail) continue
       seen.add(id)
-      problem(`Work ${key}: Artifact ${id} (${role}) is not stored`)
+      problem(`Work ${key}: Artifact ${id} (${role}) ${detail}`)
     }
   }
   report.artifacts += newerArtifacts.filter((n) => n.kind === 'unreadable').length

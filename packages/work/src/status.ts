@@ -120,8 +120,8 @@ function doing(record: WorkRecord, live: ((workId: string) => LiveAttempt[]) | u
 /** Whether a Work's effects merged its change into `dev`: a `git.publish` the merge queue applied (it merges only into a base in `mergeInto`). */
 const wasMerged = (record: WorkRecord): boolean => factsOf(record).merged
 
-/** Whether a Work changed nothing: it did not succeed and a step of it failed on `no change` (a `repo.write` tree equal to its base). */
-const changedNothing = (record: WorkRecord): boolean =>
+/** Whether a Work did not succeed and a step of it failed on `no change` (a `repo.write` tree equal to its base). */
+const hasNoChangeFailure = (record: WorkRecord): boolean =>
   record.state.status !== 'succeeded' &&
   record.events.some((e) => e.type === 'observed' && e.status === 'failed' && (e.noChange || e.failure?.kind === 'no-change'))
 
@@ -374,13 +374,14 @@ function earlierText(r: WorkRecord, commitOf: ((id: string) => string | undefine
   const reason =
     r.state.status === 'running' ? `at step ${whoHas(r).step ?? 'none yet'}` : r.state.status === 'succeeded' ? artifactsOf(r).join(', ') : r.state.reason
   const lines = [`- ${r.id} ${r.state.status}${reason ? `: ${reason}` : ''}`]
-  if (changedNothing(r)) lines.push('  changed nothing: no change to start from; its Task is the only thing to learn from')
   if (r.state.input) lines.push(`  Task (read its instructions by this ID): ${r.state.input}`)
   const changes = new Map<string, string>()
   for (const id of [...Object.values(r.state.results), ...Object.values(r.state.steps).flatMap((s) => Object.values(s.outputs))]) {
     const commit = commitOf?.(id)
     if (commit) changes.set(id, commit)
   }
+  // A retry can leave a change even if an earlier attempt produced none.
+  if (!changes.size && hasNoChangeFailure(r)) lines.push('  changed nothing: no change to start from; its Task is the only thing to learn from')
   for (const [id, commit] of changes) lines.push(`  change: Artifact ${id}, commit ${commit}`)
   const last = new Map<string, Extract<WorkEvent, { type: 'verified' }>>()
   for (const e of r.events) if (e.type === 'verified') last.set(e.stepId, e)

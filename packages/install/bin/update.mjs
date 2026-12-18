@@ -55,7 +55,9 @@ import { launcherText, linkItemSkill, releaseEntry, releaseWorkflow, unitOverlay
 export async function hasAfterInstall(yamlText) {
   const { parse } = await import('yaml')
   const doc = parse(yamlText)
-  return doc !== null && typeof doc === 'object' && !Array.isArray(doc) && Object.hasOwn(doc, 'afterInstall')
+  // The Host supplies a repo-config@1. Empty stdout parses as null, not evidence that afterInstall is absent.
+  if (!Array.isArray(doc?.checks)) throw new Error('the approved config from system repo config show --approved has no checks list')
+  return Object.hasOwn(doc, 'afterInstall')
 }
 
 /**

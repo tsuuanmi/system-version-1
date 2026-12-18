@@ -1,7 +1,7 @@
 // The projection of a Work record onto an MCP Task (Tasks extension, 2026-07-28): `taskOf` reads the record and stores nothing.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { RpcError } from '@system/host-protocol'
+import { NotRunning, REFUSED, RpcError } from '@system/host-protocol'
 import { CLOCKS } from '@system/work/contract'
 import { createMcpServer, taskOf } from '../src/mcp.ts'
 
@@ -98,6 +98,34 @@ test('Tasks report Host handler failures as internal errors, not a missing task'
     try {
       const reply = await session.tasks({ id: 1, method, params: { taskId, _meta } })
       assert.deepEqual(reply, { error: { code: -32603, message: 'store unavailable' } }, failing)
+    } finally {
+      await session.close()
+    }
+  }
+})
+
+test('Tasks distinguish a refused Host handshake from a missing Work, including on reconnect', async () => {
+  const taskId = 'work:submitted'
+  const _meta = { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/tasks': {} } } }
+  for (const method of ['tasks/get', 'tasks/cancel']) {
+    let opens = 0
+    const session = createMcpServer('/nonexistent', async () => {
+      opens++
+      if (opens === 1 || opens === 3) throw new RpcError(REFUSED, 'version mismatch')
+      return {
+        async call() {
+          if (opens === 2) throw new NotRunning('disconnected')
+          throw new RpcError(REFUSED, 'missing Work', { missingWork: taskId })
+        },
+        close() {},
+      }
+    })
+    try {
+      const ask = (id: number) => session.tasks({ id, method, params: { taskId, _meta } })
+      const unavailable = { error: { code: -32603, message: 'version mismatch' } }
+      assert.deepEqual(await ask(1), unavailable)
+      assert.deepEqual(await ask(2), unavailable)
+      assert.deepEqual(await ask(3), { error: { code: -32602, message: `no task ${taskId}: missing Work` } })
     } finally {
       await session.close()
     }

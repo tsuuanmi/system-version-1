@@ -115,6 +115,21 @@ test('a blob whose bytes are gone, and an inline Artifact whose ID is not its ha
   assert.ok(report.problems.some((p) => p.includes(note.id) && /hash/.test(p)))
 })
 
+test('a failed Artifact lookup is not evidence that a Work’s Artifact is missing', async (t) => {
+  const { artifacts } = memoryArtifacts(NOTE)
+  const { id } = await artifacts.put({ kind: 'note', schemaVersion: 1, content: { text: 'stored' }, classification: 'public', producer: operator })
+  const work = record('work:lookup')
+  work.events[0] = { ...work.events[0]!, specId: id } as never
+  const works = memoryWorkTable(new Map([[work.id, work]]))
+  t.mock.method(artifacts, 'get', () => {
+    throw new Error('read failed')
+  })
+  const report = await checkStore({ works, artifacts })
+  assert.equal(report.ok, false)
+  assert.equal(report.artifacts, 1)
+  assert.deepEqual(report.problems, [`Work work:lookup: Artifact ${id} (event 0 (admitted) spec) could not be read: read failed`])
+})
+
 test('a Work record that does not read is reported and the walk goes on', async () => {
   const { artifacts } = memoryArtifacts(NOTE)
   const works = memoryWorkTable()

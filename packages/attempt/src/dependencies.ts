@@ -88,9 +88,11 @@ async function fillCache(work: string, deps: Dependencies, signal?: AbortSignal)
     mkdirSync(join(tmp, 'done'))
     try {
       renameSync(tmp, entry)
-    } catch {
+    } catch (error) {
+      // A competing Attempt won publication only if its entry is complete.
+      if (!existsSync(join(entry, 'done'))) throw error
       rmSync(tmp, { recursive: true, force: true })
-    } // another attempt filled it first
+    }
   } catch (error) {
     rmSync(tmp, { recursive: true, force: true })
     throw error

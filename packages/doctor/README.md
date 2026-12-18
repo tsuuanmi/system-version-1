@@ -55,7 +55,8 @@ The report fails closed when a required row is not mounted or the probe fails. T
 storage rows are not mounted`) when a `storage*` required row is not mounted; otherwise it reports
 `storage services unavailable`, `backend not registered: ...`, or `read back a different record`. A failed probe-row deletion or domain close also fails the
 probe and is reported alongside any read error. `checkStore` throws
-when the `work` or `artifacts` service is not available. Whether a Host answers on the socket is reported, never a
+when the `work` or `artifacts` service is not available. The store walk distinguishes a failed Artifact lookup
+from a missing Artifact and includes the read error with the Work and Artifact IDs. Whether a Host answers on the socket is reported, never a
 failure of the doctor.
 
 -----
