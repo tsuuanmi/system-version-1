@@ -53,6 +53,7 @@ test('quotaLine only reports known windows and marks an unknown reading time', (
   assert.equal(quotaLine({ observedAt, windows }, now), 'quota: 7d 10%, read 2 min ago')
   assert.equal(quotaLine({ windows }, now), 'quota: 7d 10%, read time unknown')
   assert.equal(quotaLine({ observedAt: 'invalid', windows }, now), 'quota: 7d 10%, read time unknown')
+  assert.equal(quotaLine({ observedAt, windows: {} }, now), 'quota: unreadable - no window reported')
 })
 
 test('quotaLine shows why a reading is unreadable', () => {
@@ -78,7 +79,7 @@ test('workers keeps account lines and prints exactly one quota line per account'
     },
     { ref: 'web/chatgpt/x', runtime: 'web', available: false, reason: 'disabled', quota: { unreadable: 'a web account has no quota reader' } },
   ]
-  const output = await runWorkers({ registered: ['codex/x1'], accounts })
+  const output = await runWorkers({ registered: ['codex/x1'], accounts, busy: [] })
   assert.match(output, /^registered: codex\/x1\n/)
   assert.ok(output.includes(`${'codex/x1'.padEnd(22)} available   0.166.0  [provider account: unknown] (codex)\n`))
   assert.ok(output.includes(`${'web/chatgpt/x'.padEnd(22)} unavailable  - disabled (web)\n`))
@@ -90,7 +91,7 @@ test('workers keeps account lines and prints exactly one quota line per account'
   assert.equal(blocks.length, 2)
   for (const block of blocks) assert.equal(block.match(/^  quota:/gm)?.length ?? 0, 1)
   assert.match(blocks[0]!, /  quota: 5h 18%, read /)
-  assert.match(blocks[1]!, /  quota: unreadable - a web account has no quota reader/)
+  assert.match(blocks[1]!, /  quota: unreadable - a web account has no quota reader\n  idle \(unavailable\)$/)
 })
 
 test('quotaLine names an event reading without rounding usage up to the ceiling', () => {
@@ -103,6 +104,13 @@ test('quotaLine names an event reading without rounding usage up to the ceiling'
     },
   }
   assert.equal(quotaLine(reading, now), 'quota: 5h 79.99%, 7d 31%, read 2 min ago (from the last attempt)')
+})
+
+test('workers never infers a free Account or measured quota from missing fields', async () => {
+  const view = { registered: ['other/x'], accounts: [{ ref: 'other/x', runtime: 'other', available: true, reason: 'registered' }] }
+  const output = await runWorkers(view)
+  assert.match(output, /  quota: unknown - no reading reported\n  activity unknown\n$/)
+  assert.deepEqual(JSON.parse(await runWorkers(view, ['--json'])), view)
 })
 
 test("workers shows an Account's capabilities on one line", async () => {
@@ -141,7 +149,7 @@ test('workers ends with the room line, after every account line, and passes --re
 test('workers prints busy entries under busy Accounts and free under idle ones', async () => {
   const accounts = [
     { ref: 'codex/x1', runtime: 'codex', available: true, reason: 'registered' },
-    { ref: 'claude-code/x2', runtime: 'claude-code', available: true, reason: 'registered' },
+    { ref: 'claude-code/x2', runtime: 'claude-code', available: false, reason: 'signed out' },
     { ref: 'codex/x3', runtime: 'codex', available: true, reason: 'registered' },
   ]
   const busy = [
