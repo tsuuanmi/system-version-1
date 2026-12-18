@@ -11,6 +11,7 @@ import { runAndMaybeRetry } from '../src/carry.ts'
 import { carryCheck } from '../src/check.ts'
 import { heldWorks } from '../src/held.ts'
 import { carryPass } from '../src/pass.ts'
+import { formatPassReport } from '../src/report.ts'
 import { parseSchedule, readSchedule } from '../src/schedule.ts'
 import { carrySchedule } from '../src/scheduled.ts'
 import { capableAccounts } from '../src/workflow-choice.ts'
@@ -372,6 +373,19 @@ test('stored Pass pins Task and admission on a resumed Claim and retry; two Item
   const code = await carryPass(host, [repo], { home: repo }, { out: ok, err: ok })
   assert.deepEqual(submitted, [...Array(4).fill([1, 'a-1', selection.artifact, true]), ...Array(2).fill([2, 'b-1', next.selection.artifact, true])])
   assert.equal(code, 0)
+})
+
+test('a Pass report keeps multiline paths and literal pipes inside their Markdown columns', () => {
+  const repository = '/w/one\\|two\r\nthree'
+  const report = formatPassReport(
+    '2026-12-18',
+    [repository],
+    [{ item: 'a-1', repository, works: ['work:1'], outcome: 'merged', account: 'a|b', tokens: 9, cacheReadShare: 0.25, cost: 0.5 }],
+    [],
+  )
+  const lines = report.split('\n')
+  assert.ok(lines.includes(String.raw`| a-1 | /w/one\\\|two three | work:1 | merged | a\|b | 9 | 25% | $0.50 |`))
+  assert.ok(lines.includes(String.raw`Repositories: /w/one\\\|two three`))
 })
 
 test('a Pass records why a failed Work was not retried, with the submitted Work still listed', async (t) => {

@@ -39,7 +39,7 @@ import {
 } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import type { Caller } from '@system/work'
-import { CLOCKS } from '@system/work/contract'
+import { CLOCKS, TERMINAL } from '@system/work/contract'
 import {
   NotRunning,
   REFUSED,
@@ -828,27 +828,22 @@ export function createMcpServer(
     if (message.method !== 'tasks/get' && message.method !== 'tasks/cancel') return undefined
     const taskId = message.params?.taskId
     if (typeof taskId !== 'string' || !taskId) return refuse(-32602, `${message.method}: taskId must be a Work ID`)
-    if (message.method === 'tasks/cancel') {
-      try {
-        const status = ((await forwarded('work.show', { workId: taskId }, cancelled)) as { state?: { status?: string } }).state?.status
-        // A Work already ended is left as it is; the next tasks/get reports its real end.
-        if (status === 'running' || status === 'held') await forwarded('work.cancel', { workId: taskId, reason: 'cancelled through MCP tasks/cancel' })
-      } catch (error) {
-        if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${error.message}`)
-        return refuse(-32603, (error as Error).message)
-      }
-      return { result: { resultType: 'complete' } }
-    }
     let record: unknown
+    let task: ReturnType<typeof taskFromRecord>
     try {
       record = await forwarded('work.show', { workId: taskId }, cancelled)
+      task = taskFromRecord(record)
+      if (task?.taskId !== taskId) return refuse(-32603, `invalid Work record for ${taskId}`)
+      if (message.method === 'tasks/cancel') {
+        // A Work already ended is left as it is; the next tasks/get reports its real end.
+        if (task.status === 'working') await forwarded('work.cancel', { workId: taskId, reason: 'cancelled through MCP tasks/cancel' })
+        return { result: { resultType: 'complete' } }
+      }
     } catch (error) {
       if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${error.message}`)
       // A Host outage or handler failure is not a terminal status: the client can poll again.
       return refuse(-32603, (error as Error).message)
     }
-    const task = taskFromRecord(record)
-    if (task?.taskId !== taskId) return refuse(-32603, `invalid Work record for ${taskId}`)
     const state = (record as { state: { status: string } }).state.status
     return {
       result: {
@@ -927,6 +922,8 @@ export function createMcpServer(
 function taskFromRecord(value: unknown) {
   if (!isWorkRecord(value)) return undefined
   const record = value as { id: string; events: { at?: string }[]; state: { status: string; awaiting?: string; reason?: string } }
+  const terminal: ReadonlySet<string> = TERMINAL
+  if (record.state.status !== 'running' && !terminal.has(record.state.status)) return undefined
   const first = record.events[0]?.at
   const last = record.events.at(-1)?.at
   if (typeof first !== 'string' || typeof last !== 'string') return undefined

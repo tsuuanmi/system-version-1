@@ -160,8 +160,15 @@ function withoutBlocks(rendered: string, blocks: ReadonlyArray<{ label: string; 
   for (const { label, code: block } of blocks) {
     // The page's text may trim whitespace the block's code keeps (a last block ending in a space): whitespace is not counted, so match without it.
     const code = text.includes(block) ? block : block.trim()
-    const at = code ? text.indexOf(code) : -1
+    let at = code ? text.indexOf(code) : -1
     if (at < 0) continue
+    // When the first match is inside the label, prefer the code just after it. A later prose quote is not a second block.
+    const offset = label.indexOf(code)
+    if (offset >= 0 && at >= offset && text.startsWith(label, at - offset)) {
+      const end = at - offset + label.length
+      const next = text.indexOf(code, end)
+      if (next >= 0 && !text.slice(end, next).trim()) at = next
+    }
     const named = label ? text.slice(0, at).lastIndexOf(label) : -1
     text =
       named >= 0 ? text.slice(0, named) + text.slice(named + label.length, at) + text.slice(at + code.length) : text.slice(0, at) + text.slice(at + code.length)

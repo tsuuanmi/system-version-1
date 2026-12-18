@@ -628,16 +628,16 @@ async function upgrade({
         .split('\n')
         .find((line) => line.startsWith('work:'))
         ?.trim()
+      const scope = running ? `compared with ${running.slice(0, 12)}` : 'whole commit'
       if (!work) {
-        const compared = running ? `compared with ${running.slice(0, 12)}; skipped: none` : 'whole commit, none skipped'
-        log(`the checks of ${commit.slice(0, 12)} failed (no Work ID printed; ${compared}); current stays ${before ?? 'unset'}`)
+        log(`the checks of ${commit.slice(0, 12)} failed (no Work ID printed; ${scope}; skipped: not recorded); current stays ${before ?? 'unset'}`)
         return 1
       }
       const result = await waitForWork({ show: () => run(cli, ['work', 'show', work]), workId: work, sleep, now, waitMs })
       // The verdict's `skipped` field names the checks it left out; a release before it recorded none says so.
       const recorded = result.record?.events?.findLast((e) => e.type === 'verified' && Array.isArray(e.skipped))?.skipped
       const skipped = recorded === undefined ? 'not recorded' : recorded.join(', ') || 'none'
-      const compared = running ? `compared with ${running.slice(0, 12)}; skipped: ${skipped}` : 'whole commit, none skipped'
+      const compared = !running && recorded?.length === 0 ? 'whole commit, none skipped' : `${scope}; skipped: ${skipped}`
       // An unreadable Work is no verdict to store.
       if (result.status !== undefined) save({ releaseCheck: { work, verdict: result.status, criteria } })
       if (result.status !== 'succeeded') {

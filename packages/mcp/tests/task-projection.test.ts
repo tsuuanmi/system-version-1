@@ -79,6 +79,35 @@ test('Tasks submit, command replay and poll use the same Work events, including 
   }
 })
 
+test('Tasks only poll or cancel a matching Work with a known status and event times', async () => {
+  const taskId = 'work:submitted'
+  const _meta = { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/tasks': {} } } }
+  const running = { id: taskId, state: { status: 'running' }, events: [{ at }] }
+  for (const record of [
+    { ...running, state: { status: 'unknown' } },
+    { ...running, id: 'work:other' },
+    { ...running, events: [] },
+  ]) {
+    const calls: string[] = []
+    const session = createMcpServer('/nonexistent', async () => ({
+      async call(method) {
+        calls.push(method)
+        return record
+      },
+      close() {},
+    }))
+    try {
+      for (const method of ['tasks/get', 'tasks/cancel']) {
+        const reply = await session.tasks({ id: 1, method, params: { taskId, _meta } })
+        assert.deepEqual(reply, { error: { code: -32603, message: `invalid Work record for ${taskId}` } }, method)
+      }
+      assert.deepEqual(calls, ['work.show', 'work.show'])
+    } finally {
+      await session.close()
+    }
+  }
+})
+
 test('Tasks report Host handler failures as internal errors, not a missing task', async () => {
   const taskId = 'work:submitted'
   const _meta = { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/tasks': {} } } }

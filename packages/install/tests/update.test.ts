@@ -157,7 +157,10 @@ function machine(
           stdout: JSON.stringify({ state: { status: (options.installCheck ?? 0) === 0 ? 'succeeded' : 'failed', reason: 'failed: answers: no such command' } }),
         }
       if (args[0] === 'work' && args[1] === 'show' && args[2] === 'work:checked')
-        return { status: 0, stdout: JSON.stringify({ state: { status: (options.checks ?? 0) === 0 ? 'succeeded' : 'failed' } }) }
+        return {
+          status: 0,
+          stdout: JSON.stringify({ events: [{ type: 'verified', skipped: [] }], state: { status: (options.checks ?? 0) === 0 ? 'succeeded' : 'failed' } }),
+        }
       if (args[0] === 'work') return { status: options.checks ?? 0, stdout: 'work:checked\n' }
       if (command === join(dirname(process.execPath), 'corepack') && args.includes('build')) return { status: options.build ?? 0, stdout: '' }
       return { status: 0, stdout: '' }
@@ -849,26 +852,23 @@ test('release check: work submit exiting 0 for a failed/cancelled/held Work fail
 })
 
 test('release check: missing Work ID or unreadable Work fails closed naming what is missing (upd-2)', async () => {
-  const noId = machine({ current: OLD })
-  const runNoId = noId.deps.run
-  noId.deps.run = async (command: string, args: string[], cwd?: string) => {
-    if (args[0] === 'work' && args[1] === 'submit') return { status: 0, stdout: '' }
-    return runNoId(command, args, cwd)
+  for (const current of [OLD, undefined]) {
+    for (const work of ['', 'work:missing']) {
+      const m = machine(current ? { current } : {})
+      const run = m.deps.run
+      m.deps.run = async (command: string, args: string[], cwd?: string) => {
+        if (args[0] === 'work' && args[1] === 'submit') return { status: 0, stdout: work }
+        if (args[0] === 'work' && args[1] === 'show' && args[2] === work) return { status: 1, stdout: '' }
+        return run(command, args, cwd)
+      }
+      assert.equal(await update(m.deps), 1)
+      assert.equal(m.links.get('/i/current'), current ? `releases/${current}` : undefined)
+      assert.ok(
+        m.log.some((line) => line.includes(work || 'no Work ID printed') && line.includes('skipped: not recorded')),
+        m.log.join('\n'),
+      )
+    }
   }
-  assert.equal(await update(noId.deps), 1)
-  assert.equal(noId.links.get('/i/current'), `releases/${OLD}`)
-  assert.ok(noId.log.some((line) => line.includes('no Work ID printed')))
-
-  const unreadable = machine({ current: OLD })
-  const runUnreadable = unreadable.deps.run
-  unreadable.deps.run = async (command: string, args: string[], cwd?: string) => {
-    if (args[0] === 'work' && args[1] === 'submit') return { status: 0, stdout: 'work:missing\n' }
-    if (args[0] === 'work' && args[1] === 'show' && args[2] === 'work:missing') return { status: 1, stdout: 'no Work work:missing\n' }
-    return runUnreadable(command, args, cwd)
-  }
-  assert.equal(await update(unreadable.deps), 1)
-  assert.equal(unreadable.links.get('/i/current'), `releases/${OLD}`)
-  assert.ok(unreadable.log.some((line) => line.includes('work:missing')))
 })
 
 test('install check: non-zero work submit with a Work that succeeds keeps current and removes pending record (upd-2)', async () => {

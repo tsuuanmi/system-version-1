@@ -72,7 +72,8 @@ export function checkSize(what: string, bytes: number): void {
 
 function envelopeOf(artifacts: Artifacts, id: string): Envelope {
   const read = artifacts.get(id)
-  if (read.state !== 'stored') throw new Error(`input ${id} is not stored`)
+  if (read.state === 'unreadable') throw new Error(read.message)
+  if (read.state === 'missing') throw new Error(`input ${id} is not stored`)
   return read.envelope
 }
 

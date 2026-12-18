@@ -252,6 +252,7 @@ test('i-42: a missing, empty or malformed report keeps the output tail and no te
     missing: 'echo tail-text; exit 1',
     empty: ': > "$SYSTEM_CHECK_REPORT"; echo tail-text; exit 1',
     malformed: 'echo "<testsuites><oops" > "$SYSTEM_CHECK_REPORT"; echo tail-text; exit 1',
+    emptyFile: `echo '${JUNIT('', 'adds up', 'boom')}' > "$SYSTEM_CHECK_REPORT"; echo tail-text; exit 1`,
   }
   for (const [name, run] of Object.entries(cases)) {
     const { result } = await verifyChange(`checks:\n  - name: unit\n    run: ${JSON.stringify(`[ -e NOTES.md ] || exit 0; ${run}`)}\n`, { 'NOTES.md': 'x\n' })

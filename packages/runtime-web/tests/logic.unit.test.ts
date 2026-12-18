@@ -91,6 +91,13 @@ test('unblocked counts the page text outside the label and the code of the block
   const block = { label: 'report', code: 'report summary' }
   assert.equal(unblocked('Intro.\nreport\nreport summary\nEnd.', [block]), 'Intro.End.'.length)
   assert.equal(unblocked('report summary\nEnd.', [block]), 'End.'.length)
+  // A short answer can itself appear inside the label; the label is not the code.
+  for (const code of ['report', 'port']) {
+    const blocks = [{ label: 'report', code }]
+    assert.equal(unblocked(`Intro.\nreport\n${code}\nEnd.`, blocks), 'Intro.End.'.length)
+    assert.equal(unblocked(`${code}\nEnd.`, blocks), 'End.'.length)
+  }
+  assert.equal(unblocked('report\nSee report.', [{ label: 'report', code: 'report' }]), 'Seereport.'.length)
   // A label that is not shown, or code that is not in the text, takes nothing out.
   assert.equal(unblocked('x y', [{ label: '', code: 'y' }]), 1)
   assert.equal(unblocked('x y', [{ label: 'a', code: 'nope' }]), 2)

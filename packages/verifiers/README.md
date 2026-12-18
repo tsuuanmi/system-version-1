@@ -166,8 +166,9 @@ checks:
   A test run that wrote a JUnit report to `$SYSTEM_CHECK_REPORT` (a file in the check's own HOME, removed before each run; the
   `unit`, `smoke` and `smoke-full` checks do, through the reporter arguments of `scripts/test-sets.ts`) gives
   `<check>: <file> "<test>": <first message line>` instead, with ` (and <n> more)` when several failed, and the verdict's
-  `failure.test` is `<file> "<test>"`. A missing, malformed or failure-free report keeps the tail. On its time limit a check
-  is `<check> (timed out after <n> s)`. As a result `work report` classes are finer: a Recurring failure needs the same test to fail twice.
+  `failure.test` is `<file> "<test>"`. A missing, malformed or failure-free report keeps the tail, as does a
+  failing testcase with a missing or empty `file`. On its time limit a check is `<check> (timed out after <n> s)`.
+  As a result `work report` classes are finer: a Recurring failure needs the same test to fail twice.
   After the interrupt the processes of the check that still run keep running, and their output is still read, until they
   have all exited or `checkKillAfterMs` has passed; only then is what is left killed (the wrapper of a runner, such as
   `corepack pnpm` or `uv run`, dies at the interrupt while the runner prints its summary). A check that ends by itself

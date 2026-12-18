@@ -5,6 +5,9 @@ import { heldLine, type HeldWork } from './held.ts'
 
 export const singleLine = (text: string): string => text.replace(/[\r\n]+/g, ' ').trim()
 
+// Escape literal backslashes first: a path can contain a backslash immediately before a table separator.
+const reportCell = (text: string): string => singleLine(text).replaceAll('\\', '\\\\').replaceAll('|', '\\|')
+
 const formatShare = (share: number | null | undefined): string => (share === null || share === undefined ? 'unknown' : `${Math.round(share * 100)}%`)
 
 const formatCost = (cost: number | null): string => (cost === null ? 'unknown' : `$${cost.toFixed(2)}`)
@@ -12,16 +15,23 @@ const formatCost = (cost: number | null): string => (cost === null ? 'unknown' :
 export function formatPassReport(date: string, repositories: string[], results: ItemCarryResult[], errors: string[], held: HeldWork[] = []): string {
   const taken = results.filter((r) => r.outcome !== 'skipped')
   const skipped = results.filter((r) => r.outcome === 'skipped')
-  const lines: string[] = [`# Pass report (${date})`, '', `Repositories: ${repositories.join(', ')}`, '', '## Items', '']
+  const lines: string[] = [`# Pass report (${date})`, '', `Repositories: ${repositories.map(reportCell).join(', ')}`, '', '## Items', '']
   if (taken.length === 0) {
     lines.push('None.')
   } else {
     lines.push('| Item | Repository | Works | Outcome | Account | Tokens | Cache-read share | Cost |', '|---|---|---|---|---|---|---|---|')
     for (const r of taken) {
-      const works = r.works.join(', ') || '-'
-      lines.push(
-        `| ${r.item} | ${r.repository ?? '-'} | ${works} | ${r.outcome} | ${r.account ?? 'unknown'} | ${r.tokens} | ${formatShare(r.cacheReadShare)} | ${formatCost(r.cost)} |`,
-      )
+      const cells = [
+        r.item,
+        r.repository ?? '-',
+        r.works.join(', ') || '-',
+        r.outcome,
+        r.account ?? 'unknown',
+        String(r.tokens),
+        formatShare(r.cacheReadShare),
+        formatCost(r.cost),
+      ]
+      lines.push(`| ${cells.map(reportCell).join(' | ')} |`)
     }
   }
   lines.push('', '## Items skipped', '')
@@ -29,7 +39,7 @@ export function formatPassReport(date: string, repositories: string[], results: 
     lines.push('None.')
   } else {
     for (const r of skipped) {
-      const where = r.repository ? ` (${r.repository})` : ''
+      const where = r.repository ? ` (${reportCell(r.repository)})` : ''
       lines.push(`- ${r.item}${where}: ${r.reason ?? 'skipped'}${r.works.length ? `; Works ${r.works.join(', ')}` : ''}`)
     }
   }

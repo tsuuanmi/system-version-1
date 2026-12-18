@@ -160,7 +160,7 @@ function read(xml: string): FailingTests | undefined {
         parent.failed = true
         const file = parent.attrs.get('file')
         const test = parent.attrs.get('name')
-        if (file === undefined) reject()
+        if (file === undefined || file === '') reject()
         count++
         if (first === undefined) {
           const message = firstLine(attrs.get('message') ?? '')
