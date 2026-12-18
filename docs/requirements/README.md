@@ -11,9 +11,10 @@ MVP and ADRs.
 - [Product Charter: purpose, mission and philosophy](purpose.md) — current
   product identity, test-backed MVP and design philosophy.
 - [System Vision: Intent to verified outcomes](vision.md) — **draft future
-  direction** for two primary products (Development and Scientific Research),
-  reliable delegation, provider-independent upgrades, evidence-gated
-  outcomes and the measured moat; not yet implemented.
+  direction** for a domain-agnostic Work system prioritizing broad
+  Software Development / Engineering (applications, tools, workflows,
+  pipelines) and Scientific Research, with replaceable AI capabilities,
+  evidence-gated outcomes and a measured moat; not yet implemented.
 - [Stable release: definition, scope and usage gate](stability.md) —
   the gate a release passes before it is called stable, for Software
   Development and Scientific Research; no release has passed it.
