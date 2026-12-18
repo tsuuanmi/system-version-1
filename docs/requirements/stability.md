@@ -32,7 +32,7 @@ A stable release is a qualification of one pinned commit. It is not a
 promise of no bugs, of true science, of autonomous planning, or of a
 feature freeze for later versions.
 
-## The two currently qualified use cases
+## The two use cases
 
 The [Product Charter](purpose.md) now names Engineering, Development
 and Scientific Research as three product priorities. This frozen
