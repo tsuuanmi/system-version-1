@@ -71,20 +71,22 @@ qualification of new Workers. The [draft Vision](docs/requirements/vision.md#sta
 records the product ambition. No additional UI, scheduler, orchestration
 engine, background research mission or package is authorized by this principle.
 
-**Three priorities, one domain-agnostic control plane:**
-**Engineering** designs, integrates and improves systems, infrastructure,
-automation, workflows and pipelines; **Development** builds applications,
-services, tools, APIs, libraries and features; **Scientific Research**
-produces traceable, appropriately validated findings. They overlap:
-one Intent can require all three acceptance lenses. None becomes a
-separate Work engine or a hard-coded Work type.
+**Three Workflow directions, one domain-agnostic Work Controller:**
+`engineering` (system integration and operations), `develop`
+(applications, tools and software products), and `research`
+(scientific/technical investigation). They can be composed by
+admitted Work under one Intent and share Work/Attempt, Artifact
+and Verifier contracts. **`develop` and `research` are bundled
+today; `engineering` is proposed**, not yet an implemented or
+qualified operational Workflow. No new Work enum or domain engine.
 
-**Always ready to evolve:** new models, tools, methods and runtimes
-should be easy to evaluate, opt into, replace or retire through stable
-contracts, versioned inputs, real-Host tests and rollback. "Ready" is
-not auto-installation or switching unverified workers mid-Work. Preserve
-the operator's authority and recorded evidence when implementations
-change; see the [replaceability contract](docs/architecture/reuse-first-architecture.md#evolution-without-lock-in-a-replaceability-contract).
+**Always ready to evolve, without provider lock-in:** clients,
+model providers and Workers should be replaceable while preserving
+authorized Work, immutable evidence and criteria. No provider
+becomes the canonical Work ledger. Qualify each new adapter with
+real-Host tests, interruption recovery and rollback; "ready" never
+means automatic installation or provider-account policy bypass.
+See [provider portability](docs/architecture/reuse-first-architecture.md#provider-portability-flexibility-belongs-to-the-operator).
 
 ## Four product goals
 
@@ -115,12 +117,19 @@ change; see the [replaceability contract](docs/architecture/reuse-first-architec
    product, its evidence and any decision still needed, not the agent
    transcripts. Intent-level planning and acceptance remain future work.
 
+**One AI can handle a complete multi-step Task.** System does not
+require a Professor, several Workers, or a step per subtask.
+Declared capabilities and permission scopes determine technical
+eligibility, **not whether the model is intelligent enough to solve
+the problem**. Compare actual accepted outcomes and full cost
+before decomposing; one-worker Work is a first-class choice.
+
 **What work is supported today?**
 
-- **Engineering (priority, not a new shipped workflow):** designing,
-  integrating, operating or improving workflows, infrastructure,
-  data pipelines and automations requires end-to-end correctness,
-  reliability and operational evidence beyond code checks.
+- **Engineering (`engineering`, proposed Workflow):** end-to-end
+  system integration, operations, workflows, infrastructure and
+  data pipelines require their own runtime/data-integrity evidence.
+  Not yet bundled or qualified; do not infer production support.
 - **Development:** the current `develop` Workflow produces and
   verifies scoped repository changes for applications, tools, services
   and features. A checked commit does **not** prove a deployed system.
