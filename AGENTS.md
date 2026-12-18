@@ -31,10 +31,12 @@ For unfamiliar or complex features, research existing open-source projects on Gi
 - **Use before expansion** (Charter 14): the three priority outcome
   lenses are **Engineering** (systems, workflows, automation and
   pipelines), **Development** (apps, services, tools and features)
-  and **Scientific Research** (tested, traceable claims). A Work may
-  require more than one lens. They are not new Work types, controllers,
-  bundled Workflows or changes to the frozen stable-release gate.
-  Verification depends on the actual outcome, not just code or citations. Prefer using
+  and **Scientific Research** (tested, traceable claims). Target
+  configurable `engineering`, `develop` and `research` Workflows,
+  **not** three engines or stored Work types. Only `develop` and
+  `research` are bundled; `engineering` needs a separate measured
+  implementation and domain-specific verification. No expansion of the
+  frozen stable-release gate. A Work can span these outcomes. Prefer using
   System on real tasks and fixing what they reveal to adding a planner,
   a graph or a plugin nobody has needed yet. The gate a release passes to
   be called a stable release, and the scope frozen for it, are in
@@ -44,9 +46,15 @@ For unfamiliar or complex features, research existing open-source projects on Gi
   (Charter 13) are drafts. Nothing in them is implemented or overrides an
   accepted ADR (ADR-0012, ADR-0017, ADR-0020 and ADR-0025 among them); a
   change of behaviour needs its own ADR.
-- **Work-first:** Task is the primitive; a Workflow is an optional external
-  **config file**. Step order/dependencies, Worker capabilities and verifier
-  selection live in config, not domain-specific engine code.
+- **Work-first, whole-task first:** Task is the primitive; a Workflow
+  is an optional versioned **config file**. One eligible Worker may
+  execute an authorized complex multi-step Task in one Attempt.
+  Decompose only when independent evidence, failure isolation or
+  measured quality/cost warrants it, not because tasks have stages.
+  Worker capabilities gate eligibility and permissions, **not actual
+  problem-solving competence**. Use end-to-end tests and exact-subject
+  verification; keep DAGs and verifier selection in Workflow config,
+  never domain-specific controller code.
 - **Artifact-first:** inter-Worker handoff uses immutable **Artifact IDs**,
   not copied conversation transcripts or mutable workspace paths. Controller
   replay is deterministic from pinned specs and recorded observations, not
@@ -90,8 +98,10 @@ For unfamiliar or complex features, research existing open-source projects on Gi
   Remove old scaffolding when a better existing tool makes it obsolete
   (Charter philosophy 15; ADR-0044).
 - **Evolve by replacement, not accumulation:** support Engineering,
-  Development and Scientific Research with one
-  Work/Artifact/Verifier control plane. Before adopting a new AI model,
+  Development and Scientific Research through replaceable Workflow
+  configurations over one Work/Artifact/Verifier control plane.
+  Provider choice belongs to the operator: qualified clients and
+  Workers must not own canonical Work or trap evidence in sessions. Before adopting a new AI model,
   agent harness, tool, standard or method, compare reuse/no-change,
   validate the capability contract on pinned tasks, quantify cost and
   operator effort, test real-Host recovery, and document rollback. A
