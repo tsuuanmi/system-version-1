@@ -18,41 +18,32 @@ continuous research execution.
 
 > **Build for the best tools of tomorrow, using the best tools available today.**
 
-**Stand on the shoulders of giants.** Reuse excellent existing AI
-products, agent runtimes, applications, tools, methods, workflows,
-protocols and qualified compute. System owns *continuity, authority,
-provenance and proof*, not a duplicate model, model-serving stack,
-project UI, generic agent loop, plugin manager or scheduler.
+**Build less. Reuse more. Verify outcomes. Stay replaceable. Do not build the wheel.**
 
-**Do not assume an AI capability gap.** Existing Claude/ChatGPT/agents,
-software tools and future models may already complete the user's work.
-Test them on the *entire* intended outcome before inventing compensating
-orchestration, more roles, new packages or a custom implementation.
-When a product/worker succeeds end-to-end with sufficient evidence,
-System should integrate or delegate to it, not replicate it. A new
-component must solve an observed gap that existing capabilities cannot
-meet at the required quality, cost, privacy and reliability. A future
-stronger model can eliminate rather than expand orchestration logic.
+Reuse the best already qualified AI systems, protocols, applications,
+research tools, Workflows and computing resources before writing new
+ones. First demonstrate the *remaining* gap: continuity, evidence,
+authorization, safety, interoperability, reliability or total cost.
+A stronger model should make scaffolding removable, not permanent.
+System owns Work identity and acceptance; it does not need to own
+a model loop, project UI, plugin manager, another scheduler or framework.
 
-The product target is an **Anthropic-inspired, heterogeneous AI work
-system**, not a code-editing tool or a domain-specific engine. Compatible
-providers, models, Accounts, tools and eventually qualified Machines can
-support the same durable Work under unchanged authority and evidence.
-**Software Development** and **Scientific Research** are the two product
-priorities, not exclusive types hard-coded into the controller. Software
-deliverables may be applications, tools, services, automations, reusable
-components, business workflows or data/ML pipelines: their acceptance
-depends on intended behavior, integration, operation and deployment
-where applicable, not only a Git diff or a successful CI check.
+**Engineering, Development and Scientific Research are three product
+priorities, not three controllers, stored enums or mandatory agent
+teams.** Their outputs can be created by one qualified Worker,
+deterministic tools or many bounded steps. Their acceptance oracles
+differ, and one Intent can span several. A `system.workflow/v1`
+Workflow is System's execution configuration, *not* the workflow
+or pipeline delivered to the operator.
 
-**Economic hypothesis:** At comparable accepted outcome quality, System
-can use the resources already available to the operator to reduce *total
-cost per verified result* and *operator intervention*. This is not a claim
-that System is currently cheaper than Anthropic's private biology
-platform. Anthropic's internal cost per validated scientific result is
-not public; the published multi-agent Research token multiplier is not
-a price comparison. More Workers, cheap tokens or a full quota are not
-the goal. A single Worker or a deterministic command may be optimal.
+**Economic hypothesis:** at comparable accepted quality, System can
+lower full outcome cost and human coordination by reusing tools and
+qualified capacity. This is unproven against Anthropic's private
+biology platform, whose comparable unit economics are not public.
+Cheaper tokens, more agents or spare subscription quota do not
+prove cheaper outcomes. The [Charter](../requirements/purpose.md)
+owns product boundaries; [Vision](../requirements/vision.md) records
+future direction; source/tests govern actual behavior.
 
 ## One-page architecture: what exists, what is proposed
 
@@ -247,25 +238,70 @@ take precedence over reducing active code at any price. Follow
 [plugin review gates](plugin-composition-principles.md#review-gate-for-proposed-implementation)
 and accepted layer boundaries.
 
-### Two first-class application tracks and their evidence
+## Three priority outcomes, one execution fabric
 
-| | Software Development / Engineering | Scientific Research |
+| Outcome lens | Engineering | Development | Scientific Research |
+| --- | --- | --- | --- |
+| Main question | Does the **system/process operate correctly** under constraints? | Does the **product/software deliver requested behavior**? | Does the **claim survive evidence and reproducibility checks**? |
+| Examples | Deployed infrastructure, automation, integrations, data/ML pipelines, reliable workflows | Apps, APIs, libraries, CLI tools, services, features, reusable components | Literature reviews, methods, analyses, hypotheses, experiments |
+| Main evidence | Pinned config/environment, end-to-end traces, data integrity, availability/SLO observations, safe effects | Pinned source/build, tests, integration, user-acceptance and delivery evidence | Pinned sources/datasets, protocol, controls, uncertainty, counterevidence and replication |
+| Critical failure | Integration worked in a mock but fails in production; incorrect pipeline output | CI green but wrong feature or unusable artifact | Plausible unsupported conclusion or unreproducible finding |
+| Acceptance | Operational properties demonstrated for the requested scope | Requested functionality demonstrated on exact product | Defensible, traceable claim at an explicitly stated evidence level |
+
+**Overlap is expected; classify the *question*, not the worker.**
+A data pipeline can need Development for executable code,
+Engineering for real data integrity/reliability and Research for
+whether a novel method is scientifically justified. One Intent can
+reuse Artifacts and methods from all three; never duplicate authoritative
+Work or invent separate runtime subclasses to represent these lenses.
+
+A current `develop` Work plus code checks does not claim a deployed
+or monitored Engineering outcome; `research.citation-check` does not
+claim scientific validity. The three directions **do not create three
+new bundled Workflows or change the existing stable-release gate**.
+
+### Cross-track scenarios to validate
+
+| Intent | Investigation | Delivery | Evidence gap to expose |
+| --- | --- | --- | --- |
+| Build a clinical data processing service | Research an appropriate method and dataset constraints | Develop service; engineer secure ingestion and processing pipeline | Scientific suitability vs tested behavior vs operational correctness |
+| Build an AI-driven QA workflow | Assess past error patterns and reliability evidence | Develop configurable forms/tooling; engineer integrations and execution | Working UI does not prove risk alerts or production process efficacy |
+| Improve a scientific pipeline | Test method changes on pinned inputs | Implement code and engineer reproducible runs on authorized machines | A faster run is not a more accurate scientific conclusion |
+
+### Moat: compounding *verified* work, not accumulating agents
+
+System's candidate differentiator is a positive feedback loop:
+an operator supplies an outcome and constraints -> an authorized
+Worker produces evidence -> independent checks expose successes
+and uncertainty -> a next caller decision reuses *pinned* evidence
+instead of an unverifiable chat recollection -> the next Attempt
+reinvestigates less and delivers more per operator minute. This is
+a **hypothesis**; never claim each round improves quality without
+measuring duplicate work, operator time and false acceptance.
+
+**Three durable assets worth owning:** (1) an authoritative Work and
+effect history, (2) immutable, source-linked Artifacts and criteria-bound
+Verdicts, and (3) reproducible qualification evidence for *which*
+external tool/method is trustworthy for *which* class of task.
+(3) is a proposed evidence practice, **not** a new central ranking store
+or cost router. Provider-neutral contracts make replacing models easier;
+they are valuable only if conformance and rollback actually work.
+
+### Choose the smallest solution, with an explicit no-build option
+
+| Decision | Choose when | Do not infer |
 | --- | --- | --- |
-| Outcomes | Applications, tools, services, workflows, pipelines, automations and reusable components | Answer, tested hypothesis or defensible finding with methods and limitations |
-| Evidence subjects | Exact code/config/workflow revisions, dependencies, integration interfaces, deployment and execution traces as relevant | Pinned literature/database/dataset, protocol, code/environment and cited observations |
-| Typical Workers/tools | Coding agents, platform tools, CI, integration runners, test suites and operational checks | Literature search, deterministic retrieval, local analysis, statistics, replication and specialist review |
-| Verification | Required functional, integration, security, pipeline execution or operational checks on the *actual deliverable*, with evidence appropriate to its effects | Source integrity, method, controls, reproducibility and contrary evidence; conjecture differs from confirmed experiment |
-| Failure examples | A green unit test but broken integration, non-running workflow, incorrect pipeline result or unauthorized deployment | Unsupported claim, data leakage, wrong cohort, irreproducible result or false discovery |
-| Target metric | Accepted requested outcome per total cost and operator minute, not number of commits | Reproducible accepted finding per total cost and operator minute |
+| **Use directly** | A qualified existing AI/tool completes the bounded task with accepted evidence | That every task needs a System-specific workflow |
+| **Compose** | Two or more existing tools together satisfy provenance, cost and verification | That a custom orchestration engine is required |
+| **Adapt** | A narrow missing interface prevents use through an existing Worker/Verifier/Effect port | That every new provider deserves its own service |
+| **Build** | A measured, ownership-critical gap cannot be satisfied with reuse/adaptation | That today's model weakness will be permanent |
+| **Do no Work** | Additional investigation would not change the next decision | That idle capacity should be consumed |
 
-The shared Work controller does not decide scientific truth merely
-because a citation check passed. Similarly, a green unit-test suite
-does not prove an application runs, an integration works or a pipeline
-produces correct output. A **System Workflow** (the admitted execution
-spec) is different from a **workflow built as the user's deliverable**;
-do not confuse the two or specialize the controller for either.
-Promote methods by evidence appropriate to each outcome; keep the
-generic control plane.
+Before promotion, compare **best available baseline, no-change, reuse,
+adapt and build** options on comparable acceptance and total cost.
+A failure to find an improvement is a useful result. Keep external
+provider rules, human authorization, allowed data locations and
+rollback binding in every scenario.
 
 ### Worked example: a better tool or model appears
 
