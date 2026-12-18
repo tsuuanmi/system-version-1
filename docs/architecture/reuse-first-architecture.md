@@ -49,6 +49,7 @@ future direction; source/tests govern actual behavior.
 
 ```text
    OPERATOR (Intent, acceptance, allowed effects, budget)
+   OUTCOME LENSES: Engineering | Development | Scientific Research
                    |
    CLIENT / CALLER (Claude Projects + MCP today; CLI also supported)
      - conversation; Item selection and submission
