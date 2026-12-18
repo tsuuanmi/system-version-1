@@ -292,10 +292,17 @@ export async function observeWorker(core: Core, attempt: WorkerAttempt, { result
       }
     }
   }
-  // donetest-1: a develop change must touch each entry test its Item's Done when names; the step's retry gives the Worker one more attempt.
-  // Not a Satisfied attempt (it wrote an optional output, so `holds`), not a Task without an Item, not another Workflow.
+  // donetest-1: a change by a develop.implement step must touch each entry test its Item's Done when names; the step's retry gives the Worker one more attempt.
+  // Not a Satisfied attempt (it wrote an optional output, so `holds`), not a Task without an Item, not a step without develop.implement (routing is by capability, not Workflow id).
   let untouched: string[] = []
-  if (status === 'succeeded' && !noChange && spec.workflow.id === 'develop' && s.outputs[0] && !s.mayBeEmpty && isJudged(spec, s.id, s.outputs[0])) {
+  if (
+    status === 'succeeded' &&
+    !noChange &&
+    s.capabilities.includes('develop.implement') &&
+    s.outputs[0] &&
+    !s.mayBeEmpty &&
+    isJudged(spec, s.id, s.outputs[0])
+  ) {
     const input = core.require(workId).state.input
     const change = outputs[s.outputs[0]]
     const holds = (s.optionalOutputs ?? []).some((slot) => outputs[slot])

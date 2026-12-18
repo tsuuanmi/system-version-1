@@ -974,6 +974,22 @@ describe('verify', { concurrency: true }, () => {
       assert.match(observed.reason!, /t\/d\.test\.ts/)
     })
 
+    test('a Workflow with another id whose implement step has develop.implement also fails when the named test is unchanged', async () => {
+      const made = itemRepo('FAKE:edit')
+      const other = join(home, 'engineering-checks.yaml')
+      const text = readFileSync(SE, 'utf8')
+      assert.match(text, /^id: develop$/m)
+      writeFileSync(other, text.replace(/^id: develop$/m, 'id: engineering'))
+      const ran = await system(['work', 'submit', '--workflow', other, '--input', await item(made.dir)])
+      assert.equal(ran.status, 1)
+      const record = (await show(ran.stdout.trim())) as unknown as {
+        events: { type: string; stepId?: string; status?: string; failure?: { kind: string; cause?: string } }[]
+      }
+      const observed = record.events.find((e) => e.type === 'observed' && e.stepId === 'implement')!
+      assert.equal(observed.status, 'failed')
+      assert.deepEqual(observed.failure, { kind: 'no-change', cause: 'entry-test-unchanged' })
+    })
+
     test('a change that adds the named test is not refused', async () => {
       const made = itemRepo('FAKE:edit FAKE:write=t/d.test.ts')
       const ran = await system(['work', 'submit', '--workflow', SE, '--input', await item(made.dir)])
