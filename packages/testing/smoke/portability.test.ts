@@ -118,6 +118,14 @@ test('past Works and their Artifacts read in full after their Provider is remove
   const content = new Map<string, string>()
   for (const record of records.values()) for (const id of artifactIds(record)) content.set(id, readArtifact(id))
   assert.ok(content.size > 0)
+  // The same Works and their Verdicts as the MCP client reads them, before the Provider goes.
+  const viaMcpBefore = new Map<string, Shown>()
+  for (const id of works) viaMcpBefore.set(id, await mcp('work.show', { workId: id }))
+  const verdictsOf = (record: Shown) => record.events.filter((e) => e.type === 'verified').map((e) => e.verdictId as string)
+  for (const [id, record] of records) assert.ok(verdictsOf(record).length > 0, `${id} has a stored Verdict`)
+  const verdictIds = [...records.values()].flatMap(verdictsOf)
+  const verdictsBefore = new Map<string, unknown>()
+  for (const id of verdictIds) verdictsBefore.set(id, await mcp('artifact.show', { id }))
 
   await client.close()
   await cli.stop()
@@ -133,5 +141,21 @@ test('past Works and their Artifacts read in full after their Provider is remove
     assert.deepEqual(show(id), records.get(id))
   }
   for (const [id, text] of content) assert.equal(readArtifact(id), text)
+  // i-237: the reconnected MCP client reads what it read before, and each Verdict still binds the subject, criteria and evidence its Work recorded.
+  for (const id of works) {
+    const viaMcp = (await mcp('work.show', { workId: id })) as Shown
+    assert.deepEqual(viaMcp, viaMcpBefore.get(id))
+    assert.deepEqual(viaMcp, records.get(id))
+    for (const verified of viaMcp.events.filter((e) => e.type === 'verified')) {
+      const verdict = await mcp('artifact.show', { id: verified.verdictId })
+      assert.deepEqual(
+        [verdict.envelope.id, verdict.envelope.kind, verdict.envelope.content.subject, verdict.envelope.content.criteria, verdict.envelope.content.verdict],
+        [verified.verdictId, 'verdict', verified.subject, verified.criteria, verified.verdict],
+      )
+      assert.ok(verified.evidence?.length > 0, `${verified.verdictId} has evidence`)
+      assert.deepEqual(verdict.envelope.content.evidence, verified.evidence)
+      assert.deepEqual(verdict, verdictsBefore.get(verified.verdictId))
+    }
+  }
   assert.doesNotMatch(cli.run(['workers']).stdout, /alpha\//)
 })
