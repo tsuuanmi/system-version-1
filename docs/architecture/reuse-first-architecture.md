@@ -16,18 +16,34 @@ continuous research execution.
 
 ## Product contract
 
-**Stand on the shoulders of giants.** Reuse excellent existing interfaces,
-AI products, runtimes, domain tools, research methods, and qualified local
-compute. System should own *continuity, authority, provenance and proof*,
-not another model, model-serving stack, project UI, memory product, general
-agent loop, workflow framework, or duplicate scheduler.
+> **Build for the best tools of tomorrow, using the best tools available today.**
 
-The product target is an **Anthropic-inspired research and development
-machine with heterogeneous Workers**: compatible providers, models,
-Accounts, tools and eventually qualified Machines can be chosen for the
-same durable Work without changing its authorized objective or standards
-of evidence. Use Software Development and Scientific Research as the first
-two applications of the same control plane.
+**Stand on the shoulders of giants.** Reuse excellent existing AI
+products, agent runtimes, applications, tools, methods, workflows,
+protocols and qualified compute. System owns *continuity, authority,
+provenance and proof*, not a duplicate model, model-serving stack,
+project UI, generic agent loop, plugin manager or scheduler.
+
+**Do not assume an AI capability gap.** Existing Claude/ChatGPT/agents,
+software tools and future models may already complete the user's work.
+Test them on the *entire* intended outcome before inventing compensating
+orchestration, more roles, new packages or a custom implementation.
+When a product/worker succeeds end-to-end with sufficient evidence,
+System should integrate or delegate to it, not replicate it. A new
+component must solve an observed gap that existing capabilities cannot
+meet at the required quality, cost, privacy and reliability. A future
+stronger model can eliminate rather than expand orchestration logic.
+
+The product target is an **Anthropic-inspired, heterogeneous AI work
+system**, not a code-editing tool or a domain-specific engine. Compatible
+providers, models, Accounts, tools and eventually qualified Machines can
+support the same durable Work under unchanged authority and evidence.
+**Software Development** and **Scientific Research** are the two product
+priorities, not exclusive types hard-coded into the controller. Software
+deliverables may be applications, tools, services, automations, reusable
+components, business workflows or data/ML pipelines: their acceptance
+depends on intended behavior, integration, operation and deployment
+where applicable, not only a Git diff or a successful CI check.
 
 **Economic hypothesis:** At comparable accepted outcome quality, System
 can use the resources already available to the operator to reduce *total
@@ -233,20 +249,23 @@ and accepted layer boundaries.
 
 ### Two first-class application tracks and their evidence
 
-| | Software Development | Scientific Research |
+| | Software Development / Engineering | Scientific Research |
 | --- | --- | --- |
-| Outcome | A specified behavior/change with usable code, tests and delivery evidence | An answer, tested hypothesis or defensible finding with traceable methods and limitations |
-| Sources of truth | Pinned repository revision, requirements, test configuration and published diff | Pinned literature/database/dataset revisions, protocol, code/environment and cited observations |
-| Typical Workers/tools | Code CLI, static analysis, build/test tools, reviewer, permitted CI | Literature search, deterministic retrieval, local analysis, statistics, replication and specialist review |
-| Verification | Run exact tests/checks on the exact changed subject; gate publication | Validate source integrity, method, controls, reproducibility and contrary evidence; distinguish conjecture from experiment |
-| Failure examples | Green tests for wrong revision, flaky checks, unsafe merge, untracked edit | Plausible unsupported claim, data leakage, wrong cohort, irreproducible result, false discovery |
-| Target metric | Verified requested behavior per total cost and operator minute | Reproducible accepted finding per total cost and operator minute |
+| Outcomes | Applications, tools, services, workflows, pipelines, automations and reusable components | Answer, tested hypothesis or defensible finding with methods and limitations |
+| Evidence subjects | Exact code/config/workflow revisions, dependencies, integration interfaces, deployment and execution traces as relevant | Pinned literature/database/dataset, protocol, code/environment and cited observations |
+| Typical Workers/tools | Coding agents, platform tools, CI, integration runners, test suites and operational checks | Literature search, deterministic retrieval, local analysis, statistics, replication and specialist review |
+| Verification | Required functional, integration, security, pipeline execution or operational checks on the *actual deliverable*, with evidence appropriate to its effects | Source integrity, method, controls, reproducibility and contrary evidence; conjecture differs from confirmed experiment |
+| Failure examples | A green unit test but broken integration, non-running workflow, incorrect pipeline result or unauthorized deployment | Unsupported claim, data leakage, wrong cohort, irreproducible result or false discovery |
+| Target metric | Accepted requested outcome per total cost and operator minute, not number of commits | Reproducible accepted finding per total cost and operator minute |
 
 The shared Work controller does not decide scientific truth merely
-because a citation check passed. Similarly, a paper-quality narrative
-does not substitute for running repository checks on software.
-Promote a newly learned method within each track only through its
-domain-specific acceptance evidence; reuse the generic control plane.
+because a citation check passed. Similarly, a green unit-test suite
+does not prove an application runs, an integration works or a pipeline
+produces correct output. A **System Workflow** (the admitted execution
+spec) is different from a **workflow built as the user's deliverable**;
+do not confuse the two or specialize the controller for either.
+Promote methods by evidence appropriate to each outcome; keep the
+generic control plane.
 
 ### Worked example: a better tool or model appears
 
