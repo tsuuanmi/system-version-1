@@ -69,6 +69,8 @@ only when the remote shows the effect `absent`. `unknown` holds the Work for the
   branch's open pull request or open one as a **draft**. A branch already at the commit is not pushed again.
   For a publish without merge, apply and reconciliation report the commit and pull request status, not that a push,
   creation or readiness change necessarily occurred.
+- **Remote tips:** for both the Work branch and the base, only the exact full ref from `git ls-remote` counts.
+  A different ref with the same suffix is ignored. Malformed rows or conflicting tips make the read fail.
 - **The branch moves only from a commit System published** (pinned under `refs/system/artifacts/` when an attempt was
   captured); any other commit there is refused, never overwritten.
 - **Reconcile:** `applied` when the branch holds the commit and its pull request is open (and ready, if asked) or, with

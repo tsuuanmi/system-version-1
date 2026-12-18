@@ -279,8 +279,19 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
   }
 
   async function remoteCommit(t: Awaited<ReturnType<typeof target>>, branch = t.branch): Promise<string> {
-    const listed = await git(t.tree.repository, ['ls-remote', t.url, localRef(branch)], t.env)
-    return listed.trim().split(/\s+/)[0] ?? ''
+    const ref = localRef(branch)
+    const listed = await git(t.tree.repository, ['ls-remote', t.url, ref], t.env)
+    // ls-remote matches patterns at any slash boundary. Only the exact ref can supply the tip or a lease.
+    let commit = ''
+    for (const line of listed.split(/\r?\n/)) {
+      if (!line) continue
+      const entry = /^([0-9a-f]{40}|[0-9a-f]{64})\t([^\t\r\n ]+)$/.exec(line)
+      if (!entry) throw new Error(`unreadable ls-remote result for ${ref}`)
+      if (entry[2] !== ref) continue
+      if (commit && commit !== entry[1]) throw new Error(`conflicting remote tips for ${ref}`)
+      commit = entry[1]!
+    }
+    return commit
   }
 
   async function request(t: Awaited<ReturnType<typeof target>>, method: string, path: string, body?: unknown): Promise<Response> {

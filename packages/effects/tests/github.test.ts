@@ -1295,6 +1295,30 @@ test('no forge: apply pushes the exact commit to system/<work> and opens nothing
   assert.deepEqual([ours(), pulls], [[], []], 'no forge API is called')
 })
 
+test('no forge: reconciliation reads only the exact branch in a multi-ref ls-remote result', async () => {
+  const artifacts = store()
+  const commit = 'a'.repeat(40)
+  const other = 'b'.repeat(40)
+  const subject = await artifacts.put({
+    ...GIT_TREE_KIND,
+    content: { repository: root, commit, tree: 'c'.repeat(40) },
+    classification: 'local-private',
+    producer: { type: 'worker', ref: 't' },
+  })
+  const ref = 'refs/heads/system/1111-aaaa'
+  const sibling = `refs/heads/archive/${ref}`
+  const state = async (listing: string) => {
+    const read: typeof runGit = async (_dir, [op]) => (op === 'remote' ? 'file:///origin' : listing)
+    const publisher = githubPublisher(artifacts, { token: async () => undefined, git: read }, config({ repository: undefined }))
+    return (await publisher.reconcile(intent(subject.id))).state
+  }
+  assert.equal(await state(`${other}\t${sibling}\n${commit}\t${ref}\n`), 'applied')
+  assert.equal(await state(`${commit}\t${sibling}\n${other}\t${ref}\n`), 'absent')
+  assert.equal(await state(`${commit}\t${sibling}\n`), 'absent')
+  assert.equal(await state(`${commit}\t${ref}\n${other}\t${ref}\n`), 'unknown')
+  assert.equal(await state(`${commit}\n`), 'unknown')
+})
+
 test('no forge: a held merge, failed merge check and rejected build output still identify a git-only remote', async () => {
   fresh()
   const artifacts = store()

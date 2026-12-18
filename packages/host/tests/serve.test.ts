@@ -108,26 +108,35 @@ test("an upgrade started by a client's hello that rejects is logged as upgrade f
   }
 })
 
-test('a stop whose Host core fails to close never rejects: the failure is logged and the Host exits 1, not 0', { timeout: 120_000 }, async () => {
+const changedCode = { version: 'code-1', codeVersion: () => 'code-2', building: () => false, upgradePoll: 10 }
+
+test('concurrent stops during a drain close the Host once: a failed close logs and exits 1 without rejecting either stop', { timeout: 120_000 }, async (t) => {
   const home = fresh()
-  const real = await fixture().startHost(home)
-  const host = Object.create(real, {
-    close: {
-      value: async () => {
-        throw new Error('close broke')
-      },
-    },
+  const host = await fixture().startHost(home)
+  const drained = Promise.withResolvers<void>()
+  const drain = t.mock.method(host.view, 'drain', () => drained.promise)
+  const held = t.mock.method(host.view, 'held')
+  const close = t.mock.method(host, 'close', async () => {
+    throw new Error('close broke')
   })
   const lines: string[] = []
-  const serving = await serveHost({ host, home, services: {} as Services, log: (line) => lines.push(line), upgradePoll: 3_600_000 })
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const serving = await serveHost({ host, home, services: {} as Services, log: (line) => lines.push(line), ...changedCode })
   try {
-    // The signal handler and the row's disposer call stop() without awaiting it: it must not reject.
-    await serving.stop()
+    t.mock.timers.tick(2 * changedCode.upgradePoll)
+    // The signal handler and row disposer race before the upgrade can collect held Works.
+    const stop = () => serving.stop().then(() => close.mock.callCount())
+    const stopped = Promise.all([stop(), stop()])
+    drained.resolve()
+    assert.deepEqual(await stopped, [1, 1], 'both callers wait for the same close')
+    assert.equal(drain.mock.callCount(), 1)
+    assert.equal(held.mock.callCount(), 0)
     assert.equal(await serving.exited, 1)
     assert.ok(lines.includes('stop failed: close broke'), lines.join('\n'))
     assert.equal(lines.includes('stopped'), false, 'a failed stop is not reported as stopped')
   } finally {
-    await real.close()
+    close.mock.restore()
+    await host.close()
   }
 })
 
@@ -186,19 +195,10 @@ for (const stage of ['held', 'write'] as const) {
     })
     const lines: string[] = []
     t.mock.timers.enable({ apis: ['setInterval'] })
-    const serving = await serveHost({
-      host,
-      home,
-      services: {} as Services,
-      log: (line) => lines.push(line),
-      version: 'code-1',
-      codeVersion: () => 'code-2',
-      building: () => false,
-      upgradePoll: 10,
-    })
+    const serving = await serveHost({ host, home, services: {} as Services, log: (line) => lines.push(line), ...changedCode })
     // A directory at the handoff path makes the atomic rename fail even as root.
     if (stage === 'write') mkdirSync(join(home, 'system', 'upgrade.json'))
-    t.mock.timers.tick(20)
+    t.mock.timers.tick(2 * changedCode.upgradePoll)
     await collecting.promise
     await serving.stop() // the row's disposer joins an irreversible upgrade; it must not reject
     assert.equal(await serving.exited, 1)

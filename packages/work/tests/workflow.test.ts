@@ -700,6 +700,15 @@ test('an optional output is read only by a step that runs only when it exists; `
     resolve(parseWorkflow(OPTIONAL), available).steps.map((s) => s.id),
     ['implement', 'only'],
   )
+  const worker = `${OPTIONAL}  - id: read
+    dependsOn: [implement]
+    capabilities: [repo.read]
+    inputs: { tests: $steps.implement.satisfied }
+    outputs: [report]
+`
+  assert.deepEqual(problems(worker), [
+    'step read input tests uses $steps.implement.satisfied: Worker steps cannot read optional outputs; use a required output instead',
+  ])
   assert.deepEqual(problems(OPTIONAL.replace('    when: $steps.implement.satisfied\n', '')), [
     'step only input tests uses $steps.implement.satisfied: an optional output is read only by a step with `when` naming it',
   ])

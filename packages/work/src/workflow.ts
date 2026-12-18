@@ -308,8 +308,12 @@ export function preflight(workflow: { steps: Step[] }, available: AvailableCapab
     if (!producer) problems.push(`step ${s.id} ${where} ${value}: no step ${from}`)
     else if (!before.get(s.id)!.has(from)) problems.push(`step ${s.id} ${where} ${value}, but does not depend on ${from}`)
     else if (isWorkerStep(producer) && producer.optionalOutputs?.includes(slot)) {
-      if ((s as { when?: string }).when !== value)
-        problems.push(`step ${s.id} ${where} ${value}: an optional output is read only by a step with \`when\` naming it`)
+      if ((s as { when?: string }).when !== value) {
+        const reason = isWorkerStep(s)
+          ? 'Worker steps cannot read optional outputs; use a required output instead'
+          : 'an optional output is read only by a step with `when` naming it'
+        problems.push(`step ${s.id} ${where} ${value}: ${reason}`)
+      }
     } else if (!isWorkerStep(producer) || !producer.outputs.includes(slot)) problems.push(`step ${s.id} ${where} ${value}: step ${from} has no output ${slot}`)
   }
   const checkCondition = (s: Step): void => {
