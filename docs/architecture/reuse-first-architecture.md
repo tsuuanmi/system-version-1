@@ -158,6 +158,109 @@ add a physical plugin or layer. An external orchestrator may be used as
 a *worker* within System boundaries but cannot replace System's ledger,
 approvals or acceptance semantics.
 
+## Evolution without lock-in: a replaceability contract
+
+**Always ready to upgrade** means a new capability can be *discovered,
+qualified, adopted, rolled back or removed with bounded work*. It does
+not mean System silently installs releases, swaps a Worker during an
+Attempt, overrides provider terms or runs experimental tools on private
+data. The work's evidence and authorization are stable; implementation
+choices are replaceable.
+
+### Stable kernel versus replaceable edge
+
+| Keep stable in System | Make replaceable at the edge | Replacement must preserve |
+| --- | --- | --- |
+| Intent/Item authority, caller admission, Work/Attempt IDs | Clients, coordinator prompts, Professor proposals | Operator's bounds; no new Item or Effect approval by an agent |
+| Pinned Workflow spec and Work events | Model, provider, account, CLI harness, browser adapter | Typed inputs/outputs, declared abilities, recorded errors and recovery |
+| Artifact identity and provenance | Retrieval, search, data parser, research analysis, code tool | Dataset/source revisions, reproducible steps, immutable evidence references |
+| Verifier subject/criteria and Verdict semantics | Check runner, scientific reviewer or proof tool | Same acceptance contract; no unexplained change from inconclusive/fail to pass |
+| Effect intent and reconciliation | Repository host, publication service, remote execution | Idempotency identity, read-only reconciliation, operator-authorized effects |
+| Cost and quality observations | Tier routing, machine, acceleration or batch strategy | Honest measurement, privacy constraints, qualified compute placement |
+
+Swapping a Worker **may require a fresh Attempt**; it does not imply
+resuming its private context. A change of provider, tool, prompt or
+Verifier cannot retroactively rewrite a pinned accepted Artifact or
+replace the evidence supporting a past Verdict. Compatibility is
+qualified per adapter, not promised merely by sharing an API surface.
+
+### Capability adoption lifecycle (proposed process, no new service)
+
+1. **Observe and propose:** a new model, protocol, agent harness,
+   verifier or research method is recorded as a *candidate*, with an
+   official release/source, supported interfaces, license/terms,
+   data-egress rules and a specific gap it may close. Discovery alone
+   changes nothing in the active composition.
+2. **Classify and reuse first:** compare (a) no change, (b) improved
+   prompt/Workflow/setting, (c) existing adapter or deterministic tool,
+   (d) a small port implementation and (e) a new dependency/package.
+   Prefer the smallest change that preserves System's ownership.
+3. **Specify compatibility:** declare exact capabilities, input/output
+   schema versions, Artifact/attempt mapping, credentials, model
+   identity when observable, cancellation, timeout, quota/cost reporting,
+   crash/reconnect and unknown-outcome handling. Pin the tested versions
+   and list unsupported operations.
+4. **Reproduce against frozen fixtures:** contract tests, a matched
+   Development task and a matched Scientific Research task where
+   relevant, adversarial false-pass and stale-evidence checks, real
+   Host integration and interruption recovery. Different abilities
+   warrant distinct qualification tracks, not an invented universal
+   success number.
+5. **Opt-in limited trial:** use a bounded capability/config path
+   without replacing the established path; compare total cost,
+   accepted output quality, operator attention, latency and failures.
+   A downgrade in evidence quality or authority safety blocks
+   promotion even if inference cost is lower.
+6. **Adopt with a reversal path:** record the qualified provider/tool
+   version, effective configuration, owner, fallback and stop conditions.
+   Drain or settle in-flight Attempts as appropriate; preserve old Work,
+   immutable Artifacts and readable records. Unknown Effects must be
+   reconciled, never blindly replayed on the replacement.
+7. **Retire only with evidence:** remove unused adapters or redundant
+   scaffolding *after* dependent Work/records can still be read and
+   supported users are migrated. Do not accumulate compatibility
+   shims or duplicate registries indefinitely.
+
+**Readiness is tested, not claimed:** time and code touched to add or
+swap a Worker; whether unchanged Workflows, artifacts and Verdicts
+remain valid; rollback success; operator minutes; escaped failures;
+total maintenance burden. A new release can remain *unadopted*
+when the baseline is already better. Existing storage compatibility
+and [ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md)
+take precedence over reducing active code at any price. Follow
+[plugin review gates](plugin-composition-principles.md#review-gate-for-proposed-implementation)
+and accepted layer boundaries.
+
+### Two first-class application tracks and their evidence
+
+| | Software Development | Scientific Research |
+| --- | --- | --- |
+| Outcome | A specified behavior/change with usable code, tests and delivery evidence | An answer, tested hypothesis or defensible finding with traceable methods and limitations |
+| Sources of truth | Pinned repository revision, requirements, test configuration and published diff | Pinned literature/database/dataset revisions, protocol, code/environment and cited observations |
+| Typical Workers/tools | Code CLI, static analysis, build/test tools, reviewer, permitted CI | Literature search, deterministic retrieval, local analysis, statistics, replication and specialist review |
+| Verification | Run exact tests/checks on the exact changed subject; gate publication | Validate source integrity, method, controls, reproducibility and contrary evidence; distinguish conjecture from experiment |
+| Failure examples | Green tests for wrong revision, flaky checks, unsafe merge, untracked edit | Plausible unsupported claim, data leakage, wrong cohort, irreproducible result, false discovery |
+| Target metric | Verified requested behavior per total cost and operator minute | Reproducible accepted finding per total cost and operator minute |
+
+The shared Work controller does not decide scientific truth merely
+because a citation check passed. Similarly, a paper-quality narrative
+does not substitute for running repository checks on software.
+Promote a newly learned method within each track only through its
+domain-specific acceptance evidence; reuse the generic control plane.
+
+### Worked example: a better tool or model appears
+
+A new CLI agent or scientific search tool is released. System records
+its claim and interface as *untrusted external evidence*. A small,
+authorized test Work compares it with the incumbent on pinned tasks.
+If it improves quality or equal-quality cost, a qualified port/Workflow
+change may be enabled by configuration for **new** admitted steps.
+Already admitted Work keeps its pinned criteria and recorded
+observations. If the new path fails, the operator can disable it,
+reconcile any uncertain effects and use the old qualified adapter
+without reconstructing the project from agent chat. This is the
+desired workflow, not a currently implemented auto-upgrade pipeline.
+
 ## Cost-quality control loop
 
 The design goal is **cost efficiency at equivalent outcome quality**,
