@@ -7,7 +7,8 @@ boundary contracts. Each page says what is implemented; source and tests are the
   DSH/Cordis host composition, plugin lifecycle and cross-workflow invariants.
 - [Reuse-first architecture map](reuse-first-architecture.md) — **draft** whole-system
   diagram, current versus proposed capabilities, heterogeneous Worker extension,
-  Professor role and cost-quality verification gates.
+  Professor role, Development/Scientific Research evidence, upgrade and
+  replacement lifecycle, and cost-quality verification gates.
 - [Everything Is A Plugin](plugin-composition-principles.md) — **draft
   capability-composition guidance**, testable seams and plugin granularity,
   subject to the accepted DSH/layer decisions.
