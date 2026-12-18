@@ -6,9 +6,10 @@ import { test } from 'node:test'
 import { git } from '@system/git'
 import { ANCHORS_REQUIRED, RpcError } from '@system/host-protocol'
 import type { HostClient } from '@system/host-protocol/client'
-import { failedWork, mergedWork, workRecord } from '../../testing/support/records.ts'
+import { failedWork, heldWork, mergedWork, workRecord } from '../../testing/support/records.ts'
 import { runAndMaybeRetry } from '../src/carry.ts'
 import { carryCheck } from '../src/check.ts'
+import { heldWorks } from '../src/held.ts'
 import { carryPass } from '../src/pass.ts'
 import { parseSchedule, readSchedule } from '../src/schedule.ts'
 import { carrySchedule } from '../src/scheduled.ts'
@@ -419,6 +420,36 @@ test('a Pass does not retry a missing, replaced (even confirmed) or separately c
     assert.deepEqual(result.works, ['work:1'])
     assert.match(result.reason ?? '', /not retried/)
   }
+})
+
+test('held Works follow repository identity across checkouts, never an unrelated or absent repository', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'sched-identity-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repo = join(dir, 'one')
+  const other = join(dir, 'two')
+  for (const path of [repo, other]) {
+    await git(dir, ['init', '--quiet', path])
+    await git(path, ['remote', 'add', 'origin', join(dir, 'origin')])
+  }
+  const heldAt = '2026-11-28T12:00:00Z'
+  const records = [
+    heldWork('work:direct', { heldAt }),
+    heldWork('work:unscoped', { heldAt, item: { id: 'a-1' } }),
+    heldWork('work:foreign', { heldAt, item: { id: 'a-1', repository: join(dir, 'foreign') } }),
+    heldWork('work:ours', { heldAt, item: { id: 'a-1', repository: other } }),
+  ]
+  const host = {
+    async call(method: string, p: { workId: string }) {
+      if (method === 'work.list') return records.map(({ id }) => ({ id, status: 'held', item: id === 'work:direct' ? undefined : 'a-1' }))
+      if (method === 'work.show') return records.find((r) => r.id === p.workId)
+      throw new Error(`unexpected method: ${method}`)
+    },
+  } as unknown as HostClient
+  const held = await heldWorks(host, [repo])
+  assert.deepEqual(
+    held.map((w) => w.id),
+    ['work:ours'],
+  )
 })
 
 test('check reports two recent failures for Ready Items and its own interrupted Claim, excluding skipped Items from Account matching', async (t) => {

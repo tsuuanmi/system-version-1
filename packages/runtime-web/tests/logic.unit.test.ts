@@ -318,6 +318,11 @@ test('fillOutputs counts the characters outside the blocks, strips and records a
   assert.equal(found.contents.sources, 'JSON {"a":1}')
   const labelled = fillOutputs({ text: 'x', blocks: [{ label: 'sources', code: '\nJSON\n\n{"a":1}' }] }, ['sources'], [])
   assert.equal(labelled.contents.sources, '{"a":1}')
+  // A rendered label may end with CR alone. Strip the label, not the JSON's own line endings.
+  const body = '{\r"items": []\r}'
+  const code = `JSON\r${body}`
+  const rendered = fillOutputs({ text: `sources\n${code}`, blocks: [{ label: 'sources', code }] }, ['sources'], [])
+  assert.equal(rendered.contents.sources, body)
   // The Site showed the fences as text: they are read from it.
   const shown = fillOutputs({ text: '~~~~report\nA\n~~~~', blocks: [] }, ['report'], [])
   assert.deepEqual([shown.contents, shown.filled, shown.outside], [{ report: 'A' }, { report: 'rendered' }, 0])

@@ -19,8 +19,8 @@ export const isWorkflowName = (text: string): boolean => /^[a-z0-9][a-z0-9-]*$/.
 export const bundledWorkflowsDir = (env: Record<string, string | undefined> = process.env): string =>
   env.SYSTEM_CODE === undefined ? OWN : join(env.SYSTEM_CODE, 'packages', 'workflows')
 
-/** The names the bundled Workflows had before wf-1; a bare old name is refused, naming the new one (wf-4). */
-const RENAMED: Record<string, string> = {
+/** Former bundled names are refused even if a file remains. A rename names its replacement (wf-4); null means retired. */
+const FORMER_NAMES: Record<string, string | null> = {
   hygiene: 'maintain',
   ship: 'integrate',
   'plan-items': 'plan',
@@ -28,12 +28,12 @@ const RENAMED: Record<string, string> = {
   checks: 'verify',
   critique: 'review',
   land: 'integrate',
+  'research-source': null,
 }
 
 /** The path of the bundled Workflow `name` (`develop` is `develop.yaml`); refused naming the bundled names when there is none, or the new name of an old one. */
 export function bundledWorkflowPath(name: string): string {
-  // An old name is refused even though no file bears it any more.
-  const now = Object.hasOwn(RENAMED, name) ? RENAMED[name] : undefined
+  const now = Object.hasOwn(FORMER_NAMES, name) ? FORMER_NAMES[name] : undefined
   if (now) throw new Error(`workflow "${name}" is now "${now}"; name ${now} instead`)
   const dir = bundledWorkflowsDir()
   const names = readdirSync(dir, { withFileTypes: true })
@@ -50,7 +50,7 @@ export function bundledWorkflowPath(name: string): string {
       }
     })
     .map((entry) => entry.name.slice(0, -5))
-    .filter((base) => isWorkflowName(base) && !Object.hasOwn(RENAMED, base))
+    .filter((base) => isWorkflowName(base) && !Object.hasOwn(FORMER_NAMES, base))
     .sort()
   if (names.includes(name)) return join(dir, `${name}.yaml`)
   throw new Error(`unknown workflow "${name}": the bundled Workflows are ${names.join(', ')}; or give the path of a Workflow .yaml file`)

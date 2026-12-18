@@ -224,6 +224,11 @@ test("a failed check's reason is the tail of its output, unfiltered, bounded and
   assert.equal(failureLine('unit', 1, null, 'plain stderr').reason, 'unit: plain stderr')
   const long = failureLine('docs', 1, null, `${'x'.repeat(1000)}\n`).reason
   assert.ok(long.length <= 'docs: '.length + 300 + 1, String(long.length))
+  // The tail must not start with the second half of a character at the truncation boundary.
+  for (const n of [298, 299]) {
+    const suffix = 'x'.repeat(n)
+    assert.equal(failureLine('docs', 1, null, `prefix𝛼${suffix}`).reason, `docs: ${n === 298 ? '𝛼' : ''}${suffix}`)
+  }
   assert.equal(failureLine('docs', 1, null, '').reason, 'docs (exit 1)')
   assert.equal(failureLine('docs', 1, null, 'token=abc123\n', ['abc123']).reason, 'docs: token=[redacted]')
 })

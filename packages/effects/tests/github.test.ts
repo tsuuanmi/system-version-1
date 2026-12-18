@@ -37,6 +37,7 @@ let delayMs = 0
 /** When set, the fake returns this HTTP 200 response without changing the draft. */
 let graphqlReply: unknown
 let omitDraft = false
+let omitBase = false
 
 before(async () => {
   server = createServer((req, res) => {
@@ -63,7 +64,7 @@ before(async () => {
           ...p,
           draft: omitDraft ? undefined : p.draft,
           html_url: `https://github.example/pull/${p.number}`,
-          base: { ref: p.base },
+          base: omitBase ? undefined : { ref: p.base },
           head: { ref: p.head, sha: headSha(p.head) },
           merged_at: p.merged ? '2026-11-06T00:00:00Z' : null,
           merge_commit_sha: p.mergeCommit ?? null,
@@ -327,6 +328,26 @@ test('ready: a REST response without draft cannot establish readiness on create,
     omitDraft = false
   }
   assert.equal((await publisher.reconcile(i)).state, 'absent')
+})
+
+test('reconcile: an open pull request with an unreadable base is not proof the publish is absent', async () => {
+  fresh()
+  const artifacts = store()
+  const { work } = setup()
+  const publisher = githubPublisher(artifacts, { token: async () => undefined }, config())
+  const i = intent(await subjectOf(artifacts, work))
+  assert.equal((await publisher.apply(i)).state, 'applied')
+  calls.length = 0
+  omitBase = true
+  try {
+    const read = await publisher.reconcile(i)
+    assert.equal(read.state, 'unknown')
+    assert.match(read.reason, /base.*#1/)
+  } finally {
+    omitBase = false
+  }
+  assert.equal((await publisher.reconcile(i)).state, 'applied')
+  assert.ok(calls.every((call) => call.startsWith('GET ')))
 })
 
 test('an unreachable remote reconciles as unknown, and apply throws', async () => {

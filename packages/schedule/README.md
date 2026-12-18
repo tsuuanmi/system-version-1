@@ -42,6 +42,9 @@ keys, the units `system init` writes for it and how to enable them are in the
 
 ### Item selection
 
+A Pass and `--check` match Work records by the same `repositoryKey` as Item status, across checkouts. A Work with no
+recorded Item repository does not belong to any of the Schedule's repositories.
+
 For a migrated repository, `status.items` supplies one `selection` per stored Item: the immutable Artifact ID, Workflow
 name and declared file paths. A Pass uses these paths even for new files and uses the same bare Workflow name for
 Account checks and submission. It sends `expectedItemArtifact` on both `task.new` and `work.submit`. This applies to

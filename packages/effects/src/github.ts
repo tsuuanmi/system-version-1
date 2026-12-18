@@ -316,7 +316,15 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
     t.forge === 'none' ? [] : api<Pull[]>(t, 'GET', `/repos/${t.slug}/pulls?head=${encodeURIComponent(`${t.slug.split('/')[0]}:${t.branch}`)}&state=open`)
 
   /** The open pull request for the branch that targets the configured base. */
-  const openPull = async (t: Awaited<ReturnType<typeof target>>): Promise<Pull | undefined> => (await pullsOf(t)).find((p) => p.base?.ref === t.base)
+  async function openPull(t: Awaited<ReturnType<typeof target>>): Promise<Pull | undefined> {
+    const pulls = await pullsOf(t)
+    const match = pulls.find((p) => p.base?.ref === t.base)
+    if (match) return match
+    // Only a known different base rules out an open pull. An absent outcome can trigger another apply.
+    const unreadable = pulls.find((p) => typeof p.base?.ref !== 'string' || !p.base.ref.trim())
+    if (unreadable) throw new Error(`GitHub did not return the base of pull request #${unreadable.number}`)
+    return undefined
+  }
 
   /** The base's tip on the remote, fetched so it can be merged with; '' when the base does not exist. */
   async function baseTip(t: Awaited<ReturnType<typeof target>>): Promise<string> {

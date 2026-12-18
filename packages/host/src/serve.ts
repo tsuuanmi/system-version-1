@@ -192,10 +192,14 @@ export function continueHeld(options: { host: Pick<Host, 'resume'>; home: string
   try {
     works = (JSON.parse(readFileSync(file, 'utf8')) as { works?: unknown } | null)?.works
   } catch (error) {
-    if (!(error instanceof SyntaxError)) return
-  } finally {
-    rmSync(file, { force: true })
+    if (!(error instanceof SyntaxError)) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+        options.log(`could not read upgrade.json: ${error instanceof Error ? error.message : String(error)}`)
+      return
+    }
   }
+  // Consume a readable handoff once, even if malformed. Never discard one we could not read.
+  rmSync(file, { force: true })
   if (!Array.isArray(works) || !works.every((id) => typeof id === 'string' && id.length > 0)) {
     options.log('ignoring malformed upgrade.json: expected a list of Work IDs in works')
     return

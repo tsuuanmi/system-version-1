@@ -120,7 +120,7 @@ const LANGUAGE_LABELS = new Set(['json', 'jsonc', 'json5', 'yaml', 'yml', 'toml'
  * else is returned as it was.
  */
 export function stripLanguageLabel(content: string): string {
-  const found = /^\s*([A-Za-z0-9]+)[ \t]*\r?\n/.exec(content)
+  const found = /^\s*([A-Za-z0-9]+)[ \t]*(?:\r\n?|\n)/.exec(content)
   if (!found || !LANGUAGE_LABELS.has(found[1]!.toLowerCase())) return content
   const rest = content.slice(found[0].length).trim()
   try {

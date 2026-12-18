@@ -131,6 +131,24 @@ test('a stop whose Host core fails to close never rejects: the failure is logged
   }
 })
 
+test('a missing upgrade handoff is silent; an unreadable one does not interrupt startup or get discarded', (t) => {
+  const home = fresh()
+  const file = join(home, 'system', 'upgrade.json')
+  mkdirSync(join(home, 'system'))
+  const resume = t.mock.fn((works: string[]) => works)
+  const lines: string[] = []
+  const options = { host: { resume }, home, log: (line: string) => lines.push(line) }
+  continueHeld(options)
+  assert.deepEqual(lines, [])
+  // The failed handoff below leaves this directory in place for the next start.
+  mkdirSync(file)
+  continueHeld(options)
+  assert.equal(resume.mock.callCount(), 0)
+  assert.equal(statSync(file).isDirectory(), true)
+  assert.equal(lines.length, 1)
+  assert.ok(lines[0]!.startsWith('could not read upgrade.json:'))
+})
+
 test('a malformed upgrade handoff cannot interrupt startup or resume a partial list of Works', (t) => {
   const home = fresh()
   mkdirSync(join(home, 'system'))

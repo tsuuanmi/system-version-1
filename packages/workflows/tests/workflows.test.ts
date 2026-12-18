@@ -29,14 +29,14 @@ test('only bundled files with usable bare names are resolved and suggested', (t)
   process.env.SYSTEM_CODE = code
   const dir = bundledWorkflowsDir()
   mkdirSync(join(dir, 'nope.yaml'), { recursive: true })
-  for (const file of ['develop.yaml', 'checks.yaml', 'draft.copy.yaml']) writeFileSync(join(dir, file), '')
+  for (const file of ['develop.yaml', 'checks.yaml', 'research-source.yaml', 'draft.copy.yaml']) writeFileSync(join(dir, file), '')
   symlinkSync('develop.yaml', join(dir, 'alias.yaml'))
   symlinkSync('nope.yaml', join(dir, 'folder.yaml'))
   symlinkSync('missing.yaml', join(dir, 'dangling.yaml'))
   symlinkSync('loop.yaml', join(dir, 'loop.yaml'))
   assert.equal(bundledWorkflowPath('develop'), join(dir, 'develop.yaml'))
   assert.equal(bundledWorkflowPath('alias'), join(dir, 'alias.yaml'))
-  for (const name of ['nope', 'folder', 'dangling', 'loop']) {
+  for (const name of ['research-source', 'nope', 'folder', 'dangling', 'loop']) {
     assert.throws(() => bundledWorkflowPath(name), {
       message: `unknown workflow "${name}": the bundled Workflows are alias, develop; or give the path of a Workflow .yaml file`,
     })
