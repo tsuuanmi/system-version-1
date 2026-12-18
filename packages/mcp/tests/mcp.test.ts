@@ -17,7 +17,7 @@ import { fixture } from '../../testing/support/fixture.ts'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
 import { storedItems } from '../../work/tests/stored-items.ts'
-import { NotRunning, RpcError, UPGRADING, VERSION, connect, serve, tableOf } from '../../host-protocol/src/index.ts'
+import { NotRunning, RpcError, UPGRADING, VERSION, connect, paramsSchemaOf, serve, tableOf } from '../../host-protocol/src/index.ts'
 import { createMcpServer } from '../src/mcp.ts'
 import { operations, type Services } from '../../host-protocol/src/operations.ts'
 
@@ -188,20 +188,32 @@ test('the tools are exactly the rows with authority: caller; every operator oper
   assert.ok(operators.length > 0, 'the table has operator operations')
   assert.deepEqual(tools.map((t) => t.name).sort(), open.map(([name]) => name).sort())
   for (const tool of tools) {
-    assert.equal(tool.description, table[tool.name]!.summary)
+    const row = table[tool.name]!
     assert.equal(tool.inputSchema.type, 'object')
+    if (tool.name === 'work.events') {
+      const { page, ...hostProperties } = tool.inputSchema.properties ?? {}
+      const option = page as { type?: string; description?: string } | undefined
+      assert.ok(option)
+      assert.equal(option.type, 'boolean')
+      assert.ok(option.description?.includes('after: nextAfter'))
+      assert.equal(tool.description, `${row.summary} ${option.description}`)
+      const expected = paramsSchemaOf(row)
+      assert.deepEqual(hostProperties, expected.properties)
+      assert.deepEqual(tool.inputSchema.required, expected.required)
+      assert.equal(tool.inputSchema.additionalProperties, expected.additionalProperties)
+    } else {
+      assert.equal(tool.description, row.summary)
+    }
   }
-  const submit = tools.find((t) => t.name === 'work.submit')!
-  assert.deepEqual(Object.keys(submit.inputSchema.properties ?? {}).sort(), [
-    'capabilities',
-    'commandId',
-    'force',
-    'input',
-    'run',
-    'uses',
-    'worker',
-    'workflow',
-  ])
+  for (const [name, keys] of Object.entries({
+    'work.submit': ['capabilities', 'commandId', 'expectedItemArtifact', 'force', 'input', 'run', 'uses', 'worker', 'workflow'],
+    'task.new': ['against', 'commandId', 'context', 'expectedItemArtifact', 'force', 'instructions', 'item', 'ref', 'repository'],
+  })) {
+    const { inputSchema } = tools.find((t) => t.name === name)!
+    assert.deepEqual(Object.keys(inputSchema.properties ?? {}).sort(), keys, name)
+    assert.deepEqual(inputSchema.properties?.expectedItemArtifact, { type: 'string', pattern: '^sha256:[0-9a-f]{64}$' }, name)
+    assert.ok(!inputSchema.required?.includes('expectedItemArtifact'), name)
+  }
   const claim = tools.find((t) => t.name === 'item.claim')!
   assert.ok(Object.hasOwn(claim.inputSchema.properties ?? {}, 'commandId'))
   for (const [closed] of operators) {
@@ -311,7 +323,8 @@ test('reading a Work resource gives work.show', { timeout: 120_000 }, async () =
   const shown = textOf(await client.readResource({ uri }))
   assert.equal(shown.id, id)
   assert.equal(shown.state.status, 'succeeded')
-  await assert.rejects(client.readResource({ uri: 'system://work/work:nope' }), /no Work work:nope/)
+  const missing = 'system://work/work:nope'
+  await assert.rejects(client.readResource({ uri: missing }), { code: -32602, data: { uri: missing }, message: 'no Work work:nope' })
   await assert.rejects(client.readResource({ uri: 'file:///etc/passwd' }))
 })
 
@@ -331,19 +344,9 @@ test('a notice only wakes the client: one that was away reads work.events from i
   assert.equal(missed.events.at(-1).type, 'terminal')
 })
 
-test('the server/discover result carries instructions: the steps, the checks file and the human-only commands', { timeout: 120_000 }, async () => {
+test('the server/discover result carries instructions: the steps, the repository config and the human-only commands', { timeout: 120_000 }, async () => {
   const text = (await mcp()).getInstructions() ?? ''
-  for (const word of [
-    'status',
-    'item_claim',
-    'task_new',
-    'intent_new',
-    'work_submit',
-    '.system/checks.yaml',
-    'system approve',
-    'system deny',
-    'system work retry',
-  ])
+  for (const word of ['status', 'item_claim', 'task_new', 'intent_new', 'work_submit', 'system repo add', 'system approve', 'system deny', 'system work retry'])
     assert.ok(text.includes(word), `instructions lack ${word}`)
 })
 

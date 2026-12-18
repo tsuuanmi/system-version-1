@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { failureClass } from '../src/failures.ts'
 import { rangeReport } from '../src/measures.ts'
+import { summarize } from '../src/summary.ts'
 import { CALLER_RELEASE_MERGES as LEGACY_MERGES, releasesByMaker } from '../src/releases.ts'
 import type { EscapedDefect } from '../src/operator-records.ts'
 import type { WorkEvent, WorkRecord } from '../src/record.ts'
@@ -18,14 +19,14 @@ function record(name: string, status: WorkRecord['state']['status'], events: Unn
     state: { status, specId: id('a'), criteria: {}, steps: {}, effects: {}, results: {} },
   }
 }
-const admitted = (at: string, item?: string): Unnumbered =>
+const admitted = (at: string, item?: string, repository = '/r'): Unnumbered =>
   ({
     type: 'admitted',
     at,
     caller: agent,
     specId: id('a'),
     source: { kind: 'direct-task' },
-    ...(item ? { item: { id: item, repository: '/r' } } : {}),
+    ...(item ? { item: { id: item, repository } } : {}),
   }) as Unnumbered
 const dispatch = (at: string, n: number): Unnumbered => ({
   type: 'dispatched',
@@ -111,9 +112,20 @@ test('the five measures over a range, with their counts', () => {
   assert.deepEqual(r.toolSecondsPerSecond, { mean: 0.30000000000000004, attempts: 2 })
 })
 
+test('a clock correction cannot make Work duration or verified resolution negative', () => {
+  const w = record('clock', 'succeeded', [admitted(T('15', '00:00:01')), terminal(T('15'), 'succeeded')])
+  const report = rangeReport([w], { since: '2026-11-15' })
+  assert.equal(report.duration.medianMinutes, 0)
+  assert.deepEqual({ durationMs: summarize(w).durationMs, ...report.timeToVerifiedResolution }, { durationMs: 0, medianMs: 0, p90Ms: 0, accepted: 1 })
+})
+
 test('the range bounds are by admission: since inclusive, until exclusive', () => {
   assert.equal(rangeReport([A, B, C, OLD], { since: '2026-11-15', until: '2026-11-17' }).works, 2)
   assert.equal(rangeReport([A, B, C, OLD], { since: '2026-11-16T00:00:00.000Z', until: '2026-11-17T00:00:00.000Z' }).works, 1)
+  const local = rangeReport([A, B, C], { since: '2026-11-15T07:00:00+07:00', until: '2026-11-16T07:00:00+07:00', confirmations: [{ date: T('15') }] })
+  assert.equal(local.verifiedSuccessRate.accepted, 1)
+  assert.equal(local.verifiedSuccessRate.ended, 1)
+  assert.equal(local.headline.parts.confirmations, 1)
 })
 
 test('with nothing to divide by, or no input, a measure is unknown, never zero', () => {
@@ -557,17 +569,17 @@ test('ir-6: a flaky failure is keyed by its check and test; two Works failing th
 })
 
 test('ct-2: a failed release verdict on a check the Works skip is a late-caught defect', () => {
-  const rel = (name: string, check: string, criteria = 'repo-checks-release-v1') =>
+  const rel = (name: string, check: string, criteria = id('a')) =>
     record(name, 'failed', [
       admitted(T('18')),
       { ...verdictFail(T('18', '00:00:03'), `failed: ${check} (exit 1)`, { kind: 'check', check }), criteria } as Unnumbered,
       terminal(T('18', '00:10:00'), 'failed'),
     ])
-  const lateChecks = new Set(['upgrade', 'install-guide'])
-  const count = (...rs: WorkRecord[]) => rangeReport(rs, { since: '2026-11-15', lateChecks }).lateCaughtDefects
+  const isLateCheck = (criteria: string, check: string) => criteria === id('a') && ['upgrade', 'install-guide'].includes(check)
+  const count = (...rs: WorkRecord[]) => rangeReport(rs, { since: '2026-11-15', isLateCheck }).lateCaughtDefects
   assert.deepEqual(count(rel('u', 'upgrade')), { count: 1, checks: ['upgrade'] })
   assert.deepEqual(count(rel('n', 'unit')), { count: 0, checks: [] })
-  assert.deepEqual(count(rel('p', 'upgrade', 'repo-checks-v2')), { count: 0, checks: [] })
+  assert.deepEqual(count(rel('p', 'upgrade', id('b'))), { count: 0, checks: [] })
   assert.deepEqual(count(rel('a', 'upgrade'), rel('b', 'install-guide'), rel('c', 'upgrade')), { count: 3, checks: ['install-guide', 'upgrade'] })
   assert.deepEqual(rangeReport([rel('x', 'upgrade')], { since: '2026-11-15' }).lateCaughtDefects, { count: 0, checks: [] })
 })
@@ -590,8 +602,7 @@ const reopen = (at: string, automatic = true): Unnumbered =>
     ...(automatic ? { automatic: true } : { caller: { type: 'human', operatorId: 'tan' } }),
   }) as unknown as Unnumbered
 
-test('reopen rounds (rounds-1): per Work, in total, median and p90 to pass, and Works failed after the cap', async () => {
-  const { summarize } = await import('../src/summary.ts')
+test('reopen rounds (rounds-1): per Work, in total, median and p90 to pass, and Works failed after the cap', () => {
   const P0 = record('p0', 'succeeded', [admitted(T('20')), terminal(T('20', '01:00:00'), 'succeeded')])
   const P1 = record('p1', 'succeeded', [admitted(T('21')), reopen(T('21', '00:10:00')), terminal(T('21', '01:00:00'), 'succeeded')])
   const P3 = record('p3', 'succeeded', [
@@ -692,8 +703,15 @@ test("unassistedRate: System's own reopens, a Gate approval and a running Item a
     ]),
   )
   const running = record('u5', 'running', [admitted(T('20'), 'u-5')])
-  const r = rangeReport([auto, approved, running], { since: '2026-11-20' })
-  assert.deepEqual(r.unassistedRate, { rate: 1, unassisted: 2, ended: 2, assisted: [] })
+  const reverified = record('u12', 'succeeded', [
+    admitted(T('20'), 'u-12'),
+    { type: 'terminal', at: T('20', '00:20:00'), outcome: 'held', hold: 'inconclusive', reason: 'inconclusive', results: {} },
+    reopenedFor(T('20', '00:30:00'), { type: 'host', operatorId: 'host' }, { stepId: 'checks' }),
+    terminal(T('20', '01:00:00'), 'succeeded'),
+  ])
+  const r = rangeReport([auto, approved, running, reverified], { since: '2026-11-20' })
+  assert.deepEqual(r.unassistedRate, { rate: 1, unassisted: 3, ended: 3, assisted: [] })
+  assert.equal(r.reopenRounds.total, 2)
 })
 
 test('unassistedRate: cancel, forced admission, a pinned Worker, a Land Work and a merge no Work made assist', () => {
@@ -713,9 +731,13 @@ test('unassistedRate: cancel, forced admission, a pinned Worker, a Land Work and
     ]),
   )
   const hand = merged(record('u10', 'succeeded', [admitted(T('20'), 'u-10'), terminal(T('20', '00:10:00'), 'succeeded')]))
-  const r = rangeReport([cancelled, forced, pinned, land, integrate, hand], {
+  const other = merged(record('other', 'succeeded', [admitted(T('20'), 'u-10', '/other'), terminal(T('20', '00:10:00'), 'succeeded')]))
+  const r = rangeReport([cancelled, forced, pinned, land, integrate, hand, other], {
     since: '2026-11-20',
-    handMerges: [{ item: 'u-10', commit: 'abc', at: T('20', '05:00:00') }],
+    handMerges: [
+      { repository: '/other', item: 'u-10', commit: 'xyz', at: T('20', '06:00:00') },
+      { repository: '/r', item: 'u-10', commit: 'abc', at: T('20', '05:00:00') },
+    ],
   })
   assert.equal(r.unassistedRate.rate, 0)
   assert.deepEqual(
@@ -726,6 +748,7 @@ test('unassistedRate: cancel, forced admission, a pinned Worker, a Land Work and
       ['u-8', ['worker claude/a']],
       ['u-9', ['land']],
       ['u-11', ['land']],
+      ['u-10', ['hand-merge']],
       ['u-10', ['hand-merge']],
     ],
   )

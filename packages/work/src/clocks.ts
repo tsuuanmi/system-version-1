@@ -10,7 +10,7 @@
  *   duration depends on load, the number of checks and the machine.
  * Durations that are domain rules (held longer than 12 hours is a finding, failed Works of the last 7 days...) are product behaviour, are not
  * here and stay where their rule is. Seconds appear only in files an operator writes that already say seconds (`timeoutSeconds` of
- * `.system/checks.yaml`, the `timeouts` of a web row).
+ * the repository's config, the `timeouts` of a web row).
  */
 
 type Clock = { readonly ms: number; readonly kind: 'poll' | 'stall' | 'backstop'; readonly why: string }

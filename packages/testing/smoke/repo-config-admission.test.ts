@@ -8,16 +8,15 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { stringify } from 'yaml'
-import { fakeAgent } from '../support/cli.ts'
 import { publishHarness } from '../support/publish.ts'
 import { makeRepo } from '../support/repo.ts'
 
-const { cli, system, restart, github, home, show } = publishHarness('system-repo-config-admission')
+const { cli, system, restart, github, profile, home, show } = publishHarness('system-repo-config-admission')
 
-/** A project with no `.system/` and a bare origin that has milestone branches m/<name> each adding one file. */
-async function project(branches: Record<string, string>) {
+/** Give each repo its own fake GitHub and a capable Worker so workflow validation reaches the config check. */
+async function project(branches: Record<string, string>, files: Record<string, string> = {}) {
   const bare = makeRepo({ tmp: home, bare: true, branch: 'dev' }).dir
-  const made = makeRepo({ tmp: home, branch: 'dev', files: { 'README.md': 'no .system here\n' } })
+  const made = makeRepo({ tmp: home, branch: 'dev', files: { 'README.md': 'no .system here\n', ...files } })
   const git = made.git
   git('remote', 'add', 'origin', `file://${bare}`)
   git('push', '--quiet', 'origin', 'dev')
@@ -29,41 +28,23 @@ async function project(branches: Record<string, string>) {
     git('push', '--quiet', 'origin', branch)
     git('checkout', '--quiet', 'dev')
   }
-  return { work: made.dir, bare }
+  const gh = await github('--bare', bare)
+  profile(gh.url, '[dev]', 'dev')
+  await restart()
+  return made.dir
+}
+
+function assertConfigRequired(work: string, branch: string) {
+  const refused = system(['milestone', 'merge', branch, '--repo', work])
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr)
+  assert.ok(refused.stderr.includes('system repo add'), refused.stderr)
 }
 
 test('repoconfig-read: through a real Host, a repository with no .system/ and an imported config admits a Task, pins checks@2 from the store, runs those checks and holds a gated path', {
   timeout: 300_000,
 }, async () => {
-  const { work, bare } = await project({ 'm/bad': 'BAD.md', 'm/gated': 'GATED.md' })
-  const gh = await github('--bare', bare)
-  writeFileSync(
-    join(home, 'profiles', 'system', 'cordis.patch.yml'),
-    `- id: runtime-cli
-  config:
-    $patch: replace
-    accounts:
-      - ref: claude-code/1
-        runtime: claude-code
-        capabilities: [repo.write, develop.implement, tier.standard]
-        command: ${fakeAgent}
-        tokenRef: CLAUDE_CODE_OAUTH_TOKEN
-- id: effects
-  config:
-    remote: origin
-    base: dev
-    mergeInto: [dev]
-    apiUrl: ${gh.url}
-    repository: tester/scratch
-    tokenRef: GITHUB_TOKEN
-`,
-  )
-  await restart()
-
-  // Neither a row nor a file: refused, naming `system repo add`.
-  const refused = system(['milestone', 'merge', 'm/bad', '--repo', work])
-  assert.notEqual(refused.status, 0)
-  assert.match(refused.stdout + refused.stderr, /system repo add/)
+  const work = await project({ 'm/bad': 'BAD.md', 'm/gated': 'GATED.md' })
+  assertConfigRequired(work, 'm/bad')
 
   // The config goes into the store: a new version waits for the operator's approval, which a human types at a terminal.
   const file = join(home, 'config.yaml')
@@ -99,4 +80,11 @@ test('repoconfig-read: through a real Host, a repository with no .system/ and an
   assert.equal(boot.status, 0, boot.stdout + boot.stderr)
   assert.match(boot.stdout, /^checks: ok$/m)
   assert.match(boot.stdout, /^guard: ok$/m)
+})
+
+test('repoconfig-dropfiles: through a real Host, a repository with a .system/checks.yaml but no row is refused at admission with RepoConfigRequired naming system repo add', {
+  timeout: 300_000,
+}, async () => {
+  const work = await project({ 'm/file': 'FILE.md' }, { '.system/checks.yaml': stringify({ checks: [{ name: 'ok', run: 'true' }] }) })
+  assertConfigRequired(work, 'm/file')
 })

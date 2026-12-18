@@ -593,6 +593,7 @@ export function fold(stepIds: readonly string[], events: readonly WorkEvent[]): 
         state.results = { ...event.results }
         if (event.result) state.result = event.result
         if (event.awaiting) state.awaiting = event.awaiting
+        else delete state.awaiting
         if (event.accept && steps[event.accept] && (event.outcome === 'succeeded' || event.outcome === 'failed')) steps[event.accept]!.state = event.outcome
         break
     }

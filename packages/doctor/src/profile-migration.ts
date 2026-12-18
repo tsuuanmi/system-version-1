@@ -35,10 +35,12 @@ export function profileMigration(patches: readonly unknown[]): string | undefine
   const webFields: Patch = {}
   const webAccounts: Account[] = []
   let webConfig: Patch = {}
+  // DSH skips a patch whose optional name does not match its target. Migrate only the old package assertions.
   for (const row of rows) {
     if (row.insert || (row.id !== OLD_CLI && row.id !== CLI && row.id !== OLD_WEB && row.id !== WEB)) continue
     if (row.id === OLD_WEB || row.id === WEB) {
       const { id: _id, config, ...rest } = row
+      if (row.id === OLD_WEB && rest.name === '@system/web-worker') rest.name = `@system/${WEB}`
       Object.assign(webFields, rest)
       if (isRecord(config)) {
         // The wait of the old hand-over (`registerWaitSeconds`) is gone with it.
@@ -49,6 +51,7 @@ export function profileMigration(patches: readonly unknown[]): string | undefine
       continue
     }
     const { config, ...rest } = row
+    if (row.id === OLD_CLI && rest.name === '@system/agents') rest.name = `@system/${CLI}`
     const moved = accountsOf(row).filter(isWebAccount)
     webAccounts.push(...moved)
     if (!isRecord(config)) {
@@ -57,8 +60,14 @@ export function profileMigration(patches: readonly unknown[]): string | undefine
     }
     // `webWorkerWaitSeconds` waited for the web row's service: gone.
     const { webWorkerWaitSeconds: _wait, accounts, ...kept } = config
-    const rest_ = Array.isArray(accounts) ? { accounts: accounts.filter((a) => !(isRecord(a) && isWebAccount(a))) } : {}
-    cliRows.push({ ...rest, id: CLI, config: { ...kept, ...rest_ } })
+    // In a merge patch, null removes the inherited list; omitting the key would keep it.
+    if (accounts === null) kept.accounts = null
+    if (Array.isArray(accounts)) {
+      const remaining = accounts.filter((a) => !(isRecord(a) && isWebAccount(a)))
+      // DSH merges keyed lists but replaces them with []. Moving only web Accounts must not clear inherited CLI Accounts.
+      if (remaining.length || !moved.length || kept.$patch === 'replace') kept.accounts = remaining
+    }
+    cliRows.push({ ...rest, id: CLI, config: kept })
   }
   const out: Patch[] = cliRows
   if (webAccounts.length || Object.keys(webFields).length || Object.keys(webConfig).length) {

@@ -15,6 +15,8 @@ export interface WorkerRequest {
   stepId: string
   capabilities: string[]
   inputs: Record<string, string>
+  /** The Work's verify steps in spec order, with their criteria Artifact IDs pinned at admission. Absent if there are none. */
+  verificationCriteria?: readonly { readonly capability: string; readonly criteria: string }[]
   outputs: string[]
   /** Outputs the Worker may leave out: written only when they apply (the step's `optionalOutputs`). Absent when the step has none. */
   optionalOutputs?: string[]
@@ -215,7 +217,7 @@ export interface VerifyResult {
   flaky?: FlakyFields
   /** The Verifier's marker of an Outside verdict (`load`); recorded as `failure.kind`. */
   cause?: PortCause
-  /** The checks of `.system/checks.yaml` a `code.required-checks` run left out because its `paths` do not match the change; recorded with the verified event, so a reader never parses `reason`. */
+  /** The checks of the repository's config a `code.required-checks` run left out because its `paths` do not match the change; recorded with the verified event, so a reader never parses `reason`. */
   skipped?: string[]
   /** A `fail` because the subject conflicts with the base's current tip (`failure.kind` is `conflict`): the git-tree Artifact of that tip, the base the step that made the subject is reopened on. */
   base?: string
@@ -318,13 +320,21 @@ export interface Route<P> {
 
 const add = <P>(list: P[], port: P): (() => void) => {
   list.push(port)
+  let registered = true
   return () => {
+    if (!registered) return
+    registered = false
     list.splice(list.indexOf(port), 1)
   }
 }
 
 /** The Runtime an Account's ref names: its first part (`antigravity` of `antigravity/2`). */
 const runtimeOfRef = (ref: string): string => ref.split('/')[0]!
+
+interface AccountSources {
+  listing: AccountListing | undefined
+  worker: WorkerPort | undefined
+}
 
 export class Capabilities {
   /** The Host's slots (the Host sets it at start): the merge queue's re-check takes its check slots here. */
@@ -345,31 +355,50 @@ export class Capabilities {
 
   /** Every Account, in listing order and then registration order, with its status and version, and no quota read: the Worker's own `status()` and `version()` over those of a listing of the same ref. */
   async statuses(): Promise<Omit<AccountView, 'quota'>[]> {
+    return Promise.all(this.refs().map((ref) => this.statusFrom(ref, this.sources(ref))))
+  }
+
+  /**
+   * Every Account as `system workers` shows it. Quota reads precede statuses so a failed read that marked an Account signed out is visible (authgate-1).
+   * Only pair a reading with the ref and registration that supplied it: the row can be replaced while the read waits.
+   */
+  async accounts(): Promise<AccountView[]> {
+    const quotas = new Map(
+      await Promise.all(
+        this.refs().map(async (ref) => {
+          const sources = this.sources(ref)
+          return [ref, { sources, quota: await this.quotaFrom(sources) }] as const
+        }),
+      ),
+    )
     return Promise.all(
       this.refs().map(async (ref) => {
-        const { listing, worker } = this.sources(ref)
-        const base = listing ? await listing.status() : undefined
-        const own = worker
-          ? await (worker.status?.() ?? { runtime: 'unknown', available: true, reason: 'registered', capabilities: [...worker.capabilities] })
-          : undefined
-        const version = await (worker?.version ? worker.version() : listing?.version?.())
-        return { ...base, ...own, ref, ...(version !== undefined ? { version } : {}) } as Omit<AccountView, 'quota'>
+        const sources = this.sources(ref)
+        const read = quotas.get(ref)
+        const quota =
+          read && read.sources.worker === sources.worker && read.sources.listing === sources.listing
+            ? read.quota
+            : { unreadable: 'account registration changed while reading quota' }
+        return { ...(await this.statusFrom(ref, sources)), quota }
       }),
     )
   }
 
-  /**
-   * Every Account as `system workers` shows it: `statuses()` and the quota of each, from the Worker's `quota()` over a listing's. The quotas are read first,
-   * so an Account whose read failed with an authentication error is then listed as signed out (authgate-1).
-   */
-  async accounts(): Promise<AccountView[]> {
-    const quotas = await Promise.all(this.refs().map((ref) => this.quotaOf(ref)))
-    return (await this.statuses()).map((status, i) => ({ ...status, quota: quotas[i]! }))
-  }
-
   /** One Account's quota, from its Worker's `quota()` or else its listing's; the cache and the readers' own timeouts bound the read, and none sends a model turn. */
   async quotaOf(ref: string, fresh?: boolean): Promise<QuotaReading> {
-    const { listing, worker } = this.sources(ref)
+    return this.quotaFrom(this.sources(ref), fresh)
+  }
+
+  private async statusFrom(ref: string, { listing, worker }: AccountSources): Promise<Omit<AccountView, 'quota'>> {
+    const base = listing ? await listing.status() : undefined
+    const own = worker
+      ? await (worker.status?.() ?? { runtime: 'unknown', available: true, reason: 'registered', capabilities: [...worker.capabilities] })
+      : undefined
+    const version = await (worker?.version ? worker.version() : listing?.version?.())
+    return { ...base, ...own, ref, ...(version !== undefined ? { version } : {}) } as Omit<AccountView, 'quota'>
+  }
+
+  private async quotaFrom({ listing, worker }: AccountSources, fresh?: boolean): Promise<QuotaReading> {
     const read = worker?.quota ? () => worker.quota!(fresh) : listing?.quota ? () => listing.quota!(fresh) : undefined
     if (!read) return { unreadable: 'this account has no quota reader' }
     return read().catch(() => ({ unreadable: 'the quota read failed' }))
@@ -379,7 +408,7 @@ export class Capabilities {
     return [...new Set([...this.listings.map((l) => l.ref), ...this.workers.map((w) => w.ref)])]
   }
 
-  private sources(ref: string) {
+  private sources(ref: string): AccountSources {
     return { listing: this.listings.find((l) => l.ref === ref), worker: this.workers.find((w) => w.ref === ref) }
   }
 

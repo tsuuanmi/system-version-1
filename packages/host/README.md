@@ -60,23 +60,20 @@ In `src/index.ts` (`runHost`) and `src/serve.ts` (`serveHost`); the architecture
 - **Upgrade:** every `CLOCKS.upgradePollMs` (10 s, or `SYSTEM_UPGRADE_POLL_MS`) it reads the code version on disk; code
   that differs twice in a row, or a client hello built from the code on disk, starts a drain: no new attempt, running
   ones finish, the held Works go to `upgrade.json`, exit `UPGRADE_EXIT` (75). A build in progress (`.building`) is
-  never upgraded to.
+  never upgraded to. A failed drain can retry while the sockets still accept calls. Once the sockets close, a failed
+  handoff is logged, the Host core is closed to release the lock, and the process exits 1 instead of 75.
 - **Stop:** SIGTERM or SIGINT, or unloading the row, closes the sockets, then the Host core (releasing the lock), and
   exits 0. `exitWithin` ends a process that is still alive `CLOCKS.exitGraceMs` (10 s) after it stopped.
 
 ### Serving rules
 
 - The `credentials.*` operations are served only while the `credentials` row is mounted (`servedOperations` in
-  `src/serve.ts`); with it disabled the Host boots and answers them as unknown methods.
+  `src/serve.ts`); each call uses the current row, even on an existing connection. Without it the Host answers unknown method.
 - `workflowFile`, `workersView` and `releaseHolds` are the services the operation table reads. A Workflow file comes
   from `workflows/<name>` at the input Task's base commit, else from [`packages/workflows`](../workflows).
-  `workersView` reads the registrations of `capabilities`; no Runtime's own service.
-
-### N-1 re-exports
-
-For one release (N-1), `index.ts` (`VERSION`, `connectHello`, `tableOf`), `socket.ts` and `operations.ts` re-export
-`@system/host-protocol`: the previous release's `system update` and clients import them from `packages/host/lib/` by
-path.
+  `workersView` reads the registrations of `capabilities`; no Runtime's own service. For an Item's `released`
+  prerequisites, `releaseHolds` pins the running checkout and its first successfully resolved commit. If Git
+  cannot read its HEAD, a later query retries that checkout rather than following a switched `current` link.
 
 -----
 
@@ -90,10 +87,9 @@ path.
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | The row (`name`, `Config`, `apply`), `run` (`runHost`), the service tracking (`track`), `workflowFile`, `workersView`, `releaseHolds`, and the N-1 re-exports |
+| [`src/index.ts`](src/index.ts) | The row (`name`, `Config`, `apply`), `run` (`runHost`), the service tracking (`track`), `workflowFile`, `workersView` and `releaseHolds` |
 | [`src/contract.ts`](src/contract.ts) | The `hostProcess` service type (`HostProcessService`), exported as `@system/host/contract` |
 | [`src/serve.ts`](src/serve.ts) | `serveHost` (the table on the sockets of `@system/host-protocol/socket`, the timer that notices new code, the upgrade and its `upgrade.json` handoff), `exitWithin`, `UPGRADE_EXIT` |
-| [`src/socket.ts`](src/socket.ts), [`src/operations.ts`](src/operations.ts) | N-1 re-exports of `@system/host-protocol/socket` and `/operations` |
 
 ### Tests
 
@@ -126,5 +122,4 @@ Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- **N-1 re-exports** — the re-exports of `@system/host-protocol` in `index.ts`, `socket.ts` and `operations.ts` stay for
-  one release; the release after the one that renamed host-server to host removes them.
+Upgrade and rollback use the client in the target release's `@system/host-protocol`.

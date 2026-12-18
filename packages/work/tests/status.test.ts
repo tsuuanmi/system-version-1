@@ -14,7 +14,7 @@ import { Capabilities, type WorkerRequest } from '../src/registry.ts'
 import { ItemGate } from '../src/gate.ts'
 import { storedItems } from './stored-items.ts'
 import { isChangeFailure } from '../src/failures.ts'
-import { countedFailedWorks, itemLines, itemStates, readyCount, workStatus, type Item } from '../src/status.ts'
+import { countedFailedWorks, itemLines, itemNote, itemStates, readyCount, workStatus, type Item } from '../src/status.ts'
 import type { ItemFile } from '../src/item.ts'
 import type { LiveAttempt } from '../src/live.ts'
 import { directTask, type ResolvedSpec } from '../src/workflow.ts'
@@ -261,6 +261,32 @@ const settle = async (live?: () => unknown[]) => {
   for (let waited = 0; waited < 5000 && live && live().length === 0; waited += 10) await new Promise((resolve) => setTimeout(resolve, 10))
   await new Promise((resolve) => setTimeout(resolve, 20))
 }
+
+test('doing shows the still-running parallel step when the last dispatch finished first', () => {
+  const work = workRecord('work:parallel', { item: { id: 'df-3' } })
+    .dispatch('draft', { account: 'fake/one' })
+    .dispatch('outline', { account: 'fake/two' })
+    .observe('outline')
+    .build()
+  const at = work.events[1]!.at
+  const live: LiveAttempt = {
+    stepId: 'draft',
+    attemptId: 'attempt:1',
+    worker: 'fake/one',
+    startedAt: at,
+    lastActivityAt: at,
+    elapsedSeconds: 2,
+    quietSeconds: 2,
+    stalled: false,
+    progress: { turns: 4 },
+  }
+  const line = (attempts: LiveAttempt[]) => itemLines({ items: ITEMS }, undefined, [work], () => attempts, { item: 'df-3' })[0]!
+  assert.match(line([live]), /step draft on fake\/one since .*; turns 4$/)
+  assert.match(
+    line([live, { ...live, stepId: 'checks', attemptId: '', worker: 'fake/checks', waiting: 'a check slot' }]),
+    /step checks on fake\/checks since .*; waiting for a check slot$/,
+  )
+})
 
 test('each state: done from dev, doing from a running Work with its live progress, todo is nobody', async () => {
   const dir = await repository()
@@ -718,6 +744,24 @@ test("the takeover context opens with the Item's line and marks an earlier Work 
   assert.match(note, new RegExp(`- ${first.id} failed[^\\n]*\\n(  Task[^\\n]*\\n)?  changed nothing`))
 })
 
+test('a takeover can use the change a retry left after an earlier no-change attempt', () => {
+  const ref = { id: 'df-3', repository: '/project' }
+  const work = workRecord('work:retry', { item: ref, source: { kind: 'workflow-file' } })
+    .dispatch('implement')
+    .observe('implement', { status: 'failed', extra: { failure: { kind: 'no-change' } } })
+    .finish('failed')
+    .event({ type: 'reopened', stepId: 'implement', caller, reason: 'try again' })
+    .dispatch('implement')
+    .observe('implement', { outputs: { change: CHANGE } })
+    .dispatch('checks', { executor: 'verifier' })
+    .verify('checks', { subject: CHANGE, verdict: 'fail' })
+    .finish('failed')
+    .build()
+  const note = itemNote(ref, [work], memory().commitOf, { items: ITEMS })
+  assert.ok(note.includes(`change: Artifact ${CHANGE}, commit ${COMMIT}`))
+  assert.doesNotMatch(note, /changed nothing/)
+})
+
 test('a session can claim an Item before it submits a Work: status shows who and since when, and a Work for the Item takes the claim over', async () => {
   const dir = await repository()
   const { controller, task, admit, itemGate } = setup()
@@ -919,6 +963,16 @@ test('admitting a Work for a Blocked Item is refused naming what blocks it, unle
   assert.equal((await admit(task(dir, 'cm-1'))).state.status, 'running')
 })
 
+test('status without a repository ignores active Works with no Item but keeps unlisted Items', () => {
+  const direct = workRecord('work:direct', {}).build()
+  const named = workRecord('work:named', { item: { id: 'a-1' } }).build()
+  const states = itemStates({ items: [] }, undefined, [direct, named])
+  assert.deepEqual(
+    states.map((i) => [i.id, i.state, i.workId]),
+    [['a-1', 'doing', named.id]],
+  )
+})
+
 test('in-2: status shows `intent: <prefix>` for an Item that has one, and nothing for an Item without', () => {
   const status = { items: [item('a-1', 'One'), item('a-2', 'Two', { after: ['a-1'], intent: 'abc123def456' })] }
   assert.deepEqual(itemLines(status, undefined, []), ['[ ] a-1 One - todo: nobody', '[ ] a-2 Two (intent: abc123def456) - todo (blocked by a-1)'])
@@ -1019,6 +1073,16 @@ test('idle: a claimed Item with no Work, or a Work that neither runs nor waits, 
   )
   release()
   await controller.run(work.id)
+})
+
+test('idle: parallel Works become idle at the latest event instant across time zones', () => {
+  const ref = { id: 'df-3', repository: '/project' }
+  const first = workRecord('work:first', { item: ref, at: '2026-11-28T00:00:00Z' }).at('2026-11-28T02:00:00Z').dispatch('task').build()
+  const second = workRecord('work:second', { item: ref, at: '2026-11-28T01:00:00Z', forced: true }).build()
+  second.events[0]!.at = '2026-11-28T08:00:00+07:00' // 01:00 UTC, before the first Work's dispatch
+  const [state] = itemStates({ items: ITEMS }, ref.repository, [second, first], () => [], { item: ref.id })
+  assert.equal(state?.idleSince, '2026-11-28T02:00:00.000Z')
+  assert.ok(state?.line.endsWith('; idle since 2026-11-28T02:00:00.000Z'))
 })
 
 test('idle: a held Work awaits a human and is not reported idle', async () => {

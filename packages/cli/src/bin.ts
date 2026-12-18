@@ -165,9 +165,10 @@ async function init(args: string[]): Promise<void> {
 
 const args = process.argv.slice(2)
 if (args[0] === 'init') await init(args.slice(1))
-else if (args[0] === 'update' && args[1] === '--finish-pending')
+else if (args[0] === 'update' && args[1] === '--finish-pending') {
+  if (args.length !== 2) fail('--finish-pending must be used alone')
   await finish(await installing(async () => (await import('@system/install')).finishPendingCheck(context)))
-else if (args[0] === 'update')
+} else if (args[0] === 'update')
   await finish(await installing(async () => (await import('@system/install')).runUpdate(context, args.slice(1), () => remoteUrl(repo).catch(() => ''))))
 else if (args.includes('--check-config')) {
   // Item safeup-2: DSH's composition (`--dump-config`), then each plugin's config through its own Schema; `system update` runs it.

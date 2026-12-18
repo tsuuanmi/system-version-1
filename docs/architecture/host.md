@@ -136,14 +136,19 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   `item.update` of a migrated repository store the Artifact and then the row inside the commit lane (`Host.exclusive`); `item.update`'s
   `base` is refused when the row has moved. `item.new` on a repository with neither marker nor `.system/items/` first writes the marker (0 Items, the tip), so a
   new repository needs no operator step; with the directory at its tip `item.new` and `item.update` are refused naming `system items migrate`. Nothing is written into a checkout.
+- **Caller-selected Item version:** for `source: store`, an Item in `status.items` may carry `selection: { artifact, workflow, paths }`
+  from one stored version: its `item@1` ID, Workflow (default `develop`) and declared file paths. The caller, not the Host, chooses the Item.
+  To pin that choice, pass the same `artifact` as `expectedItemArtifact` to `task.new` (with `repository` and `item`) and `work.submit`
+  (with the returned Task as `input`). Both require the version to remain current and confirmed; admission also checks the Task's Item version.
+  `force` cannot bypass an explicit pin. Omitting the pin leaves interactive calls unchanged. Older replies can lack `selection`;
+  a caller requiring a pin must not fall back to an unpinned submission.
 - **Repository config in the store (ADR-0052, i-230):** the `repo_config` table of `system_work` holds one row per repository (`repositoryKey`: the `origin` URL,
-  else the git common directory; `{ artifact, versions, approved? }`) naming its `repo-config@1` Artifact: the keys of `.system/repository.yaml` and `.system/checks.yaml`.
-  `repo.import` stores the two files at the fetched tip as the first version, approved by the importing human; `repo.config.set` (`base`, compare-and-set) stores the
+  else the git common directory; `{ artifact, versions, approved? }`) naming its `repo-config@1` Artifact: the keys of the retired `.system/repository.yaml` and `.system/checks.yaml`.
+  `repo.import` stores the two files of a repository that still has them, at the fetched tip, as the first version, approved by the importing human; `repo.config.set` (`base`, compare-and-set) stores the
   next one, which stays unapproved while it changes `checks`, `gates` or `afterInstall` until `repo.config.approve` (`system approve --config`, a human at a terminal, never
-  through MCP); `status` notes a version that waits. **Read (i-231):** for a repository with a row, admission (`pinChecks`), the gates, `repositoryConfig`, the entry-test rule, the late checks, the
+  through MCP); `status` notes a version that waits. **Read (i-231):** admission (`pinChecks`), the gates, `repositoryConfig`, the entry-test rule, the late checks, the
   Attempt's setup checks and `system bootstrap check` (which asks the Host) read only the store and never `.system/`: settings from the current version, `checks`, `gates` and `afterInstall`
-  from the approved one; the criteria are pinned as `checks@2`, whose `source` is `{ repository, config }`. A repository with neither a row nor a checks file is refused at admission naming `system repo add`; one
-  with no row reads its files (N-1, removed in release N+1). **Worker (i-232):** `task.new` adds the approved `repo-config@1` to the Task's context; the Attempt writes it
+  from the approved one; the criteria are pinned as `checks@2`, whose `source` is `{ repository, config }`. A repository with no row is refused at admission with `RepoConfigRequired`, naming `system repo add` (a file in the repository is never read; release N+1, i-235). **Worker (i-232):** `task.new` adds the approved `repo-config@1` to the Task's context; the Attempt writes it
   beside the worktree and `SYSTEM_CHECKS` names the file, which the prompt line and `system checks preflight` read instead of the checkout; `repo.config.show` also returns `approvedConfig`.
   Readers of an Item outside the Host's own reads (i-224): the entry-test rule reads the Item from the `item@1` Artifact in the
   Task's context (a Task with none names no tests); a plan Task (a repository and an Intent, no Item) carries the repository's
@@ -155,15 +160,16 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
   row (a `once` row with its `commandId`); any other write (`item.claim`, `item.release`, `task.new`, `milestone.merge`, the Worker
   sign-in rows) is sent once and the caller sees the error. The test `every write says how a repeat is handled` lists the exceptions.
 - **Implemented (H3), the socket and the operation table:** `packages/host-protocol`.
-  Its README is the protocol (hello, 1 MiB frames, table rows, long calls) and the API reference, the latter generated
+  Its [README](../../packages/host-protocol/README.md) covers the protocol and API. A missing Work lookup carries the requested ID so a caller can distinguish it from a refused handshake. The API reference is generated
   from the
   table and checked by a test. `work.submit` takes the Workflow file's
   contents, never a path (`system mcp` and the CLI read a path, or a bundled
   Workflow's bare name, and send its contents; see
   [the cli README](../../packages/cli/README.md#commands)), and `work.run`, `work.retry` and `approval.decide`
   answer once the Work is being driven, so a refusal still reaches the caller
-  and a long run does not hold the call. `work.retry` hands the step's latest change, or the partial output of a later failed attempt, or the change a held Work's
-  step produced, to the new attempt as `previous`, and its `--reason` to the Worker's prompt
+  and a long run does not hold the call. `work.retry` hands the new attempt the step's first declared output on success
+  (not any evidence stored beside it), or the partial output on failure or cancellation, as `previous`.
+  It passes `--reason` to the Worker's prompt
   ("Why this step runs again"); when the Work's last verdict on a verify step after it failed, it records that verdict as `failure` (and a conflict's moved tip as `base`), as an automatic reopen does; it refuses a verify step whatever the
   caller type; asking a check again is `work.verifyAgain`, an `operator` operation served only on the operator
   socket (`system work retry <work> --step <verify step>`, after the terminal confirmation
@@ -172,6 +178,8 @@ TCP-only, and DSH's own JSON-RPC server uses stdio framing.
 - **Following a Work.** `work.events` takes `{ workId, after }` and returns the
   events after that `seq` with the current status. The CLI polls it every
   second. Ctrl-C detaches the client, and the Work goes on.
+  For `work wait --timeout`, retries of the final `work.show` share the polling deadline.
+  At timeout the client still asks once for the current state; it does not start another retry loop.
   - **Implemented (H4b-1):** the CLI is a thin client (`packages/cli`:
     the Host client over the socket is `client.ts` of `@system/host-protocol`
     (`@system/host-protocol/client`), derived from the
@@ -249,6 +257,13 @@ report (`citations`) and `system work trace` give the sources confirmed, not
 confirmed and unreadable and the confirmed ratio against the criteria's
 minimum, read from the stored `citation-check` Artifact.
 
+For a range, `lateCaughtDefects` counts failed release verdicts whose failing check
+runs on `release` but not `pull_request` (ADR-0014). The Host reads the verdict's
+pinned `checks@1` or `checks@2` Artifact, not the current repository config. A
+missing or unreadable pin contributes no count.
+For `unassistedRate`, a hand merge counts once for each distinct Item named
+by the merged commits, excluding commits already brought in by a recorded Work merge.
+
 Brainstorm's two proposals use different Accounts, so they run at the same
 time. Steps after them in the same Work wait, as their `dependsOn` already
 says.
@@ -288,7 +303,7 @@ terminal, so a held one stays held). A run of these (or of `resume`) that reject
 `inconclusive` verdict whose verifier's `environment()` differs from the `environment` the verdict recorded
 (see [workflow composition](workflow-composition.md)); the reopening's caller is `host`. A verifier without an `environment()` (the install and citation checks) is never asked again this way.
 
-**Implemented (i-49):** recovery and `resume` leave a Work a newer release wrote alone ([work record](work-record.md)): it is not recovered, resumed, woken, cancelled or run, and stays `running` or `held` in the store; its Item is `doing` for the Item gate and `status`. After an update forward the Host reads it whole and recovers it as any interrupted Work.
+**Implemented (i-49):** recovery and `resume` leave a Work a newer release wrote alone ([work record](work-record.md)): it is not recovered, resumed, woken, cancelled or run, and stays `running` or `held` in the store; the Item gate treats its Item as busy. Like `status`, `items.query` shows the unfinished Item as `doing` and names the Work in a note, but omits that Work from the list and Work totals. After an update forward the Host reads it whole and recovers it as any interrupted Work.
 
 On stop, the Host refuses new runs and exits. Whatever was cut short is the
 next start's recovery. It stops accepting, lets admitted calls finish for a
@@ -354,10 +369,12 @@ attempt to do it.
   It does nothing while the `system update` that wrote the record still lives.
 - **Clients.** The thin client retries the connection, and a hello refused as
   upgrading, for 3 s before it says "not running", and a client following a
-  Work opens a closed connection again once. `system mcp` does the same for a
-  call that finds its connection closed by a Host restart: it reconnects (with
-  that retry) and sends the call once more, a `once` write with the `commandId` it made
-  before the first send, so the Host runs it once, an `idempotent` write as it is; a second failure is reported.
+  Work opens a closed connection again once. A late read failure on an old connection
+  does not drop another caller's replacement. If the connection closes during a write,
+  the thin client reports the failure without resending it and opens a fresh connection
+  for the next call. On a Host restart, `system mcp` reconnects and repeats a read,
+  a `once` write with its original `commandId`, or an `idempotent` write as it is;
+  a second failure is reported.
   A session keeps `system mcp` for days, so `system mcp` replaces itself
   ([ADR-0035](../decisions/ADR-0035-system-mcp-replaces-itself-and-serves-no-resource-subscriptions.md)):
   it looks at the install's `current` link on every request and every 30 s while idle, and when the link
@@ -373,7 +390,7 @@ attempt to do it.
 ### Running it
 
 `system init` installs the unit ([what `system` does](../../packages/cli/README.md#what-system-does)); the
-[operations runbook](../operations/runbook.md) covers starting, stopping and diagnosis.
+[operations runbook](../operations/README.md) covers starting, stopping and diagnosis.
 
 ## Deferred, with the trigger that reopens each
 
@@ -412,6 +429,9 @@ guarantees and their tests are in the table below.
    and a later `decide` or `run` does not apply it. A drive that exits with a failure while a cancel is pending records
    the Work cancelled (i-153) before it throws the failure.
 8. **Operator:** a Work status, actual effect outcome and reason remain explainable after recovery.
+   `work.trace` pairs each intent with its first observation. Later reconciliations appear in order, even when a
+   retry reuses the same operation ID. When a Work resumes, its earlier terminal events stay in the
+   timeline but the top-level `outcome` is absent until the Work stops again.
 
 The implementation is a **trusted, single-operator prototype**. These invariants address correctness and durability,
 **not** the deferred container/egress security program ([Brainstorm contract](brainstorm-composition.md)).

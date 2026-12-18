@@ -1,466 +1,339 @@
 # System
 
-System is a durable control plane for delegated work. One operator hands
-work to AI agents, and System keeps a record of what was asked, what came
-back, and what was checked.
+System is a durable control plane for delegated work. It records the
+request, the execution, the outputs and the evidence used to accept them.
 
 ## Language
 
+Use ordinary engineering terms in prose. Keep the exact System name when
+referring to a command, field, stored record or policy. For example, write
+“retry the run (`Work`)” once, then “retry the run” if the context
+is clear. Do not rename identifiers in examples, logs or APIs.
+
+| When you mean… | System name | Distinction |
+|---|---|---|
+| Planned work item | Item | May lead to several requests. |
+| Immutable execution request | Task | Describes the work; does not execute it. |
+| Run (a workflow or a single task) | Work | Keeps the same `workId` through retries. |
+| One worker or verifier execution | Attempt | A new execution has a new `attemptId`. |
+| Stored input or output | Artifact | An `artifactId` identifies data, not a run or a permission. |
+| Verification result | Verdict | Applies only to the exact subject and criteria checked. |
+| Controlled external side effect | Effect | Requires authorization and reconciliation, not just a successful attempt. |
+
 ### Workers
 
-**Runtime**:
-An agent program that System runs to do a step, such as Claude Code or
-Codex, or the `web` Runtime, which drives a signed-in Site in a browser.
-_Avoid_: agent, engine, tool
+**Runtime**: The execution environment for a step, such as Claude Code,
+Codex or the `web` adapter that drives a signed-in browser.
 
-**Account**:
-One quota of a signed-in identity of a Runtime, with its credential and the
-capabilities the profile gives it. Two Accounts never share one quota; when a
-Provider gives one sign-in several quotas (Antigravity: one for Gemini models,
-one for Claude and GPT models), each quota is its own Account, limited to the
-models that quota covers.
-_Avoid_: login, user, key
+**Provider**: The service provider responsible for the sign-in and quota.
+It need not be the company that trained the model.
 
-**Headroom**:
-The share of an Account's quota left in its fuller window (5-hour or
-weekly); work goes to the Account with the most Headroom, and no Account
-of a Runtime is preferred by name.
-_Avoid_: capacity, remaining
+**Account**: One quota allocation for a signed-in identity, with its
+credentials and configured capabilities. A sign-in with separately metered
+model groups can have separate Accounts. Do not count one quota twice.
 
-**Ceiling**:
-The share of a quota window above which an Account takes no new step.
-_Avoid_: limit, threshold
+**Worker**: An Account registered to execute steps through a Runtime.
+The worker runs the step; the model is one of the resources it uses.
 
-**Outside failure**:
-A failure, hold or operator touch of a Work caused by its surroundings (a base that fails the same check too, the same way on the change, its re-run, the base and its re-run: the cause `base-broken`; any other case of it with a measured pressure figure over the Host's `loadPressureMax`, or a refused Sandbox: the cause `load`; any other case without one: the cause `unstable`; an Account's quota, a locked Account, a Host restart, a conflict with other work, a slow Host, a Worker that cannot start on one Account, a web Site that did not show the sent prompt or did not finish its answer), not by its change. A failure whose cause System cannot place is none of the three kinds (an Outside failure, a Process failure, a failure of the change): its cause is unknown. A failure is placed from its fields (`failure@1`: a kind, the check and test, a reset time), which its producer writes; no reader parses the English `reason`, and a record written before the fields is placed at read time from the event's other typed fields, and classes `unrecorded` only when none places it. A failure written after the fields without them is a defect of its producer, not `unrecorded` by right (operator, 2026-12-08).
-_Avoid_: infra error, flake (a flake is one kind)
+**Capability**: A routing requirement, not authorization to call a Host
+operation. The [registry](packages/work/src/registry.ts) distinguishes:
 
-**Base-broken**:
-An Outside failure in which the check fails on the Task's base the same way it fails on the change: the fault was there before the change. It is read from facts (the same exit code, signal and output signature in all four runs, none timed out), never from the text of the output.
-_Avoid_: load (that is a measured pressure of the machine), pre-existing failure, red base
+- **Ability**: a supported operation declared by the Runtime, such as
+  `web.search` or `repo.write`.
+- **Role**: a workflow responsibility assigned to an Account, such as
+  `develop.implement`. This is not an access-control role.
+- **Tier**: a model selection category (`economy`, `standard` or
+  `frontier`), not a specific model ID.
 
-**Unstable**:
-An Outside failure in which runs of one check on one tree disagree, with no measured pressure of the machine to explain it.
-_Avoid_: flaky (a flaky test is one named test; Unstable is the verdict on a check run), load, intermittent
+**Remaining quota** (Headroom): the unused percentage in the most-used
+reported quota window. Among eligible Accounts with usable readings,
+[routing](packages/work/src/headroom.ts) prefers more remaining quota.
+An unreadable quota is unknown, not zero.
 
-**Process failure**:
-A failure caused by System itself - its Workflow, a Verifier, a Runtime adapter that does the wrong thing (a web UI map out of step with its Site among them), its install, or the caller's Task - not by the change and not by its surroundings. A Worker that cannot start on one Account is an Outside failure instead (operator, 2026-12-08). Examples: a Task that asks for `[verified]` tags the citation check rejects; a Verifier reading `?.[1]` inside code as a source id; a Runtime keeping a code block's "JSON" label in an output; "no change" after a correct change because `rerunUnchanged` was off; a retry from an already-finished base; an install repository that fetched only main.
-_Avoid_: system error, internal error
-
-**Worker**:
-An Account registered with System to run steps. A Worker is never a model.
-_Avoid_: agent, model, bot
-
-**Provider**:
-The company that holds an Account's sign-in and quota, such as Anthropic,
-OpenAI or Google. The models a Runtime serves may come from other companies;
-who made a model is a property of the model, not of the Account.
-_Avoid_: vendor, Worker, model maker
-
-**Tier**:
-A capability that selects how capable a model a Worker uses for a step:
-economy, standard or frontier.
-_Avoid_: model size, level
-
-**Ability**:
-A capability that says what an Account's Runtime can do, such as write to a
-repository checkout or search the web (`web.search`, Claude Code's and the web Runtime's); declared by the Runtime, not granted
-per Account.
-_Avoid_: permission, feature
-
-**Role**:
-A capability naming a step's part in a Workflow, given to one or more Accounts so
-that the step runs on one of them, such as a Brainstorm proposal or
-the development of a code change (`develop.implement`).
-_Avoid_: persona, agent type
+**Quota threshold** (Ceiling): the usage percentage **at or above** which
+an Account stops taking new steps. This is a routing policy, not the
+provider's quota limit.
 
 ### Running and directing work
 
-**Authority**:
-Who may call an operation: the Operator (approve, deny, verify again,
-release), at a terminal or through a client that asks the person at every call
-(ADR-0036; ADR-0039's form elicitation is accepted, not built), or, while `approval.confirm: false` is set, a caller session the
-Operator has delegated that decision to (ADR-0045); a caller session (submit, claim, store an Intent, wait for a sign-in, ask whether a credential is set), or a
-Worker (no Host operation: it only writes its outputs). Declared once for
-each operation. The Operator may delegate release to a caller session.
-_Avoid_: permission, role (a Role is a Workflow capability), scope
+**Operator**: The person who owns the installation, profile and repositories.
+The operator can use System on multiple machines.
 
-**Sandbox**:
-The boundary around a process that runs untrusted code (a Worker's Attempt,
-a check): it sees only what is opened to it, so the Operator's secrets and
-Authority stay outside, and it writes only its own directories.
-_Avoid_: layer, jail, bubblewrap layer
+**Caller**: The program or session that requests Host operations on the
+operator's behalf. Examples include the CLI, a session using `system mcp`
+and a scheduled session. Callers select Items; the Host does not.
 
-**Operator**:
-The one person a System install works for: they own its profile and
-repositories, write Items, approve, deny and release. They may run System on
-more than one machine.
-_Avoid_: user, admin, team
+**Authorization** (Authority): who may invoke an operation. A caller can
+submit work; a Worker returns outputs and cannot call Host operations.
+Operator-only actions have separate rules for terminal confirmation and
+MCP delegation. See the [operation table](packages/host-protocol/src/operations.ts)
+and [approval policy](docs/decisions/ADR-0045-approvals-through-mcp-may-skip-the-prompt.md).
 
-**Software Development** and **Scientific Research**:
-The two primary use cases of the product (Charter, P2). The Workflows and
-tests that serve them keep their own names: Software Engineering (`develop`)
-and Research (`research`). A Work counts for one of the
-two by what is accepted: a statement about the world (a number, a
-conclusion, a synthesis of sources) is Scientific Research, the behaviour
-of software is Software Development. So an analysis carried by `develop`
-is Scientific Research, and a change that adds the check re-running it is
-Software Development.
-_Avoid_: domain as a controller branch, coding and non-coding
+**Sandbox**: The isolation boundary that limits a worker process or check
+to the resources and writable directories made available to it.
 
-**Intent**:
-What the operator wants, settled with a caller session and stored as an Artifact before any Item carries it out. It says the outcome and why, and is not itself checkable; the Items made from it name it, so every result can be traced back to what was wanted. A changed Intent is a new Intent.
-_Avoid_: idea, prompt, request
+**Host**: The long-running System service on a machine. It owns the Work
+records and handles requests from clients. It is not the machine itself.
 
-**Outcome**:
-The target condition of an Intent: what the operator wants to be true. It
-is not an Artifact, and not the sum of its Works' Verdicts: a Work's result
-is accepted by its Verdicts and an Item is done by its Work, which is
-evidence for the Outcome, not proof of it. System neither records nor
-accepts an Outcome; an Intent-level acceptance record would need its own
-ADR, Authority and evidence criteria ([Vision](docs/requirements/vision.md)).
-_Avoid_: result (a Work's), done (an Item's)
+**Machine**: A computer used to run a step. A browser can run on another
+machine over SSH; that does not imply remote CLI attempts or remote checks.
+See [machines](docs/operations/machines.md).
 
-**Item**:
-A planned piece of a project's work, with a stable ID in the project's
-status list, kept as `item@1` Artifacts in the Host's store (`item_new`; ADR-0049). An Item can get several Tasks over time (a request rewritten
-after a failure); Works carry them out, and the change that finishes it
-marks it done (a Work that merged, or ended Satisfied, or succeeded on a Workflow
-with no effect step, which merges nothing). The Item is the brief: it names its files, its
-tests and what shows it is done, and is the Task's instructions.
-_Avoid_: task, ticket, issue, todo
+**Engineering**, **Development** and **Scientific Research**: three
+nonexclusive product priorities, distinguished by *what must be proved*.
+Engineering designs, integrates and operates systems and pipelines;
+Development builds applications, tools, services and features;
+Research investigates claims using traceable methods. These are
+directions for `engineering`, `develop` and `research` Workflow
+configurations under **one** Work Controller, never distinct
+stored Work types. `engineering` is proposed, not bundled today.
+One Intent can combine the three. The existing stable-release
+gate still qualifies only Development and Scientific Research. See [release criteria](docs/requirements/stability.md#the-two-use-cases)
+and [three-track architecture](docs/architecture/reuse-first-architecture.md#three-priority-outcomes-one-execution-fabric).
 
-**Anchor**:
-A place in the repository that an Item's line points to for a claim it makes
-about the code: a file and a verbatim excerpt of it. The claim stands only
-while that file, at the Task's base, still holds the excerpt.
-_Avoid_: citation, evidence, reference
+**Intent**: The operator's goal and rationale, agreed with a caller and
+stored as an `intent@1` Artifact. A change to that goal creates a new Intent.
 
-**Claim**:
-A session's notice that it drives an Item before any Work for it exists; a
-Work for the Item takes it over. It never expires: it ends when taken
-over, by that Work or by another session that claims the Item anyway, or when
-released (`item.release`, by its holder or with `force`).
-_Avoid_: lock, lease, assignment
+**Outcome**: The state the operator wants to achieve. Successful runs are
+evidence for it, not proof that it has been achieved. System does not store
+a separate outcome acceptance record.
 
-**Carry-over**:
-When a Worker step reopens on a newer base (a refused publish, or a failing check on the merge with the base's tip), its earlier change is applied onto that base for the Worker to finish, never dropped.
-_Avoid_: rebase (a rebase is how it is applied), re-apply
+**Item**: A planned work item with a stable project ID, instructions, files,
+tests and completion conditions. Its versions are `item@1` Artifacts in the
+Host's store. An Item can lead to multiple Tasks. A merge, a verified
+already-satisfied result or a successful run requiring no external effect
+can complete it. See [ADR-0049](docs/decisions/ADR-0049-items-are-kept-as-artifacts-in-the-hosts-store.md).
 
-**Idle**:
-An Item that is claimed or in progress while no Work for it runs or waits;
-shown by `status`, never ended by System. A Claim with no Work for
-`claimIdleDays` (`.system/repository.yaml`) is flagged idle.
-_Avoid_: abandoned, expired
+**Source reference** (Anchor): a path and verbatim excerpt in an Item.
+The excerpt must still match at the Task's base commit.
 
-**Stale**:
-A `todo` Item that `task.new` would refuse by the Anchor rule at the tip of the
-integration branch (an excerpt that no longer holds, or a `files[]` path that is
-missing and not `new`): the code its claim rests on has changed. Shown by `status`
-and `items.query`, never ended or deleted by System; the Item is rewritten
-or dropped by its author.
-_Avoid_: idle (that is about Work, not about the code), outdated
+**Reservation** (Claim): a caller's claim on an Item before a Work takes
+over. It has no automatic expiry. A caller can release it or explicitly
+take it over; it is not a time-limited lease.
 
-**Write set**:
-The `files` and `tests` an Item declares it will write; an entry that ends
-in `/` is a directory and covers everything under it. Two Write sets overlap
-when one names a path the other names or covers.
-_Avoid_: scope, footprint, touched files
+**Declared write set** (Write set): the files and tests an Item expects to
+modify. A directory ending in `/` covers its descendants. This is a plan,
+not an observed Git diff.
 
-**Independent**:
-Two Items whose Write sets do not overlap and of which neither comes after
-the other; they can be carried out at the same time. Items that are not
-Independent may still run at once: a conflict reopens the later change on
-the new tip.
-_Avoid_: parallel-safe, unrelated, isolated
+**Independent**: two Items with non-overlapping write sets and no dependency
+between them. This does not guarantee the changes will integrate cleanly.
 
-**Ready**:
-An Item not yet done whose every Item it comes after is done; the Items a
-session may pick next.
-_Avoid_: available, unblocked, eligible
+**Item status**: dependency status, activity and freshness answer different questions.
 
-**Blocked**:
-An Item not yet done that comes after an Item still not done. Read from the
-status list, never recorded. `after:` names a real dependency, never a priority;
-priority is the order of the status list.
-_Avoid_: waiting, held (a held Work awaits an Approval)
+- **Ready**: unfinished, with all prerequisites complete. A scheduled run
+  may still require confirmation of the current version.
+- **Blocked**: waiting for an unfinished prerequisite. `after:` specifies
+  dependencies, not priority. A blocked Item is not a held Work.
+- **Idle**: claimed or in progress with no Work running or waiting. An idle
+  claim flagged after `claimIdleDays` is not automatically released.
+- **Stale**: a pending Item would fail the source-reference or file check
+  at the integration tip. Its author must update or drop it.
 
-**Task**:
-An immutable record of what to do: instructions, optionally the repository
-commit to start from, and Artifacts to read as context. A Task does not run;
-the Task of an Item carries its file (an `item@1` Artifact in `context` and
-its YAML in `instructions`);
-several Works can take the same Task.
-_Avoid_: job, ticket, Work (for the request)
+**Task**: An immutable request containing instructions, optional context
+Artifacts and, when applicable, a base commit. An Item's Task carries its
+`item@1` reference and instructions. Several runs can use the same Task.
 
-**Obligation**:
-One outcome a Task states that can be shown true or false, such as one
-part of its "Done when". System maps no Obligation to a check: only a
-Verifier's criteria decide a Verdict.
-_Avoid_: criterion (criteria are a Verifier's), requirement, acceptance test
+**Acceptance requirement** (Obligation): a testable statement in a Task,
+such as one “Done when” condition. It does not automatically become a
+verifier criterion.
 
-**Work**:
-One durable carrying-out of a Task through a pinned Workflow, with its
-attempts, verdicts and record; cancel, retry and approve act on a Work.
-Not ChatGPT's own "Work" mode, called the Site's Codex mode here (operator, 2026-12-09).
-_Avoid_: run, job, Task (for the execution)
+**Workflow**: A versioned definition of steps, dependencies, inputs,
+outputs and retry rules. At admission, System pins the resolved definition
+for the run. See [workflow composition](docs/architecture/workflow-composition.md).
 
-**Workflow**:
-A named, versioned spec of the steps that carry out a Task and how a failed
-step reopens an earlier one; a Work pins one when it is admitted. See
-[workflow composition](docs/architecture/workflow-composition.md) and
-[ADR-0002](docs/decisions/ADR-0002-work-primitive-configured-workflows.md).
-_Avoid_: pipeline, recipe, template
+**Work**: One durable execution of a Task under a pinned Workflow.
+Cancel, retry and approval act on the run, independently of the session
+that submitted it.
 
-**Step**:
-One unit of a Workflow, run as one or more attempts: a Worker step, a
-verify step or an effect step, each naming the capabilities it needs.
-_Avoid_: stage, phase; task (a Task is the request)
+**Step**: One unit in a Workflow. A step can run a worker, verify an
+Artifact, apply an effect, accept a result or include a sub-workflow.
 
-**Attempt**:
-One execution of a step by one Account, recorded in the Work's history. A
-failed or lost step runs again as a new Attempt; the earlier ones stay in the
-record. See [work-record](docs/architecture/work-record.md).
-_Avoid_: run, try, retry (a retry acts on a Work)
+**Sub-workflow**: A reusable workflow included through `uses` and expanded
+at admission. It can take parameters through `with`; it is not a second Work.
 
-**Attempt log**:
-What the Runtime printed during one Attempt, stored as an Artifact with secrets
-removed: the record of what the Worker did, read when an Attempt has to be
-understood afterwards.
-_Avoid_: session (a caller session), transcript, Conversation (brought in by the operator)
+**Attempt**: One execution of a worker or verification step. A retried
+worker step can use a different Account. Earlier attempts remain in the [run history](docs/architecture/work-record.md).
 
-**Artifact**:
-An immutable, typed, content-addressed record, such as a Task's context file, an
-Intent or a step's output; its ID is derived from its kind and content, so equal
-content is one Artifact. See [the artifacts package](packages/artifacts/README.md) and
-[ADR-0003](docs/decisions/ADR-0003-artifact-ids-and-verification-contracts.md).
-_Avoid_: file, blob, output (an output is one use of an Artifact)
+**Attempt log**: The redacted runtime output of an Attempt, stored as an
+Artifact. It is neither the caller's conversation nor a verification result.
 
-**Check**:
-A step of a Workflow that runs Verifiers on a Worker step's output and
-records a Verdict for each; a Work goes on only on a pass.
-_Avoid_: test (a test is one thing a Check may run), gate
+**Carry-over**: Reapplying an earlier change when a worker step reopens
+on a newer base. A rebase is one mechanism, not the name of the policy.
 
-**Preflight**:
-The cheap checks a Worker runs inside its Attempt before it hands over its
-change, so a Check fails less often. A Preflight is never a Verdict and is not
-evidence. See [ADR-0027](docs/decisions/ADR-0027-a-work-checks-its-merge-with-the-integration-tip.md).
-_Avoid_: self-check, pre-verify, local check
+**Artifact**: An immutable, typed, content-addressed record. Its
+[identity](packages/artifacts/src/envelope.ts) includes the kind, schema
+version, content or blob reference, inputs, subject and lineage. Identical
+file bytes alone need not identify the same Artifact.
 
-**Effect**:
-An external change a Workflow makes to the world, such as merging a commit,
-done by an effect step only after every required Verdict on the exact subject
-is pass; recorded as intended, then as observed, and never retried blindly.
-A Worker's prompt to a model (CLI or web) is an attempt of a Worker step, not
-an Effect.
-_Avoid_: side effect, action, deploy
+**Provenance**: The origin of an Artifact, including input references and
+recorded production events. Repeated production can share one Artifact ID
+but has distinct occurrences. Provenance does not establish truth or grant
+read access. See [ADR-0003](docs/decisions/ADR-0003-artifact-ids-and-verification-contracts.md).
 
-**Hold**:
-A Work stopped at a step until a human decides: it awaits an Approval, or an
-inconclusive Verdict the operator must resolve (an accept step may instead
-fail an inconclusive Verdict, `inconclusive: fail`). A hold is not a failure.
-_Avoid_: pause, block (a Blocked Item awaits other Items), wait (a Quota wait needs no human)
+**Effect**: A controlled external side effect, such as merging a commit.
+Required Verdicts must pass for the exact subject. System records the
+intended action and observed result. An unknown outcome requires
+reconciliation, not a blind retry. Sending a model prompt is a
+worker attempt, not an Effect.
 
-**Sub-workflow**:
-A Workflow used as one step of another Workflow; its steps are joined into
-the using Workflow's spec when the Work is admitted. The using step may pass
-scalar parameters (`with:`) that the Sub-workflow reads as `$with.<name>`.
-_Avoid_: child Work, nested run, subroutine
+**Hold**: A run in the `held` state. Check what it is waiting for before
+acting. It may need an approval, an inconclusive result resolved, or
+attention after repeated failures. An unknown external effect can require
+reconciliation instead of approval. See the [state transitions](packages/work/src/record.ts).
 
-**Land**:
-To take a change that already exists through the checks and the publish,
-with no Worker step, as its own Work.
-_Avoid_: salvage, rescue, manual merge
+**Approval**: An authorization decision on a pending action, such as
+approving or denying a held step. Release approval refers to a specific
+commit. Where the profile permits delegated MCP decisions
+(`approval.confirm: false`), the recorded channel does not prove a person
+reviewed that call. Approval does not change a Verdict to `pass`.
 
-**Approval**:
-The Operator's yes or no on what a held Work or a release awaits; the only one of
-these that lets a Work go on. A person confirms it at a terminal or through a
-client's per-call prompt (ADR-0036; a form, ADR-0039, is accepted, not built); while `approval.confirm: false` is
-set, the calling session gives it under the Operator's delegation (ADR-0045),
-which is not a per-call human confirmation. Its channel is recorded, not
-whether a person was asked.
-_Avoid_: decision, sign-off
+**Confirmation**: A caller records what the operator explicitly confirmed
+about an exact Artifact using `artifact.confirm` (`confirmation@1`, subject
+ID and note). This is not an approval to publish, and it does not transfer
+to a revised report or Item.
 
-**Gate path**:
-A path whose change is held for the Operator's Approval of that commit after
-its checks pass, instead of merging. A change cannot lift a Gate path for
-itself.
-_Avoid_: protected path, code owner; gate alone (it also names the Aim and a
-threshold a measure must pass)
+**Path requiring approval** (Gate path): changing a matching path requires
+operator approval for the checked commit. A change cannot exempt itself
+from its own approval rule.
 
-**Quota wait**:
-A running Work whose next step waits for an Account's quota to reset;
-recorded with the time it expects to go on. Not a hold: no human is needed.
-_Avoid_: waiting, paused, blocked
+**Quota wait**: A run waiting for quota to reset. It can continue without
+an operator decision.
 
-**Stall**:
-A running attempt that has reported nothing for longer than the Host allows;
-a notice to look, never a verdict, and the attempt goes on.
-_Avoid_: timeout, hang, failure
+**Stall**: A warning that an attempt has not reported progress within the
+configured interval. It is not a timeout or a failure verdict.
 
-**Host**:
-The one long-lived System process on a machine that owns every Work; the
-CLI and agents act on Work only by asking it.
-_Avoid_: daemon, server, backend
+**Integrate an existing change** (Land): verify and publish a change as
+its own Work without a worker step, using [integrate](packages/workflows/integrate.yaml).
 
-**Machine**:
-A computer the Host runs a step on. Its own, and, since
-[ADR-0040](docs/decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md),
-another one reached over SSH that a web Account's browser runs on, named in the
-`runtime-web` row's `machines` ([how to add one](docs/operations/machines.md));
-checks and CLI attempts on another Machine are not built.
-_Avoid_: remote host, node, runner, server
+**Release**: Merging an approved or reviewed revision of `dev` into `main`
+and installing it. System prepares the release; the operator decides.
 
-**Release**:
-Merging one commit of `dev` into `main` and installing it, after the operator
-read its release report or approved that commit. System prepares a Release but
-never decides one.
-_Avoid_: deploy, ship; checkpoint (a milestone's internal gate)
+**Installation** (Install): Putting a release on one machine, resuming
+from the first incomplete step if the same commit is installed again.
 
-**Install**:
-Putting a Release on one machine in recorded steps (build, profile trial,
-release check, switch, install check); run again for the same commit, it goes
-on from the first step not yet done.
-_Avoid_: deploy, upgrade, update (the command's name only)
+**Batch**: Work items grouped under one Intent for a single release.
+The operator reviews the group and compares the product measure before
+and after. This is not a merge queue group.
 
-**Batch**:
-The Items under one Intent that are run and then released once. The operator
-accepts a Batch in one act and notes the product's own measure before and after
-it.
-_Avoid_: lot, sprint; merge group (changes a merge queue checks together)
+**Batch branch**: An integration branch for a Batch, created from `dev`
+and merged back after checks. Its name starts with `m/`.
 
-**Batch branch**:
-The branch a Batch's Works merge into instead of `dev`, cut from `dev`; one
-integrating Work merges it into `dev` once its checks pass, and names the
-Batch's Items when they fail. Its name starts with `m/`.
-_Avoid_: milestone branch, feature branch
+**Schedule**: A timed configuration on one machine. `kind: items` processes
+the configured repositories; `kind: work` rotates through questions unless
+the previous Work is still running or held.
 
-**Scheduled session**:
-A caller session started on a schedule, with no operator present, that picks
-Ready Items and carries them through Works within fixed limits; it never
-approves or writes Items, and it releases only a commit the Operator approved.
-_Avoid_: night run, night session, bot, autopilot
+**Scheduled session**: An unattended caller that runs a Schedule.
+It does not write Items or approve actions.
 
-**Caller**:
-A session or program that asks the Host for operations on the Operator's
-behalf: an interactive session through `system mcp`, the `system` CLI, or
-the Scheduled session. It picks Items and submits Works (ADR-0012); the
-client it runs in (an app) keeps no Work state.
-_Avoid_: client (the app a caller runs in), agent, Worker
-
-**Schedule**:
-What the Operator writes down on one machine for a Scheduled session: when it
-starts and which repositories' Ready Items it carries. Carrying one Work from a fixed
-Workflow and Task is specified, not built
-([ADR-0020](docs/decisions/ADR-0020-the-scheduled-session-is-a-deterministic-caller.md)).
-_Avoid_: job (a Task is the request), cron, routine
-
-**Pass**:
-One run of a Scheduled session, from its start until nothing is Ready and none of
-its Works is running. A later Pass takes what an earlier one left.
-_Avoid_: night, session (a Scheduled session is the series), round (a reopening of a step)
+**Scheduled run** (Pass): one execution of an Items Schedule. The current
+`item@1` version needs confirmation for unattended selection. A scheduled
+run is distinct from the verification result `pass`.
+See the [scheduled session guide](docs/operations/scheduled-session.md).
 
 ### Checking work
 
-**Verifier**:
-A check System runs on one exact Artifact against pinned criteria. It is
-not a Worker and never changes what it checks.
-_Avoid_: reviewer, judge, validator
+**Check**: In a workflow, a verification step calls a Verifier. In a
+repository config, a check is a named command such as build, lint or test.
+One check can run many tests.
 
-**Verdict**:
-What a Verifier concludes about one Artifact: pass; fail, when the Artifact
-itself is wrong (such as malformed); or inconclusive, when the check could
-not confirm it against the world (a page that changed or refused the fetch,
-or a check that the base fails too, after one re-run on the change and the base, so the change cannot be to blame; or a check that fails twice on the same change after `implement` changed nothing).
-Only a check of the Artifact's own form may fail it. A fail or inconclusive Verdict carries its failure as fields (the failed check and its first failing test), stored in the Verdict Artifact and its `verified` event.
-_Avoid_: score, review, result
+**Preflight**: Fast checks run inside a worker attempt before handoff.
+They provide feedback, not acceptance evidence or a Verdict.
+See [ADR-0027](docs/decisions/ADR-0027-a-work-checks-its-merge-with-the-integration-tip.md).
 
-**Answered**:
-A research report that answers every part of its question, as its Worker
-declares. A report answered in part or not at all is not accepted, however
-good its sources.
-_Avoid_: complete, done (a Work is done; a report is answered)
+**Verifier**: A component that evaluates an exact subject Artifact against
+pinned criteria. It does not modify the subject.
 
-**Triage** (specified, not built; [ADR-0013](docs/decisions/ADR-0013-models-decide-what-to-try.md)):
-Writes a diagnosis of a failed step, as an Artifact, for the step that is
-reopened and for the operator; never accepts, verifies again or changes what
-the controller does.
-_Avoid_: judge, brain, agent
+**Verdict**: The [verification result](packages/work/src/verification.ts)
+bound to the subject, criteria and verifier version:
 
-**Model check** (specified, not built; [ADR-0014](docs/decisions/ADR-0014-checks-in-tiers-by-event.md)):
-A Verifier backed by a model whose Verdict can only be fail or inconclusive,
-never pass; runs in shadow until its precision is measured.
-_Avoid_: AI review, judge
+- `pass`: the criteria were met and supporting evidence is stored.
+- `fail`: the subject did not meet the criteria.
+- `inconclusive`: the available evidence could not settle the check.
+- `error`: verification failed to run correctly or its result was invalid,
+  for example because the subject ID did not match.
 
-**Satisfied**:
-A Work's outcome when its Item already holds at the Task's base, shown by a
-test that a Verifier ran there; nothing is merged and the Item counts as done.
-_Avoid_: no-op, skipped, already done
+**Answer coverage** (Answered): the worker's declaration, not a Verdict.
+With [citations-v9](docs/decisions/ADR-0048-a-partial-research-answer-is-held-for-the-operator.md),
+only `full` can pass; an otherwise passing partial answer is inconclusive.
+Missing coverage or `none` fails. A citation pass is not confirmation of a
+scientific conclusion.
 
-**Unassisted Item**:
-An Item whose Works reached their end with no act of a caller or the Operator
-other than approving a Gate path or a release: no retry, cancel, force,
-pinned Worker, Land or push by hand. System's own reopens do not count.
-_Avoid_: autonomous, hands-off, clean run
+**Already satisfied** (Satisfied): a check showed that an Item's condition
+already held at the base commit. The Item counts as done without a merge.
+Skipping a check is not evidence of this.
 
-**Escaped defect**:
-A defect in a change that passed its checks and was accepted, found later by
-review or use.
-_Avoid_: false positive, regression
+**Smoke test**: A focused test of critical behaviour used to decide whether
+to proceed. **End-to-end test** (E2E): a test of a complete user journey
+across the components in scope. The first describes purpose, the second
+scope. A CLI-to-Host test can be both. State which services are simulated;
+a fake Worker is not evidence about a live provider.
+See ISTQB's [smoke testing](https://glossary.istqb.org/en_US/term/smoke-testing)
+and [end-to-end testing](https://glossary.istqb.org/en_US/term/end-to-end-testing).
 
-**Recurring failure**:
-A failure that an earlier Work already had: the same check failing on the
-same first test, or the same Outside cause. Two failures of one step are not
-the same failure for that alone. A hold that only waits for the Operator's
-Approval (a Gate path change) is no failure; `work report` counts it apart
-(`approvalHolds`).
-_Avoid_: repeat, regression
+**Test suites**: `pnpm smoke` runs the core set. `pnpm smoke:full` runs
+the **additional** `smoke-full` cases, not the union. Neither name means
+all tests use live providers. The [suite selector](scripts/test-sets.ts)
+and [tags](scripts/test-sets.json) define membership.
 
-**Flaky check**:
-A check that both fails and passes on the same tree. Two kinds of evidence
-show it: the Verifier's one re-run passes after a fail, or another Work
-passes the same check on the same tree. It is recorded as the `flaky` field
-of the passing verdict, never as words in a reason.
-_Avoid_: intermittent, unstable test, flake
+**Failure classification**: Use [structured fields](packages/work/src/failures.ts),
+not a message's wording. A failure can be attributable to the change or to
+other causes. `unknown` means the fields do not establish a cause;
+`unrecorded` means no usable classification data was recorded.
 
-**Guardrail**:
-An enforced check (a test, a type, a lint rule, an API or a verifier) added
-because a defect escaped or a failure recurred, shown to block that defect.
-_Avoid_: rule, guideline, reminder
+- **External failure** (Outside failure): a condition outside the change,
+  such as exhausted quota, a restart, a conflict or machine load. The
+  reporting category also includes the `process` and `flaky` causes.
+- **Pre-existing failure** (Base-broken, `base-broken`): matching failures
+  on the change and its base, including both reruns, without timeouts.
+- **Inconsistent check results** (Unstable, `unstable`): runs disagree or
+  time out without evidence of excessive machine pressure.
+- **Workflow or tooling failure** (Process failure, `process`): a problem
+  in the task, workflow, verifier, adapter or setup, not necessarily an
+  operating-system process crash.
+- **Flaky check**: the same check both passed and failed on the same tree.
+  Evidence can come from a rerun or a later pass on that tree. Inconsistent
+  failures alone do not establish a pass.
+
+**Escaped defect**: A defect discovered after a change passed its checks
+and was accepted.
+
+**Recurring failure**: A failure matching an earlier run's failure class,
+such as the same check and first failing test. Approval-only holds are
+counted separately, not as failures.
+
+**Regression protection** (Guardrail): an enforced test, type constraint,
+lint rule or other check shown to prevent a known defect from recurring.
+
+**Unassisted Item**: A work item completed without caller or operator
+intervention except approval of a gated change or release. System's
+automatic retries do not count as manual intervention.
+
+**Proposed verification features** (not implemented): **Triage**
+would record a diagnosis without deciding acceptance. A **Model check**
+would run in shadow until its precision was measured. It could later block
+a result but could not grant a pass. Both are specified in
+[ADR-0013](docs/decisions/ADR-0013-models-decide-what-to-try.md).
 
 ### Outside material
 
-**Conversation**:
-An exchange the operator had elsewhere, such as in a web chat product, that
-the operator brings into System. System vouches for the bytes, never for
-where they came from or whether they are true.
-_Avoid_: chat log, transcript, Website Worker output
+**Imported conversation** (Conversation): a chat supplied by the operator.
+System records its bytes, not proof of its origin or accuracy.
 
-**Website Worker**:
-A Worker that System drives on a website where the operator is signed in.
-_Avoid_: browser agent, conversation import
+**Browser-based worker** (Website Worker): a Worker that interacts with
+a signed-in web application. This is not a conversation import.
 
-**Site**:
-A web product a Website Worker uses, such as chatgpt.com; each Site belongs to
-a Provider.
-_Avoid_: provider (for the product), website type
+**Site**: The web application a Worker uses, distinct from its Provider.
 
-**UI map**:
-The configuration of one Site, one file: its elements, its page states, and how
-each Procedure is done on its interface. A new Site is a new UI map, not new code.
-_Avoid_: selectors file, driver
+**UI map**: A Site's configuration for locating elements, recognizing
+page states and performing operations.
 
-**Procedure**:
-An operation every Site has, such as opening a chat, sending, waiting for the
-answer or reading it; the UI map says how it is done on a given Site.
-_Avoid_: action, step (a step is part of a Workflow)
+**Browser operation** (Procedure): an action such as opening a chat,
+sending a prompt or reading an answer. It is not a Workflow step.
 
-**Browser session**:
-The one Chrome of a web Account, on a display nobody sees; each attempt that
-runs on the Account is a tab of it, and it ends with its last tab.
-_Avoid_: browser pool, headless browser
+**Browser session**: A running Chrome instance for one web Account.
+Attempts use individual tabs. A browser on a virtual display is not
+necessarily running in headless mode.
 
-**Chrome profile**:
-The browser's own directory of one web Account, holding one signed-in
-identity on one Site. Each web Account has its own; two never share one.
-_Avoid_: profile (alone, which is the operator's configuration of System), browser data
+**Chrome profile**: The browser's data directory for one signed-in
+identity on one Site. Web Accounts do not share it. It is distinct from
+the operator's System configuration profile.

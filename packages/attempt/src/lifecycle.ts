@@ -12,7 +12,7 @@ import type { Artifacts } from '@system/artifacts/contract'
 import type { FailureFields, PortCause, UsageObserved, WorkerRequest, WorkerResult } from '@system/work'
 import type { Dependencies } from './dependencies.ts'
 import { redactLog, redactString, redactValue } from './redact.ts'
-import { capture, cleanup, prepare, type Reopen, type Workspace } from './workspace.ts'
+import { capture, cleanup, hasPinnedChecks, prepare, type Reopen, type Workspace, writePinnedChecks } from './workspace.ts'
 
 /** What the lifecycle gives a turn. */
 export interface TurnContext {
@@ -52,13 +52,23 @@ interface TurnOutcome {
 export type Turn = (ctx: TurnContext) => Promise<TurnOutcome>
 
 /**
- * The base's setup checks (verifiers' `attemptSetup`, i-135), given as a hook so this package does not depend on it: run on the worktree
- * after `prepare`, reading the checks at `base` (i-159) and before the turn; `{ failed }` ends the attempt before the Worker starts.
+ * Verifiers resolve the Work's checks and return their source Artifact ID for preflight. A linked workspace needs
+ * resolution only; otherwise the hook also runs setup before the turn. A failure never starts the Worker.
  */
 export type AttemptSetupHook = (
   worktree: string,
-  options: { base: { repository: string; commit: string }; signal: AbortSignal; activity: () => void },
-) => Promise<{ failed: { check: string; reason: string } } | object>
+  options: {
+    base: { repository: string; commit: string }
+    signal: AbortSignal
+    activity: () => void
+    verificationCriteria?: WorkerRequest['verificationCriteria']
+    linked?: boolean
+  },
+) => Promise<{ failed: { check: string; reason: string } } | { ran?: readonly string[]; config?: string }>
+
+function setupFailure(check: string, reason: string): TurnOutcome {
+  return { failure: `setup check ${check} failed before the Worker started: ${reason}`, fields: { kind: 'toolchain', check, cause: 'setup' } }
+}
 
 /** The service verifiers provides as `attemptSetup` and runtime-cli reads when an attempt starts (optional: undefined without the verifiers row). */
 declare module '@deepseek-ai/cordis' {
@@ -104,13 +114,19 @@ interface AttemptOptions {
   dependencies?: Dependencies
   /** How a reopened step's inputs are laid out (the Runtime's; see `Reopen`); none lays out neither failure files nor a carried change. */
   reopen?: Reopen
-  /** Setup checks for the worktree; absent when the Host has none. Not run for an attempt whose pnpm workspace was linked (already prepared). */
+  /** Setup checks for the worktree; required when the Work pins checks, even for a linked workspace. */
   setup?: AttemptSetupHook
   turn: Turn
 }
 
 /** An account's profile value in minutes (`attemptTimeoutMinutes`, `attemptStallMinutes`) as the lifecycle's milliseconds; none stays none. */
-export const minutesToMs = (minutes: number | undefined): number | undefined => (minutes === undefined ? undefined : minutes * 60_000)
+export function minutesToMs(minutes: number | undefined): number | undefined {
+  if (minutes === undefined) return undefined
+  const ms = minutes * 60_000
+  // Node reduces an out-of-range timer to 1 ms, turning a wide backstop into an immediate stop.
+  if (!(ms >= 1 && ms <= 2 ** 31 - 1)) throw new RangeError(`attempt clock of ${minutes} minutes is outside the Node timer range (1 to 2147483647 ms)`)
+  return ms
+}
 
 const STALL = Symbol('stall')
 
@@ -178,6 +194,7 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     return id
   }
   let ws: Workspace | undefined
+  let completed: WorkerResult
   try {
     ws = await prepare(o.artifacts, request, o.dir, o.dependencies, o.reopen, stopper.signal)
     const ctx: TurnContext = {
@@ -192,26 +209,42 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
       put,
     }
     let outcome: TurnOutcome | undefined
-    if (o.setup && ws.base && !ws.dependencies) {
+    const pinned = hasPinnedChecks(request)
+    if (ws.base && (pinned || (o.setup && !ws.dependencies))) {
       // The setup is part of the attempt: its time and stall clocks are the turn's, and a cancel or limit stops it.
       activity()
-      const setup = await o.setup(ws.work, { base: ws.base, signal: stopper.signal, activity })
+      const setup = await o.setup?.(ws.work, {
+        base: ws.base,
+        signal: stopper.signal,
+        activity,
+        verificationCriteria: request.verificationCriteria,
+        linked: !!ws.dependencies,
+      })
       activity()
       // A stop during setup (cancel, time limit, stall) is not a setup fault, and no turn starts for it: the result is the stop's.
       if (stopper.signal.aborted) outcome = {}
-      else if ('failed' in setup) {
-        const { check, reason } = setup.failed as { check: string; reason: string }
-        outcome = { failure: `setup check ${check} failed before the Worker started: ${reason}`, fields: { kind: 'toolchain', check, cause: 'setup' } }
+      else if (setup && 'failed' in setup) outcome = setupFailure(setup.failed.check, setup.failed.reason)
+      else if (pinned) {
+        try {
+          writePinnedChecks(o.artifacts, ws, setup?.config)
+        } catch (error) {
+          outcome = setupFailure('code.required-checks', (error as Error).message)
+        }
       }
     }
+    // A failed or interrupted setup may have edited the worktree. Never hand its edits to a retry as Worker output.
+    const captureFiles = outcome === undefined && o.files !== false
     outcome ??= await o.turn(ctx)
+    // Only a stop during the turn makes its counts incomplete. A Host stall after it cannot erase reported usage.
+    const interrupted = stopper.signal.aborted
+    const accounting = outcome.usage ? { usage: outcome.usage } : outcome.usageGap ? { usageGap: outcome.usageGap } : {}
     // The time limit measures the Worker's turn, not the Host's capture after it; the stall clock restarts and goes on.
     post = true
     clearTimeout(timer)
     clearTimeout(stallTimer)
     activity()
     let captured = outcome.captured
-    if (!captured && o.files !== false) {
+    if (!captured && captureFiles) {
       const stored: Record<string, string> = {}
       const done = await guard(
         capture(o.artifacts, ws, request, o.ref, (slot, id) => {
@@ -223,14 +256,15 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     }
     const partial = { ...captured?.outputs, ...outcome.partial }
     const kept = captured || Object.keys(partial).length ? { partial } : {}
-    // A stopped turn's output is incomplete, so its usage is unknown rather than a partial count.
+    // A post-turn stall can rebuild the result after settle. Never rebuild it from an unmasked summary.
+    const summary = outcome.summary ? { summary: redactValue(outcome.summary, o.secrets) } : {}
     const stopped = (reason: string, status: WorkerResult['status']): Omit<WorkerResult, 'executor' | 'log' | 'prompt'> => ({
       status,
       outputs: {},
       ...kept,
       reason,
-      usageGap: 'the attempt was stopped before the Runtime reported usage',
-      ...(outcome.summary ? { summary: outcome.summary } : {}),
+      ...(interrupted ? { usageGap: 'the attempt was stopped before the Runtime reported usage' } : accounting),
+      ...summary,
     })
     const noun = o.outputNoun ?? 'file'
     let result: Omit<WorkerResult, 'executor' | 'log' | 'prompt'>
@@ -240,9 +274,9 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     else if (timedOut) result = { ...stopped(`attempt exceeded its time limit of ${limit! / 60_000} minutes`, 'failed'), failure: { kind: 'timeout' } }
     else {
       const common = {
-        ...(outcome.summary ? { summary: outcome.summary } : {}),
+        ...summary,
         ...(outcome.finalResult ? { finalResult: outcome.finalResult } : {}),
-        ...(outcome.usage ? { usage: outcome.usage } : outcome.usageGap ? { usageGap: outcome.usageGap } : {}),
+        ...accounting,
       }
       if (outcome.failure !== undefined)
         result = {
@@ -286,14 +320,16 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     }
     // Item redact-1: what is stored or recorded of the attempt carries no secret.
     if (result.reason !== undefined) result.reason = redactString(result.reason, o.secrets)
-    if (result.summary) result.summary = redactValue(result.summary, o.secrets)
     if (result.message !== undefined) result.message = redactString(result.message, o.secrets)
     if (result.finalResult) result.finalResult = redactValue(result.finalResult, o.secrets)
     // A stall after the turn ends the attempt as a stall, whatever the result was; a cancel stays a cancel.
     const stall = () => {
       if (abandoned && !request.signal.aborted && !stoppedFor) {
-        result = { ...stopped(`attempt stalled: no output for ${o.stallMs! / 60_000} minutes`, 'failed'), failure: { kind: 'timeout' } }
-        result.partial = { ...captured?.outputs, ...outcome.partial }
+        result = {
+          ...stopped(`attempt stalled: no output for ${o.stallMs! / 60_000} minutes`, 'failed'),
+          failure: { kind: 'timeout' },
+          partial: { ...partial, ...result.partial },
+        }
       }
     }
     let log: string | undefined
@@ -312,7 +348,7 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
       }
     }
     stall()
-    return { ...result, log, ...(prompt ? { prompt } : {}), executor: o.executor }
+    completed = { ...result, log, ...(prompt ? { prompt } : {}), executor: o.executor }
   } finally {
     clearTimeout(timer)
     clearTimeout(stallTimer)
@@ -346,5 +382,19 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
           .catch(() => {})
       }
     }
+  }
+  // A cancel can arrive while storing evidence or cleaning up. The controller keeps only partial outputs on cancellation.
+  if (!request.signal.aborted || completed.status === 'cancelled') return completed
+  const { outputs, partial, log, prompt, executor, summary, usage, usageGap } = completed
+  return {
+    status: 'cancelled',
+    reason: redactString(o.cancelReason, o.secrets),
+    outputs: {},
+    partial: { ...outputs, ...partial },
+    log,
+    executor,
+    ...(prompt ? { prompt } : {}),
+    ...(summary ? { summary } : {}),
+    ...(usage ? { usage } : usageGap ? { usageGap } : {}),
   }
 }

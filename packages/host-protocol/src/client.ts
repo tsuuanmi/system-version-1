@@ -238,20 +238,22 @@ export function hostClient(remote: Remote): HostClient {
     }))
   /** A read goes over the session; while the Host waits on attempts to upgrade to other code, over a read-only one. */
   const read = async (method: string, params?: object, timeout?: number): Promise<unknown> => {
+    let current = link()
     let client: Client
     try {
-      client = await link()
+      client = await current
     } catch (error) {
       if (!(isRpcError(error) && error.code === UPGRADING)) throw error
-      session = undefined
-      client = await readOnly()
+      current = readOnly()
+      client = await current
     }
     try {
       return await client.call(method, params, timeout)
     } catch (error) {
-      if (isNotRunning(error) || isNotAnswering(error)) {
-        session = undefined
-        reading = undefined
+      // A parallel caller may already have replaced this session. Only its own failure can evict the replacement.
+      if (hostDidNotAnswer(error)) {
+        if (session === current) session = undefined
+        if (reading === current) reading = undefined
       }
       throw error
     }
@@ -288,26 +290,20 @@ export function hostClient(remote: Remote): HostClient {
             said = true
             remote.err('system: the Host is away (its unit is starting or restarting); the Work goes on, waiting for it\n')
           }
-          session = undefined
-          reading = undefined
           await new Promise<void>((done) => setTimeout(done, delay))
           delay = Math.min(delay * 2, Math.max(BACKOFF_CAP_MS, remote.retryMs ?? 0))
           continue
         }
         if (patient ? (remote.reconnectMs !== undefined && Date.now() - since > remote.reconnectMs) || signal?.aborted : tries >= 1) throw error
-        session = undefined
-        reading = undefined
         if (patient) {
-          await new Promise<void>((done) => {
+          await new Promise<void>((resolve) => {
+            const done = () => {
+              clearTimeout(timer)
+              signal?.removeEventListener('abort', done)
+              resolve()
+            }
             const timer = setTimeout(done, delay)
-            signal?.addEventListener(
-              'abort',
-              () => {
-                clearTimeout(timer)
-                done()
-              },
-              { once: true },
-            )
+            signal?.addEventListener('abort', done, { once: true })
           })
           if (signal?.aborted) throw error
           delay = Math.min(delay * 2, Math.max(BACKOFF_CAP_MS, remote.retryMs ?? 0))
@@ -318,7 +314,15 @@ export function hostClient(remote: Remote): HostClient {
   /** A call of the table: a read goes over the session or the read-only one, a write over the session only. */
   const call = async (method: string, params?: object, options?: { timeout?: number }): Promise<unknown> => {
     if (rows.get(method)?.operator) return onOperatorSocket(method, params ?? {}, options?.timeout)
-    return rows.get(method)?.read ? read(method, params, options?.timeout) : mutate(await link(), method, params ?? {}, options?.timeout)
+    if (rows.get(method)?.read) return read(method, params, options?.timeout)
+    const current = link()
+    try {
+      return await mutate(await current, method, params ?? {}, options?.timeout)
+    } catch (error) {
+      // The write's outcome is unknown. Drop only its closed session; do not replay the write.
+      if (isNotRunning(error) && session === current) session = undefined
+      throw error
+    }
   }
   /** An operation of the Operator's Authority: its own connection to the operator socket, as the caller the CLI computes (a human at a terminal, else an agent, which the Host refuses). */
   const onOperatorSocket = async (method: string, params: object, timeout?: number, who: Caller = caller()): Promise<unknown> => {
@@ -339,10 +343,10 @@ export function hostClient(remote: Remote): HostClient {
       interrupt = () => resolve('interrupted')
     })
     // `signal` ends the following quietly: the caller has what it came for.
-    const stopped = new Promise<'stopped'>((resolve) => {
-      if (options.signal?.aborted) resolve('stopped')
-      else options.signal?.addEventListener('abort', () => resolve('stopped'), { once: true })
-    })
+    const { promise: stopped, resolve } = Promise.withResolvers<'stopped'>()
+    const onStop = () => resolve('stopped')
+    if (options.signal?.aborted) onStop()
+    else options.signal?.addEventListener('abort', onStop, { once: true })
     const onInterrupt = () => {
       if (options.cancelOnInterrupt && !cancelling) {
         cancelling = call('work.cancel', { workId, reason: 'cancelled by the operator: interrupted' })
@@ -373,7 +377,13 @@ export function hostClient(remote: Remote): HostClient {
         after = polled.events.at(-1)?.seq ?? after
         if (TERMINAL.has(polled.status)) {
           await cancelling
-          return (await reread('work.show', { workId }, options.patient, options.signal, options.outage)) as Followed
+          // A terminal event can precede a slow read. The follower must still detach or stop while it waits.
+          const record = await Promise.race([
+            reread('work.show', { workId }, options.patient, options.signal, options.outage) as Promise<WorkRecord>,
+            interrupted,
+            stopped,
+          ])
+          return record === 'interrupted' ? detach() : record
         }
         const slept = await Promise.race([new Promise<'slept'>((done) => setTimeout(() => done('slept'), POLL_MS)), interrupted, stopped])
         if (slept === 'stopped') return 'stopped'
@@ -381,6 +391,7 @@ export function hostClient(remote: Remote): HostClient {
       }
     } finally {
       process.off('SIGINT', onInterrupt)
+      options.signal?.removeEventListener('abort', onStop)
     }
   }
 
@@ -403,6 +414,7 @@ export function hostClient(remote: Remote): HostClient {
     wait: (workId, options) => follow(workId, options),
     async waitFor(workIds, { any, timeoutMs }: WaitOptions): Promise<Waited> {
       const stop = new AbortController()
+      const snapshot = new AbortController()
       let timedOut = false
       let down = false
       let decided: string | undefined
@@ -416,6 +428,7 @@ export function hostClient(remote: Remote): HostClient {
           : setTimeout(() => {
               timedOut = true
               stop.abort()
+              snapshot.abort()
             }, timeoutMs)
       // Each Work is followed as `work run` follows one; a Work that ended (held and awaiting approval included) decides.
       const ended = workIds.map(async (workId) => {
@@ -427,25 +440,24 @@ export function hostClient(remote: Remote): HostClient {
         if (isNotAnswering(error) || isNotRunning(error) || (isRpcError(error) && error.code === UPGRADING)) return error.message
         throw error
       }
-      let gone: string | undefined
       try {
-        await (any ? Promise.race(ended) : Promise.all(ended))
-      } catch (error) {
-        gone = unreachable(error)
-      } finally {
-        clearTimeout(timer)
-        stop.abort()
-        for (const one of ended) one.catch(() => {})
-      }
-      // The timeout fired while a call was failing: the Host was unreachable, not merely slow to finish.
-      if (gone === undefined && timedOut && down) gone = 'the Host did not answer before the timeout'
-      if (gone !== undefined) return { records: [], timedOut: false, unreachable: gone }
-      // The records as they are now, whichever ended: a read, so it works while the Host upgrades.
-      try {
-        const records = await Promise.all(workIds.map((workId) => reread('work.show', { workId }, true, undefined, outage) as Promise<WorkRecord>))
-        return { records, decided: timedOut ? undefined : decided, timedOut, ...(interrupted ? { interrupted } : {}) }
+        try {
+          await (any ? Promise.race(ended) : Promise.all(ended))
+        } finally {
+          stop.abort()
+          for (const one of ended) one.catch(() => {})
+        }
+        // The timeout fired while a call was failing: the Host was unreachable, not merely slow to finish.
+        if (timedOut && down) return { records: [], timedOut: false, unreachable: 'the Host did not answer before the timeout' }
+        // Stopping the other followers (--any) must not cancel the final read. Its retries share the original
+        // deadline: if that has already passed, reread still asks once for the current state but won't retry.
+        const records = await Promise.all(workIds.map((workId) => reread('work.show', { workId }, true, snapshot.signal, outage) as Promise<WorkRecord>))
+        return { records, decided: timedOut || interrupted ? undefined : decided, timedOut, ...(interrupted ? { interrupted } : {}) }
       } catch (error) {
         return { records: [], timedOut: false, unreachable: unreachable(error) }
+      } finally {
+        clearTimeout(timer)
+        snapshot.abort()
       }
     },
     // A manual sign-in waits for the operator: the call is kept alive by the Host's keepalive, so it needs no time of its own.

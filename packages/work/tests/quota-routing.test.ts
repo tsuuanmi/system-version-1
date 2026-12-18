@@ -784,6 +784,80 @@ test('route-1: with no other Runtime, an Account that did not fail comes before 
   )
 })
 
+test('late repeat disposal of an old Worker leaves its replacement registered and routable', () => {
+  const capabilities = new Capabilities()
+  const worker: WorkerPort = {
+    ref: 'codex/1',
+    capabilities: ['research'],
+    run: async () => ({ status: 'succeeded', outputs: {} }),
+  }
+  const disposeOld = capabilities.registerWorker(worker)
+  disposeOld()
+  assert.equal(capabilities.workerFor(worker.ref), undefined)
+
+  const replacement = { ...worker }
+  const disposeReplacement = capabilities.registerWorker(replacement)
+  disposeOld()
+  assert.equal(capabilities.routeWorker(['research'], worker.ref).selected, replacement)
+  disposeReplacement()
+  assert.equal(capabilities.workerFor(worker.ref), undefined)
+})
+
+test('account readings stay with their ref when other registrations are removed or added', async () => {
+  const capabilities = new Capabilities()
+  const held = Promise.withResolvers<QuotaReport>()
+  const makeWorker = (ref: string, quota: WorkerPort['quota']): WorkerPort => ({
+    ref,
+    capabilities: ['research'],
+    run: async () => ({ status: 'succeeded', outputs: {} }),
+    quota,
+  })
+  const disposeOld = capabilities.registerWorker(makeWorker('fake/old', () => held.promise))
+  capabilities.registerWorker(makeWorker('fake/stays', async () => reading(5)))
+  const pending = capabilities.accounts()
+  disposeOld()
+  let newReads = 0
+  capabilities.registerWorker(
+    makeWorker('fake/new', async () => {
+      newReads++
+      return reading(10)
+    }),
+  )
+  held.resolve(reading(90))
+  assert.deepEqual(
+    (await pending).map(({ ref, quota }) => [ref, quota]),
+    [
+      ['fake/stays', reading(5)],
+      ['fake/new', { unreadable: 'account registration changed while reading quota' }],
+    ],
+  )
+  assert.equal(newReads, 0, 'do not start a second read during one listing')
+  assert.deepEqual(
+    (await capabilities.accounts()).map(({ quota }) => quota),
+    [reading(5), reading(10)],
+  )
+})
+
+test('a same-ref replacement listing cannot inherit the removed Account reading', async () => {
+  const capabilities = new Capabilities()
+  const held = Promise.withResolvers<QuotaReport>()
+  const ref = 'fake/shared'
+  const status = (label: string) => ({ runtime: 'fake', available: true, reason: 'registered', capabilities: ['research'], label })
+  const remove = capabilities.registerListing({ ref, status: () => status('old'), quota: () => held.promise })
+  const pending = capabilities.accounts()
+  remove()
+  capabilities.registerWorker({
+    ref,
+    capabilities: ['research'],
+    status: () => status('replacement'),
+    run: async () => ({ status: 'succeeded', outputs: {} }),
+    quota: async () => reading(5),
+  })
+  held.resolve(reading(90))
+  assert.deepEqual(await pending, [{ ...status('replacement'), ref, quota: { unreadable: 'account registration changed while reading quota' } }])
+  assert.deepEqual(await capabilities.accounts(), [{ ...status('replacement'), ref, quota: reading(5) }])
+})
+
 test('a quota reading that waits leaves the commit lane free', async (t) => {
   const lane = commitLane()
   let release!: () => void

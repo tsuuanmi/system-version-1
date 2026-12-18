@@ -6,7 +6,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSy
 import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 import { launcherText } from '../bin/service.mjs'
-import { HOLD, PENDING } from '../bin/records.mjs'
+import { acquireUpdateLock, HOLD, LOCK as UPDATE_LOCK, PENDING } from '../bin/records.mjs'
 import { finishPending, hasAfterInstall, update } from '../bin/update.mjs'
 import { initInstall } from '../src/init.ts'
 
@@ -25,9 +25,9 @@ function machine(
     installCheck?: number
     skew?: boolean
     unitFailed?: boolean
-    /** The status of `git show <commit>:.system/checks.yaml` (a failed read), when not 0. */
+    /** The running Host cannot answer `repo config show --approved` (no Host, no row), whatever `stored` and `afterInstall` say. */
     checksShow?: number
-    /** What the running Host's `repo config show --approved` prints (the approved `repo-config@1` as YAML), or a failure (no Host, an older release, no row). */
+    /** What the running Host's `repo config show --approved` prints (the approved `repo-config@1` as YAML; by default a config with `afterInstall` when `afterInstall` is set, else without), or a failure (no Host, no row). */
     stored?: string | 'unavailable'
     unregistered?: string[]
     /** What `<home>/.claude/skills/item-line` is before the update: a link to this target, or a directory. */
@@ -122,13 +122,16 @@ function machine(
         return { status: 0, stdout: '' }
       }
       if (args[0] === 'task') return { status: 0, stdout: 'sha256:task\n' }
-      if (args[0] === 'repo' && args[1] === 'config')
-        return options.stored === undefined || options.stored === 'unavailable' ? { status: 1, stdout: '' } : { status: 0, stdout: options.stored }
-      if (args.includes('show') && args.some((a) => a.endsWith(':checks.yaml') || a.includes('.system/checks.yaml'))) {
-        if (options.checksShow) return { status: options.checksShow, stdout: '' }
-        return options.afterInstall
-          ? { status: 0, stdout: 'checks:\n  - name: x\n    run: "true"\nafterInstall:\n  - name: answers\n    run: system ping\n' }
-          : { status: 0, stdout: 'checks:\n  - name: x\n    run: "true"\n' }
+      if (args[0] === 'repo' && args[1] === 'config') {
+        if (options.checksShow || options.stored === 'unavailable') return { status: options.checksShow || 1, stdout: '' }
+        return {
+          status: 0,
+          stdout:
+            options.stored ??
+            (options.afterInstall
+              ? 'checks:\n  - name: x\n    run: "true"\nafterInstall:\n  - name: answers\n    run: system ping\n'
+              : 'checks:\n  - name: x\n    run: "true"\n'),
+        }
       }
       // Version skew: once the Host runs the new release, it refuses the old release's client (`cli`).
       if (options.skew && links.get('/i/current') === `releases/${SHA}` && command === '/cli/bin/system' && args[0] === 'work')
@@ -154,7 +157,10 @@ function machine(
           stdout: JSON.stringify({ state: { status: (options.installCheck ?? 0) === 0 ? 'succeeded' : 'failed', reason: 'failed: answers: no such command' } }),
         }
       if (args[0] === 'work' && args[1] === 'show' && args[2] === 'work:checked')
-        return { status: 0, stdout: JSON.stringify({ state: { status: (options.checks ?? 0) === 0 ? 'succeeded' : 'failed' } }) }
+        return {
+          status: 0,
+          stdout: JSON.stringify({ events: [{ type: 'verified', skipped: [] }], state: { status: (options.checks ?? 0) === 0 ? 'succeeded' : 'failed' } }),
+        }
       if (args[0] === 'work') return { status: options.checks ?? 0, stdout: 'work:checked\n' }
       if (command === join(dirname(process.execPath), 'corepack') && args.includes('build')) return { status: options.build ?? 0, stdout: '' }
       return { status: 0, stdout: '' }
@@ -168,6 +174,22 @@ function pendingIn(written: Map<string, string>): boolean {
   const text = written.get(`/i/${PENDING}`)
   return text !== undefined && typeof JSON.parse(text).previous === 'string'
 }
+
+test('an invalid update lock is reported and kept, not probed or taken over as stale', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'install-lock-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, UPDATE_LOCK)
+  for (const holder of [{ pid: 1.5 }, { pid: 0 }, { pid: -1 }, { pid: 2 ** 31 }, { pid: 42, commit: 7 }]) {
+    const text = JSON.stringify(holder)
+    writeFileSync(path, text)
+    const m = machine({ current: OLD })
+    const acquireLock = () => acquireUpdateLock(dir, { alive: () => assert.fail(`probed an invalid lock: ${text}`) })
+    assert.equal(await update({ ...m.deps, install: dir, acquireLock }), 1, text)
+    assert.deepEqual(m.ran, [])
+    assert.equal(readFileSync(path, 'utf8'), text)
+    assert.ok(m.log.join('\n').includes(path))
+  }
+})
 
 test('a new commit of main is built, checked by a System Work on that commit, then made current; the Host is asked until it runs it', async () => {
   const m = machine({ current: OLD })
@@ -189,9 +211,8 @@ test('a new commit of main is built, checked by a System Work on that commit, th
     '/cli/bin/system task new --text',
     '/cli/bin/system work submit --workflow',
     '/cli/bin/system work show work:checked',
-    // afterInstall is asked of the running Host first (ADR-0052 Q1); this machine's Host has no row, so the file at the commit answers.
+    // afterInstall is asked of the running Host (ADR-0052 Q1).
     '/cli/bin/system repo config show',
-    'git -C /i/source show',
   ])
   assert.ok(m.ran.some((line) => line.includes(`--repo /i/source --ref ${SHA}`)))
   assert.ok(m.ran.some((line) => line.includes(`--workflow /i/releases/${SHA}/packages/workflows/verify.yaml --input sha256:task`)))
@@ -220,6 +241,21 @@ test('when the Host does not come up on the new code in time, current is switche
   assert.equal(await update(m.deps), 1)
   assert.equal(m.links.get('/i/current'), `releases/${OLD}`)
   assert.ok(m.log.some((line) => /switched back/.test(line)))
+})
+
+test('a target release whose Host probe cannot load rolls back both an upgrade and a revert', async () => {
+  for (const to of [undefined, SHA]) {
+    const m = machine({ current: OLD, releases: [OLD, SHA], afterInstall: true })
+    m.deps.probe = async () => {
+      assert.equal(m.links.get('/i/current'), `releases/${SHA}`)
+      throw new Error('cannot load host-protocol')
+    }
+    assert.equal(await update({ ...m.deps, ...(to ? { to } : {}) }), 1)
+    assert.equal(m.links.get('/i/current'), `releases/${OLD}`)
+    assert.equal(pendingIn(m.written), false)
+    assert.ok(m.log.some((line) => line.includes('cannot load host-protocol') && line.includes('switched back')))
+    assert.ok(!m.ran.some((line) => line.includes('reset-failed')))
+  }
 })
 
 test('updwait-1: an old Host that answers for longer than --wait and then gives way to the new one is waited for', async () => {
@@ -518,6 +554,20 @@ test('after a switch, only the current release and the one before stay', async (
   assert.ok(m.ran.some((line) => line.startsWith(`git -C /i/source worktree remove --force /i/releases/${'c'.repeat(40)}`)))
 })
 
+test('release cleanup keeps a release whose worktree metadata cannot be read and continues after the switch', async () => {
+  const unreadable = 'c'.repeat(40)
+  const m = machine({ current: OLD, releases: [OLD, unreadable, 'd'.repeat(40)] })
+  const read = m.deps.read
+  m.deps.read = (path) => {
+    if (path === `/i/releases/${unreadable}/.git`) throw new Error('EIO')
+    return read(path)
+  }
+  assert.equal(await update(m.deps), 0)
+  assert.equal(m.links.get('/i/current'), `releases/${SHA}`)
+  assert.deepEqual(m.deps.releases().sort(), [OLD, SHA, unreadable].sort())
+  assert.ok(m.log.some((line) => line.includes(unreadable) && line.includes('EIO')))
+})
+
 test('a release the repository no longer registers as a worktree is removed as a directory, without a fatal line', async () => {
   const gone = 'c'.repeat(40)
   const m = machine({ current: OLD, releases: [OLD, gone], unregistered: [gone] })
@@ -558,24 +608,37 @@ test('the first install checks the whole commit: no --against', async () => {
   assert.ok(m.log.some((line) => line.includes('whole commit, none skipped')))
 })
 
-test('without afterInstall in the release checks file, nothing more is run or written', async () => {
+test('without afterInstall in the approved config, nothing more is run or written', async () => {
   const m = machine({ current: OLD })
   assert.equal(await update(m.deps), 0)
   assert.deepEqual([...m.written.keys()], ['/i/bin/system'])
   assert.ok(!m.ran.some((line) => line.includes('install-check')))
 })
 
-test("upgrade: a failed read of the commit's checks.yaml stops the update and leaves current and the records alone", async () => {
+test('upgrade: a failed read of the approved config stops the update and leaves current and the records alone', async () => {
   const m = machine({ current: OLD, afterInstall: true, checksShow: 128 })
   assert.equal(await update(m.deps), 1)
   assert.equal(m.links.get('/i/current'), `releases/${OLD}`)
   assert.ok(!m.written.has('/i/install-check.yaml') && !m.written.has('/i/bin/system') && !pendingIn(m.written))
-  assert.ok(m.log.some((l) => l.includes('checks.yaml') && l.includes('128')))
+  assert.ok(m.log.some((l) => l.includes('approved config') && l.includes('128') && l.includes('system repo add')))
+})
+
+test('upgrade and revert stop before the switch when a successful approved config query returns no checks list', async () => {
+  for (const stored of ['', 'not a config', '[]', 'checks: null']) {
+    for (const to of [undefined, OLD]) {
+      const current = to === undefined ? OLD : SHA
+      const m = machine({ current, releases: [OLD, SHA], stored })
+      assert.equal(await update({ ...m.deps, ...(to ? { to } : {}) }), 1, JSON.stringify({ stored, to }))
+      assert.equal(m.links.get('/i/current'), `releases/${current}`)
+      assert.ok(!m.written.has('/i/bin/system') && !pendingIn(m.written))
+      assert.ok(m.log.some((line) => line.includes('approved config')))
+    }
+  }
 })
 
 test("update reads afterInstall checks from the running Host's repo-config@1", async () => {
   const stored = 'checks:\n  - name: x\n    run: "true"\nafterInstall:\n  - name: answers\n    run: system ping\n'
-  const m = machine({ current: OLD, stored, checksShow: 128 })
+  const m = machine({ current: OLD, stored })
   assert.equal(await update(m.deps), 0)
   assert.ok(m.ran.some((line) => line.includes('repo config show') && line.includes('--approved')))
   assert.ok(
@@ -775,40 +838,37 @@ test('release check: work submit exiting 0 for a failed/cancelled/held Work fail
       }
       if (args[0] === 'work' && args[1] === 'show' && args[2] === 'work:checked') {
         m.ran.push(args.join(' '))
-        return { status: 0, stdout: JSON.stringify({ state: { status } }) }
+        return { status: 0, stdout: JSON.stringify({ state: { status, reason: 'release check stopped' } }) }
       }
       return run(command, args, cwd)
     }
     assert.equal(await update(m.deps), 1, status)
     assert.equal(m.links.get('/i/current'), `releases/${OLD}`, status)
     assert.ok(
-      m.log.some((line) => line.includes('failed (work:checked')),
+      m.log.some((line) => line.includes(`failed (work:checked: ${status}: release check stopped`)),
       status,
     )
   }
 })
 
 test('release check: missing Work ID or unreadable Work fails closed naming what is missing (upd-2)', async () => {
-  const noId = machine({ current: OLD })
-  const runNoId = noId.deps.run
-  noId.deps.run = async (command: string, args: string[], cwd?: string) => {
-    if (args[0] === 'work' && args[1] === 'submit') return { status: 0, stdout: '' }
-    return runNoId(command, args, cwd)
+  for (const current of [OLD, undefined]) {
+    for (const work of ['', 'work:missing']) {
+      const m = machine(current ? { current } : {})
+      const run = m.deps.run
+      m.deps.run = async (command: string, args: string[], cwd?: string) => {
+        if (args[0] === 'work' && args[1] === 'submit') return { status: 0, stdout: work }
+        if (args[0] === 'work' && args[1] === 'show' && args[2] === work) return { status: 1, stdout: '' }
+        return run(command, args, cwd)
+      }
+      assert.equal(await update(m.deps), 1)
+      assert.equal(m.links.get('/i/current'), current ? `releases/${current}` : undefined)
+      assert.ok(
+        m.log.some((line) => line.includes(work || 'no Work ID printed') && line.includes('skipped: not recorded')),
+        m.log.join('\n'),
+      )
+    }
   }
-  assert.equal(await update(noId.deps), 1)
-  assert.equal(noId.links.get('/i/current'), `releases/${OLD}`)
-  assert.ok(noId.log.some((line) => line.includes('no Work ID printed')))
-
-  const unreadable = machine({ current: OLD })
-  const runUnreadable = unreadable.deps.run
-  unreadable.deps.run = async (command: string, args: string[], cwd?: string) => {
-    if (args[0] === 'work' && args[1] === 'submit') return { status: 0, stdout: 'work:missing\n' }
-    if (args[0] === 'work' && args[1] === 'show' && args[2] === 'work:missing') return { status: 1, stdout: 'no Work work:missing\n' }
-    return runUnreadable(command, args, cwd)
-  }
-  assert.equal(await update(unreadable.deps), 1)
-  assert.equal(unreadable.links.get('/i/current'), `releases/${OLD}`)
-  assert.ok(unreadable.log.some((line) => line.includes('work:missing')))
 })
 
 test('install check: non-zero work submit with a Work that succeeds keeps current and removes pending record (upd-2)', async () => {
@@ -841,14 +901,14 @@ test('install check: work submit exiting 0 for a failed/cancelled/held Work swit
     m.deps.run = async (command: string, args: string[], cwd?: string) => {
       if (args[1] === 'work' && args[2] === 'submit') return { status: 0, stdout: 'work:installed\n' }
       if (args[1] === 'work' && args[2] === 'show' && args[3] === 'work:installed')
-        return { status: 0, stdout: JSON.stringify({ state: { status, reason: `ended ${status}` } }) }
+        return { status: 0, stdout: JSON.stringify({ state: { status }, events: [{ type: 'verified', reason: 'earlier step passed' }] }) }
       return run(command, args, cwd)
     }
     assert.equal(await update(m.deps), 1, status)
     assert.equal(m.links.get('/i/current'), `releases/${OLD}`, status)
     assert.equal(pendingIn(m.written), false, status)
     assert.ok(
-      m.log.some((line) => line.includes('work:installed') && line.includes('switched back')),
+      m.log.some((line) => line.includes(`(work:installed): ${status}; switched back`)),
       status,
     )
   }
@@ -901,6 +961,7 @@ test('a revert to a release whose store check lists unreadable Works is refused 
   assert.equal(m.written.size, 0)
   assert.ok(m.ran.some((line) => line.startsWith(`${process.execPath} /i/releases/${OLD}/packages/cli/lib/bin.js doctor --store --json`)))
   assert.ok(m.log.some((line) => line.includes('work:future') && line.includes('sha256:newer') && line.includes('needs a newer release')))
+  assert.ok(m.log.includes(JSON.stringify({ code: 'REVERT_STORE_UNREADABLE', target: OLD, unreadable: ['work:future', 'sha256:newer'] })))
 })
 
 test('a revert to a release that reads the store, with an empty unreadable list, goes on', async () => {
@@ -935,14 +996,15 @@ test('revert: a failing afterInstall check switches back to the release it left'
   assert.equal(pendingIn(m.written), false)
 })
 
-test("revert: a failed git show of the target's checks file stops with status 1 and changes nothing", async () => {
+test('revert: a failed read of the approved config stops with status 1 and changes nothing', async () => {
   const m = machine({ current: SHA, releases: [OLD, SHA], afterInstall: true, checksShow: 128 })
   assert.equal(await update({ ...m.deps, to: OLD }), 1)
   assert.equal(m.links.get('/i/current'), `releases/${SHA}`)
   assert.equal(m.written.size, 0)
   assert.equal(m.probes(), 0)
   assert.ok(!m.ran.some((line) => line.includes('task new') || line.includes('work submit')))
-  assert.ok(m.log.some((l) => l.includes(OLD.slice(0, 12)) && l.includes('checks.yaml') && l.includes('128') && l.includes(`current stays releases/${SHA}`)))
+  assert.ok(m.log.some((l) => l.includes('approved config') && l.includes('128') && l.includes(`current stays releases/${SHA}`)))
+  assert.ok(!m.log.some((line) => line.includes('REVERT_STORE_UNREADABLE')))
 })
 
 test('revert: the release already current is nothing to do; a Host that never comes up switches back', async () => {
@@ -1024,6 +1086,23 @@ test("safeup-2: system update refuses a profile whose plugin config value the ne
   assert.ok(m.ran.some((line) => line === `${process.execPath} /i/releases/${SHA}/packages/cli/lib/bin.js --patch /i/profile.yml --check-config`))
   assert.ok(!m.ran.some((line) => line.includes('task new')))
   assert.ok(m.log.some((line) => line.includes('work: approval.confirm') && line.includes('current stays')))
+})
+
+test('ADR-0024: without a Host unit, a missing built CLI prevents the first install, upgrade and revert before switching', async () => {
+  for (const [current, to] of [
+    [undefined, undefined],
+    [OLD, undefined],
+    [OLD, SHA],
+  ] as const) {
+    const m = machine({ current, releases: to ? [OLD, SHA] : undefined })
+    const exists = m.deps.exists
+    m.deps.exists = (path) => path !== `/i/releases/${SHA}/packages/cli/lib/bin.js` && exists(path)
+    assert.equal(await update({ ...m.deps, to }), 1)
+    assert.equal(m.links.get('/i/current'), current && `releases/${current}`)
+    assert.equal(m.written.has('/i/bin/system'), false)
+    assert.equal(m.probes(), 0)
+    assert.ok(m.log.some((line) => line.includes(SHA) && line.includes('packages/cli/package.json')))
+  }
 })
 
 test('ADR-0024: the updater runs the new release through the bin field of its packages/cli/package.json, and --dump-config too', async () => {

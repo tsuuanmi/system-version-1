@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { makeRepo } from '../../testing/support/repo.ts'
 import type { WorkRecord } from '../src/record.ts'
 import { mergedWork } from '../../testing/support/records.ts'
+import { itemsQuery } from '../src/items-query.ts'
 import { projectStatus } from '../src/project-status.ts'
 import { anchorProblemsOfFiles } from '../src/tip-anchors.ts'
 import { cyclic, type Item } from '../src/item.ts'
@@ -25,6 +26,29 @@ const status = (items: Array<Pick<Item, 'id' | 'title'> & Partial<Pick<Item, 'af
   aim: [],
   problems: [],
   items: items.map((i) => ({ ...i, done: false })),
+})
+
+test('items.query counts Works from the inclusive instant even when since uses a different offset', async () => {
+  const read = status([{ id: 'a-1', title: 'First' }])
+  const records = [merged('work:1', 'a-1', REPO, '1'.repeat(40))]
+  const at = await itemsQuery(REPO, { records, read, since: '2026-11-30T07:00:00+07:00' })
+  assert.equal(at.totals.works.accepted, 1)
+  const after = await itemsQuery(REPO, { records, read, since: '2026-11-29T17:00:00.001-07:00' })
+  assert.deepEqual(after.items[0]!.works, [])
+})
+
+test('a released dependency checks the latest Work by admission instant, not timestamp text', async () => {
+  const read = status([
+    { id: 'a-1', title: 'First' },
+    { id: 'a-2', title: 'Second', released: ['a-1'] },
+  ])
+  const released = '1'.repeat(40)
+  const first = merged('work:old', 'a-1', REPO, released)
+  first.events[0]!.at = '2026-11-30T07:00:00+07:00' // 00:00 UTC written with a different offset
+  const latest = mergedWork('work:new', { item: { id: 'a-1', repository: REPO }, at: '2026-11-30T01:00:00Z', mergeCommit: '2'.repeat(40) })
+  const result = await projectStatus(REPO, { records: [latest, first], read, releaseHolds: async (_, commit) => commit === released })
+  assert.equal(result.readyCount, 0)
+  assert.match(result.items[0]!.line, /not yet released; last work:new/)
 })
 
 test('a read with many blocked Items computes cyclic once', async () => {

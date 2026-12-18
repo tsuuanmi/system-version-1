@@ -3,7 +3,7 @@
  * propagates the original error, and never enters the turn; the Attempt's signal reaches the dependency install.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -126,6 +126,21 @@ test('i-33: runAttempt cleans failed preparation and forwards an already-aborted
   assert.equal(inflight.turned, false)
   await assertClean(inflight.dir, cache3)
 
+  // An installer can finish normally as the Attempt is cancelled. Its staging tree must not be published.
+  const cancelled = new AbortController()
+  const late = await attempt('late', cancelled.signal, {
+    dependencies: {
+      cache: cache3,
+      install: async (dir) => {
+        writeFileSync(join(dir, 'partial'), 'x')
+        cancelled.abort()
+      },
+    },
+  })
+  assert.equal(late.turned, false)
+  assert.equal(late.outcome?.name, 'AbortError')
+  await assertClean(late.dir, cache3)
+
   // a completed entry survives another attempt's abort
   const cache4 = join(root, 'cache4')
   mkdirSync(cache4)
@@ -138,6 +153,16 @@ test('i-33: runAttempt cleans failed preparation and forwards an already-aborted
   await attempt('ok2', done.signal, { dependencies: { cache: cache4, install: async () => assert.fail('cached') } })
   assert.deepEqual(readdirSync(cache4), before)
 
+  // A restored tree without its completion marker is not a concurrent install's successful publication.
+  rmdirSync(join(cache4, before[0]!, 'done'))
+  const incomplete = await attempt('incomplete', new AbortController().signal, {
+    dependencies: { cache: cache4, install: async () => undefined },
+  })
+  assert.equal(incomplete.turned, false, 'never start the Worker on an unfinished cache tree')
+  assert.equal((incomplete.outcome as NodeJS.ErrnoException)?.syscall, 'rename')
+  assert.deepEqual(readdirSync(cache4), before, 'remove only our staging directory')
+  assert.equal(existsSync(incomplete.dir), false)
+
   // carried-change rejection after the worktree exists
   const carried = await attempt('carry', new AbortController().signal, {
     previous: true,
@@ -149,8 +174,8 @@ test('i-33: runAttempt cleans failed preparation and forwards an already-aborted
   assert.deepEqual(await registered(), [`worktree ${repository}`])
 })
 
-test('i-182: a prepare that fails before the worktree exists (an oversized input, an absent commit) removes the attempt directory and rethrows the original error', async () => {
-  const { artifacts } = memoryArtifacts({ ...TASK_KIND, content: taskSchema }, { ...GIT_TREE_KIND, content: gitTreeSchema })
+test('i-182: a prepare that fails before the worktree exists removes the attempt directory and rethrows the original error', async () => {
+  const { artifacts, records } = memoryArtifacts({ ...TASK_KIND, content: taskSchema }, { ...GIT_TREE_KIND, content: gitTreeSchema })
   const producer = { type: 'operator' as const, ref: 'tester' }
   const run = async (name: string, inputs: Record<string, string>) => {
     const dir = join(root, name)
@@ -217,4 +242,15 @@ test('i-182: a prepare that fails before the worktree exists (an oversized input
   assert.ok(absent.error, 'the attempt rejects')
   assert.equal(existsSync(absent.dir), false, 'the attempt directory is gone')
   assert.deepEqual(await registered(), [`worktree ${repository}`], 'no worktree stays registered')
+
+  // A stored input from a newer release needs an upgrade, not a replacement.
+  records.get = (id) => (id === small ? { unreadable: true, raw: records.rows.get(id), paths: ['envelope.schemaVersion'] } : undefined)
+  const newer = artifacts.get(small)
+  assert.equal(newer.state, 'unreadable')
+  const unreadable = await run('newer', { a: small })
+  assert.equal(unreadable.error?.message, newer.message)
+  assert.equal(existsSync(unreadable.dir), false)
+  const missing = await run('missing', { a: big })
+  assert.equal(missing.error?.message, `input ${big} is not stored`)
+  assert.equal(existsSync(missing.dir), false)
 })

@@ -3,7 +3,7 @@ id: ADR-0022
 type: decision
 status: proposed
 date: 2026-12-01
-summary: "`@system/app` splits into purpose-named packages after DSH's layout (a seam apart from its backends, a thin client apart from the server, data apart from code): workflows, bootstrap, doctor, host-process, cli, mcp-server, install and schedule; `app` keeps the startup row `system-app` and `bin/system`; no CLI contribution registry."
+summary: "Historical, unaccepted package-split proposal; see ADR-0024 for the accepted entrypoint change and ADR-0025 for package layering."
 related: [ADR-0017, ADR-0001, ADR-0015, ADR-0016, ADR-0019, ADR-0020, ADR-0024]
 ---
 

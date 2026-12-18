@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -26,6 +26,11 @@ test("system update's runner returns a query's stdout without writing it to the 
   assert.equal(query.out, '')
   assert.equal(query.err, '')
 
+  // A UTF-8 code point split across stdout chunks still belongs to the query's result.
+  const long = runCapture(process.execPath, ['-e', "process.stdout.write('€'.repeat(100_000))"])
+  assert.equal(long.result.status, 0)
+  assert.ok(long.result.stdout === '€'.repeat(100_000), 'the entire UTF-8 query result is intact')
+
   const dir = mkdtempSync('/tmp/uc-')
   try {
     const corepack = join(dir, 'corepack')
@@ -35,6 +40,23 @@ test("system update's runner returns a query's stdout without writing it to the 
     assert.equal(build.result.status, 0)
     assert.equal(build.out, '')
     assert.equal(build.err, 'building\n')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('finish-pending reports an unreadable Install record instead of treating it as absent', () => {
+  const dir = mkdtempSync('/tmp/uc-')
+  try {
+    mkdirSync(join(dir, 'pending-install-check.json'))
+    const script = `const { finishPendingCheck } = await import(${JSON.stringify(source)})
+      process.exitCode = await finishPendingCheck({ repo: process.env.SYSTEM_INSTALL })`
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      encoding: 'utf8',
+      env: { ...process.env, SYSTEM_INSTALL: dir },
+    })
+    assert.equal(run.status, 0, run.stderr)
+    assert.match(run.stderr, /pending-install-check\.json cannot be read/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

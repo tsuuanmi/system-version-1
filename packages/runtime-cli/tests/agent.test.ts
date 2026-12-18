@@ -515,6 +515,82 @@ test('an attempt that prints nothing for its stall limit is stopped and fails "s
   assert.equal(result.reason, 'attempt stalled: no output for 0.05 minutes')
 })
 
+test('a synchronous spawn failure leaves no budget timer to abort the settled attempt', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { artifacts } = memory()
+  const failure = new Error('spawn failed')
+  let signal: AbortSignal | undefined
+  const worker = agentWorker(
+    account('claude-code', { attemptBudget: { minutes: 1 } }),
+    artifacts,
+    {
+      spawn(spec) {
+        signal = spec.signal
+        throw failure
+      },
+    },
+    join(root, 'attempts-spawn-failure'),
+  )
+  await assert.rejects(worker.run(request({ task: await task(artifacts, 'unused') }, [])), failure)
+  t.mock.timers.tick(60_000)
+  assert.equal(signal?.aborted, false)
+})
+
+test('a CLI killed mid-stream fails, keeping partial output and releasing its timers', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const { artifacts } = memory()
+  const attempts = join(root, 'attempts-midstream-exit')
+  let signal: AbortSignal | undefined
+  let reads = 0
+  const worker = agentWorker(
+    account('claude-code', { attemptBudget: { minutes: 1 } }),
+    artifacts,
+    {
+      spawn(spec) {
+        signal = spec.signal
+        writeFileSync(join(dirname(spec.cwd), 'out', 'report'), 'unfinished\n')
+        return {
+          done: Promise.resolve({ exitCode: null, signal: 'SIGKILL' }),
+          stdout: () => {
+            reads++
+            return '{"type":"system","subtype":"init"}\n{"type":"assistant"'
+          },
+          stderr: () => '',
+        }
+      },
+    },
+    attempts,
+  )
+  const result = await worker.run(request({ task: await task(artifacts, 'unused') }, ['report']))
+  assert.equal(result.status, 'failed')
+  assert.match(result.reason!, /signal SIGKILL/)
+  assert.deepEqual(result.outputs, {})
+  assert.ok(result.partial?.report)
+  assert.deepEqual(readdirSync(attempts), [])
+  const afterExit = reads
+  t.mock.timers.tick(60_000)
+  assert.equal(reads, afterExit, 'progress polling stopped')
+  assert.equal(signal?.aborted, false, 'the retired budget timer did not abort the settled attempt')
+})
+
+test('a CLI finishing between polls still fails over budget and keeps its reported usage', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { artifacts } = memory()
+  const codexHome = join(root, 'budget-codex')
+  mkdirSync(codexHome)
+  writeFileSync(join(codexHome, 'auth.json'), '{}')
+  const run = async (inputTokens: number) => {
+    const worker = agentWorker(account('codex', { codexHome, attemptBudget: { inputTokens } }), artifacts, processSpawner, join(root, 'attempts-budget-final'))
+    return worker.run(request({ task: await task(artifacts, 'FAKE:outputs') }, ['report']))
+  }
+  const result = await run(99)
+  assert.equal(result.status, 'failed')
+  assert.equal(result.reason, 'over budget: input tokens (100 of 99)')
+  assert.equal(result.usage?.inputTokens, 100)
+  assert.ok(result.partial?.report)
+  assert.equal((await run(100)).status, 'succeeded')
+})
+
 test('an attempt over its budget is stopped and fails "over budget", its partial output kept', { timeout: 120_000 }, async () => {
   const { artifacts } = memory()
   const tokens = agentWorker(account('claude-code', { attemptBudget: { inputTokens: 100 } }), artifacts, processSpawner, join(root, 'attempts-budget'))
@@ -1558,6 +1634,9 @@ test("ADR-0050: an Item's commit subject is its title from the Task's item@1, no
   assert.equal(trailers, `Item: web-5\nWork: work:test\nAttempt: ${attempt}\n`)
   const other = await messageOf('FAKE:edit\n## Goal\nThe goal line.', 'web-5', item('web-6', 'Another Item'))
   assert.equal(other.message.split('\n')[0], 'web-5: The goal line', "another Item's title is not taken")
+  const word = `${'a'.repeat(62)}🚀`
+  const clipped = await messageOf(instructions, 'web-5', item('web-5', `${word}🚀more`))
+  assert.equal(clipped.message.split('\n')[0], `web-5: ${word}`, 'the 72-unit cut must not leave half a surrogate pair')
 })
 
 test('a commit for a Task that names no Item keeps the old message', async () => {
@@ -1661,9 +1740,11 @@ test('Claude Code structured final result: done, blocked, missing and invalid th
   const done = await run('FAKE:edit')
   assert.equal(done.status, 'succeeded', done.reason)
   assert.deepEqual(done.finalResult, { status: 'done', reason: 'done' })
-  const blocked = await run('FAKE:edit FAKE:blocked=no context')
+  const blocked = await run('FAKE:edit FAKE:stderr-signout FAKE:blocked=no context')
   assert.equal(blocked.status, 'failed')
   assert.match(blocked.reason!, /no context/)
+  assert.equal(blocked.failure, undefined, 'a blocked result is not a provider failure, even with a sign-in warning on stderr')
+  assert.equal(blocked.usage?.inputTokens, 258)
   assert.deepEqual(blocked.finalResult, { status: 'blocked', reason: 'no context' })
   const missing = await run('FAKE:edit FAKE:no-result')
   assert.equal(missing.status, 'failed')

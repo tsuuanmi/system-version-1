@@ -8,7 +8,7 @@ covers: [packages/install/bin/update.mjs]
 
 # Releases
 
-Part of the [runbook](runbook.md).
+Part of the [runbook](README.md).
 
 This page is the mechanism of a release. Whether a release may be called
 a *stable release* is a product question, answered by the
@@ -18,7 +18,8 @@ a *stable release* is a product question, answered by the
 
 `system update [--wait <minutes>] [--to <release>]` runs one at a time on an install (the file
 `~/.system/update.lock`: the pid and commit of the update that runs): another one that finds it alive
-exits 1 naming the holder and changes nothing. It moves the install to the newest commit of
+exits 1 naming the holder and changes nothing. A malformed lock is reported and left in place,
+not taken over as stale. The update moves the install to the newest commit of
 `main`, and only to code that passed its own checks on this machine:
 
 - it fetches `main` (the commit already current is nothing to do); for a new
@@ -33,7 +34,8 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   again); the Host ignores a file whose update is gone or that names the commit
   it runs, and logs the hold's start and how long it lasted;
 - it finds the new release's `system` by the `bin` field of its `packages/cli/package.json`, and runs it as `node
-  <entry>`; a release without that field is refused, naming it. A change of where the entry is follows the N-1 rule: the
+  <entry>`. Before switching `current`, even on a first install or without a Host unit, it refuses a release
+  without that field or the built file, naming the release. A change of where the entry is follows the N-1 rule: the
   running release's updater looks in the places it knows, so a release keeps the old place (a forwarder) for one release
   before it is deleted;
 - it adds `releases/<commit>`, a worktree of its own, and runs
@@ -62,7 +64,9 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   `cancelled`, `held`, a missing Work ID or an unreadable Work fails closed; a
   still-running Work is followed while its record keeps changing, and given up on
   after `--wait` without a new event), not by the `work submit`
-  client's exit status. A failed build or check leaves `current` where it was. With a
+  client's exit status. For either check, a failed, cancelled or held Work is
+  reported with its terminal status and the reason recorded on that state, if any.
+  A failed build or release check leaves `current` where it was. With a
   `current`, the commit is checked as a change from the release that runs now,
   so `paths` selects the checks by the files that differ between the two
   releases; the first install checks the whole commit. When the release that runs now knows the
@@ -84,19 +88,22 @@ exits 1 naming the holder and changes nothing. It moves the install to the newes
   the count again, so `--wait` bounds the time from the old Host's exit to the
   new Host's first answer; `system update` says so once, at the first such look; a refusal that does not drain,
   `REFUSED` or `NOT_ALLOWED`, does not restart it), it switches `current` back, and the
-  unit's next start runs the code before. While it waits it reads the unit
+  unit's next start runs the code before. If the target release's Host probe
+  cannot load, both an upgrade and a revert switch back immediately and report
+  the probe error. While it waits it reads the unit
   (`systemctl --user is-failed system`): once the unit has failed it does not
   wait on, but switches `current` back at once, runs `reset-failed` and `start`
   on the unit, and prints the last lines of the unit's journal as the reason;
 - once the Host runs it, the approved config of the repository in the running
-  Host's store (else the commit's `.system/checks.yaml`, until release N+1; a
-  first install reads none) may list `afterInstall` checks (the schema of `checks`): `system update` runs them as a
+  Host's store (a first install reads none) may list `afterInstall` checks (the schema of `checks`): `system update` runs them as a
   Work of the verifier `release.install-check`, with the installed `system` on
   PATH, and prints the Work ID (a Verdict bound to the commit). When one fails
   it switches `current` back to the release before, asks the Host to run it, and
-  names the failed check. A `git show` of that file that ends non-zero stops the
-  update and `update --to` alike with status 1 and `current` unchanged. Releases other than the current one and the one
-  before are removed;
+  names the failed check. Before the switch, if `system repo config show <repository> --approved`
+  fails or its output lacks a `checks` list, both `update` and `update --to` stop with status 1 and
+  `current` unchanged. Releases other than the current one and the one
+  before are removed. If the updater cannot read a release's `.git` file, it reports
+  the error, keeps that release and continues cleaning up the others;
 - `~/.system/pending-install-check.json` is the Install record
   ([GLOSSARY](../../GLOSSARY.md)): from the first step it names the commit and
   each step it passed (`built`; `profile`, a hash of the unit and its overlays;
@@ -165,20 +172,21 @@ what a revert does not undo (a record schema change, above).
 
 ## Rollback
 
-`system update --to <release>` (a commit in `~/.system/releases`, or a unique prefix of one; normally the
+`system update --to <release>` (a commit in `~/.system/releases`, or a unique prefix of at least seven characters; normally the
 release before, which `ls ~/.system/releases` shows next to `current`) switches `current` to that kept release
 through the same switch, drain and `afterInstall` check as an update (the pending record, the Host asked until
-it runs it, a failed check or a Host that does not come up switches back to the release it left). It fetches,
-builds and checks nothing: a kept release passed that when it was installed. A release not in `releases/` is
+it runs it, a failed check or a Host that does not come up switches back to the release it left). It does not fetch, build or run the release check again. The target's
+readability check and `afterInstall` still apply. A release not in `releases/` is
 refused and nothing changes; the release already current is nothing to do. `packages/install/bin/upgrade-rehearsal.mjs`
 rehearses a revert to the previous release and, through that release's CLI, reads back a Work the new release wrote, and fails
-naming the Work when it cannot. A revert never touches the store.
+naming the Work when it cannot. A revert switches code, not the schema or prior records; `afterInstall` may record a new check Work.
 
-Before it switches, a revert runs the target release's own `doctor --store --json` (read-only, safe beside the
-running Host) and refuses when its `unreadable` array names a Work or Artifact a newer release wrote: it logs the
+A revert also requires a built CLI entry. Before switching, the updater runs the target release's own
+`doctor --store --json` (read-only, safe beside the running Host). If its `unreadable` array names a Work
+or Artifact a newer release wrote, the updater refuses the revert: it logs the
 IDs and "needs a newer release", leaves `current` and the Host as they were, and exits 1. Update forward, or wait
-for that Work to end on the newer release. Only `unreadable` decides; a damaged blob never blocks a revert. A target
-that prints no `unreadable` field (or cannot run) logs "the release cannot say whether it reads the store; going
+for that Work to end on the newer release. Only `unreadable` decides store compatibility; a damaged blob never blocks a revert.
+If `doctor` prints no `unreadable` field or cannot run, the updater logs "the release cannot say whether it reads the store; going
 on" and the revert proceeds, so this protects only a revert to a release after the one that shipped the check:
 reverting to that release, or earlier, is unprotected. The rehearsal injects a future key and expects the refusal
 when the last release can answer, and skips the step when it has no `packages/work/src/tolerant.ts`.

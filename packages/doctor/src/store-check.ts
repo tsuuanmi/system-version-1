@@ -3,7 +3,7 @@
  * deletes nothing. Reading a Work through its record schema re-folds its state; each Artifact ID its events name must be
  * stored; each stored Artifact is verified by `Artifacts.verify` (a blob read in full, inline content re-hashed).
  */
-import type { Artifacts, NewerArtifact } from '@system/artifacts/contract'
+import { CONTENT_ID_RE, type Artifacts, type NewerArtifact } from '@system/artifacts/contract'
 import type { NewerWork, WorkRecord, WorkTable } from '@system/work'
 
 export interface StoreReport {
@@ -51,10 +51,14 @@ function namedArtifacts(record: WorkRecord): { id: string; role: string }[] {
         addAll(`${at} output`, event.outputs)
         addAll(`${at} partial`, event.partial)
         add(`${at} log`, event.log)
+        add(`${at} prompt`, event.prompt)
         add(`${at} unchangedAfter`, event.unchangedAfter)
         break
       case 'verified':
         add(`${at} subject`, event.subject)
+        // Older records may name the criteria rather than pinning an Artifact ID.
+        if (CONTENT_ID_RE.test(event.criteria)) add(`${at} criteria`, event.criteria)
+        add(`${at} base`, event.base)
         add(`${at} verdict`, event.verdictId)
         addAll(`${at} evidence`, event.evidence)
         add(`${at} rerunOf`, event.rerunOf)
@@ -69,6 +73,11 @@ function namedArtifacts(record: WorkRecord): { id: string; role: string }[] {
         break
       case 'effect-observed':
         add(`${at} held`, event.held)
+        // Publish details mix Git refs with Artifact IDs. A rejection need not be followed by a reopen.
+        if (event.rejected && event.detail?.base && CONTENT_ID_RE.test(event.detail.base)) add(`${at} base`, event.detail.base)
+        for (const [i, id] of (event.detail?.verdicts?.split(',') ?? []).entries()) {
+          if (CONTENT_ID_RE.test(id)) add(`${at} verdict ${i}`, id)
+        }
         break
       case 'terminal':
         addAll(`${at} result`, event.results)
@@ -76,6 +85,7 @@ function namedArtifacts(record: WorkRecord): { id: string; role: string }[] {
       default:
         break
     }
+    if ('caller' in event && event.caller?.type === 'orchestrator') add(`${at} caller goal`, event.caller.goal)
   }
   const state = record.state
   add('pinned spec', state.specId)
@@ -90,20 +100,19 @@ export async function checkStore({ works, artifacts, newer = [], newerArtifacts 
   const problem = (text: string) => {
     report.problems.push(text)
   }
-  const present = new Map<string, boolean>()
-  const isStored = (id: string): boolean => {
-    let stored = present.get(id)
-    if (stored === undefined) {
-      try {
-        // An Artifact a newer release wrote is stored, only unreadable here (i-50); only a missing one is not stored.
-        const state = artifacts.get(id).state
-        stored = state === 'stored' || state === 'unreadable'
-      } catch {
-        stored = false
-      }
-      present.set(id, stored)
+  const lookups = new Map<string, string | null>()
+  const lookupProblem = (id: string): string | null => {
+    const cached = lookups.get(id)
+    if (cached !== undefined) return cached
+    let detail: string | null
+    try {
+      // An Artifact a newer release wrote is stored, only unreadable here (i-50); only a missing one is not stored.
+      detail = artifacts.get(id).state === 'missing' ? 'is not stored' : null
+    } catch (error) {
+      detail = `could not be read: ${error instanceof Error ? error.message : String(error)}`
     }
-    return stored
+    lookups.set(id, detail)
+    return detail
   }
   for (const { id, kind, details } of newer) {
     report.works += 1
@@ -129,9 +138,11 @@ export async function checkStore({ works, artifacts, newer = [], newerArtifacts 
     }
     const seen = new Set<string>()
     for (const { id, role } of namedArtifacts(record)) {
-      if (seen.has(id) || isStored(id)) continue
+      if (seen.has(id)) continue
+      const detail = lookupProblem(id)
+      if (!detail) continue
       seen.add(id)
-      problem(`Work ${key}: Artifact ${id} (${role}) is not stored`)
+      problem(`Work ${key}: Artifact ${id} (${role}) ${detail}`)
     }
   }
   report.artifacts += newerArtifacts.filter((n) => n.kind === 'unreadable').length

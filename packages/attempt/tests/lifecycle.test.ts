@@ -3,13 +3,13 @@
  * with a stand-in turn in place of a Runtime.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import type { WorkerRequest } from '@system/work'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
-import { runAttempt, type Turn, type TurnContext } from '../src/index.ts'
+import { minutesToMs, runAttempt, type Turn, type TurnContext } from '../src/index.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'system-lifecycle-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -55,6 +55,13 @@ test('the time limit stops the turn through its signal and fails with the limit 
   assert.deepEqual(result.failure, { kind: 'timeout' }, 'the limit is a field, not only words')
   assert.deepEqual(result.outputs, {})
   assert.ok(result.partial?.report)
+})
+
+test('attempt profile clocks refuse out-of-range delays instead of becoming a 1 ms timer', () => {
+  assert.equal(minutesToMs(undefined), undefined)
+  assert.equal(minutesToMs(0.05), 3000)
+  assert.equal(minutesToMs(35_791), 35_791 * 60_000)
+  for (const minutes of [35_792, Infinity, NaN, -1, 0]) assert.throws(() => minutesToMs(minutes), RangeError)
 })
 
 test('with no limit configured the lifecycle sets no wall-clock timer', async () => {
@@ -130,13 +137,45 @@ test("a cancel is cancelled, not failed, with the partial outputs and the Runtim
     writeFileSync(join(ctx.ws.outputs, 'report'), 'half')
     abort.abort()
     await aborted(ctx)
-    return { failure: 'would be a failure otherwise' }
+    return { failure: 'would be a failure otherwise', usage: { inputTokens: 1, outputTokens: 1, source: 'incomplete' } }
   })
   assert.equal(result.status, 'cancelled')
   assert.equal(result.reason, 'cancelled; stopped')
+  assert.equal(result.usage, undefined, 'the interrupted turn reported only an incomplete count')
   assert.deepEqual(result.outputs, {})
   assert.ok(result.partial?.report)
   assert.ok(result.log)
+})
+
+test('a cancel during log storage or teardown keeps the captured files and settled evidence for retry', async () => {
+  for (const phase of ['log', 'teardown']) {
+    const abort = new AbortController()
+    const usage = { inputTokens: 5, outputTokens: 2, source: 'test' }
+    const { result, artifacts } = await run(
+      request(['report'], abort.signal),
+      async ({ ws }) => {
+        writeFileSync(join(ws.outputs, 'report'), 'done')
+        return { usage }
+      },
+      {
+        settle: async () => ({ evidence: 'artifact:e' }),
+        log: () => {
+          if (phase === 'log') abort.abort()
+          return 'log'
+        },
+        teardown: async () => {
+          if (phase === 'teardown') abort.abort()
+        },
+      },
+    )
+    assert.equal(result.status, 'cancelled', phase)
+    assert.equal(result.reason, 'cancelled; stopped')
+    assert.deepEqual(result.outputs, {})
+    assert.equal(Buffer.from(await artifacts.readBytes(result.partial!.report!)).toString(), 'done')
+    assert.equal(result.partial?.evidence, 'artifact:e')
+    assert.deepEqual(result.usage, usage)
+    assert.ok(result.log)
+  }
 })
 
 test('a cancel before the turn starts still reaches it as an aborted signal', async () => {
@@ -419,6 +458,7 @@ test('setup runs after prepare and before the turn, is skipped for a linked work
   const attempt = await setupAttempt()
   const passed = await attempt(async () => ({ ran: ['install'] }))
   assert.deepEqual(passed.order, ['setup', 'turn'])
+  assert.ok(passed.result.outputs.change)
 
   const none = await attempt(undefined)
   assert.deepEqual(none.order, ['turn'], 'no service: nothing runs')
@@ -428,12 +468,16 @@ test('setup runs after prepare and before the turn, is skipped for a linked work
   const linked = await attempt(async () => ({ ran: [] }), { dependencies: { cache, install: async () => {} } })
   assert.deepEqual(linked.order, ['turn'], 'a linked pnpm workspace is already prepared')
 
-  const failed = await attempt(async () => ({ failed: { check: 'install', reason: 'install failed: boom' } }))
+  const failed = await attempt(async (dir) => {
+    writeFileSync(join(dir, 'a.txt'), 'unfinished setup')
+    return { failed: { check: 'install', reason: 'install failed: boom' } }
+  })
   assert.deepEqual(failed.order, ['setup'], 'the Worker is never started')
   assert.equal(failed.result.status, 'failed')
   assert.equal(failed.result.reason, 'setup check install failed before the Worker started: install failed: boom')
   assert.deepEqual(failed.result.failure, { kind: 'toolchain', check: 'install', cause: 'setup' })
   assert.equal(failed.result.usage, undefined)
+  assert.equal(failed.result.partial?.change, undefined, 'setup edits are not a Worker change for the next attempt')
 
   const cancel = new AbortController()
   const stopped = await attempt(
@@ -447,6 +491,68 @@ test('setup runs after prepare and before the turn, is skipped for a linked work
   )
   assert.equal(stopped.result.status, 'cancelled')
   assert.deepEqual(stopped.order, ['setup'])
+  assert.equal(stopped.result.partial?.change, undefined, 'no Worker output when cancelled during setup')
+})
+
+test('a checked Attempt gets preflight from the same pin as setup, even on a linked tree, never from the last Task context', async () => {
+  const { makeRepo } = await import('../../testing/support/repo.ts')
+  const { GIT_TREE_KIND, TASK_KIND, gitTreeSchema, snapshot, taskSchema } = await import('@system/work')
+  const { REPO_CONFIG_KIND, repoConfigSchema, checksFileSchema } = await import('@system/work/contract')
+  const file = { kind: 'checks', schemaVersion: 1 }
+  const { artifacts } = memoryArtifacts(
+    { ...TASK_KIND, content: taskSchema },
+    { ...GIT_TREE_KIND, content: gitTreeSchema },
+    { ...REPO_CONFIG_KIND, content: repoConfigSchema },
+    { ...file, content: checksFileSchema },
+  )
+  const repository = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'pnpm-lock.yaml': 'lock: 1\n' } }).dir
+  const by = { classification: 'local-private' as const, producer: { type: 'operator' as const, ref: 'tester' } }
+  const base = (await artifacts.put({ ...by, ...GIT_TREE_KIND, content: await snapshot(repository) })).id
+  const config = (name: string, kind: { kind: string; schemaVersion: number } = REPO_CONFIG_KIND) =>
+    artifacts.put({ ...by, ...kind, content: { checks: [{ name, run: 'true' }] } })
+  const pinned = await config('pinned')
+  const other = await config('other')
+  const legacy = await config('file', file)
+  const context = [pinned.id, other.id]
+  const task = (await artifacts.put({ ...by, ...TASK_KIND, content: { instructions: 'x', base, context }, inputs: [base, ...context] })).id
+  const cache = join(root, 'cache-pin')
+  const attempt = async (id: string | null | undefined, linked: boolean, capability = 'code.required-checks') => {
+    const verificationCriteria = [
+      { capability: 'other', criteria: other.id },
+      { capability, criteria: id ?? pinned.id },
+    ]
+    let seen: string | undefined
+    const { result } = await run(
+      { ...request([]), inputs: { task }, verificationCriteria },
+      async ({ ws }) => {
+        seen = JSON.parse(readFileSync(ws.checks!, 'utf8')).checks[0].name
+        assert.deepEqual(
+          ws.context.map((c) => c.artifact),
+          context,
+        )
+        return {}
+      },
+      {
+        artifacts,
+        ...(linked ? { dependencies: { cache, install: async () => {} } } : {}),
+        setup:
+          id === undefined
+            ? undefined
+            : async (_dir, o) => {
+                assert.equal(o.verificationCriteria, verificationCriteria)
+                assert.equal(!!o.linked, linked)
+                return { ran: [], config: id ?? undefined }
+              },
+      },
+    )
+    return { status: result.status, seen }
+  }
+  assert.deepEqual(await attempt(pinned.id, false), { status: 'succeeded', seen: 'pinned' })
+  assert.deepEqual(await attempt(legacy.id, true), { status: 'succeeded', seen: 'file' })
+  assert.deepEqual(await attempt(undefined, false), { status: 'failed', seen: undefined })
+  assert.deepEqual(await attempt(null, true), { status: 'failed', seen: undefined })
+  assert.deepEqual(await attempt(base, false), { status: 'failed', seen: undefined })
+  assert.deepEqual(await attempt(undefined, false, 'another'), { status: 'succeeded', seen: 'other' })
 })
 
 test('a setup longer than the stall limit that keeps reporting output is not a stall, a silent one is', async (t) => {
@@ -494,6 +600,7 @@ test('stallflake: the cause of the setup-stall flake reproduced deterministicall
     },
   })
   const req = request([])
+  const usage = { inputTokens: 8, outputTokens: 4, costUsd: 0.02, source: 'test' }
   const result = await runAttempt({
     artifacts: slow,
     ref: 'x/y',
@@ -503,9 +610,18 @@ test('stallflake: the cause of the setup-stall flake reproduced deterministicall
     stallMs: 20,
     cancelReason: 'cancelled; stopped',
     log: () => 'log\n',
-    turn: async () => ({}),
+    secrets: ['synthetic-account-value'],
+    turn: async () => ({ usage, summary: { filesRead: ['synthetic-account-value'] } as never }),
+    settle: async () => ({ evidence: 'artifact:kept' }),
   }).finally(release)
   assert.deepEqual(result.failure, { kind: 'timeout' }, 'on a real clock a store slower than the limit is a stall')
+  assert.deepEqual(result.usage, usage, 'the turn reported its usage before the log stalled')
+  assert.equal(result.usageGap, undefined)
+  assert.deepEqual(
+    { redacted: !!result.summary && !JSON.stringify(result.summary).includes('synthetic-account-value'), evidence: result.partial?.evidence },
+    { redacted: true, evidence: 'artifact:kept' },
+    'a stalled log write keeps the masked summary and already settled evidence',
+  )
 })
 
 test('a stop during a setup that does not itself react to the signal starts no turn', async () => {

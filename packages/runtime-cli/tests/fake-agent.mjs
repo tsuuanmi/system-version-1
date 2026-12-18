@@ -29,6 +29,7 @@
 //   FAKE:fail     report an error
 //   FAKE:locked   (agy) report an ERROR result whose error is the provider's lock sentence
 //   FAKE:signedout  (claude) report an error with api_error_status 401, as a revoked token does; (agy) an UNAUTHENTICATED result
+//   FAKE:stderr-signout  log an unrelated authentication warning without changing the outcome
 //   FAKE:blocked=REASON  (claude, codex, agy) end with structured result { status: 'blocked', reason: REASON }
 //   FAKE:no-result       (claude, codex, agy) omit the structured final result
 //   FAKE:invalid-result  (claude) end with a structured result that is not {status: done|blocked, reason}
@@ -64,6 +65,7 @@ const model = args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined
 const blockedReason = /FAKE:blocked=([^\n]+)/.exec(prompt)?.[1]
 
 function finish(ok, message) {
+  if (has('stderr-signout')) writeFileSync(2, 'Authentication required for optional integration\n')
   const structured = !has('no-result') && (codex ? args.includes('-o') : args.includes('--json-schema'))
   const payload = structured ? JSON.stringify({ status: blockedReason ? 'blocked' : 'done', reason: blockedReason ?? message }) : message
   if (agy) {

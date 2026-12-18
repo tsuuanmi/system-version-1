@@ -9,7 +9,7 @@ related: [ADR-0029, ADR-0033]
 
 # The Host allocates Item IDs
 
-Settled by the operator on 2026-12-10 (Intent `79907bcfe599`). Not built yet: Item `i-1` carries it out.
+Settled by the operator on 2026-12-10 (Intent `79907bcfe599`). Item `i-1` implements this decision.
 
 ## Context
 

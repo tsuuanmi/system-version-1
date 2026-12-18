@@ -1,11 +1,11 @@
 # The Website Worker canary (PLAN milestone WW, step 4): one run of packages/runtime-web/bin/web-canary.
-# A template: the runbook's `sed` fills the @...@ marks; do not install it as it is.
+# Template: replace the @...@ marks, keeping the quotes around each systemd word.
 [Unit]
 Description=System web canary: the fixed Research Task on each web Account
 
 [Service]
 Type=oneshot
-ExecStart=@NODE@ @REPO@/packages/runtime-web/bin/web-canary
-Environment=PATH=@PATH@
+ExecStart="@NODE@" "@REPO@/packages/runtime-web/bin/web-canary"
+Environment="PATH=@PATH@"
 # One Work per registered web Account, one after the other. The canary sets no time limit of its own: this is the run's backstop.
 TimeoutStartSec=2h

@@ -130,12 +130,17 @@ and nothing is written into a checkout (ADR-0049 settled 5). `items.show` return
 names a path this one names and is not ordered with it through `after`. It never refuses and adds no `after`; the caller
 reads it and decides. Neither commits or pushes.
 
+**[Selecting an Item](../../docs/architecture/host.md#commands).** MCP derives the optional `status.items` selection
+and the `expectedItemArtifact` parameter of `task.new` and `work.submit` from the operation table. `system status --json`
+prints the data; the CLI's Task and Work commands have no flag for the pin.
+
 ### Observable outcomes and failures
 
 **Errors.** A failed call carries a JSON-RPC code: the standard ones, `-32000` (`REFUSED`),
 `-32001` (`NOT_ALLOWED`), `-32002` (`UPGRADING`), `-32003` (`ANCHORS_REQUIRED`) and `-32004` (`ITEM_FINISHED`; both
 refuse a `task.new` for an Item, carry structured `data` and are skipped, not counted failed, by a Pass). `src/index.ts`
-names each constant and says when it is sent.
+names each constant and says when it is sent. A lookup of a missing Work returns `REFUSED` with
+`data.missingWork` set to its ID; a refused handshake does not.
 
 **Client.** A connection the Host closes (it stopped) rejects the calls in flight and later
 ones with `NotRunning`. A follower that acts (not a patient read) and finds the Host's unit coming up or stopped
@@ -168,7 +173,6 @@ reply to it, even an old Host's "unknown method", is a sign of life. `call` reje
 | [`src/work-report.ts`](src/work-report.ts), [`src/workers-view.ts`](src/workers-view.ts), [`src/lookup.ts`](src/lookup.ts) | The handlers of `work.report` and `workers.list`, and the Work lookup, that the table calls |
 | [`src/trace.ts`](src/trace.ts), [`src/hand-merges.ts`](src/hand-merges.ts), [`src/late-checks.ts`](src/late-checks.ts) | The report's inputs: a Work's trace rebuilt from its events and Artifacts with no model, merges no Work made, and checks a Work's checks step skips |
 | [`src/socket.ts`](src/socket.ts) | `@system/host-protocol/socket`, where a home's Host listens (`socketPath`, `operatorSocketPath`: the operator's socket is in a directory of mode 0700 that no sandbox binds) |
-| [`src/process.ts`](src/process.ts) | Re-exports `socket.ts` for the previous release's updater (N-1, removed in the release after this one) |
 
 The server side, `serveHost`, is in [`@system/host`](../host/src/README.md).
 
@@ -205,5 +209,4 @@ Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- **N-1 re-export** — `process.ts` re-exports the socket paths for the previous release's updater; the release after
-  this one removes it.
+- **Release probes** load `lib/index.js` and `lib/socket.js` from the target release.

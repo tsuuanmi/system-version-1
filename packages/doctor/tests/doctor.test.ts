@@ -45,6 +45,7 @@ test('a disabled optional row is reported but does not fail', async () => {
   const report = await runDoctor(host(['credentials']))
   assert.equal(report.ok, true)
   assert.equal(report.rows.find((row) => row.id === 'credentials')?.mounted, false)
+  assert.equal(report.rows.find((row) => row.id === 'credentials')?.disabled, true)
   assert.match(formatReport(report), /credentials\s+disabled/)
 })
 
@@ -61,13 +62,17 @@ test('storage is not probed when a storage row is missing', async () => {
   const report = await runDoctor(fake)
   assert.equal(fake.probes, 0)
   assert.equal(report.ok, false)
-  assert.equal(report.storage.ok, false)
+  assert.deepEqual(report.storage, { ok: false, backend: 'sqlite', detail: 'not probed: storage rows are not mounted' })
+  assert.ok(formatReport(report).includes('storage probe     not probed: storage rows are not mounted'))
 })
 
 test('a failed storage probe fails the report', async () => {
-  const report = await runDoctor(host([], { ok: false, backend: 'sqlite', detail: 'read back a different record' }))
+  const fake = host([], { ok: false, backend: 'sqlite', detail: 'read back a different record' })
+  const report = await runDoctor(fake)
+  assert.equal(fake.probes, 1)
   assert.equal(report.ok, false)
   assert.deepEqual(report.problems, ['storage probe failed: read back a different record'])
+  assert.ok(formatReport(report).includes('storage probe     failed  backend sqlite: read back a different record'))
 })
 
 test('the report says whether a Host answers; none answering does not fail it', async () => {
@@ -103,7 +108,10 @@ test('rows come from the Loader: an added row is reported, a group and an includ
   )
 })
 
-test('a row whose plugin is not active is not mounted', () => {
-  const rows = rowsOf({ entries: () => [{ ...entry('extra-row'), fiber: { state: 0 } }] })
-  assert.equal(rows[0]?.mounted, false)
+test('an enabled optional row whose plugin is not active is not reported as disabled', async () => {
+  const entries = [...loader([]).entries(), { ...entry('extra-row'), fiber: { state: 0 } }]
+  const report = await runDoctor({ ...host(), rows: () => rowsOf({ entries: () => entries }) })
+  assert.equal(report.ok, true)
+  assert.equal(report.rows.find((row) => row.id === 'extra-row')?.mounted, false)
+  assert.ok(formatReport(report).includes('inactive optional  @system/extra-row'))
 })

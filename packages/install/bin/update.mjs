@@ -13,12 +13,12 @@
 //      the evidence is a Work bound to the exact commit (the Host's `code.required-checks`). With a
 //      `current`, the commit is a change from it (`task new --against`, the base's `parent`): the
 //      verifier runs the checks `paths` selects for the files that differ between the two releases, from
-//      the approved config of the repository (the Host's store, ADR-0052; `.system/checks.yaml` at the commit until release N+1); the first install checks the whole commit. As the event `release` (a check's
+//      the approved config of the repository (the Host's store, ADR-0052); the first install checks the whole commit. As the event `release` (a check's
 //      `on:`, Item ct-1) when the running release's verifiers know `repo-checks-release-v1`, else as `pull_request`;
 //      The commit already current with a pending install check whose updater is gone is finished by this run; a live updater finishes its own (Items i-92, i-149).
 //   3b. before the check, the profile trial (Item i-143): the new release's entry runs `--dump-config` then `--check-config` against the Host
 //      unit's overlays; a pass is kept in the Install record as `profile`, a failure stops the update;
-//   3c. whether the commit lists `afterInstall` checks is read from the running Host's approved `repo-config@1` (`system repo config show --approved`), else (release N-1 Hosts) the commit's `.system/checks.yaml`; when neither can be read the update stops (the upgrade, and `--to` since Item i-170); a first install reads none;
+//   3c. whether the commit lists `afterInstall` checks is read from the running Host's approved `repo-config@1` (`system repo config show --approved`), when it cannot be read the update stops (the upgrade, and `--to` since Item i-170); a first install reads none;
 //   4. switch `current` (a new link renamed over it, so the switch is atomic);
 //   5. ask the Host, as a client of the new code, until it runs it: a hello of other code makes a Host
 //      whose `current` changed drain and exit 75, and the unit starts the new code (D). If it does not
@@ -36,6 +36,7 @@ import { basename, dirname, join } from 'node:path'
 import {
   acquireUpdateLock,
   installCheckPending,
+  LOCK,
   readInstallRecord,
   removeHold,
   removeInstallRecord,
@@ -46,7 +47,7 @@ import {
 import { launcherText, linkItemSkill, releaseEntry, releaseWorkflow, unitOverlays } from './service.mjs'
 
 /**
- * Whether a `.system/checks.yaml` has an `afterInstall` key, read with the YAML parser (the `yaml` package of the verifiers row, in this
+ * Whether a stored config (`system repo config show --approved`, YAML text) has an `afterInstall` key, read with the YAML parser (the `yaml` package of the verifiers row, in this
  * release's node_modules: this file is plain JavaScript with no build, so it reaches it by path), not by a line pattern: a quoted key or
  * one after a comment is the same key to the verifiers.
  * It reads the YAML itself rather than through `parseChecksFile` of `@system/work`: this script runs unbuilt, so no workspace package is loaded.
@@ -54,22 +55,24 @@ import { launcherText, linkItemSkill, releaseEntry, releaseWorkflow, unitOverlay
 export async function hasAfterInstall(yamlText) {
   const { parse } = await import('yaml')
   const doc = parse(yamlText)
-  return doc !== null && typeof doc === 'object' && !Array.isArray(doc) && Object.hasOwn(doc, 'afterInstall')
+  // The Host supplies a repo-config@1. Empty stdout parses as null, not evidence that afterInstall is absent.
+  if (!Array.isArray(doc?.checks)) throw new Error('the approved config from system repo config show --approved has no checks list')
+  return Object.hasOwn(doc, 'afterInstall')
 }
 
 /**
  * Whether System's release lists `afterInstall` checks (ADR-0052 decision 6, Q1): the running Host's approved `repo-config@1` of the repository, asked with
- * the release's own client; a Host that has none (a first install, an older release, no row) falls back to `.system/checks.yaml` at the commit. REMOVE the
- * fallback in release N+1 (ADR-0052 decision 9). Resolves `{ pending }`, or `{ problem }` when only the file could answer and it cannot be read.
+ * the release's own client. A first install has no store and lists none. Resolves `{ listed }`, or `{ problem }` when the Host cannot answer.
  */
-async function afterInstallListed({ run, cli, repo, commit, before }) {
+async function afterInstallListed({ run, cli, repo, before }) {
   // A first install runs no afterInstall checks and has no Host or store to ask: only the release check of the commit stands.
   if (before === undefined) return { listed: false }
   const stored = await run(cli, ['repo', 'config', 'show', repo, '--approved'])
-  if (stored.status === 0) return { listed: await hasAfterInstall(stored.stdout) }
-  const shown = await run('git', ['-C', repo, 'show', `${commit}:.system/checks.yaml`])
-  if (shown.status !== 0) return { problem: `the .system/checks.yaml of ${commit.slice(0, 12)} could not be read (git show exited ${shown.status})` }
-  return { listed: await hasAfterInstall(shown.stdout) }
+  if (stored.status !== 0)
+    return {
+      problem: `the approved config of ${repo} could not be read from the running Host (system repo config show exited ${stored.status}); add one with \`system repo add ${repo}\``,
+    }
+  return { listed: await hasAfterInstall(stored.stdout) }
 }
 
 /** The Work of the install check: a verify step of `release.install-check`, its input the release commit's task. */
@@ -109,7 +112,7 @@ const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'held'])
 /**
  * Wait for `workId` by polling `work show` until it reaches a terminal state (`succeeded`, `failed`, `cancelled`, `held`)
  * or its record has not changed for `waitMs`: a Work that keeps adding events is progressing and is waited for, however long it
- * takes (AGENTS.md, "No petty failures"). Fails closed (no terminal status, with `error`) when the Work cannot be read or goes quiet.
+ * takes (AGENTS.md, "No petty failures"). Fails closed (no terminal status, with `reason`) when the Work cannot be read or goes quiet.
  */
 async function waitForWork({ show, workId, sleep, now, waitMs }) {
   let until = now() + waitMs
@@ -117,20 +120,22 @@ async function waitForWork({ show, workId, sleep, now, waitMs }) {
   for (;;) {
     const shown = await show()
     if (shown.status !== 0) {
-      return { status: undefined, stdout: shown.stdout, error: `cannot read ${workId}: status ${shown.status}` }
+      return { status: undefined, reason: `cannot read ${workId}: status ${shown.status}` }
     }
     let record
     try {
       record = JSON.parse(shown.stdout)
     } catch {
-      return { status: undefined, stdout: shown.stdout, error: `cannot read ${workId}: invalid JSON` }
+      return { status: undefined, reason: `cannot read ${workId}: invalid JSON` }
     }
     const status = record?.state?.status
     if (typeof status !== 'string') {
-      return { status: undefined, stdout: shown.stdout, error: `cannot read ${workId}: missing state.status` }
+      return { status: undefined, reason: `cannot read ${workId}: missing state.status` }
     }
     if (TERMINAL.has(status)) {
-      return { status, record, stdout: shown.stdout, reason: typeof record.state.reason === 'string' ? record.state.reason : undefined }
+      // Only the terminal state explains this outcome; earlier events can carry unrelated reasons.
+      const reason = record.state.reason
+      return { status, record, reason: typeof reason === 'string' && reason ? `${status}: ${reason}` : status }
     }
     const events = Array.isArray(record.events) ? record.events.length : 0
     if (events !== seen) {
@@ -140,8 +145,7 @@ async function waitForWork({ show, workId, sleep, now, waitMs }) {
     if (now() >= until) {
       return {
         status: undefined,
-        stdout: shown.stdout,
-        error: `timed out waiting for ${workId} (${status}): no new event for ${Math.round(waitMs / 60_000)} min`,
+        reason: `timed out waiting for ${workId} (${status}): no new event for ${Math.round(waitMs / 60_000)} min`,
       }
     }
     await sleep(5000)
@@ -192,10 +196,9 @@ export async function finishInstallCheck({
   }
   const result = await waitForWork({ show: () => run(process.execPath, [newCli, 'work', 'show', installWork]), workId: installWork, sleep, now, waitMs })
   if (result.status !== 'succeeded') {
-    const reason = result.error ?? result.reason ?? /"reason":\s*"((?:[^"\\]|\\.)*)"/.exec(result.stdout)?.[1] ?? (lastLine(result.stdout) || result.status)
     switchLink(join(install, 'current'), previous)
     failed(installWork)
-    log(`the install checks of ${commit.slice(0, 12)} failed (${installWork}): ${reason}; switched back to ${previous}, asking the Host to run it`)
+    log(`the install checks of ${commit.slice(0, 12)} failed (${installWork}): ${result.reason}; switched back to ${previous}, asking the Host to run it`)
     return false
   }
   removeInstallRecord(io, install)
@@ -217,9 +220,10 @@ export async function finishPending({ install, commit, alive, ...deps }) {
 }
 
 /**
- * Wait until a Host runs `release` (Item safeup-2). Resolves undefined when it does, else `{ failed, journal }` once `waitMs` is
+ * Wait until a Host runs `release` (Item safeup-2). Resolves undefined when it does, else `{ failed, reason }` once `waitMs` is
  * over or, sooner, once the systemd unit `system` has failed (`systemctl --user is-failed`), with the last lines of its journal.
- * Without a `unit` (no systemd) only the time limit applies. The clock counts only while no Host answers (Item updwait-1): a look
+ * A probe that cannot load the target release also ends the wait, without treating the unit as failed.
+ * The clock counts only while no Host answers (Item updwait-1): a look
  * at which a Host of another release answers (`probe` calls its second argument) is that Host draining, and starts the count again.
  */
 async function waitForHost({ unit, run, probe, release, sleep, now, waitMs, log }) {
@@ -227,7 +231,11 @@ async function waitForHost({ unit, run, probe, release, sleep, now, waitMs, log 
   let said = false
   for (;;) {
     let other = false
-    if (await probe(release, () => (other = true))) return undefined
+    try {
+      if (await probe(release, () => (other = true))) return undefined
+    } catch (error) {
+      return { failed: false, reason: `Host probe failed: ${error instanceof Error ? error.message : String(error)}` }
+    }
     if (other) {
       until = now() + waitMs
       if (!said) {
@@ -239,10 +247,10 @@ async function waitForHost({ unit, run, probe, release, sleep, now, waitMs, log 
       const state = await run('systemctl', ['--user', 'is-failed', 'system'])
       if (state.status === 0 && state.stdout.trim() === 'failed') {
         const journal = (await run('journalctl', ['--user', '-u', 'system', '-n', '20', '--no-pager'])).stdout.trim()
-        return { failed: true, journal }
+        return { failed: true, reason: `the unit failed:\n${journal}` }
       }
     }
-    if (now() >= until) return { failed: false }
+    if (now() >= until) return { failed: false, reason: `not within ${Math.round(waitMs / 60_000)} min` }
     await sleep(5000)
   }
 }
@@ -326,12 +334,13 @@ const linkSkill = ({ install, home, readlink, exists, switchLink, mkdir, log }) 
 
 /**
  * The Work and Artifact IDs the target release's own `doctor --store --json` (read-only, safe beside a running Host) says it cannot read: its
- * `unreadable` array. A release from before that check, or one that cannot run, says nothing: one log line, and the revert goes on (as it
+ * `unreadable` array. An older CLI without that check, or a failed doctor command, says nothing: one log line, and the revert goes on (as it
  * did before this check), so only a release that ships the check protects a revert to it.
  */
 async function targetUnreadable({ run, release, read, exists, log }) {
+  // A missing CLI is not an older CLI without the optional store check.
+  const entry = releaseEntry(release, exists, read)
   try {
-    const entry = releaseEntry(release, exists, read)
     const answer = JSON.parse((await run(process.execPath, [entry, 'doctor', '--store', '--json'])).stdout)
     if (Array.isArray(answer?.unreadable)) return answer.unreadable.map(String)
   } catch {
@@ -381,12 +390,14 @@ async function revert({
   try {
     const unreadable = await targetUnreadable({ run, release, read, exists, log })
     if (unreadable.length > 0) {
+      // The negative upgrade rehearsal must distinguish this refusal from other exits with status 1.
+      log(JSON.stringify({ code: 'REVERT_STORE_UNREADABLE', target: commit, unreadable }))
       log(
         `${commit.slice(0, 12)} cannot read the store: ${unreadable.join(', ')} were written by a newer release; the revert needs a newer release (update forward, or let that Work end on the newer release); current stays ${before ?? 'unset'}`,
       )
       return 1
     }
-    const found = await afterInstallListed({ run, cli, repo, commit, before })
+    const found = await afterInstallListed({ run, cli, repo, before })
     if (found.problem) {
       log(`${found.problem}; current stays ${before ?? 'unset'}`)
       return 1
@@ -410,9 +421,7 @@ async function revert({
       switchLink(link, before)
       removeInstallRecord({ remove }, install)
       if (down.failed) await run('systemctl', ['--user', 'reset-failed', 'system']).then(() => run('systemctl', ['--user', 'start', 'system']))
-      log(
-        `the Host did not come up on ${commit.slice(0, 12)} (${down.failed ? `the unit failed:\n${down.journal}` : `not within ${Math.round(waitMs / 60_000)} min`}); switched back to ${before}`,
-      )
+      log(`the Host did not come up on ${commit.slice(0, 12)} (${down.reason}); switched back to ${before}`)
       return 1
     }
     log(`the Host runs ${commit.slice(0, 12)}`)
@@ -432,6 +441,10 @@ export async function update({ to, acquireLock = acquireUpdateLock, ...deps }) {
   // Item i-91: one update at a time on an install; a second refuses and changes nothing. The lock ends however the update ends.
   const lock = acquireLock(deps.install, { commit: to })
   if (!lock.held) {
+    if (lock.holder.pid === -1) {
+      deps.log(`cannot identify the holder of ${join(deps.install, LOCK)}; nothing was changed`)
+      return 1
+    }
     deps.log(
       `another system update (pid ${lock.holder.pid}${lock.holder.commit ? `, ${lock.holder.commit.slice(0, 12)}` : ''}) holds this install; nothing was changed`,
     )
@@ -534,6 +547,8 @@ async function upgrade({
       save({ built: true })
     }
 
+    // The launcher needs the built entry even on a first install or without a unit to try.
+    const entry = releaseEntry(release, exists, read)
     // Item safeup-1: prove the new release composes with the installed Host unit's overlays before checking or switching.
     const installedUnit = unit ? read(unit) : undefined
     if (installedUnit !== undefined) {
@@ -547,7 +562,6 @@ async function upgrade({
         log(`checking ${commit.slice(0, 12)} against the Host unit's profile`)
         // The new release's entry runs DSH's `--dump-config` (the composition) and then `--check-config`, which resolves every
         // plugin's `config` through its own Schema as the Host does at start (Item safeup-2); DSH's dump alone does not validate.
-        const entry = releaseEntry(release, exists, read)
         const patches = overlays.flatMap((overlay) => ['--patch', overlay])
         let composed = await run(process.execPath, [entry, ...patches, '--dump-config'])
         if (composed.status === 0) composed = await run(process.execPath, [entry, ...patches, '--check-config'])
@@ -614,20 +628,20 @@ async function upgrade({
         .split('\n')
         .find((line) => line.startsWith('work:'))
         ?.trim()
+      const scope = running ? `compared with ${running.slice(0, 12)}` : 'whole commit'
       if (!work) {
-        const compared = running ? `compared with ${running.slice(0, 12)}; skipped: none` : 'whole commit, none skipped'
-        log(`the checks of ${commit.slice(0, 12)} failed (no Work ID printed; ${compared}); current stays ${before ?? 'unset'}`)
+        log(`the checks of ${commit.slice(0, 12)} failed (no Work ID printed; ${scope}; skipped: not recorded); current stays ${before ?? 'unset'}`)
         return 1
       }
       const result = await waitForWork({ show: () => run(cli, ['work', 'show', work]), workId: work, sleep, now, waitMs })
       // The verdict's `skipped` field names the checks it left out; a release before it recorded none says so.
       const recorded = result.record?.events?.findLast((e) => e.type === 'verified' && Array.isArray(e.skipped))?.skipped
       const skipped = recorded === undefined ? 'not recorded' : recorded.join(', ') || 'none'
-      const compared = running ? `compared with ${running.slice(0, 12)}; skipped: ${skipped}` : 'whole commit, none skipped'
+      const compared = !running && recorded?.length === 0 ? 'whole commit, none skipped' : `${scope}; skipped: ${skipped}`
       // An unreadable Work is no verdict to store.
       if (result.status !== undefined) save({ releaseCheck: { work, verdict: result.status, criteria } })
       if (result.status !== 'succeeded') {
-        log(`the checks of ${commit.slice(0, 12)} failed (${work}${result.error ? `: ${result.error}` : ''}; ${compared}); current stays ${before ?? 'unset'}`)
+        log(`the checks of ${commit.slice(0, 12)} failed (${work}: ${result.reason}; ${compared}); current stays ${before ?? 'unset'}`)
         return 1
       }
       log(`the checks of ${commit.slice(0, 12)} passed: ${work} (${compared})`)
@@ -635,7 +649,7 @@ async function upgrade({
 
     // The afterInstall checks of this commit, run against the installed release (not the checkout). When there are any, the switch
     // leaves a record (Item upd-1): a killed update, or a Host that restarts, still finds the check to complete.
-    const found = await afterInstallListed({ run, cli, repo, commit, before })
+    const found = await afterInstallListed({ run, cli, repo, before })
     if (found.problem) {
       log(`${found.problem}; current stays ${before ?? 'unset'}`)
       return 1
@@ -662,9 +676,7 @@ async function upgrade({
       switchLink(link, before)
       save({ previous: undefined, workflow: undefined, installCheck: undefined })
       if (down.failed) await run('systemctl', ['--user', 'reset-failed', 'system']).then(() => run('systemctl', ['--user', 'start', 'system']))
-      log(
-        `the Host did not come up on ${commit.slice(0, 12)} (${down.failed ? `the unit failed:\n${down.journal}` : `not within ${Math.round(waitMs / 60_000)} min`}); switched back to ${before}`,
-      )
+      log(`the Host did not come up on ${commit.slice(0, 12)} (${down.reason}); switched back to ${before}`)
       return 1
     }
     log(
@@ -691,7 +703,14 @@ async function upgrade({
     for (const old of releases()) {
       if (`releases/${old}` === before || old === commit) continue
       const dir = join(install, 'releases', old)
-      const tree = registered(dir)
+      // An unreadable .git is not evidence that the release is an unregistered directory.
+      let tree
+      try {
+        tree = registered(dir)
+      } catch (error) {
+        log(`release ${old} was not removed: ${error.message}`)
+        continue
+      }
       stale ||= !tree
       const done = tree ? await git('worktree', 'remove', '--force', dir) : await run('rm', ['-rf', dir])
       if (done.status !== 0) log(`release ${old} was not removed (status ${done.status}): ${String(done.stdout ?? '').trim()}`)

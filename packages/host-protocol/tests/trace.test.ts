@@ -439,3 +439,27 @@ test('a failed check-run@2 shows its stdout and stderr tails from the check-outp
   assert.equal(v.failedChecks[1]!.stdoutTail, `(the output ${gone} is no longer stored)`)
   assert.equal(v.failedChecks[1]!.stderrTail, '')
 })
+
+test('traceWork keeps reconciliation observations in order when recovery reuses an operation ID', async () => {
+  const at = (seq: number) => ({ seq, at: new Date(seq * 1000).toISOString() })
+  const op = { stepId: 'publish', operationId: 'op-1' }
+  const intent = { type: 'effect-intended', ...op, capability: 'git.publish', subject: HASH_B, params: {}, provider: { ref: 'git', version: '1' } } as const
+  const record = recordOf([
+    { type: 'admitted', ...at(1), caller: { type: 'agent', operatorId: 'op' }, specId: HASH_A, source: { kind: 'workflow-file' } },
+    { ...intent, ...at(2) },
+    { type: 'effect-observed', ...op, ...at(3), state: 'unknown', reason: 'no answer' },
+    { type: 'terminal', ...at(4), outcome: 'held', reason: 'unknown outcome', results: {} },
+    { type: 'effect-observed', ...op, ...at(5), state: 'absent', reason: 'not published' },
+    { ...intent, ...at(6) },
+    { type: 'effect-observed', ...op, ...at(7), state: 'applied', reason: 'published' },
+  ])
+  const held = await traceWork(recordOf(record.events.slice(0, 4)), storeOf({}))
+  assert.equal(held.outcome?.outcome, 'held')
+  const trace = await traceWork(record, storeOf({}))
+  assert.equal(trace.status, 'running')
+  assert.equal(trace.outcome, undefined)
+  assert.deepEqual(
+    trace.timeline.map((e) => (e.kind === 'effect' ? [e.state, e.intendedAt, e.observedAt] : e.kind)),
+    [['unknown', at(2).at, at(3).at], 'terminal', ['absent', undefined, at(5).at], ['applied', at(6).at, at(7).at]],
+  )
+})

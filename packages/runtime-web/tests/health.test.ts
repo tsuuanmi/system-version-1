@@ -8,7 +8,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { Capabilities, type WorkerPort } from '@system/work'
+import { Capabilities, GIT_TREE_KIND, gitTreeSchema, snapshot, type WorkerPort } from '@system/work'
+import { memoryArtifacts } from '../../testing/support/memory.ts'
+import { realSubprocess } from '../../testing/support/process.ts'
+import { makeRepo } from '../../testing/support/repo.ts'
+import { webDefaults } from '../src/config.ts'
+import { webWorker } from '../src/worker.ts'
+import { CHATGPT } from './chatgpt-site.ts'
 import type { ProviderErrorKind } from '../src/driver/index.ts'
 import { AccountHealth, classify, unavailableWorker, type Failure, type HealthSettings } from '../src/health.ts'
 
@@ -73,6 +79,21 @@ test('a sign-in wall quarantines at once, a challenge too; nothing but a recheck
   h.recheckPassed()
   assert.equal(h.record.state, 'ready')
   assert.equal(h.unavailable(), undefined)
+})
+
+test('a late site error counts but never records a cooldown deadline for a quarantined Account', async () => {
+  for (const kind of ['challenge', 'reauth_required'] as const) {
+    const { health: h, make, clock, notices } = health()
+    h.failure(failed(kind, 'auth'))
+    clock.now += 1_000
+    h.failure(failed('overloaded'), START - 1_000)
+    await h.settled()
+    const restored = make()
+    assert.equal(restored.record.state, kind === 'challenge' ? 'challenged' : 'needs-sign-in')
+    assert.equal(restored.record.consecutive, 1)
+    assert.equal(restored.record.cooldownUntil, undefined)
+    assert.equal(notices.length, 1)
+  }
 })
 
 test('a site error cools down 2 minutes, then 5 after a consecutive one, and a success clears it; the cooldown ends by itself', () => {
@@ -193,6 +214,18 @@ test('a stored cooling record with a missing or unreadable cooldownUntil is drop
     assert.equal(loaded.record.state, 'ready')
     assert.equal(loaded.unavailable(), undefined)
     assert.match(notices[0] ?? '', /dropped/)
+  }
+})
+
+test('a malformed stored drift count neither trips the first drift nor clears a quarantine', () => {
+  for (const state of ['ready', 'challenged']) {
+    const { dir, make, health: initial } = health()
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'state.json'), JSON.stringify({ ...initial.record, state, driftConsecutive: '1' }))
+    const loaded = make()
+    loaded.failure(failed('ui_drift'))
+    assert.equal(loaded.record.state, state)
+    assert.equal(loaded.record.driftConsecutive, 1)
   }
 })
 
@@ -377,4 +410,45 @@ test('a state file that cannot be written does not end the attempt: failure() an
   assert.doesNotThrow(() => second.health.failure(failed('challenge', 'auth')))
   await second.health.settled()
   assert.ok(second.notices.some((line) => line.includes('cannot write')))
+})
+
+test('a setup failure before the web turn keeps its cause, with no Site evidence or Account failure', async (t) => {
+  const { health: h, dir } = health()
+  const failure = t.mock.method(h, 'failure')
+  const { artifacts } = memoryArtifacts({ ...GIT_TREE_KIND, content: gitTreeSchema })
+  const base = await artifacts.put({
+    ...GIT_TREE_KIND,
+    content: await snapshot(makeRepo({ tmp: root, files: {} }).dir),
+    classification: 'local-private',
+    producer: { type: 'operator', ref: 'tester' },
+  })
+  const worker = webWorker(
+    {
+      ref: 'web/chatgpt/second',
+      capabilities: ['research'],
+      command: '/bin/false',
+      version: async () => 'fake',
+      site: CHATGPT,
+      web: webDefaults(dir, CHATGPT.map),
+      subprocess: realSubprocess(),
+      health: h,
+    },
+    artifacts,
+    join(root, 'attempts'),
+  )
+  const result = await worker.run({
+    workId: 'work:test',
+    attemptId: 'attempt:setup',
+    stepId: 'research',
+    capabilities: ['research'],
+    inputs: { base: base.id },
+    verificationCriteria: [{ capability: 'code.required-checks', criteria: 'pin' }],
+    outputs: ['report'],
+    signal: new AbortController().signal,
+  })
+  assert.equal(result.status, 'failed')
+  assert.deepEqual(result.failure, { kind: 'toolchain', check: 'code.required-checks', cause: 'setup' })
+  assert.match(result.reason!, /no pinned checks resolved/)
+  assert.equal(result.partial?.evidence, undefined)
+  assert.equal(failure.mock.callCount(), 0)
 })

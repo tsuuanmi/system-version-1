@@ -32,9 +32,12 @@ schemas, types and `Context.artifacts`. The row is mounted by the [System bundle
 ### Composition
 
 - **Injects:** `storageDomain` and `attachments`. It opens the DSH storage domain `system_artifacts` (version 1,
-  SQLite) with one table, `artifacts`; it adds no database of its own.
+  SQLite) with one table, `artifacts`. Unload waits for the domain to close, even when the row is disposed during
+  startup. A close failure is logged; it does not guarantee the domain can reopen.
 - **Record:** one key per Artifact ID, holding the envelope and every occurrence. A new Artifact is one `put`; equal
-  content produced again is one atomic `update` that appends an occurrence.
+  content produced again is one atomic `update` that appends an occurrence. The store validates each incoming
+  envelope and occurrence against the record schema before writing. Before appending an occurrence it also
+  checks that the stored envelope still hashes to the requested ID and its byte count matches the saved attachment.
 - **Bytes:** a blob Artifact's bytes go to the DSH attachment store, addressed by their own sha256 and verified on
   read. Inline content is limited to 256 KiB of canonical JSON (`MAX_INLINE_BYTES`).
 - **Kinds:** a kind is registered with its schema version and either a zod content schema or `blob: true`. Only
@@ -45,19 +48,20 @@ schemas, types and `Context.artifacts`. The row is mounted by the [System bundle
 | Call | Result |
 |---|---|
 | `put(input)` | validate inline content, store, return the envelope (the stored one on deduplication) |
-| `putBytes(input)` | save the bytes, then the record |
+| `putBytes(input)` | validate metadata, save the bytes and check the returned length before writing the record |
 | `get(id)` | `{ state: 'stored', envelope, occurrences }` or `{ state: 'missing' }`; a copy |
-| `readBytes(id)` | the exact bytes, or `ArtifactError('unavailable')` when the record outlived them |
-| `content(id, kind)` / `requireContent(id, kind)` | the inline content parsed with the kind's schema; `undefined` (or one error) when missing or of another kind |
+| `readBytes(id)` | the exact bytes; `invalid-content` if the blob reference does not match the Artifact ID or the returned length differs from the record, `unavailable` if the bytes are missing |
+| `content(id, kind)` / `requireContent(id, kind)` | inline content parsed with the kind's schema; `invalid-content` if the stored envelope does not match the ID; `undefined` (or one error) when missing or of another kind |
 | `ids()` / `idsByKind(kind)` / `idsByPrefix(kind, prefix)` | stored IDs, found by reading every record |
-| `verify(id)` | read-only integrity check for `system doctor --store`: the ID is the hash of the content, a blob's bytes are readable and as long as recorded |
+| `verify(id)` | read-only integrity check for `system doctor --store`: the content hashes to its ID, inputs and superseded IDs are stored, the label is at least as strict as each readable reference, and any blob reads at its recorded length |
 
 ### Invariants (tested)
 
 - The ID is `artifact-id/v1` ([`artifactId`](src/envelope.ts); the rule is in the
   [architecture](../../docs/architecture/artifact-verification.md)). Producer, time, classification and byte count are
   not part of it.
-- Every input and superseded ID must be stored; a derived Artifact is at least as strict as its strictest input.
+- Every input and superseded ID must be stored with an envelope that hashes to that ID. A derived Artifact is
+  at least as strict as its strictest input.
   Deduplication never relabels stored content: a stricter request is refused.
 - Write order: bytes, then record. A crash between them leaves only an unreferenced, content-addressed blob that a
   retry reuses. A record whose bytes are later deleted reads as `unavailable`.

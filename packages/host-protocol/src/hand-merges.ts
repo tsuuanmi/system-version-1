@@ -1,12 +1,13 @@
 /**
  * meas-2: merges no Work made. The first-parent merges of the repository's integration branch and Batch branches in a report's range
- * whose commit no Work recorded (`factsOf`'s `mergeCommit`) are a person's: each assists the Item its commits name (`<item>: ...`
+ * whose commit no Work recorded (`factsOf`'s `mergeCommit`) are a person's: each assists every distinct Item its commits name (`<item>: ...`
  * at the start of a subject on the merged side, leaving out commits a recorded Work merge brought in). A merge naming no Item is left out.
  */
 import { git } from '@system/git'
 import { ITEM_ID, localRef, remoteRef, repoRef } from '@system/work/contract'
 
 interface HandMerge {
+  repository: string
   item: string
   commit: string
   at: string
@@ -48,17 +49,19 @@ export async function handMerges(
         const log = await git(repository, ['log', '--merges', '--first-parent', '--format=%H%x1f%cI%x1f%P%x1e', ref])
         for (const entry of log.split('\x1e')) {
           const [commit, time, parents] = entry.trim().split('\x1f')
-          const [first, second] = parents?.split(/\s+/) ?? []
-          if (!commit || !time || !first || !second || seen.has(commit)) continue
+          const [first, ...merged] = parents?.split(/\s+/) ?? []
+          if (!commit || !time || !first || !merged.length || seen.has(commit)) continue
           seen.add(commit)
           const at = new Date(time).toISOString()
           if (at < new Date(since).toISOString() || (until !== undefined && at >= new Date(until).toISOString()) || recorded.has(commit)) continue
           // Commits a recorded Work merge brought in (a caller's sync merge of dev carries them) are not a person's.
-          const range = `${first}..${second}`
-          const brought = (await git(repository, ['log', '--format=%H', range])).split('\n').filter((h) => h && recorded.has(h))
-          const subjects = (await git(repository, ['log', '--format=%s', range, ...brought.map((h) => `^${h}`)])).split('\n')
-          const item = subjects.map((s) => SUBJECT_ITEM.exec(s)?.[1]).find((i) => i !== undefined && ITEM_ID.test(i))
-          if (item) found.push({ item, commit, at })
+          const range = [...merged, `^${first}`]
+          const brought = (await git(repository, ['log', '--format=%H', ...range])).split('\n').filter((h) => h && recorded.has(h))
+          const subjects = (await git(repository, ['log', '--format=%s', ...range, ...brought.map((h) => `^${h}`)])).split('\n')
+          const items = new Set(subjects.map((s) => SUBJECT_ITEM.exec(s)?.[1]))
+          for (const item of items) {
+            if (item && ITEM_ID.test(item)) found.push({ repository, item, commit, at })
+          }
         }
       }
     } catch {

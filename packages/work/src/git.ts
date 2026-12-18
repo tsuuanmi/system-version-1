@@ -20,7 +20,7 @@ const remoteEnv = (): Record<string, string> =>
   Object.fromEntries(REMOTE_ENV.flatMap((key) => (process.env[key] === undefined ? [] : [[key, process.env[key]!]])))
 
 /**
- * Fetch `<remote> <branch>` (the remote of `.system/repository.yaml`, `origin` by default) into `refs/remotes/<remote>/<branch>` (explicitly, so a repository whose origin refspec
+ * Fetch `<remote> <branch>` (the remote of the stored config, `origin` by default) into `refs/remotes/<remote>/<branch>` (explicitly, so a repository whose origin refspec
  * names other branches is updated too). `skipped` when the repository has no `origin`; never throws.
  */
 export async function fetchOrigin(
@@ -48,7 +48,7 @@ export async function fetchOrigin(
  * When origin fails but this clone already has `origin/<branch>`, it goes on with that and returns a note saying so.
  * tmo-2: a git call has no wall-clock bound of its own (@system/git stops a stalled transfer, not a slow one); none shares a budget of a few seconds.
  */
-export async function ensureOriginBranch(repo: RepoRef, branch: string): Promise<string | undefined> {
+export async function ensureOriginBranch(repo: RepoRef, branch: string, beforeCreate?: () => void): Promise<string | undefined> {
   const { remote: origin, integrationBranch } = repo.config
   const repository = repo.top
   const have = () => exists(repo, remoteRef(repo.config, branch))
@@ -67,6 +67,7 @@ export async function ensureOriginBranch(repo: RepoRef, branch: string): Promise
     throw new WorkError(`cannot read ${origin} for ${branch}: ${error}`)
   }
   if (!remote.trim()) {
+    beforeCreate?.()
     try {
       await git(repository, ['push', '--quiet', origin, `${repo.integrationRef()}:${localRef(branch)}`], remoteEnv())
     } catch (error) {

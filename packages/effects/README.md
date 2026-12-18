@@ -67,16 +67,26 @@ only when the remote shows the effect `absent`. `unknown` holds the Work for the
 
 - **Apply:** push the exact `git-tree` commit to `system/<work>` with a lease on the commit just read, then reuse the
   branch's open pull request or open one as a **draft**. A branch already at the commit is not pushed again.
+  For a publish without merge, apply and reconciliation report the commit and pull request status, not that a push,
+  creation or readiness change necessarily occurred.
+- **Remote tips:** for both the Work branch and the base, only the exact full ref from `git ls-remote` counts.
+  A different ref with the same suffix is ignored. Malformed rows or conflicting tips make the read fail.
 - **The branch moves only from a commit System published** (pinned under `refs/system/artifacts/` when an attempt was
   captured); any other commit there is refused, never overwritten.
 - **Reconcile:** `applied` when the branch holds the commit and its pull request is open (and ready, if asked) or, with
   `merge: true`, when the base holds the change; `absent` otherwise; `unknown` when the remote or the API cannot be
-  read. It only reads the remote, but for the branch deletion after a merge.
+  read. If no pull request matches the target, an unreadable base or a `Link` with `rel="next"` makes the result
+  `unknown`, not proof that the publish is absent. Only the first page is read. A match there can confirm a publish,
+  but apply stops before writing if another page could contain a conflicting base. Reconciliation only reads the
+  remote, except for branch deletion after a merge.
 - **Parameters:** `ready: true|false`, `merge: true|false` and `base: m/<name>` (a Batch branch the Work publishes
   against instead of the configured `base`; the controller sets it from the Task's `branch`, ckt-7; it needs the same
   `mergeInto` entry as the configured base to merge, and the branch must exist on the remote). `ready: true` marks the
-  pull request ready for review and needs an operator's approval. `merge: true` needs none (ADR-0008 authorises it), but
-  `validate` refuses it unless `base` is in `mergeInto`, and refuses it together with `ready`.
+  pull request ready for review and needs an operator's approval. A missing or non-boolean REST `draft` field is not
+  evidence of readiness: apply stops and reconciliation reports `unknown` while the status is unreadable. The mutation
+  must confirm `isDraft: false`; an unconfirmed response leaves the outcome to reconciliation. `merge: true` needs no
+  approval (ADR-0008 authorises it), but `validate` refuses it unless `base` is in `mergeInto`, and refuses it together
+  with `ready`.
 - **Token:** git receives it through `GIT_CONFIG_*` environment variables (an `http.extraHeader`), never in its
   arguments; the API through the Authorization header.
 - **Base:** a pull request is the branch's only when its `base` is the configured one. An open pull request for the
@@ -88,8 +98,8 @@ only when the remote shows the effect `absent`. `unknown` holds the Work for the
 GitHub is the forge only when `repository` is set or the remote is on github.com. Any other remote (GitLab, Bitbucket,
 `file://`) is published over git alone: the branch is pushed and the merge queue below merges as it does on GitHub, but
 no pull request is opened or read, `ready` marks nothing, reconcile reads the branch (or, with `merge`, the base), the
-detail carries `forge: none` in place of `pullRequest`, and the GitHub token is never sent. Git authenticates to that
-host with the machine's own SSH key or credential helper.
+detail carries `forge: none` in place of `pullRequest` even on a hold, refusal or recovered merge, and the GitHub token
+is never sent. Git authenticates to that host with the machine's own SSH key or credential helper.
 
 ### Merge (`merge: true`), the merge queue
 
@@ -107,11 +117,11 @@ that holds the base's tip goes in as it is. Any other is merged with the tip by 
   `detail.verdicts`. A verdict other than `pass` or `inconclusive` is `failed`.
 - **Held for an Approval:** an `inconclusive` verdict, or a verifier version that changed since admission, holds the
   Work (`held`: the merge commit, no push) for an Approval of that commit. So does a change touching a **gate path** (Item
-  gate-1, RES-0057 section 3.5): the `gates:` globs of `.system/checks.yaml` at the base tip (never the change's own edit of the
-  list; `!` excludes) select the files the change touches, and after its checks pass the Work is held, the reason naming
+  gate-1, RES-0057 section 3.5): the `gates:` globs of the `repo-config@1` version the Work's checks were pinned from (never a list the change
+  itself edits; `!` excludes) select the files the change touches, and after its checks pass the Work is held, the reason naming
   the paths and that `system approve <work>` approves that commit (a change that already holds the tip is held too,
-  without a check). When the tip's `.system/checks.yaml` is there but cannot be read for its gates (the format's parser
-  refuses it, or git fails), every file of the change is held the same way (fail closed); no file at all is no gates.
+  without a check). When the pinned version cannot be read for its gates, or the Work's criteria are a `checks@1` (pinned from a file before ADR-0052),
+  every file of the change is held the same way (fail closed); a Work with no criteria has no gates.
 - **The checked merge** (ADR-0027 decision 2, speed-4) is pushed as it is (`checkedMerge`, the first evidence of the required verdict of a `merge` checks step) only while the base's tip is still its parent and it holds the change, with no check; the reason says `pushed the checked merge`. Otherwise (a moved tip or a commit that does not hold the change) a new merge is built and checked as above.
 - **The approved commit** is pushed as it is (`approvedMerge`) only while the base is still its parent and it is the change or holds the change; otherwise the merge is built and checked again, and an Approval given
   for another commit counts for nothing. A gate-path Approval is of the change's own commit (Item gate-3): when the base
@@ -119,21 +129,23 @@ that holds the base's tip goes in as it is. Any other is merged with the tip by 
   is the approved one and the `gates:` list at the new tip selects no file of it that the list the Approval was given
   under did not; another commit, or a list widened over the change, holds again.
 - **Push:** the commit goes to `system/<work>`, the pull request is opened ready, and the base moves to exactly that
-  commit by a push with a lease on the checked tip; if the base moved, the change is merged and checked again (three
-  rounds at most). GitHub's merge endpoint is not used. A branch protection requiring pull requests refuses the push,
+  commit by a push with a lease on the checked tip. If the reply is lost but the base now names that exact commit,
+  the outcome keeps the pull request and that round's check details. A competing update requires another round,
+  bounded by `mergeRounds`. GitHub's merge endpoint is not used. A branch protection requiring pull requests refuses the push,
   which is `failed` with git's message.
 - **Rejections:** a conflict and a failing check on the merge return `rejected: 'conflict' | 'merge-check'` and
   `detail.base`, the `git-tree@1` Artifact of the tip (sc-7): a Worker step that lists the publish step in
   `retry.onFail` is reopened on that tip with its previous change and the reason as input
   ([workflow composition](../../docs/architecture/workflow-composition.md)). No other failure sets `rejected`, and an
-  unknown outcome is never retried. The outcome detail adds `merged: "true"`, `mergeCommit` and, after a merge,
-  `checkedOn` (the tip it was checked with).
+  unknown outcome is never retried. The outcome detail adds `merged: "true"`, `mergeCommit` and, for a checked merge,
+  `checkedOn` (the exact base tip used by the checks step or by a re-check at publish).
 - **The branch is deleted after the merge:** once the base holds the change (in `apply`, or in `reconcile` after a
-  restart), `system/<work>` is deleted on the remote with `git push --delete`, best effort: `detail.branchDeleted` is
+  restart), cleanup deletes `system/<work>` only at the change itself or a pinned merge of it already in the base.
+  A lease protects newer pushes to that branch. Cleanup is best effort: `detail.branchDeleted` is
   `"true"` (also when it was already gone) or `"false"` with `branchDeleteReason`, and the outcome never changes. A
   publish without merge, a refused one and a reopened Work keep the branch.
 - **Required checks (ADR-0008, clarified 2026-11-07):** System merges once its own verifier (`code.required-checks` over
-  `.system/checks.yaml`) has passed on the exact commit it moves the base to. It does not wait for GitHub's CI.
+  the stored config) has passed on the exact commit it moves the base to. It does not wait for GitHub's CI.
 
 ### Build output (fl-8)
 

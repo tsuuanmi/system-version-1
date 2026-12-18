@@ -1,5 +1,5 @@
 /**
- * The base's built `node_modules` for a sandboxed Attempt (Item sysfix-6). A cache keyed by the hash of the base's `pnpm-lock.yaml` is filled once,
+ * The base's built `node_modules` for a sandboxed Attempt (Item sysfix-6). A cache keyed by the hash of the base's `pnpm-lock.yaml` is published once,
  * outside the Sandbox, by `pnpm install --frozen-lockfile` in an export of the base commit; every Attempt on a lockfile of that hash then gets
  * its `node_modules` directories linked from it, so `pnpm install` is needed only when the lockfile changes. The Sandbox mounts the cache read-only.
  *
@@ -7,7 +7,7 @@
  * except a workspace link (a relative link out of `node_modules` into the source), which is recreated as it is, so it resolves to the worktree's own source.
  */
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { delimiter, dirname, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -68,10 +68,11 @@ async function fillCache(work: string, deps: Dependencies, signal?: AbortSignal)
   const key = createHash('sha256').update(readFileSync(lock)).digest('hex').slice(0, 32)
   const entry = join(deps.cache, key)
   if (existsSync(join(entry, 'done'))) return join(entry, 'tree')
-  const tmp = join(deps.cache, `${key}.${process.pid}.${Date.now()}`)
-  rmSync(tmp, { recursive: true, force: true })
-  mkdirSync(join(tmp, 'tree'), { recursive: true })
+  // Two Attempts in one Host can start a cold install for this key in the same millisecond.
+  mkdirSync(deps.cache, { recursive: true })
+  const tmp = mkdtempSync(`${entry}.`)
   try {
+    mkdirSync(join(tmp, 'tree'))
     // The export: the base's tracked files, no `.git`, so nothing the cache holds is a worktree.
     const stdout = await git(work, ['ls-files', '-z'], {}, { maxBuffer: 256 * 1024 * 1024 })
     for (const file of stdout.split('\0').filter(Boolean)) {
@@ -82,12 +83,16 @@ async function fillCache(work: string, deps: Dependencies, signal?: AbortSignal)
       else if (st.isFile()) copyFileSync(from, join(tmp, 'tree', file))
     }
     await (deps.install ?? pnpmInstall)(join(tmp, 'tree'), signal)
+    // An install can resolve even as the Attempt is cancelled. Do not publish its staging tree.
+    signal?.throwIfAborted()
     mkdirSync(join(tmp, 'done'))
     try {
       renameSync(tmp, entry)
-    } catch {
+    } catch (error) {
+      // A competing Attempt won publication only if its entry is complete.
+      if (!existsSync(join(entry, 'done'))) throw error
       rmSync(tmp, { recursive: true, force: true })
-    } // another attempt filled it first
+    }
   } catch (error) {
     rmSync(tmp, { recursive: true, force: true })
     throw error

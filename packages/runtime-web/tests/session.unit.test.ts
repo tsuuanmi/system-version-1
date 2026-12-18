@@ -212,6 +212,12 @@ test('a launch that fails reaches every waiter and is not kept: the next tab lau
 })
 
 test('a caller that gives up while Chrome starts leaves no browser behind, and the launch still serves another caller', async () => {
+  // A request may be cancelled while its launch-stage evidence is being written, before it calls tab.
+  const cancelled = session(new FakeContext())
+  await assert.rejects(cancelled.session.tab(AbortSignal.abort(new Error('cancelled'))), /cancelled/)
+  await cancelled.session.dispose()
+  assert.equal(cancelled.state.displays, 0, 'a cancelled request starts no display')
+  assert.equal(cancelled.state.launches, 0)
   const chrome = new FakeContext()
   let up!: () => void
   const { session: s, state } = session(() => new Promise<FakeContext>((resolve) => (up = () => resolve(chrome))), new FakeContext())
@@ -455,6 +461,19 @@ test('composing is one tab at a time, in the order asked, in the front tab; a wa
   await Promise.all([a.release(), b.release(), c.release()])
 })
 
+test('cancelling while bringing a tab to the front skips its compose and frees the lock for the next tab', async () => {
+  const { session: s } = session(new FakeContext())
+  const [a, b] = await Promise.all([s.tab(), s.tab()])
+  const stop = new AbortController()
+  const reason = new Error('cancelled during focus')
+  a.page.bringToFront = async () => stop.abort(reason)
+  const first = a.compose(stop.signal, async () => assert.fail('cancelled tab composed'))
+  const next = b.compose(undefined, async () => 'next')
+  await assert.rejects(first, (error) => error === reason)
+  assert.equal(await next, 'next')
+  await Promise.all([a.release(), b.release()])
+})
+
 test('a tab that cannot be brought to the front fails at the close clock and frees the compose lock', async () => {
   const { session: s, state } = session(new FakeContext())
   state.closeSeconds = 0.05
@@ -541,8 +560,14 @@ test('a page of the session’s own is never taken for a foreign one, whenever i
   const chrome = new FakeContext()
   chrome.lateEvents = true
   const { session: s } = session(chrome)
-  const [a, b] = await Promise.all([s.tab(), s.tab()])
-  await settle()
+  const a = await s.tab()
+  // Deliver the first tab's deferred page event while the second tab is opening.
+  const open = chrome.newPage.bind(chrome)
+  chrome.newPage = async () => {
+    await settle()
+    return open()
+  }
+  const b = await s.tab()
   await settle()
   assert.equal((a.page as unknown as FakePage).closed, false)
   assert.equal((b.page as unknown as FakePage).closed, false)
@@ -606,6 +631,13 @@ test('disposing a session whose Chrome is still starting leaves no browser behin
   await held.session.dispose()
   release()
   assert.ok(held.session.busy(), 'a disposed session stays refused')
+  // Unload between asking for the profile and getting the reservation.
+  const pending = session().session
+  const reservation = pending.reserve('a sign-in is starting')
+  const disposingReservation = pending.dispose()
+  await assert.rejects(reservation, /session ended with its row/)
+  await disposingReservation
+  assert.equal(pending.hold(), undefined, 'the next row must not inherit a sign-in that never started')
 })
 
 test('a dispose does not wait for a Chrome that never answers: its process is killed and the display is stopped', async () => {

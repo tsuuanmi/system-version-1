@@ -299,11 +299,15 @@ async function attempt(
         if (ws.checks) env.SYSTEM_CHECKS = ws.checks
         // pnpm puts its store on the project's device, and the hidden home is another one: keep it inside the attempt, the one place that is writable.
         if (account.sandbox) env.npm_config_store_dir = join(ws.root, '.pnpm-store')
+        const spawned = spawner.spawn({ argv, cwd: ws.work, env, signal: ctx.signal, graceMs, drainMs, pidFile: pidFile(attemptsDir, request.attemptId) })
         // Over budget is stopped through the lifecycle's abort, and fails with what was spent.
         const budget = account.attemptBudget
+        const overBudget = (input: number | undefined) =>
+          budget?.inputTokens !== undefined && input !== undefined && input > budget.inputTokens
+            ? `over budget: input tokens (${input} of ${budget.inputTokens})`
+            : undefined
         const budgetTimer =
           budget?.minutes === undefined ? undefined : setTimeout(() => ctx.stop(`over budget: ${budget.minutes} minutes`), budget.minutes * 60_000)
-        const spawned = spawner.spawn({ argv, cwd: ws.work, env, signal: ctx.signal, graceMs, drainMs, pidFile: pidFile(attemptsDir, request.attemptId) })
         stdout = spawned.stdout
         // Output that grew is activity: what it says so far is the attempt's progress.
         const read = adapter.progress()
@@ -316,8 +320,8 @@ async function attempt(
           ctx.activity()
           const progress = read(out)
           request.progress?.(progress)
-          if (budget?.inputTokens !== undefined && (progress.inputTokens ?? 0) > budget.inputTokens)
-            ctx.stop(`over budget: input tokens (${progress.inputTokens} of ${budget.inputTokens})`)
+          const over = overBudget(progress.inputTokens)
+          if (over) ctx.stop(over)
         }, CLOCKS.attemptProgressMs)
         watch.unref()
         const done = await spawned.done.finally(() => {
@@ -353,8 +357,9 @@ async function attempt(
         const finalResult = parsed.finalResult ? { finalResult: parsed.finalResult } : {}
         if (done.exitCode !== 0 || !parsed.ok) {
           const why = done.signal ? `signal ${done.signal}` : `exit ${done.exitCode}`
-          // The adapter's fields come from the CLI's machine-readable output; only when it gave none is stderr read, at the vendor-text boundary.
-          const fields = parsed.failure ?? vendorFailure(spawned.stderr())
+          // A clean CLI exit with a blocked task is not a provider failure. A warning on stderr must not take its Account out of routing.
+          const blocked = done.exitCode === 0 && parsed.finalResult?.status === 'blocked'
+          const fields = parsed.failure ?? (blocked ? undefined : vendorFailure(spawned.stderr()))
           return {
             failure: `${account.ref} ${why}: ${(parsed.message || spawned.stderr()).slice(0, 500)}`,
             ...(fields ? { fields } : {}),
@@ -364,9 +369,11 @@ async function attempt(
             ...(parsed.usageGap ? { usageGap: parsed.usageGap } : {}),
           }
         }
+        // The last turn may arrive between polls. Finish the last line at EOF; aborting now would discard the reported usage.
+        const over = budget?.inputTokens === undefined ? undefined : overBudget(read(out.endsWith('\n') ? out : out + '\n').inputTokens)
         return {
-          ...(parsed.message ? { message: parsed.message } : {}),
-          ...finalResult,
+          ...(over ? { failure: over } : finalResult),
+          ...(!over && parsed.message ? { message: parsed.message } : {}),
           summary,
           usage: parsed.usage,
           ...(parsed.usageGap ? { usageGap: parsed.usageGap } : {}),

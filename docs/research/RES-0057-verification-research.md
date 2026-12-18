@@ -19,12 +19,19 @@ quality of the output.
 
 ## How to read it
 
+**Evidence archive (2026-12-17).** The [seven probe fixtures](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/verification-probes/README.md)
+and [13 review cases](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/README.md)
+are frozen at `5d8cdb26` and no longer shipped in the current tree. Use
+the pinned snapshot for the fixture files and replay instructions; use
+the experiment revisions below for its reported results. Neither directory
+was a product or release gate.
+
 **Classes.** Each finding carries one class, and a class is never upgraded by wording (from RES-0034):
 
 | Class | Meaning |
 |---|---|
 | Fact | The code does it and a named test pins it, or the code says so in one place |
-| Demonstrated | A [probe](verification-probes/README.md) or a recorded Escaped defect shows it |
+| Demonstrated | A [probe](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/verification-probes/README.md) or a recorded Escaped defect shows it |
 | Risk | It follows from the code; nothing has shown it happen |
 | Hypothesis | A belief about cause or benefit, not measured |
 | Proposal | Something that could be built; nobody has decided to |
@@ -119,7 +126,7 @@ More that exists and must not be rebuilt (RES-0031, RES-0051, **Fact**):
 
 ### 1.2 Where a pass says less than it seems: the probes
 
-[verification-probes](verification-probes/README.md) holds seven fixtures run through the real Verifiers of
+[verification-probes](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/verification-probes/README.md) preserves seven historical fixtures run through the real Verifiers of
 `123741c094c1`. Each asserts a `pass`, and all seven passed on 2026-12-03 (Node 24.22.3); the three Research probes
 are in section 4.
 
@@ -585,30 +592,29 @@ section 4 trigger "a model review step in a separate optional Workflow").
 
 **The review eval set (RES-0020, evalset-1).** Each Escaped defect with a known change becomes a case, so a model
 review is measured on the misses that really happened (Intent `25a45ced0d2a`). **Measurement only: nothing is gated or
-held on it.** One JSON file per case in [review-evalset](review-evalset/README.md), named `<defect>.json`: `defect`
+held on it.** One JSON file per case in [review-evalset](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/README.md), named `<defect>.json`: `defect`
 (the Item's ID), `record` (the ID of the Host's `escaped-defect@1` Artifact the answer key is written from), `works`,
 `commit` and `base` (the merged change and the commit it was made on, to replay on), `diff` and `answerKey` (one
-sentence naming the defect). The files are the set: content in the repository, from which an Artifact set of the
-operator's Host can be made. A replay on a case's `diff` counts it found when a finding names the answer key's cause at
-the right place; recall is found over cases. A case is added when the MCP tool `defect_add` records an Escaped defect
-whose change is known. **Changed:** `packages/verifiers/tests/required-checks-selection.test.ts` now names
-`docs/research/review-evalset/st-1.json` (a test of which checks a changed path selects); no test loads the cases.
+sentence naming the defect). The pinned files are the historical set. A replay on a case's `diff` counts it found when a finding names the
+answer key's cause at the right place; recall is found over cases. A reviewer can build a new evaluation from recorded
+Escaped defects with known changes. Recording a defect does not update this frozen set. The check-selection unit test
+uses a synthetic path argument; it does not load any case.
 
 | Case | File | Answer key |
 | --- | --- | --- |
-| st-1 | [st-1.json](review-evalset/st-1.json) | the room line that broke the `workers` check |
-| ag-2 | [ag-2.json](review-evalset/ag-2.json) | the missing inputs `--add-dir` |
-| finish-1 | [finish-1.json](review-evalset/finish-1.json) | the structured final result read from a field the real `agy` fills with prose |
-| weblock-1 | [weblock-1.json](review-evalset/weblock-1.json) | the profile lock held only for a listed Chrome name on this host, deleted otherwise (fails open) |
-| webdrift-1 | [webdrift-1.json](review-evalset/webdrift-1.json) | the drift streak not reset by a failure `classify` gives no state |
-| webpid-1 | [webpid-1.json](review-evalset/webpid-1.json) | the start time read at cleanup, compared with itself; the pid alone when it cannot be read |
-| updwait-1 | [updwait-1.json](review-evalset/updwait-1.json) | any numeric refusal read as a Host of another release, so the update wait starts again |
-| webdead-2 | [webdead-2.json](review-evalset/webdead-2.json) | the UI map key `unverified` dropped from a strict schema an operator may still use |
-| webchrome-1 | [webchrome-1.json](review-evalset/webchrome-1.json) | the managed Chrome place removed after a check that is not one step with the removal |
-| webchrome-2 | [webchrome-2.json](review-evalset/webchrome-2.json) | the move-aside install still races with another process |
-| sbxenv-3 | [sbxenv-3.json](review-evalset/sbxenv-3.json) | an absolute checkEnv value that never existed refuses every check |
-| sbxenv-4 | [sbxenv-4.json](review-evalset/sbxenv-4.json) | a checkEnv value created after the pre-flight refuses every later check |
-| webfence-4 | [webfence-4.json](review-evalset/webfence-4.json) | a short block code removed from inside a real second fenced claim |
+| st-1 | [st-1.json](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/st-1.json) | the room line that broke the `workers` check |
+| ag-2 | [ag-2.json](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/ag-2.json) | the missing inputs `--add-dir` |
+| finish-1 | [finish-1.json](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/finish-1.json) | the structured final result read from a field the real `agy` fills with prose |
+| weblock-1 | [weblock-1.json](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/weblock-1.json) | the profile lock held only for a listed Chrome name on this host, deleted otherwise (fails open) |
+| webdrift-1 | [webdrift-1.json](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/webdrift-1.json) | the drift streak not reset by a failure `classify` gives no state |
+| webpid-1 | [webpid-1.json](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/webpid-1.json) | the start time read at cleanup, compared with itself; the pid alone when it cannot be read |
+| updwait-1 | [updwait-1.json](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/updwait-1.json) | any numeric refusal read as a Host of another release, so the update wait starts again |
+| webdead-2 | [webdead-2.json](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/webdead-2.json) | the UI map key `unverified` dropped from a strict schema an operator may still use |
+| webchrome-1 | [webchrome-1.json](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/webchrome-1.json) | the managed Chrome place removed after a check that is not one step with the removal |
+| webchrome-2 | [webchrome-2.json](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/webchrome-2.json) | the move-aside install still races with another process |
+| sbxenv-3 | [sbxenv-3.json](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/sbxenv-3.json) | an absolute checkEnv value that never existed refuses every check |
+| sbxenv-4 | [sbxenv-4.json](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/sbxenv-4.json) | a checkEnv value created after the pre-flight refuses every later check |
+| webfence-4 | [webfence-4.json](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/webfence-4.json) | a short block code removed from inside a real second fenced claim |
 
 The ten cases from weblock-1 on were added on 2026-12-15 for the shadow review below. Their answer keys were written from
 the Host's `escaped-defect@1` records named in each file. Every one of the ten was found by a Critique before a release
@@ -1182,11 +1188,11 @@ in the sentence of the reason. The December measurements are in section 8.
 ### 6.4 Seeds, cases and fixtures
 
 **Seeds that exist.** The 25 recorded Escaped defects labelled in 2.1 (the 51 of 2.2 since); the seven probes of 1.2
-(three Research and four Development fixtures); [evalset-1](review-evalset/README.md), three cases with diffs whose
+(three Research and four Development fixtures); [evalset-1](https://github.com/tsuuanmi/System/blob/5d8cdb26a95b5f746fd58331a59d257d0779dcdd/docs/research/review-evalset/README.md), three cases with diffs whose
 answer keys were rewritten from the records on 2026-12-03; the replay of 3.6 (two targets of class A or B and ten
 unconfirmed negatives, one of which held a real defect, `03e6fe2f`). **No labelled Research case exists.**
 
-**A case, and who labels it (Proposal, RES-0035).** One JSON file per case beside evalset-1, in its format plus four
+**A case, and who labels it (Proposal, RES-0035).** One JSON file per case in a new evaluation, using the evalset-1 format plus four
 fields: `class` (A to F of 2.1, G of 2.2, or a fixture ID below), `obligations` (the outcomes the Task stated, copied,
 each with an ID), `expected` (per obligation `evidenced`, `unproved`, `refuted`, `stale` or `no-oracle`, and whether a
 person must decide) and `labelledBy`; not an Artifact kind. Rules, each from a failure seen here: the answer key of a

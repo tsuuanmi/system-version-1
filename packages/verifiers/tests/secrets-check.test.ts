@@ -28,14 +28,6 @@ function repo(files: Record<string, string>): { dir: string; base: string } {
 const run = (cwd: string, env: Record<string, string>) =>
   spawnSync('/bin/sh', [script], { cwd, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: mkdtempSync(join(tmpdir(), 'secrets-home-')), ...env } })
 
-test('the repository declares a `secrets` check that runs on every change', () => {
-  const { checks } = checksFileSchema.parse(parse(readFileSync(new URL('../../../.system/checks.yaml', import.meta.url), 'utf8')))
-  const check = checks.find((c) => c.name === 'secrets')
-  assert.ok(check)
-  assert.match(check.run, /scripts\/secrets-check\.sh/)
-  assert.equal(check.paths, undefined)
-})
-
 test('a missing binary fails closed with the install message', () => {
   const { dir, base } = repo({ 'a.txt': 'nothing\n' })
   try {

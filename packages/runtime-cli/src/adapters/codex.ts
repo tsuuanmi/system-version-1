@@ -49,6 +49,19 @@ function invocation({ command, ws, prompt, model, env, sandbox }: InvocationInpu
   }
 }
 
+const count = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined)
+
+/** Codex includes cached input in the total. Validate the split per turn, before summing can hide an impossible count. */
+function turnCounts(usage?: Record<string, unknown>) {
+  const input = count(usage?.input_tokens)
+  const cached = count(usage?.cached_input_tokens)
+  return {
+    input,
+    output: count(usage?.output_tokens),
+    cached: input !== undefined && cached !== undefined && cached <= input ? cached : undefined,
+  }
+}
+
 function parse(stdout: string, options?: ParseOptions): Parsed {
   let input = 0
   let cached = 0
@@ -70,6 +83,7 @@ function parse(stdout: string, options?: ParseOptions): Parsed {
     } catch {
       continue
     }
+    if (!event || typeof event !== 'object') continue
     if (event.type === 'turn.completed') {
       turns += 1
       // An `error` event the stream recovers from (a reconnect) is not a failure; `turn.failed` always is.
@@ -77,11 +91,11 @@ function parse(stdout: string, options?: ParseOptions): Parsed {
         failure = undefined
         failed = undefined
       }
-      const u = event.usage
-      if (u && Number.isInteger(u.input_tokens) && Number.isInteger(u.output_tokens)) {
-        input += u.input_tokens!
-        output += u.output_tokens!
-        if (Number.isInteger(u.cached_input_tokens)) cached += u.cached_input_tokens!
+      const u = turnCounts(event.usage)
+      if (u.input !== undefined && u.output !== undefined) {
+        input += u.input
+        output += u.output
+        if (u.cached !== undefined) cached += u.cached
         else split = false
       } else {
         counted = false
@@ -110,7 +124,7 @@ function parse(stdout: string, options?: ParseOptions): Parsed {
     message: failure ?? message,
     ...(failed ? { failure: failed } : {}),
     usage,
-    ...(usage ? {} : { usageGap: turns ? 'a codex turn.completed event carried no token counts' : 'codex printed no turn.completed event' }),
+    ...(usage ? {} : { usageGap: turns ? 'a codex turn.completed event lacked valid token counts' : 'codex printed no turn.completed event' }),
   }
   if (!base.ok || options?.structured === false) return base
   const resultPath = options?.ws ? join(options.ws.root, RESULT_FILE) : undefined
@@ -125,7 +139,6 @@ function progress(): (stdout: string) => Progress {
   let tokens = 0
   let input = 0
   let lastTool: string | undefined
-  const n = (value: unknown) => (Number.isInteger(value) ? (value as number) : 0)
   return (stdout) => {
     const end = stdout.lastIndexOf('\n') + 1
     for (const line of stdout.slice(consumed, Math.max(consumed, end)).split('\n')) {
@@ -137,8 +150,9 @@ function progress(): (stdout: string) => Progress {
       }
       if (event?.type === 'turn.completed') {
         turns += 1
-        tokens += n(event.usage?.input_tokens) - n(event.usage?.cached_input_tokens) + n(event.usage?.output_tokens)
-        input += n(event.usage?.input_tokens)
+        const u = turnCounts(event.usage)
+        tokens += (u.input ?? 0) - (u.cached ?? 0) + (u.output ?? 0)
+        input += u.input ?? 0
       }
       if (event?.type === 'item.completed' && typeof event.item?.type === 'string' && event.item.type !== 'agent_message') lastTool = event.item.type
     }

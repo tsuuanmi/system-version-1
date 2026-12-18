@@ -14,7 +14,7 @@ export type { Failure } from './failures.ts'
 /**
  * meas-1: the acts of a caller or the Operator that assisted a Work (GLOSSARY: Unassisted Item), from its events: a caller's
  * `reopened`, a caller's cancel, a forced admission, a pinned Worker and a Land Work (a Workflow file `integrate.yaml`, or a stored one `land.yaml`). Approving a Gate path
- * or a release (`decided`) and System's own (`automatic`) reopens are not acts.
+ * or a release (`decided`), Workflow retries (`automatic`) and Host reverification (ADR-0028) are not acts.
  */
 export function assistingActs(record: WorkRecord): string[] {
   const acts: string[] = []
@@ -24,7 +24,7 @@ export function assistingActs(record: WorkRecord): string[] {
       if (event.worker) acts.push(`worker ${event.worker}`)
       if (event.source.path && /(^|[\\/])(land|integrate)\.yaml$/.test(event.source.path)) acts.push('land')
     }
-    if (event.type === 'reopened' && event.caller && !event.automatic) acts.push(`reopened ${event.stepId}`)
+    if (event.type === 'reopened' && event.caller && event.caller.type !== 'host' && !event.automatic) acts.push(`reopened ${event.stepId}`)
     if (event.type === 'terminal' && event.outcome === 'cancelled' && event.caller) acts.push('cancelled')
   }
   return acts
@@ -77,7 +77,8 @@ export function summarize(record: WorkRecord, later?: LaterPass): WorkSummary {
   let waitedForSlotMs = 0
   let rateLimitedAttempts = 0
   const failures = failuresOf(record, later)
-  const approvalHolds = record.events.filter((e) => e.type === 'terminal' && e.outcome === 'held' && e.hold === 'approval').length
+  // failuresOf counts every hold except Approval waits, including those it infers in older records.
+  const approvalHolds = record.events.filter((e) => e.type === 'terminal' && e.outcome === 'held').length - failures.filter((f) => f.kind === 'hold').length
   for (const event of record.events) {
     if (event.type === 'dispatched') {
       if (event.executor === 'worker') attempts += 1
@@ -94,7 +95,7 @@ export function summarize(record: WorkRecord, later?: LaterPass): WorkSummary {
   return {
     id: record.id,
     status: record.state.status,
-    durationMs: Date.parse(facts.lastEventAt) - Date.parse(facts.admittedAt),
+    durationMs: Math.max(0, Date.parse(facts.lastEventAt) - Date.parse(facts.admittedAt)),
     attempts,
     reopenRounds: record.events.filter((e) => e.type === 'reopened').length,
     waitedForSlotMs,
@@ -170,6 +171,8 @@ function workParts(record: WorkRecord) {
       effectStarts.set(event.operationId, Date.parse(event.at))
     } else if (event.type === 'effect-observed') {
       const start = effectStarts.get(event.operationId)
+      // A reconciliation can observe the operation again without a new intent. Time each intent only once.
+      effectStarts.delete(event.operationId)
       if (start !== undefined) effectMs += Math.max(0, Date.parse(event.at) - start)
     }
   }

@@ -1,4 +1,4 @@
-/** Shared structured final-result schema and parser for Codex and Antigravity (finish-1, RES-0016). */
+/** Shared structured final-result schema and parser for all CLI Runtimes (finish-1, RES-0016). */
 import type { FailureFields, FinalResult } from '@system/work'
 import type { Parsed } from '../runtimes.ts'
 
@@ -29,7 +29,7 @@ function parseFinalResult(raw: string): { ok: true; finalResult: FinalResult } |
     return { ok: false, message: 'invalid structured final result: expected an object', failure: INVALID }
   }
   const obj = value as Record<string, unknown>
-  if ((obj.status !== 'done' && obj.status !== 'blocked') || typeof obj.reason !== 'string') {
+  if (Object.keys(obj).length !== 2 || (obj.status !== 'done' && obj.status !== 'blocked') || typeof obj.reason !== 'string') {
     return { ok: false, message: 'invalid structured final result: expected {status: done|blocked, reason}', failure: INVALID }
   }
   return { ok: true, finalResult: { status: obj.status, reason: obj.reason } }

@@ -42,6 +42,8 @@ export interface StatusFile extends ParsedStatus {
   source?: 'store'
   /** For a repository read from the store: the current `item@1` Artifact of each Item, by ID. */
   itemArtifacts?: ReadonlyMap<string, string>
+  /** Internal identity for a synchronous re-read in the lane, without running git there. */
+  itemStoreKey?: string
   /** Notes between `note` and `problems`: for a repository read from the store, the source and each file at the tip that differs from it. */
   notes?: string[]
   /** The repository's top level, as a Work's Task records it. */
@@ -193,7 +195,7 @@ export async function hasItemsDirAt(repository: string, commit: string): Promise
 }
 
 /**
- * `.system/items/` at the tip of the remote's integration branch (`origin/dev` by default, `.system/repository.yaml`) when the repository that contains
+ * `.system/items/` at the tip of the remote's integration branch (`origin/dev` by default, the stored config) when the repository that contains
  * `path` has that remote-tracking ref, else of the local branch; read from git
  * and never from the working tree. Before reading it fetches `origin dev`
  * unless that was done within `fetchAfterMs`; a failed fetch is no refusal: the
@@ -260,6 +262,7 @@ export async function readStatus(path: string, options: ReadStatusOptions = {}):
       problems,
       itemFiles: stored.files,
       itemArtifacts: stored.artifacts,
+      itemStoreKey: identity,
     }
   }
   // ADR-0049 decision 7 (N+1): a repository without its marker has no Items; its `.system/items/` is read only by `system items migrate`.
@@ -312,7 +315,7 @@ export interface Decision {
 }
 
 /** The decision for one Item, made in the commit lane from a STATUS.md read before it; throws a `WorkError` to refuse. */
-export type Decide = (item: ItemRef) => Decision
+export type Decide = (item: ItemRef, expectedItemArtifact?: string, context?: string[]) => Decision
 
 export interface GateOptions {
   /** The Works, as they are now. */
@@ -322,6 +325,8 @@ export interface GateOptions {
   claims?: ClaimTable
   /** Reads a repository's STATUS.md; default `readStatus` (git). */
   readStatus?: (path: string) => Promise<StatusFile>
+  /** In the lane: verify a caller's selection against the current Item and the Task carrying it. */
+  checkSelection?: (status: StatusFile, item: string, expected: string, context: string[]) => void
   /** The commit of a stored change, for the note's earlier Works. */
   commitOf?: (id: string) => string | undefined
   /** Whether `commit` is in the running release of `repository`: false when not, undefined when unknown. */
@@ -379,8 +384,12 @@ export class ItemGate {
   async deciding(item: ItemRef | undefined, force?: boolean): Promise<Decide | undefined> {
     if (!item) return undefined
     const reading: Reading = item.repository ? await this.reading(item.repository, item.id) : {}
-    return (named) => {
-      if (!force) {
+    return (named, expectedItemArtifact, context) => {
+      if (expectedItemArtifact !== undefined) {
+        if (!reading.status || !this.options.checkSelection) throw new WorkError(`Item ${named.id}: cannot verify the selected version`)
+        this.options.checkSelection(reading.status, named.id, expectedItemArtifact, context ?? [])
+      }
+      if (!force || expectedItemArtifact !== undefined) {
         const frozen = this.frozenFor(named)
         if (frozen)
           throw new WorkError(`Item ${named.id} already has Work ${frozen.id} (needs a newer release); to run another on purpose, give force (--force)`)

@@ -41,7 +41,7 @@ export function readPressure(root = '/proc'): PressureReading | undefined {
     const line = read(join(root, 'pressure', resource))
       ?.split('\n')
       .find((l) => l.startsWith('some '))
-    const value = line ? Number(/\bavg10=([0-9.]+)/.exec(line)?.[1]) : Number.NaN
+    const value = line ? Number(/\savg10=(\d+(?:\.\d+)?)(?:\s|$)/.exec(line)?.[1]) : Number.NaN
     if (Number.isFinite(value)) reading[resource] = value
   }
   return Object.keys(reading).length ? reading : undefined
@@ -49,7 +49,9 @@ export function readPressure(root = '/proc'): PressureReading | undefined {
 
 /** The one-minute load average under `root`; undefined when unreadable. */
 export function readLoadAverage(root = '/proc'): number | undefined {
-  const value = Number(read(join(root, 'loadavg'))?.split(' ')[0])
+  const field = read(join(root, 'loadavg'))?.trim().split(/\s+/, 1)[0]
+  if (!field || !/^\d+(?:\.\d+)?$/.test(field)) return undefined
+  const value = Number(field)
   return Number.isFinite(value) ? value : undefined
 }
 

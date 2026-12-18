@@ -69,7 +69,7 @@ function invocation({ command, ws, prompt, model, env, sandbox }: InvocationInpu
   }
 }
 
-const count = (value: unknown) => (Number.isInteger(value) ? (value as number) : undefined)
+const count = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined)
 /**
  * Why a failed run failed: its `result.status` is a gRPC code name (`RESOURCE_EXHAUSTED`, `UNAUTHENTICATED`), so those are fields; any other
  * failure's error text is read only at the vendor-text boundary (vendor-text.ts), where agy offers nothing else.
@@ -88,12 +88,36 @@ function failureOf(result: { status?: unknown; error?: unknown; response?: unkno
 function parse(stdout: string, options?: ParseOptions): Parsed {
   const result = jsonEvents(stdout).findLast((event) => event.event === 'result')?.result
   if (!result) return { ok: false, message: `unreadable Antigravity output: ${stdout.slice(0, 200)}`, usageGap: 'antigravity printed no result event' }
+  const u = result.usage ?? {}
+  const input = count(u.input_tokens)
+  const output = count(u.output_tokens)
+  const cached = count(u.cache_read_tokens)
+  // Fresh input excludes cache reads. An invalid split cannot be dropped as if it were omitted.
+  const inputTokens = input === undefined || (u.cache_read_tokens !== undefined && cached === undefined) ? undefined : count(input + (cached ?? 0))
+  const usage =
+    inputTokens === undefined || output === undefined
+      ? undefined
+      : {
+          inputTokens,
+          ...(cached === undefined ? {} : { cacheReadTokens: cached }),
+          outputTokens: output,
+          source: 'antigravity result usage over the run (input_tokens is fresh; inputTokens adds cache_read_tokens)',
+        }
+  // A failed run can still report its token totals, even when a denied action left no response.
+  const accounting = usage
+    ? { usage }
+    : {
+        usageGap:
+          result.status === 'SUCCESS'
+            ? 'the antigravity result lacked valid token totals'
+            : `the antigravity run ended ${String(result.status)} without valid token totals`,
+      }
   if (result.status !== 'SUCCESS')
     return {
       ok: false,
       message: String(result.error ?? result.response ?? result.status),
       ...(failureOf(result) ? { failure: failureOf(result) } : {}),
-      usageGap: `the antigravity run ended ${String(result.status)} without usage counts`,
+      ...accounting,
     }
   const denied: string[] = Array.isArray(result.denied_actions) ? result.denied_actions.map((d: any) => String(d?.action ?? d?.display_name ?? 'unknown')) : []
   if (denied.length > 0 && !String(result.response ?? '').trim()) {
@@ -101,23 +125,11 @@ function parse(stdout: string, options?: ParseOptions): Parsed {
       ok: false,
       message: `agy denied ${[...new Set(denied)].join(', ')} (headless mode cannot prompt) and ended with no response`,
       failure: { kind: 'adapter', cause: 'denied-action' },
+      ...accounting,
     }
   }
-  const u = result.usage ?? {}
-  const input = count(u.input_tokens)
-  const output = count(u.output_tokens)
-  const cached = count(u.cache_read_tokens)
-  const usage =
-    input === undefined || output === undefined
-      ? undefined
-      : {
-          inputTokens: input + (cached ?? 0),
-          ...(cached === undefined ? {} : { cacheReadTokens: cached }),
-          outputTokens: output,
-          source: 'antigravity result usage over the run (input_tokens is fresh; inputTokens adds cache_read_tokens)',
-        }
   const response = String(result.response ?? '').trimEnd()
-  const base: Parsed = { ok: true, message: response, usage, ...(usage ? {} : { usageGap: 'the antigravity result carried no input and output token counts' }) }
+  const base: Parsed = { ok: true, message: response, ...accounting }
   if (options?.structured === false) return base
   // agy 1.5.18 puts the schema-shaped JSON in the last `agent_response` step and a prose summary in `result.response`.
   const stepText = lastAgentResponse(stdout)

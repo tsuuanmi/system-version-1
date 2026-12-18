@@ -41,6 +41,8 @@ The row has no configuration (a config that is not an object is refused at activ
 - `rows()`: every row of the effective composition from the Loader's entries (profile id, package, whether its plugin
   is active), so a row a profile patch adds is reported without a list in the code. `REQUIRED_ROWS` are the rows System
   cannot run without: one not mounted fails the report closed; every other row is optional.
+  An unmounted optional row is `disabled` only when the Loader marks it so (`disabled: true` in JSON).
+  Otherwise the report says `inactive`. Neither state fails the report for an optional row.
 - `probeStorage()`: a durable write and read back on a key of its own (the SQLite domain `system_doctor`).
 - `checkStore()`: the read-only walk of every Work record and Artifact (`system doctor --store`).
 - `profileProblem()`: why the profile cannot start this Host (rows to move, ADR-0018).
@@ -49,10 +51,13 @@ The row has no configuration (a config that is not an object is refused at activ
 
 ### Observable outcomes and failures
 
-The report fails closed when a required row is not mounted or the probe fails. The probe is not run (`not probed:
-storage rows are not mounted`) when a `storage*` required row is not mounted; otherwise it reports
-`storage services unavailable`, `backend not registered: ...`, or `read back a different record`. `checkStore` throws
-when the `work` or `artifacts` service is not available. Whether a Host answers on the socket is reported, never a
+The report fails closed when a required row is not mounted or the probe fails. If a required `storage*` row is
+not mounted, the report says `not probed: storage rows are not mounted`. Only a probe that ran can say
+`failed`. Both cases set `storage.ok` to `false` in JSON. Probe failures include
+`storage services unavailable`, `backend not registered: ...`, or `read back a different record`. A failed probe-row deletion or domain close also fails the
+probe and is reported alongside any read error. `checkStore` throws
+when the `work` or `artifacts` service is not available. The store walk distinguishes a failed Artifact lookup
+from a missing Artifact and includes the read error with the Work and Artifact IDs. Whether a Host answers on the socket is reported, never a
 failure of the doctor.
 
 -----
@@ -70,8 +75,8 @@ failure of the doctor.
 | [`src/index.ts`](src/index.ts) | The row (`apply`, `Config`): provides `doctor`; `probeStorage`, `rowsOf` |
 | [`src/contract.ts`](src/contract.ts) | What other rows and the app read: the report, its formats and `DoctorService` (ADR-0017); exported as `@system/doctor/contract` |
 | [`src/doctor.ts`](src/doctor.ts) | `RowStatus`, `REQUIRED_ROWS`, `REQUIRED_BACKEND`, `runDoctor`, `formatReport` |
-| [`src/store-check.ts`](src/store-check.ts) | `checkStore`: reading a Work through its record schema re-folds its state; each Artifact ID its events name must be stored; each stored Artifact is verified |
-| [`src/profile-migration.ts`](src/profile-migration.ts) | rt-4 (ADR-0018): `profileMigration` reads a profile's patches and, when one still patches the rows `agents` or `web-worker` or lists a `runtime: web` Account under `runtime-cli`, returns the refusal with the exact rows to write instead (never rewritten); `profileProblem` of the `doctor` service, which `system host` and `system doctor` call. The how-to is in the [runbook](../../docs/operations/accounts-and-workers.md#moving-the-accounts-to-runtime-cli-and-runtime-web). |
+| [`src/store-check.ts`](src/store-check.ts) | `checkStore`: reading a Work through its record schema re-folds its state; each Artifact ID its events name (including Attempt prompts and verifier base trees) must be stored; each stored Artifact is verified |
+| [`src/profile-migration.ts`](src/profile-migration.ts) | ADR-0018: `system host` and `system doctor` call `profileProblem`. For old row IDs or misplaced web Accounts, `profileMigration` prints [replacement rows](../../docs/operations/accounts-and-workers.md#moving-the-accounts-to-runtime-cli-and-runtime-web) with matching package names, without editing the profile. Under the [patch merge rules](../../patches/README.md), a web-only addition preserves inherited CLI Accounts; explicit `accounts: null` or `accounts: []` clears them. |
 
 ### Data model and lifecycle
 

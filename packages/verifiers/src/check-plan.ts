@@ -59,7 +59,7 @@ export function planChecks(input: PlanInput): Plan {
       check.name,
       verdict !== undefined
         ? () => `${check.name} pass (reused ${verdict})`
-        : (ms) => `${check.name} ${(ms / 1000).toFixed(1)} s${!picked(input, check) ? ' (failed earlier)' : ''}`,
+        : (ms) => `${check.name} ${(ms / 1000).toFixed(1)} s${input.failedBefore.has(check.name) && !picked(input, check) ? ' (failed earlier)' : ''}`,
     )
   }
   return { wanted, chosen, skipped, ranLabels }
@@ -111,19 +111,16 @@ export async function decide({ failedOnChange, base, runBase, rerunChange, facts
   let flaky: { checks: string[]; note: string } | undefined
   const baseFailed = await runBase(failedNames)
   if (baseFailed && !failedNames.every((name) => baseFailed.has(name))) {
-    // The base passes some or all of them.
-    baseNote = ` (${failedNames.map((name) => (baseFailed.has(name) ? `${name}: the base fails it too` : `${name}: the change broke it, the base passes`)).join('; ')})`
-  }
-  if (baseFailed && failedNames.every((name) => !baseFailed.has(name))) {
-    // i-43: the base passes every failed check: run them once more on the change (change, base, change), never a third time.
-    const firstFailed = failed.join('; ')
-    const again = await rerunChange(failedNames)
-    const still = failedNames.filter((name) => again.get(name))
-    if (!still.length) {
-      flaky = { checks: failedNames, note: verifierRerunReason(failedNames, firstFailed) }
-      failed = []
-      baseNote = ''
-    } else failed = still.map((name) => again.get(name)!)
+    let still = failedNames
+    if (failedNames.every((name) => !baseFailed.has(name))) {
+      // i-43: the base passes every failed check: run them once more on the change (change, base, change), never a third time.
+      const again = await rerunChange(failedNames)
+      still = failedNames.filter((name) => again.get(name))
+      if (!still.length) flaky = { checks: failedNames, note: verifierRerunReason(failedNames, failed.join('; ')) }
+      failed = still.map((name) => again.get(name)!)
+    }
+    if (still.length)
+      baseNote = ` (${still.map((name) => (baseFailed.has(name) ? `${name}: the base fails it too` : `${name}: the change broke it, the base passes`)).join('; ')})`
   }
   if (baseFailed && failedNames.every((name) => baseFailed.has(name))) {
     // Inconclusive: run the failing checks once more, on the change and then on the base, before the verdict holds the Work (sc-13).
@@ -135,20 +132,23 @@ export async function decide({ failedOnChange, base, runBase, rerunChange, facts
       flaky = { checks: failedNames, note: verifierRerunReason(failedNames, firstFailed) }
     } else {
       const baseAgain = await runBase(still)
-      if (!baseAgain || still.every((name) => baseAgain.has(name))) {
+      const passedOnBase = baseAgain ? still.filter((name) => !baseAgain.has(name)) : []
+      if (!passedOnBase.length) {
+        const retry = baseAgain ? ', also on a re-run once' : '; the base could not be checked out for the re-run'
         return {
           kind: 'settled',
           verdict: 'inconclusive',
-          reason: `${still.map((name) => `${name}: the base fails it too (base ${base})`).join('; ')}, also on a re-run once; failed on the change: ${firstFailed}; and again: ${failed.join('; ')}`,
+          reason: `${still.map((name) => `${name}: the base fails it too (base ${base})`).join('; ')}${retry}; failed on the change: ${firstFailed}; and again: ${failed.join('; ')}`,
           cause: factsOf && baseAgain && still.every((name) => failsAlike(factsOf(name))) ? 'base-broken' : (await overBound?.()) ? 'load' : 'unstable',
           check: still[0]!,
         }
       }
+      const which = passedOnBase.length === still.length ? '' : ` for ${passedOnBase.join(', ')}`
       return {
         kind: 'settled',
         verdict: 'fail',
-        reason: `failed: ${failed.join('; ')} (the base passed on re-run once; the first run failed on both: ${firstFailed})`,
-        check: still[0]!,
+        reason: `failed: ${failed.join('; ')} (the base passed on re-run once${which}; the first run failed on both: ${firstFailed})`,
+        check: passedOnBase[0]!,
       }
     }
   }

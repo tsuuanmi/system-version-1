@@ -293,7 +293,9 @@ export async function runCheck(
   // Item i-42: where the check may write its JUnit report: inside its own HOME (the one place the Sandbox lets it write), under its own name, emptied
   // before every run so a re-run never reads the last run's file; the base run has a HOME of its own.
   const reportDir = join(home, '.system-check-reports')
-  const report = join(reportDir, `${check.name.replace(/[^A-Za-z0-9._-]/g, '_')}.xml`)
+  // Named tests include the file and the whole title. Keep the scratch filename within NAME_MAX, not the evidence.
+  const stem = /^[A-Za-z0-9-]{1,251}$/.test(check.name) ? check.name : `_${createHash('sha256').update(check.name).digest('hex')}`
+  const report = join(reportDir, `${stem}.xml`)
   mkdirSync(reportDir, { recursive: true })
   rmSync(report, { force: true })
   const key = isSetup(check) ? undefined : await deps.keyOf(check, commit)

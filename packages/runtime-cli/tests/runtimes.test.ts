@@ -32,25 +32,33 @@ test('Codex usage is summed over completed turns, cache read apart and no cache 
   })
 })
 
-test('Codex usage without cached_input_tokens in every turn has no cache split', () => {
-  const out = [
-    line({ type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 4, output_tokens: 2 } }),
-    line({ type: 'turn.completed', usage: { input_tokens: 5, output_tokens: 1 } }),
-  ].join('\n')
-  assert.deepEqual(parseCodex(out).usage, {
-    inputTokens: 15,
-    outputTokens: 3,
-    source: 'codex turn.completed usage over 2 turn(s) (input_tokens includes cached_input_tokens)',
-  })
+test('Codex keeps the totals but omits an absent or impossible cache split in any turn', () => {
+  for (const cached_input_tokens of [undefined, -1, 6]) {
+    const out = [
+      line({ type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 4, output_tokens: 2 } }),
+      line({ type: 'turn.completed', usage: { input_tokens: 5, cached_input_tokens, output_tokens: 1 } }),
+    ].join('\n')
+    assert.deepEqual(parseCodex(out).usage, {
+      inputTokens: 15,
+      outputTokens: 3,
+      source: 'codex turn.completed usage over 2 turn(s) (input_tokens includes cached_input_tokens)',
+    })
+    assert.deepEqual(codex.progress()(`${out}\n`), { turns: 2, tokens: 14, inputTokens: 15 })
+  }
 })
 
-test('a Codex turn without token counts makes usage unknown, never zero', () => {
-  const out = [
-    line({ type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 2 } }),
-    line({ type: 'turn.completed', usage: { input_tokens: 5 } }),
-  ].join('\n')
-  assert.equal(parseCodex(out).usage, undefined)
+test('a Codex turn with missing or invalid counts makes usage unknown and never reduces progress', () => {
   assert.equal(parseCodex(line({ type: 'turn.completed' })).usage, undefined)
+  const first = line({ type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 2 } })
+  for (const [usage, inputTokens, tokens] of [
+    [{ input_tokens: 5 }, 15, 17],
+    [{ input_tokens: -1, output_tokens: 2 }, 10, 14],
+    [{ input_tokens: 5, output_tokens: -1 }, 15, 17],
+  ] as const) {
+    const stream = `${first}\n${line({ type: 'turn.completed', usage })}\n`
+    assert.equal(parseCodex(stream).usage, undefined)
+    assert.deepEqual(codex.progress()(stream), { turns: 2, inputTokens, tokens })
+  }
 })
 
 const SOURCE = (n: number) =>
@@ -77,6 +85,20 @@ test('Claude Code usage without both token counts is unknown', () => {
     outputTokens: 4,
     source: SOURCE(1),
   })
+})
+
+test('Claude Code rejects invalid counts before summing turns or models, and drops invalid cost alone', () => {
+  const usage = { input_tokens: 3, output_tokens: 4 }
+  for (const invalid of [
+    { ...usage, input_tokens: -1 },
+    { ...usage, output_tokens: -1 },
+    { ...usage, cache_read_input_tokens: -1 },
+    { ...usage, cache_creation_input_tokens: Number.MAX_SAFE_INTEGER },
+  ]) {
+    assert.equal(parseClaude([result(usage), result(invalid)].join('\n')).usage, undefined)
+  }
+  assert.equal(parseClaude(result(usage, { modelUsage: { main: tokens(7, 1, 0, 2), other: tokens(1, -1, 0, 1) } })).usage, undefined)
+  assert.deepEqual(parseClaude(result(usage, { total_cost_usd: -1 })).usage, { inputTokens: 3, outputTokens: 4, source: SOURCE(1) })
 })
 
 test('Claude Code usage is summed over every result, such as the turn a background command starts', () => {
@@ -179,6 +201,12 @@ test('Claude Code progress is read as the stream grows: turns are messages, toke
   assert.deepEqual(read(stdout), { turns: 1, lastTool: 'Bash', tokens: 18, inputTokens: 115 })
   stdout += `${half.slice(20)}\n${assistant('m3', undefined, 1)}\nnot json\n`
   assert.deepEqual(read(stdout), { turns: 3, lastTool: 'Read', tokens: 18 + 19 + 16, inputTokens: 3 * 115 })
+  // A malformed content field cannot interrupt progress or hide the input count used for the budget.
+  stdout += `${line({ type: 'assistant', message: { id: 'm4', content: {}, usage: { input_tokens: 7 } } })}\n`
+  assert.deepEqual(read(stdout), { turns: 4, lastTool: 'Read', tokens: 18 + 19 + 16 + 7, inputTokens: 3 * 115 + 7 })
+  // Invalid counters cannot cancel progress already recorded for another message.
+  stdout += `${line({ type: 'assistant', message: { id: 'm5', usage: { input_tokens: 2, cache_read_input_tokens: -8, output_tokens: -4 } } })}\n`
+  assert.deepEqual(read(stdout), { turns: 5, lastTool: 'Read', tokens: 18 + 19 + 16 + 7 + 2, inputTokens: 3 * 115 + 7 + 2 })
 })
 
 test('Codex progress counts completed turns and their tokens', () => {
@@ -212,6 +240,15 @@ test('Claude Code reads the structured final result of the last result event: do
   const later = claude.parse([structuredStream({ status: 'done', reason: 'first' }), structuredStream(undefined)].join('\n'))
   assert.deepEqual([later.ok, later.message, later.finalResult], [true, 'first', { status: 'done', reason: 'first' }])
   assert.deepEqual(later.usage?.outputTokens, 8)
+})
+
+test('a terminal Claude Code error supersedes an earlier structured success without losing token counts', () => {
+  const done = structuredStream({ status: 'done', reason: 'first' })
+  const error = result({ input_tokens: 1, output_tokens: 2 }, { is_error: true, api_error_status: 429, result: 'second' })
+  const parsed = claude.parse([done, error].join('\n'))
+  assert.deepEqual([parsed.ok, parsed.message, parsed.finalResult], [false, 'second', undefined])
+  assert.deepEqual(parsed.failure, { kind: 'quota', cause: 'http-429' })
+  assert.deepEqual(parsed.usage, { inputTokens: 4, outputTokens: 6, source: SOURCE(2) })
 })
 
 test('Claude Code passes the final-result schema as --json-schema', () => {
@@ -296,6 +333,8 @@ test('Codex parse reads structured done and blocked outcomes from fixtures and f
   assert.equal(done.message, 'implemented the change')
   assert.deepEqual(done.finalResult, { status: 'done', reason: 'implemented the change' })
   assert.equal(done.usage?.inputTokens, 1500)
+  // A non-event JSON line must not discard the final result or its token counts.
+  assert.deepEqual(parseCodex([codexFixture('stream-done.jsonl'), 'null'].join('\n')), done)
 
   const blocked = parseCodex(codexFixture('stream-blocked.jsonl'))
   assert.equal(blocked.ok, false)

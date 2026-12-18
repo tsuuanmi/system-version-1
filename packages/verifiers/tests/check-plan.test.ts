@@ -126,7 +126,10 @@ test('decide: still failing on the change and on the base is inconclusive; the e
 test('decide: a base that cannot be checked out for the second run is inconclusive too', async () => {
   const f = fakes({ base: [new Set(['a']), undefined], again: { a: 'a (exit 3)' } })
   const d = await decide({ failedOnChange: fail('a'), base: 'b1', ...f })
-  assert.equal(d.kind === 'settled' && d.verdict, 'inconclusive')
+  assert.ok(d.kind === 'settled' && d.verdict === 'inconclusive')
+  assert.match(d.reason, /the base could not be checked out for the re-run/)
+  assert.doesNotMatch(d.reason, /also on a re-run/)
+  assert.deepEqual(f.calls, ['base a', 'change a', 'base a'])
 })
 
 test('decide: the base passes on the re-run while the change still fails: `fail`, naming both failures', async () => {
@@ -138,6 +141,13 @@ test('decide: the base passes on the re-run while the change still fails: `fail`
     check: 'a',
     reason: 'failed: a (exit 2) (the base passed on re-run once; the first run failed on both: a (exit 1))',
   })
+  // Only b recovered on the base: a is still broken there and cannot explain the change's fail verdict.
+  const mixed = fakes({ base: [new Set(['a', 'b']), new Set(['a'])], again: { a: 'a (exit 2)', b: 'b (exit 2)' } })
+  const result = await decide({ failedOnChange: fail('a', 'b'), base: 'b1', ...mixed })
+  assert.ok(result.kind === 'settled' && result.verdict === 'fail')
+  assert.equal(result.check, 'b')
+  assert.match(result.reason, /the base passed on re-run once for b;/)
+  assert.deepEqual(mixed.calls, ['base a,b', 'change a,b', 'base a,b'])
 })
 
 const facts = (extra: Partial<RunFacts> = {}): RunFacts => ({ exitCode: 1, signal: null, timedOut: false, signature: 'sig-a', ...extra })

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { mkdirSync, readdirSync, renameSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { parseChecksFile } from '@system/work/contract'
 import { bootstrapPlan } from '../src/bootstrap-plan.ts'
+import { bootstrapMain } from '../src/bootstrap.ts'
+import { configOf } from '../../testing/support/repo-config.ts'
 import { git, makeRepo } from '../../testing/support/repo.ts'
 
 const roots: string[] = []
@@ -119,14 +121,68 @@ test('install and setup steps are listed as setup, not a check, and left out of 
   for (const line of plan.setup) assert.ok(plan.text.includes(line + '\n'), line)
 })
 
-test('an npm job drafts npm test only', async () => {
-  const plan = await bootstrapPlan(repository({ 'node.yml': NPM }))
+test('an npm job drafts npm test only, even beside a directory and an unreadable workflow', async () => {
+  const dir = repository({ 'node.yml': NPM })
+  // A directory is not a workflow, even with a YAML suffix.
+  mkdirSync(join(dir, '.github', 'workflows', 'archive.yaml'))
+  symlinkSync('absent', join(dir, '.github', 'workflows', 'missing.yml'))
+  const plan = await bootstrapPlan(dir)
+  assert.ok(plan.draft, plan.text)
+  assert.equal(plan.notTranslated.length, 1)
+  assert.match(plan.text, /not translated: missing.yml: .*ENOENT/)
   const checks = (parseChecksFile(plan.draft!) as { checks: { run: string }[] }).checks
   assert.deepEqual(
     checks.map((c) => c.run),
     ['npm test'],
   )
   assert.deepEqual(plan.setup, ['setup, not a check: node/test/Install: npm ci'])
+})
+
+test('inherited settings are not lost when drafting checks, and job settings stay local', async () => {
+  const plan = await bootstrapPlan(
+    repository({
+      'app.yml': `defaults: { run: { working-directory: app } }
+jobs:
+  test: { runs-on: ubuntu-latest, steps: [{ run: npm test }] }
+`,
+      'node.yml': `env: { NODE_ENV: test }
+jobs:
+  test: { runs-on: ubuntu-latest, steps: [{ run: npm test }] }
+`,
+      'tools.yml': `jobs:
+  suite:
+    runs-on: ubuntu-latest
+    env: { SUITE: unit }
+    steps: [{ run: 'npm run "$SUITE"' }]
+  script:
+    runs-on: ubuntu-latest
+    defaults: { run: { shell: python } }
+    steps: [{ run: import unittest }]
+  disabled: { runs-on: ubuntu-latest, if: false, steps: [{ run: npm test }] }
+  gated:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    steps: [{ run: npm ci }, { run: npm run build }]
+  plain: { runs-on: ubuntu-latest, env: {}, steps: [{ run: npm run lint }] }
+`,
+    }),
+  )
+  assert.deepEqual(plan.notTranslated, [
+    'not translated: app/test/step-1: it inherits defaults.run.working-directory',
+    'not translated: node/test/step-1: it inherits workflow env',
+    'not translated: tools/suite/step-1: it inherits job env',
+    'not translated: tools/script/step-1: it inherits defaults.run.shell',
+    'not translated: tools/disabled/step-1: the job sets if',
+    'not translated: tools/gated/step-1: the job sets if',
+    'not translated: tools/gated/step-2: the job sets if',
+  ])
+  assert.deepEqual(plan.setup, [])
+  const parsed = parseChecksFile(plan.draft!)
+  assert.ok('checks' in parsed)
+  assert.deepEqual(
+    parsed.checks.map((c) => c.run),
+    ['npm run lint'],
+  )
 })
 
 test('a job of setup steps only gives no draft', async () => {
@@ -164,11 +220,13 @@ test('only uses: steps give an empty draft and a note', async () => {
   assert.match(plan.text, /not translated: pages\/deploy\//)
 })
 
-test('the plan prints the sections and the commands in order, and writes nothing', async () => {
-  const dir = repository({ 'ci.yml': PLAIN })
+test('the plan prints every section and writes nothing even for a repository name starting with a dash', async () => {
+  const original = repository({ 'ci.yml': PLAIN })
+  const dir = join(original, '..', '-project')
+  renameSync(original, dir)
   const before = readdirSync(dir, { recursive: true }).join() + git(dir, 'for-each-ref')
   const { text } = await bootstrapPlan(dir)
-  const at = ['== files ==', '== checks ==', '== draft .system/checks.yaml ==', '== commands =='].map((h) => {
+  const at = ['== files ==', '== checks ==', '== draft checks ==', '== commands =='].map((h) => {
     const i = text.indexOf(h)
     assert.ok(i >= 0, h)
     return i
@@ -178,7 +236,7 @@ test('the plan prints the sections and the commands in order, and writes nothing
     [...at].sort((a, b) => a - b),
   )
   const commands = text.slice(at[3]!)
-  const order = ['branch dev main', 'commit', 'push', 'item_new', 'bootstrap check'].map((s) => commands.indexOf(s))
+  const order = ['branch dev main', 'push', 'repo add', 'item_new', 'bootstrap check'].map((s) => commands.indexOf(s))
   assert.doesNotMatch(commands, /git -C \S+ add \.system\/items/, 'Items are stored in the Host, not committed (ADR-0049)')
   assert.ok(
     order.every((i) => i >= 0),
@@ -192,14 +250,23 @@ test('the plan prints the sections and the commands in order, and writes nothing
   assert.equal(readdirSync(dir, { recursive: true }).join() + git(dir, 'for-each-ref'), before)
 })
 
-test('the commands name the branches and the remote of .system/repository.yaml, not dev, main and origin', async () => {
-  const made = makeRepo({
-    branch: 'stable',
-    files: { '.system/repository.yaml': 'integrationBranch: trunk\nreleaseBranch: stable\nremote: upstream\n' },
-  })
+test('bootstrap plan uses one Host config for the checks and the commands', async () => {
+  const made = makeRepo({ branch: 'trunk', remote: 'upstream', files: {} })
   roots.push(made.root)
-  const { text } = await bootstrapPlan(made.dir)
+  const config = configOf('checks:\n  - name: t\n    run: "true"\n', 'integrationBranch: trunk\nreleaseBranch: stable\nremote: upstream\n')
+  const reads: string[] = []
+  const stored = async (top: string) => {
+    reads.push(top)
+    return config
+  }
+  let text = ''
+  const status = await bootstrapMain(['bootstrap', 'plan', '--repo', made.dir], (out) => (text += out), { stored })
+  assert.equal(status, 0)
+  assert.deepEqual(reads, [made.dir])
+  assert.ok(text.includes('origin: ok\ndev: ok\nchecks: ok\nguard: ok\n'), text)
   const commands = text.slice(text.indexOf('== commands =='))
+  assert.ok(commands.includes(`system repo config show ${made.dir}\n`))
+  assert.ok(!commands.includes('system repo add'))
   assert.match(commands, /Create trunk from stable/)
   assert.match(commands, /branch trunk stable\n/)
   assert.match(commands, /switch trunk\n/)

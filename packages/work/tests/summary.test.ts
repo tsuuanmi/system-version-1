@@ -630,6 +630,19 @@ test('speed-1: duration over succeeded Works gives median, p90, part medians and
     effOut(30, 'o1'),
     term(30, 'succeeded'),
   ])
+  // Recovery observes the same operation again before reapplying it. Only a fresh intent starts another timed interval.
+  const recovered = record([
+    adm(0),
+    effIn(1, 'o1'),
+    { type: 'effect-observed', at: min(3), stepId: 'publish', operationId: 'o1', state: 'unknown', reason: 'offline' },
+    { type: 'terminal', at: min(3), outcome: 'held', reason: 'unknown outcome', results: {} },
+    { type: 'effect-observed', at: min(9), stepId: 'publish', operationId: 'o1', state: 'absent', reason: 'not published' },
+    effIn(9, 'o1'),
+    effOut(10, 'o1'),
+    term(10, 'succeeded'),
+  ])
+  assert.equal(duration([recovered]).parts.effectMinutes, 3)
+
   // Failed Work (100 min) must be excluded.
   const rFailed = record([adm(0), wDisp(1, 'a1'), wObs(100, 'a1'), term(100, 'failed')], 'failed')
 

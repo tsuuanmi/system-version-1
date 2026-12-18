@@ -49,7 +49,6 @@ import { git as runGit, GitError, isAncestor, listTree, mergeTree, readAt, resol
 import {
   batchPattern,
   BATCH_SHAPE,
-  CHECKS_FILE,
   CLOCKS,
   disjointChecks,
   GIT_TREE_KIND,
@@ -60,7 +59,7 @@ import {
   type EffectPort,
 } from '@system/work/contract'
 import type { EffectIntent, EffectOutcome, FailureFields, GitTreeContent, Reconciled } from '@system/work'
-import { gatedFiles, gatesOf, pinnedGates } from './gates.ts'
+import { gatedFiles, pinnedGates } from './gates.ts'
 
 /** What the merge queue's re-check says of a merge commit: `pass` merges, `hold` waits for an operator's Approval of that commit, anything else is refused. `verdicts` are the stored verdict Artifacts. */
 export interface MergeCheck {
@@ -142,6 +141,10 @@ interface Pull {
   node_id: string
   draft: boolean
   base?: { ref: string }
+}
+
+function requireDraftStatus(pull: Pull): void {
+  if (typeof pull.draft !== 'boolean') throw new Error(`GitHub did not return the draft status of pull request #${pull.number}`)
 }
 
 class GitHubError extends Error {
@@ -275,12 +278,23 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
     return [...named, ...ignored].sort()
   }
 
-  async function remoteCommit(t: Awaited<ReturnType<typeof target>>): Promise<string> {
-    const listed = await git(t.tree.repository, ['ls-remote', t.url, localRef(t.branch)], t.env)
-    return listed.trim().split(/\s+/)[0] ?? ''
+  async function remoteCommit(t: Awaited<ReturnType<typeof target>>, branch = t.branch): Promise<string> {
+    const ref = localRef(branch)
+    const listed = await git(t.tree.repository, ['ls-remote', t.url, ref], t.env)
+    // ls-remote matches patterns at any slash boundary. Only the exact ref can supply the tip or a lease.
+    let commit = ''
+    for (const line of listed.split(/\r?\n/)) {
+      if (!line) continue
+      const entry = /^([0-9a-f]{40}|[0-9a-f]{64})\t([^\t\r\n ]+)$/.exec(line)
+      if (!entry) throw new Error(`unreadable ls-remote result for ${ref}`)
+      if (entry[2] !== ref) continue
+      if (commit && commit !== entry[1]) throw new Error(`conflicting remote tips for ${ref}`)
+      commit = entry[1]!
+    }
+    return commit
   }
 
-  async function api<T>(t: Awaited<ReturnType<typeof target>>, method: string, path: string, body?: unknown): Promise<T> {
+  async function request(t: Awaited<ReturnType<typeof target>>, method: string, path: string, body?: unknown): Promise<Response> {
     const response = await fetch(`${config.apiUrl}${path}`, {
       method,
       headers: {
@@ -296,6 +310,11 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       const text = (await response.text()).slice(0, 300)
       throw new GitHubError(`GitHub ${method} ${path}: HTTP ${response.status} ${text}`, response.status, text)
     }
+    return response
+  }
+
+  async function api<T>(t: Awaited<ReturnType<typeof target>>, method: string, path: string, body?: unknown): Promise<T> {
+    const response = await request(t, method, path, body)
     const answer = (await response.json()) as T
     // GitHub answers a refused GraphQL call HTTP 200 with `errors`: the call failed.
     if (path === '/graphql') {
@@ -308,35 +327,56 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
     return answer
   }
 
-  /** The branch's open pull requests. */
-  const pullsOf = async (t: Awaited<ReturnType<typeof target>>): Promise<Pull[]> =>
-    t.forge === 'none' ? [] : api<Pull[]>(t, 'GET', `/repos/${t.slug}/pulls?head=${encodeURIComponent(`${t.slug.split('/')[0]}:${t.branch}`)}&state=open`)
+  /** Read one page only. A match is evidence, but an unseen page could contain the target or a conflicting base. */
+  async function pullsOf(t: Awaited<ReturnType<typeof target>>): Promise<{ pulls: Pull[]; incomplete?: Error }> {
+    if (t.forge === 'none') return { pulls: [] }
+    const response = await request(t, 'GET', `/repos/${t.slug}/pulls?head=${encodeURIComponent(`${t.slug.split('/')[0]}:${t.branch}`)}&state=open`)
+    const pulls = (await response.json()) as Pull[]
+    const more = /;\s*rel\s*=\s*(?:"next"|next)\s*(?=[,;]|$)/i.test(response.headers.get('link') ?? '')
+    return { pulls, incomplete: more ? new Error('GitHub pull request list is incomplete') : undefined }
+  }
 
   /** The open pull request for the branch that targets the configured base. */
-  const openPull = async (t: Awaited<ReturnType<typeof target>>): Promise<Pull | undefined> => (await pullsOf(t)).find((p) => p.base?.ref === t.base)
+  async function openPull(t: Awaited<ReturnType<typeof target>>): Promise<Pull | undefined> {
+    const { pulls, incomplete } = await pullsOf(t)
+    const match = pulls.find((p) => p.base?.ref === t.base)
+    if (match) return match
+    if (incomplete) throw incomplete
+    // Only a known different base rules out an open pull. An absent outcome can trigger another apply.
+    const unreadable = pulls.find((p) => typeof p.base?.ref !== 'string' || !p.base.ref.trim())
+    if (unreadable) throw new Error(`GitHub did not return the base of pull request #${unreadable.number}`)
+    return undefined
+  }
 
   /** The base's tip on the remote, fetched so it can be merged with; '' when the base does not exist. */
   async function baseTip(t: Awaited<ReturnType<typeof target>>): Promise<string> {
-    const tip = (await git(t.tree.repository, ['ls-remote', t.url, localRef(t.base)], t.env)).trim().split(/\s+/)[0] ?? ''
+    const tip = await remoteCommit(t, t.base)
     if (tip) await git(t.tree.repository, ['fetch', '--quiet', t.url, localRef(t.base)], t.env)
     return tip
   }
 
   /**
    * After a merge has been observed: delete the Work's own `system/<work>` branch on the remote, over git like the push and the merge.
-   * Best effort, never the effect's outcome: the result goes into the observed detail. Safe to repeat (replay, reconcile, retry) although
-   * an unknown side effect is never retried blindly: it names one exact ref, and a ref already gone is success.
+   * Delete only the change itself or a pinned merge of it that the observed base already holds.
+   * The lease protects a newer push between this read and deletion. Failure never changes the merge outcome.
    */
-  async function deleteBranch(t: Awaited<ReturnType<typeof target>>): Promise<Record<string, string>> {
+  async function deleteBranch(t: Awaited<ReturnType<typeof target>>, merged: string): Promise<Record<string, string>> {
     const ref = localRef(t.branch)
-    const gone = async () => !(await remoteCommit(t))
     try {
-      if (!t.branch.startsWith('system/') || t.branch === `system/${t.base}`) throw new Error(`${t.branch} is not a System work branch`)
-      if (await gone()) return { branchDeleted: 'true' }
-      await git(t.tree.repository, ['push', '--quiet', t.url, '--delete', ref], t.env)
+      if (!t.branch.startsWith('system/') || t.branch === t.base || t.branch === `system/${t.base}`) throw new Error(`${t.branch} is not a System work branch`)
+      const current = await remoteCommit(t)
+      if (!current) return { branchDeleted: 'true' }
+      if (
+        current !== t.tree.commit &&
+        ((await resolve(t.tree.repository, `refs/system/artifacts/${current}`)) !== current ||
+          !(await holds(t, t.tree.commit, current)) ||
+          !(await holds(t, current, merged)))
+      )
+        throw new Error(`${t.branch} holds ${current}, not the merged change or a pinned merge of it on ${t.base}`)
+      await git(t.tree.repository, ['push', '--quiet', t.url, '--delete', ref, `--force-with-lease=${ref}:${current}`], t.env)
       return { branchDeleted: 'true' }
     } catch (error) {
-      if (await gone().catch(() => false)) return { branchDeleted: 'true' }
+      if ((await remoteCommit(t).catch(() => undefined)) === '') return { branchDeleted: 'true' }
       return { branchDeleted: 'false', branchDeleteReason: (error as Error).message.replace(/\s+/g, ' ').slice(0, 300) }
     }
   }
@@ -360,7 +400,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
     commit: string,
     pull: Pull | undefined,
     ready: boolean,
-  ): Promise<{ pull: Pull | undefined; draft: boolean }> {
+  ): Promise<Pull | undefined> {
     const current = await remoteCommit(t)
     if (current !== commit) {
       if (current) {
@@ -369,7 +409,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       }
       await git(t.tree.repository, ['push', '--quiet', t.url, `${commit}:${localRef(t.branch)}`, `--force-with-lease=${localRef(t.branch)}:${current}`], t.env)
     }
-    if (t.forge === 'none') return { pull: undefined, draft: false }
+    if (t.forge === 'none') return undefined
     const merge = intent.params.merge === true
     pull ??= await api<Pull>(t, 'POST', `/repos/${t.slug}/pulls`, {
       title: `System ${t.branch.slice('system/'.length, 'system/'.length + 8)}: ${t.tree.commit.slice(0, 12)}`,
@@ -388,20 +428,24 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
           : 'System does not merge this pull request; review and merge by hand.',
       ].join('\n'),
     })
+    requireDraftStatus(pull)
     if (ready && pull.draft) {
-      await api(t, 'POST', '/graphql', {
+      const reply = await api<{ data?: { markPullRequestReadyForReview?: { pullRequest?: { isDraft?: boolean } } } }>(t, 'POST', '/graphql', {
         query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
         variables: { id: pull.node_id },
       })
-      return { pull, draft: false }
+      if (reply?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false)
+        throw new Error(`GitHub did not confirm pull request #${pull.number} is ready`)
+      // A lost lease reuses this pull on the next merge round.
+      pull = { ...pull, draft: false }
     }
-    return { pull, draft: pull.draft }
+    return pull
   }
 
   /** The merge queue for one change: see the module comment. */
   async function mergeIn(t: Awaited<ReturnType<typeof target>>, intent: EffectIntent, open: Pull | undefined): Promise<EffectOutcome> {
     const change = t.tree.commit
-    const failed = (reason: string): EffectOutcome => ({ state: 'failed', reason, detail: { repository: t.slug, branch: t.branch, commit: change } })
+    const failed = (reason: string): EffectOutcome => ({ state: 'failed', reason, detail: detail(t) })
     /** A refusal a new change on the newer base can fix: `detail.base` is the Artifact of the tip, handed to the Worker as its starting point (sc-7). */
     const rejected = async (kind: 'conflict' | 'merge-check', tip: string, reason: string, failure?: FailureFields): Promise<EffectOutcome> => {
       const tree = await resolve(t.tree.repository, tip, 'tree')
@@ -422,7 +466,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         ...(kind === 'conflict' ? { cause: 'conflict' as const } : {}),
         ...(failure ? { failure } : {}),
         reason,
-        detail: { repository: t.slug, branch: t.branch, commit: change, baseCommit: tip, base },
+        detail: { ...detail(t), baseCommit: tip, base },
       }
     }
     /** The commit of the approved merge Artifact, if it was made on `tip`. */
@@ -431,29 +475,27 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       return content?.parent === tip ? content.commit : undefined
     }
     /**
-     * The files the change touches (against the tip) that the `gates:` of `gatesAt` select. When that file cannot be read for its
-     * gates (refused by the format's parser, or git failing to read it), every file of the change is gated: a merge is held, never let through (fail closed).
+     * The files the change touches (against the tip) that the `gates:` of the pinned config version select. When that version cannot be read for its
+     * gates (or the Work's criteria are a `checks@1`, pinned from a file), every file of the change is gated: a merge is held, never let through (fail closed).
      */
-    const gatedPaths = async (t2: typeof t, tip: string, commit: string, gatesAt = tip): Promise<{ files: string[]; unreadable: boolean }> => {
-      // ADR-0052 decision 4: the gates of the config version the checks were pinned from; a Work pinned from a file (checks@1) reads the base's file.
-      // No file at all is no gates (admission refuses a repository without one); a file the format refuses, or a git failure, is unreadable.
+    const gatedPaths = async (t2: typeof t, tip: string, commit: string): Promise<{ files: string[]; unreadable: boolean }> => {
+      // ADR-0052 decision 4: the gates of the config version the checks were pinned from; a Work with no criteria has none.
       const pinned = pinnedGates(
         artifacts,
         (intent.required ?? []).map((r) => r.criteria),
       )
-      const file = pinned === undefined ? await readAt(t2.tree.repository, gatesAt, CHECKS_FILE).catch(() => '') : undefined
-      const gates = pinned === undefined ? (file === undefined ? [] : gatesOf(file)) : pinned === 'unreadable' ? undefined : pinned
+      const gates = pinned === 'unreadable' ? undefined : (pinned ?? [])
       if (gates !== undefined && !gates.length) return { files: [], unreadable: false }
       const changed = (await git(t2.tree.repository, ['diff', '--name-only', '-z', `${tip}...${commit}`])).split('\0').filter(Boolean)
       return gates === undefined ? { files: changed, unreadable: true } : { files: gatedFiles(changed, gates), unreadable: false }
     }
-    /** Item gate-3: the gate paths of `change` that an Approval already covers. It is of the change's own commit (the merge's second parent, or the commit itself), under the gate list at the base tip it was given on. */
+    /** Item gate-3: the gate paths of `change` that an Approval already covers. It is of the change's own commit (the merge's second parent, or the commit itself), under the gates of the pinned config. */
     const approvedGated = async (subject: string | undefined, tip: string, change: string): Promise<string[]> => {
       const content = subject ? artifacts.content<GitTreeContent>(subject, GIT_TREE_KIND.kind) : undefined
       if (!content?.parent) return []
       const commits = (await git(t.tree.repository, ['rev-list', '--parents', '-n', '1', content.commit]).catch(() => '')).trim().split(' ')
       if ((commits[2] ?? commits[0]) !== change) return []
-      return gatedPaths(t, tip, change, content.parent).then(
+      return gatedPaths(t, tip, change).then(
         (g) => g.files,
         () => [],
       )
@@ -488,12 +530,11 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         return {
           state: 'applied',
           reason: `${t.base} already holds ${change}`,
-          detail: { repository: t.slug, branch: t.branch, commit: change, merged: 'true', mergeCommit: tip, ...(await deleteBranch(t)) },
+          detail: { ...detail(t, undefined, tip), ...(await deleteBranch(t, tip)) },
         }
       let commit = change
-      let checkedOn: string | undefined
+      let mergeCheck: 'reused' | 'rerun' | undefined
       let approvedMerge = false
-      let pushedChecked = false
       let verdicts: string[] = []
       let mergeSubject: string | undefined
       let skippedChecks: string[] | undefined
@@ -513,7 +554,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
           approvedMerge = true
         } else if (pushChecked) {
           commit = pushChecked
-          pushedChecked = true
+          mergeCheck = 'reused'
         } else {
           const merged = await mergeTree(t.tree.repository, tip, change)
           if ('conflicts' in merged) return rejected('conflict', tip, `merge conflict with ${t.base} at ${tip.slice(0, 12)}: ${merged.conflicts.join(', ')}`)
@@ -542,7 +583,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
               const refused = await rejected('merge-check', tip, why, checked.failure)
               return { ...refused, detail: { ...refused.detail, ...named(verdicts) } }
             }
-            checkedOn = tip
+            mergeCheck = 'rerun'
           }
         }
       } else if (approved === change) approvedMerge = true
@@ -565,30 +606,24 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
           })
         ).id
         const why = gates.unreadable
-          ? `cannot read the gates of ${CHECKS_FILE} at ${tip.slice(0, 12)}, so every file of the change is held: ${gated.join(', ')}; \`system approve ${intent.workId}\` approves commit ${commit}`
-          : `the change touches gate paths ${gated.join(', ')} (gates of ${
-              pinnedGates(
-                artifacts,
-                (intent.required ?? []).map((r) => r.criteria),
-              ) === undefined
-                ? `${CHECKS_FILE} at ${tip.slice(0, 12)}`
-                : 'the pinned config'
-            }); \`system approve ${intent.workId}\` approves commit ${commit}`
-        return { ...failed(why), held: mergeSubject, detail: { ...failed(why).detail, mergeCommit: commit, gated: gated.join(',') } }
+          ? `cannot read the gates of the pinned config, so every file of the change is held: ${gated.join(', ')}; \`system approve ${intent.workId}\` approves commit ${commit}`
+          : `the change touches gate paths ${gated.join(', ')} (gates of the pinned config); \`system approve ${intent.workId}\` approves commit ${commit}`
+        return { ...failed(why), held: mergeSubject, detail: { ...failed(why).detail, mergeCommit: commit, gated: gated.join(','), ...named(verdicts) } }
       }
-      const { pull } = await publishBranch(t, intent, commit, open, true)
+      const pull = await publishBranch(t, intent, commit, open, true)
       open = pull
       try {
         await git(t.tree.repository, ['push', '--quiet', t.url, `${commit}:${localRef(t.base)}`, `--force-with-lease=${localRef(t.base)}:${tip}`], t.env)
       } catch (error) {
-        // The lease failed only if the base moved: merge again with the new tip.
-        if ((await git(t.tree.repository, ['ls-remote', t.url, localRef(t.base)], t.env)).startsWith(tip)) throw error
-        continue
+        // A lost reply can hide a successful push. Keep this round's evidence only for its exact commit.
+        const observed = await remoteCommit(t, t.base)
+        if (observed === tip) throw error
+        if (observed !== commit) continue
       }
       return {
         state: 'applied',
-        reason: `merged ${change} into ${t.base} as ${commit}${checkedOn ? `, checked on its merge with ${checkedOn.slice(0, 12)}` : ''}${skippedChecks ? `, re-check skipped: disjoint (${skippedChecks.join(', ')})` : ''}${approvedMerge ? ', approved by the operator' : ''}${pushedChecked ? `, pushed the checked merge with ${tip.slice(0, 12)}` : ''}`,
-        detail: { ...detail(t, pull, false, commit), ...(await deleteBranch(t)), ...(checkedOn ? { checkedOn } : {}), ...named(verdicts) },
+        reason: `merged ${change} into ${t.base} as ${commit}${mergeCheck === 'rerun' ? `, checked on its merge with ${tip.slice(0, 12)}` : ''}${skippedChecks ? `, re-check skipped: disjoint (${skippedChecks.join(', ')})` : ''}${approvedMerge ? ', approved by the operator' : ''}${mergeCheck === 'reused' ? `, pushed the checked merge with ${tip.slice(0, 12)}` : ''}`,
+        detail: { ...detail(t, pull, commit), ...(await deleteBranch(t, commit)), ...(mergeCheck ? { checkedOn: tip } : {}), ...named(verdicts) },
       }
     }
     // A push of the last round may have landed although git reported an error: read the base once more (a failed read propagates) before concluding it kept moving.
@@ -597,18 +632,30 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       return {
         state: 'applied',
         reason: `${t.base} already holds ${change}`,
-        detail: { repository: t.slug, branch: t.branch, commit: change, merged: 'true', mergeCommit: last, ...(await deleteBranch(t)) },
+        detail: { ...detail(t, undefined, last), ...(await deleteBranch(t, last)) },
       }
     return failed(`${t.base} kept moving during ${rounds} merges; run the step again`)
   }
 
-  const detail = (t: Awaited<ReturnType<typeof target>>, pull: Pull | undefined, draft: boolean, merge?: string): Record<string, string> => ({
+  const detail = (t: Awaited<ReturnType<typeof target>>, pull?: Pull, merge?: string): Record<string, string> => ({
     repository: t.slug,
     branch: t.branch,
     commit: t.tree.commit,
-    ...(pull ? { pullRequest: String(pull.number), url: pull.html_url, draft: String(draft) } : { forge: 'none' }),
+    // A recovered GitHub merge needs no pull lookup; only git-only remotes report no forge.
+    ...(t.forge === 'none' ? { forge: 'none' } : {}),
+    ...(pull ? { pullRequest: String(pull.number), url: pull.html_url, draft: String(pull.draft) } : {}),
     ...(merge ? { merged: 'true', mergeCommit: merge } : {}),
   })
+
+  // Apply may have reused both the branch and the pull. Record the same observed state as recovery, not unverified actions.
+  const published = (t: Awaited<ReturnType<typeof target>>, pull?: Pull) => {
+    const status = pull ? `pull request #${pull.number} is open (${pull.draft ? 'draft' : 'ready for review'})` : 'the remote has no forge, so no pull request'
+    return {
+      state: 'applied' as const,
+      reason: `branch ${t.branch} holds ${t.tree.commit}; ${status}`,
+      detail: detail(t, pull),
+    }
+  }
 
   return {
     ref: 'github',
@@ -638,31 +685,23 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
           state: 'failed',
           rejected: 'build-output',
           reason: `the change adds build or cache output, which is never published; remove ${output.join(', ')} from it (and keep it out of the commit)`,
-          detail: { repository: t.slug, branch: t.branch, commit: t.tree.commit },
+          detail: detail(t),
         }
       }
       // ADR-0008 decision 2: a pull request for the branch aimed elsewhere is never merged or retargeted.
-      const open = await pullsOf(t)
-      let pull = open.find((p) => p.base?.ref === t.base)
+      const { pulls: open, incomplete } = await pullsOf(t)
+      const pull = open.find((p) => p.base?.ref === t.base)
       const elsewhere = open.find((p) => p.base?.ref !== t.base)
-      if (!pull && elsewhere) {
+      if (elsewhere) {
         return {
           state: 'failed',
           reason: `pull request #${elsewhere.number} for ${t.branch} targets ${elsewhere.base?.ref ?? 'an unknown base'}, not ${t.base}; resolve it by hand`,
-          detail: detail(t, elsewhere, elsewhere.draft),
+          detail: detail(t, elsewhere),
         }
       }
+      if (incomplete) throw incomplete
       if (merge) return inQueue(`${t.url}#${t.base}`, () => mergeIn(t, intent, pull))
-      const published = await publishBranch(t, intent, t.tree.commit, pull, intent.params.ready === true)
-      const draft = published.draft
-      pull = published.pull
-      return {
-        state: 'applied',
-        reason: pull
-          ? `pushed ${t.tree.commit} to ${t.branch} and ${draft ? 'opened a draft' : 'marked ready'} pull request #${pull.number}`
-          : `pushed ${t.tree.commit} to ${t.branch}; the remote has no forge, so no pull request`,
-        detail: detail(t, pull, draft),
-      }
+      return published(t, await publishBranch(t, intent, t.tree.commit, pull, intent.params.ready === true))
     },
     async reconcile(intent): Promise<Reconciled> {
       const merge = intent.params.merge === true
@@ -676,7 +715,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
             return {
               state: 'applied',
               reason: `${t.base} holds ${t.tree.commit}`,
-              detail: { repository: t.slug, branch: t.branch, commit: t.tree.commit, merged: 'true', mergeCommit: tip, ...(await deleteBranch(t)) },
+              detail: { ...detail(t, undefined, tip), ...(await deleteBranch(t, tip)) },
             }
           return { state: 'absent', reason: `${t.base} does not hold ${t.tree.commit}` }
         }
@@ -685,16 +724,17 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         return { state: 'unknown', reason: `cannot read the remote: ${(error as Error).message}` }
       }
       if (current !== t.tree.commit) return { state: 'absent', reason: `branch ${t.branch} does not hold ${t.tree.commit}` }
-      if (t.forge === 'none') return { state: 'applied', reason: `branch ${t.branch} holds the commit`, detail: detail(t, undefined, false) }
+      if (t.forge === 'none') return published(t)
       let pull: Pull | undefined
       try {
         pull = await openPull(t)
+        if (pull) requireDraftStatus(pull)
       } catch (error) {
         return { state: 'unknown', reason: `cannot read pull requests: ${(error as Error).message}` }
       }
       if (!pull) return { state: 'absent', reason: `branch ${t.branch} holds the commit, but no open pull request` }
       if (intent.params.ready === true && pull.draft) return { state: 'absent', reason: `pull request #${pull.number} is still a draft` }
-      return { state: 'applied', reason: `branch ${t.branch} holds the commit; pull request #${pull.number} is open`, detail: detail(t, pull, pull.draft) }
+      return published(t, pull)
     },
   }
 }

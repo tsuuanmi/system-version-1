@@ -60,8 +60,20 @@ test('the printed table matches the registered MCP tools, with their annotations
   assert.deepEqual(tools.map((t) => t.name).sort(), schema.map((o) => o.name).sort())
   for (const tool of tools) {
     const op = schema.find((o) => o.name === tool.name)
-    assert.equal(tool.description, op.summary)
-    assert.deepEqual(tool.inputSchema, op.params)
+    if (tool.name === 'work.events') {
+      // `page` is presentation-only; the published Host shape is still an exact subset of the MCP input.
+      const { page, ...properties } = tool.inputSchema.properties as Record<string, { type: string; description?: string }>
+      assert.equal(page!.type, 'boolean')
+      assert.equal(tool.description, `${op.summary} ${page!.description}`)
+      assert.deepEqual({ ...tool.inputSchema, properties }, op.params)
+      const output = tool.outputSchema!.properties as Record<string, { type: string }>
+      assert.equal(output.hasMore!.type, 'boolean')
+      assert.equal(output.nextAfter!.type, 'integer')
+      assert.deepEqual(tool.outputSchema!.required, ['events', 'status'])
+    } else {
+      assert.equal(tool.description, op.summary)
+      assert.deepEqual(tool.inputSchema, op.params)
+    }
     assert.equal(tool.annotations.readOnlyHint, op.access === 'read')
     assert.equal(tool.annotations.destructiveHint, op.access === 'write' && op.destructive)
     assert.equal(tool.annotations.idempotentHint, op.access === 'read' || IDEMPOTENT_WRITES.includes(tool.name))

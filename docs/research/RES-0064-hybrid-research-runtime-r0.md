@@ -262,7 +262,7 @@ operational failure rather than disappearing from the comparison.
 
 ### Still open for the operator
 
-- R1 was approved and is pull request #1431 (Implemented and Tested); it awaits review, not merged.
+- R1 merged as [#1431](https://github.com/tsuuanmi/System/pull/1431) at `916982d6`. Use [ADR-0051](../decisions/ADR-0051-a-website-account-may-answer-without-driving-the-page.md) for the accepted experiment boundary; the merge is not a runtime parity or speed result.
 - Decision 1 and Claude Code: should C keep taking `research` steps (it is enabled and eligible today, and it is the
   CLI Runtime ADR-0044 d9's first condition counts), or should research be pinned to the web Sites? The operator's
   later note (2026-12-16) said Claude could be dropped once Gemini proves stable; that needs an ADR-0044 amendment

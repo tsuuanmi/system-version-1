@@ -38,7 +38,20 @@ Import it from `runtime-cli`, `runtime-web` or `verifiers`; [index.ts](src/index
 only its
 turn; the lifecycle prepares the workspace, applies the optional time and stall limits, maps a cancel, stores the
 redacted log and
-prompt as Artifacts and captures the declared outputs. When the Attempt has a base and its pnpm workspace was not linked, the `setup` hook (`AttemptSetupHook`) runs on the worktree after `prepare` and before the turn; `{ failed }` ends the Attempt before the Worker starts with `{ kind: 'toolchain', check, cause: 'setup' }`, and its time and stall clocks are the turn's.
+prompt as Artifacts and captures the declared outputs. Usage is unknown for an interrupted turn. A stall while
+storing outputs or logs after the turn fails the attempt but keeps the usage the Runtime already reported.
+Profile time and stall limits must convert to 1 through 2,147,483,647 ms; a value outside Node's timer range
+is rejected before the turn, not silently reduced to 1 ms.
+
+After `prepare`, the `setup` hook (`AttemptSetupHook`) runs on a
+worktree before the turn, under the same time and stall clocks. A failure stops the Worker before it starts with
+`{ kind: 'toolchain', check, cause: 'setup' }`. If setup fails or is interrupted before the turn, the lifecycle
+does not capture setup edits as partial Worker outputs for a retry.
+
+For a Work with `code.required-checks`, the hook resolves the admission criteria and returns the source Artifact ID
+for `SYSTEM_CHECKS` (`repo-config@1`, or `checks@1` for a file pin). A linked pnpm workspace skips setup commands,
+not this resolution. A missing hook or invalid source stops the Attempt; Task context cannot override the pin.
+Without required checks a linked workspace skips the hook and the Task can still supply its config as context.
 
 ### Workspace
 
@@ -48,13 +61,19 @@ once and closes it. A refused required slot fails the attempt as a missing one w
 and without `retryable` (provisional; the retry policy is unsettled); a refused optional slot is omitted; a missing or
 empty slot behaves as before. Other platforms are not verified.
 
+Captured files keep their original bytes. Invalid UTF-8 or a NUL byte gives `application/octet-stream`;
+otherwise the type is `application/json` for parseable JSON and `text/plain` for other text.
+
 `Workspace`, `prepare`, `capture`, `cleanup`, `mediaTypeOf` ([workspace.ts](src/workspace.ts)): the attempt
 directory
 (`home/`, read-only `in/`, `out/`, and `work/`, a detached worktree of the input commit), and the dependency cache
 ([dependencies.ts](src/dependencies.ts)): a sandboxed attempt's `node_modules`, linked from a cache keyed by the base's
-lockfile hash. `prepare` takes the attempt's abort signal and passes it to the install (the real `corepack` call and an
+lockfile hash. Concurrent installs stage in separate directories and publish one shared entry. A failed publish
+reuses the other install only if its completion marker exists; otherwise preparation fails before the Worker starts.
+`prepare` takes the attempt's abort signal and passes it to the install (the real `corepack` call and an
 `install` stand-in); any failure after the directories are made (an input too large or not stored, an absent commit, the install, a carried change) removes the worktree registration (when added),
-lock and the attempt directory, then rethrows, and an aborted install leaves no temporary or completed cache entry. The
+lock and the attempt directory, then rethrows, and an aborted install leaves no temporary or completed cache entry,
+even if the installer resolves normally after cancellation. The
 signal ends the direct `corepack` child only: its descendants are not signalled. The workspace knows nothing of a Work's steps: the prompt text and the layout of a reopened step's inputs
 (the failure files, the carry-over of a previous change, given to `runAttempt` as `Reopen`) are runtime-cli's
 ([prompt.ts](../runtime-cli/src/prompt.ts), [reopen.ts](../runtime-cli/src/reopen.ts)).

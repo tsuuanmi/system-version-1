@@ -80,6 +80,41 @@ test('producer occurrences stay distinct for equal content', async () => {
   assert.notEqual(read.occurrences[0]!.at, read.occurrences[1]!.at)
 })
 
+test('invalid provenance cannot make an existing Artifact unreadable on reopen', async () => {
+  const { artifacts, records } = store()
+  const first = await artifacts.put(note('same'))
+  const invalid = { producer: { type: worker.type, ref: '' } }
+  await refusedWith('invalid-content', () => artifacts.put(note('same', invalid)))
+  await refusedWith('invalid-content', () => artifacts.put(note('new', invalid)))
+  assert.equal(records.rows.size, 1)
+  assert.equal(recordSchema.parse(records.rows.get(first.id)).occurrences.length, 1)
+})
+
+test('deduplication refuses mismatched content; byte counts must also agree on read', async () => {
+  const { artifacts, records } = store()
+  const first = await artifacts.put(note('original'))
+  const row = records.rows.get(first.id)!
+  await records.put(first.id, { ...row, envelope: { ...row.envelope, content: { text: 'different' } } })
+
+  await refusedWith('invalid-content', () => artifacts.put(note('original', { workId: 'work:2' })))
+  assert.equal(records.rows.get(first.id)?.occurrences.length, 1)
+
+  const file = {
+    kind: 'file',
+    schemaVersion: 1,
+    data: new Uint8Array([7]),
+    mediaType: 'application/octet-stream',
+    classification: 'public',
+    producer: worker,
+  } as const
+  const stored = await artifacts.putBytes(file)
+  const bytesRow = records.rows.get(stored.id)!
+  await records.put(stored.id, { ...bytesRow, envelope: { ...stored, blob: { ...stored.blob!, bytes: 0 } } })
+  await refusedWith('invalid-content', () => artifacts.readBytes(stored.id))
+  await refusedWith('invalid-content', () => artifacts.putBytes(file))
+  assert.equal(records.rows.get(stored.id)?.occurrences.length, 1)
+})
+
 test('inputs are a sorted set: order and duplicates never change the ID', async () => {
   const { artifacts } = store()
   const a = (await artifacts.put(note('a'))).id
@@ -98,37 +133,71 @@ test('invalid content, unknown kinds and the wrong body form are refused, storin
   await refusedWith('unknown-kind', () => artifacts.put(note('x', { schemaVersion: 7 })))
   await refusedWith('invalid-content', () => artifacts.put({ ...note('x'), kind: 'file', content: 'bytes' }))
   await refusedWith('invalid-content', () => artifacts.putBytes({ ...note('x'), data: new Uint8Array([1]), mediaType: 'text/plain' }))
+  const file = { kind: 'file', schemaVersion: 1, data: new Uint8Array([7]), mediaType: 'text/plain', classification: 'public', producer: worker } as const
+  await refusedWith('invalid-content', () => artifacts.putBytes({ ...file, producer: { ...worker, ref: '' } }))
+  await refusedWith('invalid-content', () => artifacts.putBytes({ ...file, mediaType: '' }))
   await refusedWith('too-large', () => artifacts.put(note('x'.repeat(300 * 1024))))
   assert.equal(records.rows.size, 0)
   assert.equal(blobs.objects.size, 0)
 })
 
-test('an unknown input or superseded ID is refused, with no orphan blob', async () => {
+test('an unknown or mismatched input or superseded ID is refused, with no orphan blob', async () => {
   const { artifacts, records, blobs } = store()
+  const source = await artifacts.put(note('original'))
+  const row = records.rows.get(source.id)!
+  await records.put(source.id, { ...row, envelope: { ...source, content: { text: 'different' } } })
   const ghost = `sha256:${'a'.repeat(64)}`
-  await refusedWith('unknown-input', () => artifacts.put(note('x', { inputs: [ghost] })))
-  await refusedWith('unknown-input', () => artifacts.put(note('x', { supersedes: [ghost] })))
   await refusedWith('unknown-input', () => artifacts.put(note('x', { inputs: ['not-an-id'] })))
-  await refusedWith('unknown-input', () =>
-    artifacts.putBytes({
-      kind: 'file',
-      schemaVersion: 1,
-      data: new Uint8Array([1]),
-      mediaType: 'text/plain',
-      inputs: [ghost],
-      classification: 'public',
-      producer: worker,
-    }),
-  )
-  assert.equal(records.rows.size, 0)
+  for (const [ref, code] of [
+    [ghost, 'unknown-input'],
+    [source.id, 'invalid-content'],
+  ] as const) {
+    await refusedWith(code, () => artifacts.put(note('x', { inputs: [ref] })))
+    await refusedWith(code, () => artifacts.put(note('x', { supersedes: [ref] })))
+    await refusedWith(code, () =>
+      artifacts.putBytes({
+        kind: 'file',
+        schemaVersion: 1,
+        data: new Uint8Array([1]),
+        mediaType: 'text/plain',
+        inputs: [ref],
+        classification: 'public',
+        producer: worker,
+      }),
+    )
+  }
+  assert.equal(records.rows.size, 1)
   assert.equal(blobs.objects.size, 0)
 })
 
-test('a derived Artifact is at least as strict as its strictest input', async () => {
-  const { artifacts } = store()
-  const secret = await artifacts.put(note('secret', { classification: 'local-private' }))
-  const derived = await artifacts.put(note('summary', { inputs: [secret.id], classification: 'public' }))
-  assert.equal(derived.classification, 'local-private')
+test('verification reports a missing input or superseded Artifact, not a stored but unreadable one', async () => {
+  const { artifacts, records } = store()
+  const source = await artifacts.put(note('source'))
+  const derived = await artifacts.put(note('derived', { inputs: [source.id] }))
+  const revision = await artifacts.put(note('revision', { supersedes: [source.id] }))
+  const unreadable = readStored(recordSchema).parse({ envelope: source }) as ArtifactRecord
+  records.rows.set(source.id, unreadable)
+  assert.deepEqual(await artifacts.verify(derived.id), { bytes: 0, blob: false })
+
+  records.rows.delete(source.id)
+  for (const { id } of [derived, revision]) {
+    assert.deepEqual(await artifacts.verify(id), { problem: `referenced Artifact ${source.id} is not stored` })
+  }
+})
+
+test('a derived Artifact inherits the strictest classification and verification detects a stale label', async () => {
+  const { artifacts, records } = store()
+  const source = await artifacts.put(note('source', { classification: 'local-private' }))
+  for (const refs of [{ inputs: [source.id] }, { supersedes: [source.id] }]) {
+    const derived = await artifacts.put(note('summary', refs))
+    assert.equal(derived.classification, 'local-private')
+    assert.deepEqual(await artifacts.verify(derived.id), { bytes: 0, blob: false })
+
+    // A restored classification can disagree with the source without changing the content ID.
+    const row = records.rows.get(derived.id)!
+    await records.put(derived.id, { ...row, envelope: { ...derived, classification: 'operator-shared' } })
+    assert.deepEqual(await artifacts.verify(derived.id), { problem: `classification is less strict than referenced Artifact ${source.id}` })
+  }
 })
 
 test('deduplication never relabels: a stricter request is refused, a laxer one keeps the stored label', async () => {
@@ -140,14 +209,22 @@ test('deduplication never relabels: a stricter request is refused, a laxer one k
   assert.equal(laxer.id, shared.id)
 })
 
-test('stored Artifacts are immutable through what readers get back', async () => {
+test('stored Artifacts are immutable through write inputs and what readers get back', async () => {
   const { artifacts } = store()
-  const stored = await artifacts.put(note('keep'))
+  const subject = { type: 'git-tree', ref: 'original' }
+  const producer = { type: worker.type, ref: 'claude-code' }
+  const pending = artifacts.put(note('keep', { subject, producer }))
+  subject.ref = 'later'
+  producer.ref = 'another'
+  const stored = await pending
+  assert.equal(artifactId(stored), stored.id)
+  assert.equal(stored.subject?.ref, 'original')
   stored.inputs.push('tampered')
   ;(stored.content as { text: string }).text = 'changed'
   const read = artifacts.get(stored.id)
   assert.equal(read.state, 'stored')
   if (read.state !== 'stored') return
+  assert.deepEqual(read.occurrences[0]!.producer, worker)
   assert.deepEqual(read.envelope.content, { text: 'keep' })
   assert.deepEqual(read.envelope.inputs, [])
   ;(read.envelope.content as { text: string }).text = 'changed again'
@@ -169,14 +246,42 @@ test('bytes are stored before their record; a crash between them is repaired by 
   await assert.rejects(() => artifacts.putBytes(file), /simulated crash/)
   assert.equal(records.rows.size, 0, 'no record without committed bytes')
   assert.equal(blobs.objects.size, 1, 'the orphan blob is content-addressed and harmless')
-  const stored = await artifacts.putBytes(file)
+  const retry = { ...file, mediaType: 'text/x-diff' }
+  const pending = artifacts.putBytes(retry)
+  retry.mediaType = 'text/plain'
+  const stored = await pending
+  assert.equal(stored.blob?.mediaType, file.mediaType)
   assert.equal(blobs.objects.size, 1, 'the retry reuses the same bytes object')
   assert.deepEqual(Buffer.from(await artifacts.readBytes(stored.id)).toString(), 'patch')
   assert.equal(stored.blob?.bytes, 5)
 })
 
+test('a wrong saved byte count cannot strand an unreadable record or prevent a correct retry', async () => {
+  const { artifacts, records, blobs } = store()
+  const file = { kind: 'file', schemaVersion: 1, data: new Uint8Array([7]), mediaType: 'text/plain', classification: 'public', producer: worker } as const
+  const save = blobs.save
+  blobs.save = async (data) => ({ ...(await save(data)), bytes: 0 })
+  await refusedWith('invalid-content', () => artifacts.putBytes(file))
+  assert.equal(records.rows.size, 0)
+  blobs.save = save
+  const stored = await artifacts.putBytes(file)
+  assert.deepEqual(await artifacts.readBytes(stored.id), file.data)
+  assert.equal(blobs.objects.size, 1)
+})
+
+test('a restored record pointing to another valid attachment cannot return those bytes for the requested ID', async () => {
+  const { artifacts, records } = store()
+  const file = { kind: 'file', schemaVersion: 1, mediaType: 'application/octet-stream', classification: 'public', producer: worker } as const
+  const first = await artifacts.putBytes({ ...file, data: new Uint8Array([7]) })
+  const second = await artifacts.putBytes({ ...file, data: new Uint8Array([8]) })
+  const row = records.rows.get(first.id)!
+  await records.put(first.id, { ...row, envelope: { ...row.envelope, blob: second.blob } })
+  await refusedWith('invalid-content', () => artifacts.readBytes(first.id))
+  assert.deepEqual(await artifacts.readBytes(second.id), new Uint8Array([8]))
+})
+
 test('a record whose bytes are gone reads as unavailable, never as content', async () => {
-  const { artifacts, blobs } = store()
+  const { artifacts, blobs, records } = store()
   const stored = await artifacts.putBytes({
     kind: 'file',
     schemaVersion: 1,
@@ -188,6 +293,34 @@ test('a record whose bytes are gone reads as unavailable, never as content', asy
   blobs.objects.clear()
   assert.equal(artifacts.get(stored.id).state, 'stored')
   await refusedWith('unavailable', () => artifacts.readBytes(stored.id))
+
+  // A DSH provider without a host path can report the missing object only while streaming.
+  const { AttachmentError } = await import('@deepseek-ai/dsh-attachment')
+  const { apply } = await import('../src/index.ts')
+  let failure = new AttachmentError('missing', 'ATTACHMENT_NOT_FOUND')
+  const attachments = {
+    fileHostPath: () => undefined,
+    async *readFileStream() {
+      throw failure
+    },
+  }
+  let mounted!: Artifacts
+  const ctx = {
+    fiber: { uid: 1 },
+    get: (name: string) => (name === 'storageDomain' ? { open: async () => ({ table: () => records }) } : attachments),
+    effect: () => {},
+    provide: (_name: string, service: Artifacts) => {
+      mounted = service
+    },
+    logger: () => ({}),
+  }
+  await apply(ctx as never, {})
+  await refusedWith('unavailable', () => mounted.readBytes(stored.id))
+  failure = new AttachmentError('corrupt', 'ATTACHMENT_CORRUPT')
+  await assert.rejects(
+    () => mounted.readBytes(stored.id),
+    (error: unknown) => error === failure,
+  )
 })
 
 test('concurrent puts of equal new content write one record with both occurrences', async () => {
@@ -212,6 +345,7 @@ test('registerKind returns a disposer that removes the kind so it can be registe
   dispose!()
   const disposeAgain = artifacts.registerKind(spec) as unknown as (() => void) | undefined
   assert.equal(typeof disposeAgain, 'function')
+  dispose!() // A stale disposer must not remove a later registration of the same spec.
   await artifacts.put({ kind: 'ephemeral', schemaVersion: 1, content: { n: 1 }, classification: 'public', producer: worker })
   disposeAgain!()
   await refusedWith('unknown-kind', () => artifacts.put({ kind: 'ephemeral', schemaVersion: 1, content: { n: 2 }, classification: 'public', producer: worker }))
@@ -265,6 +399,7 @@ test('disposing the artifacts row with a rejecting domain close raises no unhand
   const disposers: Array<() => void> = []
   const domain = { table: () => memoryRecordTable(), close: () => Promise.reject(new Error('disk full')) }
   const ctx = {
+    fiber: { uid: 1 },
     get: (name: string) => (name === 'storageDomain' ? { open: async () => domain } : {}),
     effect: (setup: () => () => void) => void disposers.push(setup()),
     provide: () => {},
@@ -285,4 +420,49 @@ test('disposing the artifacts row with a rejecting domain close raises no unhand
   assert.equal(warnings.length, 1)
   assert.match(warnings[0]!, /system_artifacts/)
   assert.match(warnings[0]!, /disk full/)
+})
+
+test('unload releases the artifacts domain before remount, even when disposed during open', async () => {
+  const { Context } = await import('@deepseek-ai/cordis')
+  const { DomainFacility } = await import('@deepseek-ai/dsh-storage-domain')
+  const row = await import('../src/index.ts')
+  const root = new Context()
+  const opening = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  let closed = 0
+  const kv = {
+    async open() {
+      opening.resolve()
+      await gate.promise
+      return {
+        loadAll: async () => ({ tables: {}, global: null }),
+        async close() {
+          // Complete on the next turn so a fire-and-forget disposer cannot pass.
+          await new Promise((resolve) => setImmediate(resolve))
+          closed++
+        },
+      }
+    },
+  }
+  const domains = new DomainFacility({ storage: { backend: { get: () => ({ kv }) } } } as never, { backend: 'memory' })
+  root.provide('storageDomain', domains)
+  root.provide('attachments', {} as never)
+  try {
+    const starting = root.plugin(row, {})
+    await opening.promise
+    const stopping = starting.dispose()
+    gate.resolve()
+    await stopping
+    assert.equal(closed, 1)
+    assert.equal(domains.get('system_artifacts'), undefined)
+
+    const active = await root.plugin(row, {})
+    assert.ok(root.get('artifacts'))
+    await active.dispose()
+    assert.equal(closed, 2)
+    assert.equal(domains.get('system_artifacts'), undefined)
+  } finally {
+    gate.resolve()
+    await root.fiber.dispose()
+  }
 })

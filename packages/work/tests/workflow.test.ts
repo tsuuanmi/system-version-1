@@ -137,27 +137,27 @@ test('plan.yaml compiles to a read-only Worker step writing items, verified by p
 test("the bundled Workflows directory holds exactly the canonical Workflow files, and no subdirectory but the reader's own and the prompts", () => {
   const dir = join(repo, 'packages', 'workflows')
   const entries = readdirSync(dir, { withFileTypes: true })
-  assert.deepEqual(
-    entries
-      .filter((e) => e.name.endsWith('.yaml'))
-      .map((e) => e.name)
-      .sort(),
-    [
-      'brainstorm.yaml',
-      'canary.yaml',
-      'develop.yaml',
-      'integrate.yaml',
-      'investigate.yaml',
-      'maintain.yaml',
-      'merge.yaml',
-      'plan.yaml',
-      'research-lanes.yaml',
-      'research.yaml',
-      'review.yaml',
-      'synthesise.yaml',
-      'verify.yaml',
-    ],
-  )
+  const files = entries
+    .filter((e) => e.name.endsWith('.yaml'))
+    .map((e) => e.name)
+    .sort()
+  // Callers select the file by bare name; admission pins the YAML's id.
+  for (const file of files) assert.equal(file, `${parseWorkflow(fixture(file)).id}.yaml`, file)
+  assert.deepEqual(files, [
+    'brainstorm.yaml',
+    'canary.yaml',
+    'develop.yaml',
+    'integrate.yaml',
+    'investigate.yaml',
+    'maintain.yaml',
+    'merge.yaml',
+    'plan.yaml',
+    'research-lanes.yaml',
+    'research.yaml',
+    'review.yaml',
+    'synthesise.yaml',
+    'verify.yaml',
+  ])
   assert.deepEqual(
     entries
       .filter((e) => e.isDirectory())
@@ -293,6 +293,8 @@ test('duplicate steps, unknown and self dependencies are refused', () => {
     problems(`${base}  - id: a\n    capabilities: [web.search]\n    outputs: [x]\n  - id: a\n    capabilities: [web.search]\n    outputs: [x]\n`),
     ['duplicate step a'],
   )
+  // Expansion turns the second a into a.checks; the original duplicate must still be refused.
+  assert.deepEqual(problems(`${base}  - id: a\n    capabilities: [web.search]\n    outputs: [x]\n  - id: a\n    uses: verify.yaml\n`), ['duplicate step a'])
   assert.deepEqual(problems(`${base}  - id: a\n    dependsOn: [ghost]\n    capabilities: [web.search]\n    outputs: [x]\n`), [
     'step a depends on unknown step ghost',
   ])
@@ -527,6 +529,12 @@ ${tail}`
   }
   assert.match(refusal(using('top', 'acc.yaml'), { 'acc.yaml': acc(', approval: operator') }), /step inner uses acc\.yaml.*accept.*approval/)
   assert.match(refusal(using('top', 'l1.yaml'), { 'l1.yaml': using('l1', 'acc.yaml'), 'acc.yaml': acc(', approval: operator') }), /acc\.yaml.*accept/)
+  // Joining must not hide an invalid second accept by dropping both.
+  const twice = `${acc()}  - id: another\n    dependsOn: [check]\n    accept: { requires: [check] }\n`
+  assert.equal(
+    refusal(using('top', 'acc.yaml'), { 'acc.yaml': twice }),
+    'step inner uses acc.yaml: a workflow has at most one accept step; found accept, another',
+  )
   // On its own the file keeps its accept step.
   assert.deepEqual(ids(acc(), {}), ['write', 'check', 'accept'])
 })
@@ -692,6 +700,15 @@ test('an optional output is read only by a step that runs only when it exists; `
     resolve(parseWorkflow(OPTIONAL), available).steps.map((s) => s.id),
     ['implement', 'only'],
   )
+  const worker = `${OPTIONAL}  - id: read
+    dependsOn: [implement]
+    capabilities: [repo.read]
+    inputs: { tests: $steps.implement.satisfied }
+    outputs: [report]
+`
+  assert.deepEqual(problems(worker), [
+    'step read input tests uses $steps.implement.satisfied: Worker steps cannot read optional outputs; use a required output instead',
+  ])
   assert.deepEqual(problems(OPTIONAL.replace('    when: $steps.implement.satisfied\n', '')), [
     'step only input tests uses $steps.implement.satisfied: an optional output is read only by a step with `when` naming it',
   ])
@@ -804,7 +821,7 @@ test('a uses step passes `with` values that the Sub-workflow reads as $with.<nam
   assert.deepEqual(publish.effect.params, { merge: true, note: 'x' })
 })
 
-test('an unknown $with name, an unused `with` key and a bad event are refused naming both', () => {
+test('unknown or unused parameters and invalid verify fields after substitution are refused naming both steps', () => {
   const run = (using: string, text = tail) => {
     try {
       resolve(parseWorkflow(withTail(using)), available, files({ 'tail.yaml': text }))
@@ -816,7 +833,18 @@ test('an unknown $with name, an unused `with` key and a bad event are refused na
   }
   assert.match(run('    with: { event: merge_group }\n'), /integrate uses tail\.yaml: \$with\.merge is not given by the using step/)
   assert.match(run('    with: { event: merge_group, merge: true, extra: 1 }\n'), /integrate passes with\.extra, which tail\.yaml does not read/)
-  assert.match(run('    with: { event: nope, merge: true }\n'), /integrate\.checks|event/)
+  for (const event of ['nope', 'false', 'true', '0', '1', '""']) {
+    assert.match(run(`    with: { event: ${event}, merge: true }\n`), /integrate uses tail\.yaml: step checks verify\.event/, event)
+  }
+  const parameterized = tail.replace('checks on $with.event', '$with.criteria')
+  for (const criteria of ['false', '0', '""']) {
+    assert.match(
+      run(`    with: { event: merge_group, merge: true, criteria: ${criteria} }\n`, parameterized),
+      /integrate uses tail\.yaml: step checks verify\.criteria/,
+      criteria,
+    )
+  }
+  assert.equal(run('    with: { event: merge_group, merge: true, criteria: "0" }\n', parameterized), '')
   assert.match(run('    with: { event: merge_group, merge: true }\n', tail.replace('$with.merge', '$with.other')), /\$with\.other/)
 })
 
@@ -852,7 +880,8 @@ test('research-lanes.yaml compiles: the two lanes name each other and accept req
     verifiers: new Set(['research.citation-check']),
     effects: new Set<string>(),
   }
-  const spec = resolve(parseWorkflow(fixture('research-lanes.yaml')), lanes)
+  const yaml = fixture('research-lanes.yaml')
+  const spec = resolve(parseWorkflow(yaml), lanes)
   assert.deepEqual(
     spec.steps.map((s) => s.id),
     ['lane-a', 'citations-a', 'lane-b', 'citations-b', 'synthesis', 'citations', 'accept'],
@@ -868,6 +897,10 @@ test('research-lanes.yaml compiles: the two lanes name each other and accept req
   assert.deepEqual(lane('lane-a').preferOtherProvider, ['lane-b'])
   assert.deepEqual(lane('lane-b').preferOtherProvider, ['lane-a'])
   assert.deepEqual([...accept.accept.requires].sort(), ['citations', 'citations-a', 'citations-b'])
+  for (const other of ['citations-a', 'accept'])
+    assert.deepEqual(problems(yaml.replace('preferOtherProvider: [lane-a]', `preferOtherProvider: [${other}]`), lanes), [
+      `step lane-b preferOtherProvider names ${other}, which is not a Worker step`,
+    ])
 })
 
 test('review.yaml compiles to one Worker step on the frontier tier that writes summary', () => {

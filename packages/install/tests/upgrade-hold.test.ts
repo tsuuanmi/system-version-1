@@ -97,10 +97,16 @@ test('an unreadable hold is logged once, not taken for an absent one, and holds 
     alive: () => true,
     now: Date.now,
   })
-  writeFileSync(join(base, UPGRADE_HOLD), '{"commit": 7}')
-  step()
-  step()
-  assert.deepEqual(held, [])
-  assert.equal(log.length, 1)
-  assert.ok(log[0]!.includes(UPGRADE_HOLD), 'names the record')
+  const invalidPids = [0, -1, 1.5].map((pid) => ({ commit: NEW, pid, since: '2026-12-02T09:59:00.000Z' }))
+  for (const record of [{ commit: 7 }, { commit: NEW, pid: 4242 }, { commit: NEW, pid: 4242, since: 'not a date' }, ...invalidPids]) {
+    log.length = 0
+    writeFileSync(join(base, UPGRADE_HOLD), JSON.stringify(record))
+    step()
+    step()
+    rmSync(join(base, UPGRADE_HOLD))
+    step()
+    assert.deepEqual(held, [], 'an unreadable record must not leave Worker attempts suspended')
+    assert.equal(log.length, 1)
+    assert.ok(log[0]!.includes(UPGRADE_HOLD), 'names the record')
+  }
 })

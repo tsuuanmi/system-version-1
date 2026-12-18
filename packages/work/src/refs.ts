@@ -1,5 +1,5 @@
 /**
- * One repository, resolved once per request: its root and `.system/repository.yaml` (`repoRef`), and the refs of its integration branch,
+ * One repository, resolved once per request: its root and stored config (`repoRef`), and the refs of its integration branch,
  * release branch and Batch branches on its remote, spelled in one place (`remoteRef`, in `branch-names.ts`). Nothing here is cached across
  * requests: the file can change, so each request resolves again and passes the `RepoRef` down.
  */

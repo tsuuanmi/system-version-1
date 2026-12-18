@@ -39,6 +39,10 @@ records keep it. Renaming an Account: see the [runbook](../../docs/operations/ac
 
 ### Composition
 
+The row lists Accounts while registering them. A failed startup removes its listings;
+unload unregisters its Workers and listings before waiting for the storage domain to close.
+This does not drain running Attempts.
+
 Every config field, its unit and default are described on `Config` in [src/index.ts](src/index.ts). An Antigravity
 account may set `agyHome`; `quotaGroup` (`gemini` or `3p`) is still accepted and nothing reads it. System runs `agy` only for an attempt, so the Account has no quota reader (`quota: unreadable - no quota reader for <ref>`). Example row:
 
@@ -236,12 +240,13 @@ not a role.
 
 A `repo.write` attempt runs every command in the foreground (PROP-0007 decision 1): Claude Code gets
 `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` and `Monitor` among its disallowed tools, and every Runtime's prompt says to
-run each command in the foreground and wait for it (no fixed time cap). When the repository has `.system/checks.yaml`
-at the base commit, the prompt also tells it to run the checks that apply before it finishes.
+run each command in the foreground and wait for it (no fixed time cap). When the Task pins the repository's config (`SYSTEM_CHECKS`),
+the prompt also tells it to run the checks that apply before it finishes.
 
 `attemptBudget` (decision 2) stops an attempt through the same abort as a cancel, and fails it with
 `over budget: input tokens (<n> of <limit>)` or `over budget: <m> minutes`; its partial output is kept. Input tokens
-count cache reads, from the progress read off the stream (`inputTokens`), checked each time the stream grows.
+count cache reads, from the progress read off the stream (`inputTokens`). The Runtime checks as the stream grows and
+once more before accepting a successful exit. At exit it keeps reported usage rather than aborting a finished CLI.
 `attemptStallMinutes` (default 60) stops an attempt whose stream has not grown for that long and fails it
 `attempt stalled: no output for <n> minutes`; an attempt that keeps working is never cut. `attemptTimeoutMinutes` is an
 optional wall-clock backstop with no default, since a run's length depends on load and on the number of checks.
@@ -326,8 +331,12 @@ The directory READMEs are [src/README.md](src/README.md), [src/adapters/README.m
    `stream-json` prints a `result` for each turn). Claude Code's tokens come from each result's `modelUsage`, summed over
    its models, because that counts subagents while `usage` does not; `usage` is the fallback, and `source` says which
    was used. Fields: the total `inputTokens` plus `cacheReadTokens` and `cacheWriteTokens` when the CLI splits them, so
-   fresh input is the total minus both; and, for Claude Code only, `costUsd`, the CLI's client-side API-equivalent
-   estimate, present only when every result reports one. The last result decides success and the message. Then the
+   fresh input is the total minus both. All three CLIs require nonnegative safe integer token counts.
+   An invalid cache count makes Claude Code and Antigravity usage unknown because their input excludes the cache; for Codex,
+   a missing or invalid cache count (including one above that turn's input) omits only the split. Claude Code alone
+   reports `costUsd`, the CLI's client-side API-equivalent estimate, when every part reports a nonnegative finite cost. A successful
+   Claude Code prose follow-up keeps the last structured result; a terminal error takes precedence and supplies the
+   failure reason. Then the
    account, CLI path and version (asked once, on first use), the whole stdout (kept to the spawner's 64 MiB capture
    limit) redacted as a `local-private` log Artifact, and the redacted prompt as a `local-private` Artifact. The log is
    never handed to another Worker. The attempt summary (tool calls by name, files read and edited, the longest tool
@@ -389,7 +398,7 @@ This row starts Claude Code, Codex and Antigravity for each attempt and passes t
   that its working-tree changes are captured as the named output (it may commit but not push or open pull requests);
   the output files to write in `out/` and the optional ones; the line "Do not read or change anything outside these
   directories unless the instructions require it."; for a `repo.write` step the foreground rule and, when
-  `.system/checks.yaml` exists at the base, the line telling it to run focused tests, build and typecheck before it
+  the Task pins a config, the line telling it to run focused tests, build and typecheck before it
   finishes and to leave the full suite to the checks step.
 - **Flags:**
   - `claude -p <prompt> --output-format stream-json --verbose [--model <m>] --permission-mode acceptEdits --add-dir <in>

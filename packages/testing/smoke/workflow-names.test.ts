@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { after, before, test } from 'node:test'
 import { fakeAgent, systemCli } from '../support/cli.ts'
 import { gitIn } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 
 const cli = systemCli('system-wfnames')
 const home = cli.home
@@ -48,7 +49,7 @@ const specOf = async (name: string) => {
   git('init', '--quiet')
   writeFileSync(join(dir, 'README.md'), 'base\n')
   mkdirSync(join(dir, '.system'))
-  writeFileSync(join(dir, '.system', 'checks.yaml'), 'checks:\n  - name: readme-exists\n    run: test -f README.md\n')
+  storeHostConfig(cli, dir, 'checks:\n  - name: readme-exists\n    run: test -f README.md\n')
   git('add', '.')
   git('commit', '--quiet', '-m', 'base')
   const task = (await system(['task', 'new', '--text', 'tidy', '--repo', dir])).stdout.trim().split('\n').at(-1)!

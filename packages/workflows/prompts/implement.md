@@ -36,6 +36,17 @@ restart, a second repository. Refactor only code your change touches
 (wider cleanups belong to maintain.yaml). Add a compatibility layer only
 when the Task asks for one, and name the Item that removes it.
 
+Make the smallest complete change. Before writing new code, check whether
+the repository, the standard library or an installed dependency already
+does it, and reuse it; add no dependency for a few lines. Add no
+abstraction, wrapper, option or config the Item does not ask for;
+deleting beats adding. Fix a bug once, at its root in the shared code,
+after finding every caller. Code you move or merge keeps its validation
+and error handling; never cut validation at a trust boundary, error
+handling that prevents data loss, or security. A smaller change is never a
+reason to skip a test or a check. Say in your result, in one or two lines,
+what you left out on purpose and what you did not check.
+
 Before finishing, read the whole diff: behaviour the Item did not ask to
 change, stray files (build or cache output, such as __pycache__), and docs
 that state a behaviour you changed (update them).

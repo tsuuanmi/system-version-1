@@ -3,12 +3,13 @@
 # store is not in the Worker's worktree); admission of the `check` criteria refuses a Task without a base. Nothing
 # is written to the repository: the caller session shows the verified `items` to the operator and only after the operator
 # agrees stores them (item_new). The scheduled session never runs it.
-# The Task is taken as `$work.input`, like develop.yaml; its context holds the `intent@1` Artifact. The `check` step
+# The Task is `$work.input`. The caller supplies the Intent, the item@1 JSON Schema as a context Artifact, and
+# current entryTests in the Task instructions. The `check` step
 # (`plan.items-check`, `plan-items-v1`) verifies that `items` parses as `item@1` documents and carries the Intent's
 # 12 hex digits.
 schema: system.workflow/v1
 id: plan
-version: 4
+version: 5
 steps:
   - id: propose
     capabilities: [repo.read, tier.standard]
@@ -20,7 +21,11 @@ steps:
       Constraints and more). Read it, then read PLAN.md. The repository's
       existing Items are in the Task's context, as one YAML stream of item@1
       documents (a file Artifact): read them there, not in your worktree.
-      Do not change any file.
+      Read the item@1 JSON Schema from the context Artifact identified in the
+      Task instructions. Use current `entryTests` from the Task instructions,
+      not from the checkout or the approved checks snapshot. If the caller
+      did not supply the schema or entryTests, say what is missing and do not
+      invent proposals. Do not change any file in the worktree or store Items.
 
       Read the skill item-line (.agents/skills/item-line/SKILL.md) in the
       repository first. Items are small enough for one Work each, in the order
@@ -28,15 +33,14 @@ steps:
       Artifact's ID (without the sha256: prefix).
 
       Write the output "items" as a YAML stream (documents separated by `---`),
-      one document per Item, each accepted by `itemSchema`
-      (`.system/item.schema.json`):
+      one document per Item, each accepted by `itemSchema`:
       - Required fields: `id` (prefix, dash, number, not already used by
         an existing Item in the context or another proposed Item), `title`, `goal`, `anchors`
         (list of `{path, excerpt}`, verbatim excerpts from the files you read),
         `files` (list of `{path, why, new?}`), `tests` (list of
         `{path, name, redFirst?}`), `doneWhen` (list of `{text, test?}`), and
-        exactly one of `entry` (a test under the entryTests of
-        `.system/repository.yaml`) or `entryNone` (the reason there is none).
+        exactly one of `entry` (the operation under test; name a test under
+        an `entryTests` directory) or `entryNone` (why no entry test applies).
       - Set `intent` on every Item to `"<12 hex>"` (quoted as a string).
       - Optional fields: `after` (only for a real dependency; no cycles),
         `released`, `workflow`, `branch`, `tier` (`economy`, `standard`, or

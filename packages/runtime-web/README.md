@@ -164,7 +164,8 @@ person can remove it; `worker.ts` surfaces the same reason while `gone` stays fa
   sign-in ends a kept Chrome first; one that died is replaced at the next tab. A cancel
   closes only its tab. A Chrome that dies fails its tabs, and the next attempt starts a new one.
 - A sign-in (`system workers login`) takes the whole browser. It is refused while attempts run, and the Worker offers
-  nothing while it runs.
+  nothing while it runs. Unloading the row cancels a pending reservation; a sign-in already holding the profile
+  keeps it until it finishes, even across a reload.
 - Measured on 2026-12-06 on the fake Site: three attempts at once on one Account took 14.3 s against 7.0 s for one.
   Composing took about 3.3 s each and is serialized; the waits overlap. The gain is the wait for the answer, which is
   the long part on a real Site.
@@ -283,19 +284,24 @@ entered in `mode`, or whose model menu does not open in `observe`, is opened onc
 in a turn (`reloaded` in the evidence): a load does not always finish.
 
 - **The prompt** has a header (role line, step, instructions, the output-format request), typed in the composer, and a
-  body (the inputs and context, fenced and named), pasted after it. The Site may keep a long paste as text or turn it into
-  an attachment chip; the Procedures accept either and fail anything else in `attach`. Inputs under the map's
-  `attachMinChars` stay in one part.
+  body (the inputs and context, fenced and named), pasted after it. Only valid UTF-8 without NUL bytes is inlined;
+  binary files are named but omitted. The Site may keep a long paste as text or turn it into an attachment chip;
+  the Procedures accept either and fail anything else in `attach`. Inputs under the map's `attachMinChars` stay in one part.
 - **Outputs.** Each slot is a block labelled with its name, filled from the rendered code block that carries the name,
-  else from a labelled fenced block in the rendered text (CommonMark fences; the first of a name wins). When that leaves
-  an output missing, a fence line the page joined to the line next to it is taken apart and the text read once more
+  else from a labelled fence outside the named blocks (CommonMark fences; the first of a name wins). Fenced text
+  uses LF for line endings; rendered code keeps its line endings. An example inside another fenced block cannot fill a slot,
+  even if the outer fence has a multiword header.
+  When that leaves an output missing, a fence line the page joined
+  to the line next to it is taken apart and the text read once more
   (`joined` in the evidence). Two rendered blocks of one name are ambiguous and fail, as does more than `maxOutsideChars` outside the
-  blocks; a missing or empty block ends `adapter`/`no-output`. The map's `answer.leakedTokens` are removed from an output's edges only.
+  blocks. The outside count excludes whitespace, code and the label before the code, even when the code starts with the label or is part of it.
+  A missing or empty block ends `adapter`/`no-output`. The map's `answer.leakedTokens` are removed from an output's edges only.
 - **A send** whose click or key was made and that the page never shows is `send_unknown`: it is not resent on the same page and the step runs again on another Account ([ADR-0031](../../docs/decisions/ADR-0031-a-web-site-failure-is-outside-a-stale-ui-map-is-process.md)); one that
   failed before the click sent nothing and fails as what stopped it. The Site's own error in the answer fails the
   attempt at once. While an answer is awaited, a session that ended, a challenge or the Site's error page ends the wait
   as `signed_out`, `challenge` or `site_error`; an answer that is running, with or without text yet, or whose text
-  still grows, restarts the `answer` clock. An answer that stands with nothing running and no done marker until that
+  still grows, restarts the `answer` clock. Each new turn must hold its own text for `answerStableMs`, even if it
+  starts with the same text as the previous turn. An answer that stands with nothing running and no done marker until that
   clock ends is `ui_drift`: the map's `answer.done` no longer matching is likelier than a slow Site. A map's error rule
   `on: answer` (the Site answering with its usage limit, say) fails the read as the rule's kind; no shipped map has one
   yet.
@@ -331,15 +337,16 @@ was not ported, and every change since, is in git history, not here.
 
 ### The answer stream (shadow)
 
-When the map has a `stream` section (Gemini's), `ask` listens, passively, to the responses its own tab receives that match
+When the map has a `stream` section, `ask` listens, passively, to the responses its own tab receives that match
 `stream.response` (no request of its own, no token or cookie read), decodes each by the section and records in the
 evidence's `stream` key whether it was seen and decoded, the answer's length and, from the web Worker, whether its
 fenced blocks give the page read's outputs (`matched`) or what failed (`error`). It decides nothing: the answer, outputs
 and failures stay the page read's, and a missing, undecodable or different stream never changes an attempt or sends again.
+No shipped map has one: Gemini's was removed after the shadow trial ([ADR-0051](../../docs/decisions/ADR-0051-a-website-account-may-answer-without-driving-the-page.md)).
 
 ### Tests
 
-The tests that drive a real headed Chrome run in `corepack pnpm test:web` (the `web` check of `.system/checks.yaml`);
+The tests that drive a real headed Chrome run in `corepack pnpm test:web` (the `web` check of the stored config);
 the rest run in `test`. [tests/README.md](tests/README.md) says which are which, describes them and names the smoke
 tests through a real Host. The real-site test is `SYSTEM_REAL_WEB=1 node --test packages/testing/smoke/real-web.test.ts`.
 

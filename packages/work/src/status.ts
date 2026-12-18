@@ -28,11 +28,11 @@ function worksFor(records: WorkRecord[], item: ItemRef): WorkRecord[] {
   return oldestFirst(records.filter((r) => factsOf(r).item?.id === item.id && sameRepository(factsOf(r).item?.repository, item.repository)))
 }
 
-/** The records, oldest admitted first (a stable sort: equal times keep their order). */
+/** Order by admission instant across offsets; the stable sort keeps equal instants in record order. */
 const oldestFirst = (records: WorkRecord[]): WorkRecord[] =>
   records
-    .map((record) => ({ record, at: admittedAt(record) }))
-    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+    .map((record) => ({ record, at: Date.parse(admittedAt(record)) }))
+    .sort((a, b) => a.at - b.at)
     .map((x) => x.record)
 
 /** The Works of every Item of a read, grouped once: `(repository, item)` to its Works, oldest admitted first (what `worksFor` finds by a scan of all records). */
@@ -108,24 +108,20 @@ function stepWait(record: WorkRecord): { step: string; text: string } | undefine
 function doing(record: WorkRecord, live: ((workId: string) => LiveAttempt[]) | undefined): string {
   const wait = stepWait(record)
   if (wait) return `${record.id} step ${wait.step} since ${admittedAt(record)}; ${wait.text}`
-  const waiting = live?.(record.id).find((a) => a.waiting)
-  const { step, account } = waiting ? { step: waiting.stepId, account: waiting.worker } : whoHas(record)
+  const attempts = live?.(record.id)
+  const current = attempts?.find((a) => a.waiting) ?? attempts?.at(-1)
+  const { step, account } = current ? { step: current.stepId, account: current.worker } : whoHas(record)
   const idle = workStatus(record) === 'admitted, not running'
   const who = step ? `step ${step} on ${account}` : idle ? 'admitted, not running' : 'no step yet'
-  const tail =
-    record.state.status === 'held'
-      ? `held: ${record.state.reason ?? 'no reason recorded'}`
-      : live && !idle
-        ? progressText(live(record.id).find((a) => a.stepId === step && (!!a.waiting || !waiting)))
-        : ''
+  const tail = record.state.status === 'held' ? `held: ${record.state.reason ?? 'no reason recorded'}` : live && !idle ? progressText(current) : ''
   return `${record.id} ${who} since ${admittedAt(record)}${tail ? `; ${tail}` : ''}`
 }
 
 /** Whether a Work's effects merged its change into `dev`: a `git.publish` the merge queue applied (it merges only into a base in `mergeInto`). */
 const wasMerged = (record: WorkRecord): boolean => factsOf(record).merged
 
-/** Whether a Work changed nothing: it did not succeed and a step of it failed on `no change` (a `repo.write` tree equal to its base). */
-const changedNothing = (record: WorkRecord): boolean =>
+/** Whether a Work did not succeed and a step of it failed on `no change` (a `repo.write` tree equal to its base). */
+const hasNoChangeFailure = (record: WorkRecord): boolean =>
   record.state.status !== 'succeeded' &&
   record.events.some((e) => e.type === 'observed' && e.status === 'failed' && (e.noChange || e.failure?.kind === 'no-change'))
 
@@ -205,7 +201,7 @@ function idleSince(active: WorkRecord[], claim: Claim | undefined, live: ((workI
   return idle.length === active.length
     ? idle
         .map((r) => factsOf(r).lastEventAt)
-        .sort()
+        .sort((a, b) => Date.parse(a) - Date.parse(b))
         .at(-1)
     : undefined
 }
@@ -254,6 +250,8 @@ export interface ItemState {
   idleClaim?: true
   /** ADR-0049 decision 6c: an Item of the Host's store, not done and with no Work, whose current `item@1` Artifact has no `confirmation@1`; a Pass of the Scheduled session takes only a confirmed version. Set by `projectStatus`. */
   awaitsConfirmation?: true
+  /** Selection data from this exact stored version, never parsed from a display line. */
+  selection?: { artifact: string; workflow: string; paths: string[] }
 }
 
 /** `; outside failures: <n>` over the Works of a done Item, or nothing. */
@@ -277,7 +275,11 @@ export function itemStates(
   const frozenOf = (id: string) => context.newer.filter((w) => w.item?.id === id && sameRepository(w.item.repository, repository))
   const named = [
     ...context.newer.flatMap((w) => (w.item && sameRepository(w.item.repository, repository) ? [w.item.id] : [])),
-    ...records.flatMap((r) => (sameRepository(factsOf(r).item?.repository, repository) && isActive(r) ? [factsOf(r).item!.id] : [])),
+    ...records.flatMap((r) => {
+      if (!isActive(r)) return []
+      const { item } = factsOf(r)
+      return item && sameRepository(item.repository, repository) ? [item.id] : []
+    }),
     ...claims.filter((c) => sameRepository(c.repository, repository)).map((c) => c.item),
   ]
   const unlisted = [...new Set([...named, ...(filter.item ? [filter.item] : [])])].filter((id) => !listed.has(id))
@@ -372,13 +374,14 @@ function earlierText(r: WorkRecord, commitOf: ((id: string) => string | undefine
   const reason =
     r.state.status === 'running' ? `at step ${whoHas(r).step ?? 'none yet'}` : r.state.status === 'succeeded' ? artifactsOf(r).join(', ') : r.state.reason
   const lines = [`- ${r.id} ${r.state.status}${reason ? `: ${reason}` : ''}`]
-  if (changedNothing(r)) lines.push('  changed nothing: no change to start from; its Task is the only thing to learn from')
   if (r.state.input) lines.push(`  Task (read its instructions by this ID): ${r.state.input}`)
   const changes = new Map<string, string>()
   for (const id of [...Object.values(r.state.results), ...Object.values(r.state.steps).flatMap((s) => Object.values(s.outputs))]) {
     const commit = commitOf?.(id)
     if (commit) changes.set(id, commit)
   }
+  // A retry can leave a change even if an earlier attempt produced none.
+  if (!changes.size && hasNoChangeFailure(r)) lines.push('  changed nothing: no change to start from; its Task is the only thing to learn from')
   for (const [id, commit] of changes) lines.push(`  change: Artifact ${id}, commit ${commit}`)
   const last = new Map<string, Extract<WorkEvent, { type: 'verified' }>>()
   for (const e of r.events) if (e.type === 'verified') last.set(e.stepId, e)

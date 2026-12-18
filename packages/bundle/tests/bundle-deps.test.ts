@@ -15,3 +15,13 @@ test('no row of @system/testing is on in the shipped composition', () => {
   assert.doesNotMatch(patch, /@system\/test/)
   assert.doesNotMatch(patch, /id: fakes/)
 })
+
+test('the web canary unit keeps paths with spaces as single systemd words', () => {
+  const unit = readFileSync(new URL('../system-web-canary.service', import.meta.url), 'utf8')
+    .replaceAll('@NODE@', '/Node Bin/node')
+    .replaceAll('@REPO@', '/System Source')
+    .replaceAll('@PATH@', '/Node Bin:/usr/bin')
+    .split('\n')
+  assert.ok(unit.includes('ExecStart="/Node Bin/node" "/System Source/packages/runtime-web/bin/web-canary"'))
+  assert.ok(unit.includes('Environment="PATH=/Node Bin:/usr/bin"'))
+})

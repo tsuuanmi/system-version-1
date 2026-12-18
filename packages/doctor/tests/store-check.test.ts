@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { z } from 'zod'
 import type { WorkRecord } from '@system/work'
+import { fold } from '@system/work/contract'
 import { memoryArtifacts, memoryWorkTable } from '../../testing/support/memory.ts'
 import { checkStore, formatStoreReport } from '../src/store-check.ts'
 
@@ -40,6 +41,58 @@ test('an event naming an Artifact that is not stored is reported with its Work I
   assert.match(formatStoreReport(report), /problem: Work work:two: .*not stored/)
 })
 
+test('the store walk checks Artifact IDs named only by a caller, a prompt or a verifier', async () => {
+  const { artifacts } = memoryArtifacts(NOTE)
+  const { id } = await artifacts.put({ kind: 'note', schemaVersion: 1, content: { text: 'stored' }, classification: 'public', producer: operator })
+  const base = `sha256:${'1'.repeat(64)}`
+  const goal = `sha256:${'2'.repeat(64)}`
+  const criteria = `sha256:${'3'.repeat(64)}`
+  const works = memoryWorkTable()
+  const events: WorkRecord['events'] = [
+    { type: 'admitted', seq: 0, at: 'now', caller: { type: 'orchestrator', operatorId: 'tester', goal }, specId: id, source: { kind: 'direct-task' } },
+    {
+      type: 'observed',
+      seq: 1,
+      at: 'now',
+      stepId: 'write',
+      attemptId: 'a',
+      status: 'succeeded',
+      outputs: { change: id },
+      usage: { state: 'unknown' },
+      prompt: GONE,
+    },
+    { type: 'verified', seq: 2, at: 'now', stepId: 'verify', attemptId: 'b', subject: id, criteria, verdict: 'fail', reason: 'conflict', base },
+    { type: 'verified', seq: 3, at: 'now', stepId: 'verify', attemptId: 'c', subject: id, criteria: 'named', verdict: 'pass', reason: 'ok' },
+  ]
+  works.rows.set('work:audit', { id: 'work:audit', events, state: fold(['write', 'verify'], events) })
+  const report = await checkStore({ works, artifacts })
+  assert.deepEqual(report.problems, [
+    `Work work:audit: Artifact ${goal} (event 0 (admitted) caller goal) is not stored`,
+    `Work work:audit: Artifact ${GONE} (event 1 (observed) prompt) is not stored`,
+    `Work work:audit: Artifact ${criteria} (event 2 (verified) criteria) is not stored`,
+    `Work work:audit: Artifact ${base} (event 2 (verified) base) is not stored`,
+  ])
+  assert.equal(report.ok, false)
+})
+
+test('the store walk checks merge evidence named only in effect details', async () => {
+  const { artifacts } = memoryArtifacts(NOTE)
+  const { id } = await artifacts.put({ kind: 'note', schemaVersion: 1, content: { text: 'stored' }, classification: 'public', producer: operator })
+  const works = memoryWorkTable()
+  const base = `sha256:${'1'.repeat(64)}`
+  const work = record('work:publish', [
+    { type: 'effect-observed', seq: 1, state: 'failed', rejected: 'conflict', detail: { base } },
+    { type: 'effect-observed', seq: 2, state: 'applied', detail: { verdicts: `${id},${GONE}`, checkedOn: 'abc123' } },
+  ])
+  work.events[0] = { ...work.events[0]!, specId: id } as never
+  works.rows.set(work.id, work)
+  const report = await checkStore({ works, artifacts })
+  assert.deepEqual(report.problems, [
+    `Work work:publish: Artifact ${base} (event 1 (effect-observed) base) is not stored`,
+    `Work work:publish: Artifact ${GONE} (event 2 (effect-observed) verdict 1) is not stored`,
+  ])
+})
+
 test('a blob whose bytes are gone, and an inline Artifact whose ID is not its hash, are reported', async () => {
   const { artifacts, records, blobs } = memoryArtifacts(NOTE)
   const file = await artifacts.putBytes({
@@ -60,6 +113,21 @@ test('a blob whose bytes are gone, and an inline Artifact whose ID is not its ha
   assert.equal(report.problems.length, 2, report.problems.join('\n'))
   assert.ok(report.problems.some((p) => p.includes(file.id)))
   assert.ok(report.problems.some((p) => p.includes(note.id) && /hash/.test(p)))
+})
+
+test('a failed Artifact lookup is not evidence that a Work’s Artifact is missing', async (t) => {
+  const { artifacts } = memoryArtifacts(NOTE)
+  const { id } = await artifacts.put({ kind: 'note', schemaVersion: 1, content: { text: 'stored' }, classification: 'public', producer: operator })
+  const work = record('work:lookup')
+  work.events[0] = { ...work.events[0]!, specId: id } as never
+  const works = memoryWorkTable(new Map([[work.id, work]]))
+  t.mock.method(artifacts, 'get', () => {
+    throw new Error('read failed')
+  })
+  const report = await checkStore({ works, artifacts })
+  assert.equal(report.ok, false)
+  assert.equal(report.artifacts, 1)
+  assert.deepEqual(report.problems, [`Work work:lookup: Artifact ${id} (event 0 (admitted) spec) could not be read: read failed`])
 })
 
 test('a Work record that does not read is reported and the walk goes on', async () => {

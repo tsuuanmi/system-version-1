@@ -8,7 +8,7 @@ covers: [packages/schedule/src/candidates.ts, packages/schedule/src/carry.ts, pa
 
 # The scheduled session
 
-Part of the [runbook](runbook.md).
+Part of the [runbook](README.md).
 
 ## The deterministic caller
 
@@ -18,7 +18,8 @@ to the caller socket (`$DSH_HOME/system/host.sock`), runs outside the bubblewrap
 retries a verify step, releases, or writes Items.
 
 - `system items carry <id> --repo <path>` carries one Item and prints one JSON record on stdout (exits 0 only when the
-  Item ended merged or held). It takes the same repository lock as a pass (below): when a pass or another
+  Item ended merged or held). Unlike a pass, this explicit operator request may take an unconfirmed Item.
+  It takes the same repository lock as a pass (below): when a pass or another
   `carry <id>` holds it, it writes the overlap line, carries nothing and exits 0.
 - `system items carry --repo <path>... [--max-parallel <n>]` or `system items carry --schedule <file>` runs one pass
   over the repositories in order.
@@ -29,20 +30,25 @@ A pass applies fixed rules:
    `status`) and take Ready Items in the order `status.items` lists them: by Item ID, and only an Item whose current version
    has a confirmation (`artifact.confirm`; ADR-0049 decision 6c): `status.items` marks one that waits with `awaitsConfirmation`,
    and a Pass skips it, naming the wait. An `item.update` makes a new version that needs a new confirmation.
-2. Pick the Workflow (`develop.yaml`, or `<name>.yaml` when the line carries `(workflow: <name>)`; from
-   `<repo>/workflows/` when present, else the bundled Workflow of that name, `packages/workflows/`), store the Task
-   `Carry out Item <id>: <line>` (plus a line `Keep <doc> in step` for each doc that
-   `scripts/docs.py trace` says covers a tracked path the line names, when the repository has that tool; a path the
-   tool does not know, its exit code 3, adds nothing for that path), then claim the Item.
+2. For a stored Item, read `selection` from `status.items`: its Artifact ID, bare Workflow name (default `develop`)
+   and declared paths. Missing or invalid selection data fails the Item; never infer it from the display line.
+   Use `<repo>/workflows/<name>.yaml` when present, else the bundled Workflow. Store the Task, then claim the Item.
+   The Host writes the selected Item's YAML into the Task. Both `task.new` and `work.submit` get the same
+   `expectedItemArtifact` and refuse a changed or unconfirmed version, including when resuming a Claim.
+   Only Git-backed Items use the line's `(workflow: <name>)` marker and `scripts/docs.py trace` hints for tracked paths.
    A failure in any of these is that Item's result (`failed` with the cause, in the report and the notifier line); the
    pass goes on with the next Item. A Host that stops answering still ends the pass.
 3. Submit and wait (the Host admits and starts each Work in the one `work.submit` call, so a stopped pass leaves no Work nobody starts), running Works in parallel up to the free Accounts (`workers.list` `room`) that can do the Worker
    steps of a Ready Item's Workflow (their Runtime `abilities` with their `capabilities`, as dispatch joins them)
-   and `maxParallel` when set.
-   When a merged Item unblocks another Ready Item, the pass takes it too. A Ready Item whose line names a tracked
-   path (a word of the line that `git ls-files` lists) that the line of an Item with a running Work also names waits
-   until that Work has ended, and the same pass then takes it.
-4. When a Work fails, submit one more Work with the failed Work's verdict Artifact in its context, unless the Item's current version now waits for a confirmation (an `item.update` while the first Work ran): then the result says it was not retried. A retry the Host refuses, or a follow that rejects for another reason than a Host that is down, is that Item's `failed` result with the cause (the Works it had submitted stay listed); the pass goes on with the other Items. An Item that already
+   and `maxParallel` when set. Adopted Works count toward that limit even if discovered after `status.items`.
+   A Ready Item that shares a path with a running Work waits. Stored Items use declared paths, even for new files;
+   Git-backed Items use words of the line tracked by `git ls-files`. After a merge, recheck waiting and newly unblocked
+   Items against the updated paths; running Works keep their original snapshot.
+4. Retry a change failure once with the failed Work's verdict Artifact in context. Read `status.items` again first:
+   if another caller now holds the Claim, leave the Item to it. A missing, stale, replaced or unconfirmed stored
+   version is not retried, even if its replacement was confirmed. When this status check rules out a retry, the
+   pass keeps the failed Work ID in the report and gives the reason on stderr, in the report and in the notifier line.
+   A retry the Host refuses, or a follow that rejects for another reason than a Host that is down, is that Item's `failed` result with the cause (the Works it had submitted stay listed); the pass goes on with the other Items. An Item that already
    has two failed Works, is blocked, has a running or held Work, or whose line breaks the Anchor rule (`task_new` refuses it; the reason is `needs Anchors: <problems>`, ADR-0029), or whose ID a merged Work already finished (`task_new` refuses it), or whose Work a newer release wrote (`<workId> needs a newer release`; the Pass does not read it) is skipped with the reason recorded. A read of one Item's Works or tracked files that fails (a Host that is down aside) is that Item's `failed` result, and the Pass goes on. Only a
    Work admitted in the last 7 days that failed for a cause of the change itself counts: one whose failures are all
    Outside failures (`packages/work/src/outside.ts`) does not, and a Pass does not spend its retry on it (the Item
@@ -52,8 +58,10 @@ A pass applies fixed rules:
 Each pass is independent and re-enterable. A pass holds a per-repository lock under `$DSH_HOME/system` (released by the
 kernel when the process exits), so an overlapping start is not a failure: a pass leaves out each repository another pass
 holds (one stderr line `another pass is already running for <repo>` each) and carries the free ones; when it holds none
-it exits 0 at once and sends nothing to the notifier. After a killed pass, the next pass reads the Claims and Works left in `status`, adopts any running Work, and
-submits nothing twice. A pass claims as `scheduled/<schedule name>` (`scheduled/pass` without a Schedule) and adopts
+it exits 0 at once and sends nothing to the notifier. After a killed pass, the next pass adopts running Works without
+resubmitting them. For a stored Item, the running Task must pin the selected Artifact in its context. If the pass
+cannot verify that version, it reports the failure and starts nothing else for that repository in this pass.
+A pass claims as `scheduled/<schedule name>` (`scheduled/pass` without a Schedule) and adopts
 only Claims with that `who`; an Item claimed by anyone else is skipped, saying so. A Claim the pass took is released when the Host refuses the Item's Work; a Claim already held stays.
 The schedule name is the file name without `.yaml`; one with a character outside letters, digits, `.`, `_` and `-` fails the Schedule (a Pass and `--check`) before any Item is read or Task stored.
 
@@ -66,8 +74,8 @@ Schedule) is a file `~/.system/schedules/<name>.yaml` (under `SYSTEM_INSTALL` wh
 | --- | --- |
 | `kind` | `items`: carry the Ready Items of `repositories`. `work`: ask `questions` of one `workflow` (see [kind: work](#kind-work); `--check` is refused, a work Schedule has no check). |
 | `repositories` | Absolute paths (or `~/...`), in the order the pass reads them. |
-| `at` | One or more systemd calendar expressions (a string or a list); each is checked with `systemd-analyze calendar` when that is on the `PATH`. |
-| `workflow` | `kind: work` only, required: the name of the Workflow. |
+| `at` | One or more systemd calendar expressions (a string or a list); both `at` and `checkAt` pass each expression as a positional argument to `systemd-analyze calendar -- <expression>`. A missing checker (`ENOENT`) skips validation; other launch errors fail the Schedule. |
+| `workflow` | `kind: work` only, required: a bare bundled Workflow name such as `research`. The parser rejects paths and `.yaml` suffixes; a new firing checks that the Workflow exists. |
 | `repository` | `kind: work` only, optional: an absolute path (or `~/...`). |
 | `questions` | `kind: work` only, required: a non-empty list of non-empty strings; `{base}` needs `repository`. |
 | `maxParallel` | Optional: the most Works the pass runs at once. |
@@ -111,24 +119,36 @@ once for the base, then stores the Task with that commit as `ref`, so the base a
 `workflow` on it and runs it, then prints `{ schedule, question, work }` and exits 0. It does not wait for the Work, claims no
 Item and merges nothing; read the report with `system work show <id>`.
 
-The position is the file `<install>/schedule-state/<name>.json` (`{ next, work? }`; `SYSTEM_INSTALL` or `~/.system`), written
-atomically after the submit, so a submit the Host refuses leaves it and the next firing retries the same question. While the
-Work in `work` is running or held, a firing prints `<date> <name>: skipped, Work <id> still running` or, for a held one, `<date> <name>: skipped, Work <id> held, needs the operator`, changes nothing and exits 0
-(so does a firing while another one holds the lock). A Work that ended in any state, or one the Host does not know, does not skip.
+The position is `<install>/schedule-state/<name>.json` (`SYSTEM_INSTALL` or `~/.system`). Before sending `work.submit`, the
+caller atomically adds one `pending` command to `{ next, work? }`. Only a matching Work receipt and admission advance `next`,
+replace `work` and clear `pending`. A lost reply, a refusal or an interrupted firing leaves the command to retry: the next
+firing sends the same command ID, Task ID and Workflow files, even if the Schedule or the bundled files have changed.
+Edits apply to the next **new** question.
+
+Retry with the same Host home, operator and caller type (normally the same timer). If the failure persists, pause the timer
+and reconcile the pending command with the Host's Work records before changing anything. Do not delete or reset the file:
+it could duplicate a Work. Resolve `pending` before rollback; an older release refuses a position containing it.
+
+While the Work in `work` is running or held, a firing prints `<date> <name>: skipped, Work <id> still running` or, for a held one, `<date> <name>: skipped, Work <id> held, needs the operator`, changes nothing and exits 0
+(so does a firing while another one holds the lock). A Work that ended in any state does not block the next question. The Schedule also proceeds if the Host explicitly reports that the previous Work ID is missing. Other refusals fail the firing without advancing the cursor.
 A Host that does not answer within the Pass's wait, an unknown Workflow or a state file that is not JSON of that shape fails the
 firing as a Pass fails (stderr, one notifier line, exit 1); a corrupt state file is kept, never reset.
 
 ## The check before a pass
 
-`system items carry --schedule <file> --check` starts nothing. It asks `workers.list` once, for each repository of the Schedule once (by canonical path, in the order first named), and reports any of:
+`system items carry --schedule <file> --check` starts nothing. It asks `workers.list` once, for each repository of the Schedule once (by canonical path, in the order first named).
+It checks Ready Items and Claims the Pass would resume (only its own `scheduled/<name>`), and reports any of:
 
 - the Host does not answer;
 - a repository's status cannot be read;
-- Items are Ready (an Item that waits for a confirmation is not counted, by `workers.list` or here; ADR-0049 decision 6c) and an Account that can do the Worker steps of a Ready Item's Workflow is not available (for
-  example signed out) or no Account is free (under its Ceiling, with a slot);
+- Items are Ready and no Account can run the Worker steps of any of their Workflows, a capable Account is unavailable
+  (for example signed out), or no Account is free (under its Ceiling, with a slot). Items awaiting confirmation do not
+  count as Ready (ADR-0049 decision 6c);
 - an available Account whose sign-in the Runtime says ends within 3 days (`credentialExpiresAt` of the Account, when
   the Host reports it);
-- a Ready Item the two-failed-Works rule makes a Pass skip, named with its two Works;
+- a Ready stored Item with a missing, stale or invalid selection;
+- an Item the two-failed-Works rule makes a Pass skip, named with its two Works, even when that leaves the
+  repository with zero Ready Items. Skipped Items do not count when matching Accounts to Ready Items;
 - a Work of the Schedule's repositories that has been held (awaiting approval or a decision) for more than 12 hours.
 
 A hold younger than 12 hours is not a finding, but `--check` still lists it on stderr. Every held Work is named with
@@ -147,7 +167,10 @@ outcome, Account, tokens, cache-read share and cost, then skipped Items and erro
 Artifact and prints its ID on stdout. Read it with `system artifact cat <id>`.
 
 A pass exits non-zero when the Host does not answer, a repository's status cannot be read, no free Account is
-available, or an Item it took ended failed. On the `--schedule` path, the pass asks the Host for up to 5 minutes before
+available, an Item it took ended failed, or following a Work was interrupted. The notifier reports detaching or stopping
+a follow as `interrupted`, not as a failed Work; follow the Work ID to learn its outcome. A Work with a recorded success
+but no merge is counted as `succeeded without merge`; this does not imply the Item is done or the Pass exited zero.
+On the `--schedule` path, the pass asks the Host for up to 5 minutes before
 giving up (a Host that answers "upgrading" is alive: the 5 minutes start again), and every failure
 (the Host does not answer, the Schedule file does not parse, or an uncaught error) sends
 one notifier line with the cause and exits 1. A pass that finds an earlier pass still running is not a failure (exits 0)

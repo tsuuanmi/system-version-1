@@ -170,6 +170,7 @@ test("a verify step's further inputs reach the verifier as exact Artifact IDs (t
   })
   const done = await runFixture(h, 'research.yaml')
   assert.equal(done.state.status, 'succeeded')
+  assert.deepEqual(h.calls[0]!.verificationCriteria, [{ capability: 'research.citation-check', criteria: done.state.criteria.citations }])
   assert.deepEqual(seen, [{ report: done.state.steps.investigate!.outputs.report! }])
 })
 
@@ -737,7 +738,7 @@ test('criteria a verifier cannot pin refuse admission, and no Work is created', 
   const h = harness({
     verifier: {
       async criteria() {
-        throw new Error('no .system/checks.yaml at the base commit')
+        throw new Error("no config for the repository in the Host's store")
       },
     },
   })
@@ -745,9 +746,25 @@ test('criteria a verifier cannot pin refuse admission, and no Work is created', 
   const task = await input(h)
   await assert.rejects(
     () => h.controller.admit({ spec, input: task, caller, source: { kind: 'workflow-file' } }),
-    /cannot pin criteria satisfied-tests-v1: no .system\/checks.yaml/,
+    /cannot pin criteria satisfied-tests-v1: no config for the repository/,
   )
   assert.equal(h.table.rows.size, 0)
+})
+
+test('an incomplete criteria pin stops dispatch, unlike a direct task with no verify steps', async () => {
+  const h = harness()
+  const spec = resolve(parseWorkflow(fixture('develop.yaml')), h.capabilities.available(), fixture)
+  const admitted = await h.controller.admit({ spec, input: await input(h), caller, source: { kind: 'workflow-file' } })
+  const row = h.table.rows.get(admitted.id)!
+  delete row.state.criteria['integrate.checks']
+  const failed = await h.controller.run(admitted.id)
+  assert.equal(failed.state.status, 'failed')
+  assert.match(failed.state.reason!, /integrate\.checks has no pinned criteria/)
+  assert.equal(h.calls.length, 0)
+
+  const direct = await h.controller.admit({ spec: directTask(['research'], false, h.capabilities.available()), caller, source: { kind: 'direct-task' } })
+  assert.equal((await h.controller.run(direct.id)).state.status, 'succeeded')
+  assert.equal('verificationCriteria' in h.calls[0]!, false)
 })
 
 test('retry --step after failed checks reruns the Worker and re-verifies the new subject; the old verdict never counts', async () => {
@@ -772,6 +789,14 @@ test('retry --step after failed checks reruns the Worker and re-verifies the new
   verdict = 'pass'
   const done = await h.controller.retry(failed.id, { step: 'implement', caller, reason: 'fix the failing checks' })
   assert.equal(done.state.status, 'succeeded')
+  assert.equal(h.calls.length, 3)
+  for (const call of h.calls) {
+    assert.deepEqual(call.verificationCriteria, [
+      { capability: 'code.required-checks', criteria: failed.state.criteria['satisfied-check'] },
+      { capability: 'code.required-checks', criteria: failed.state.criteria['integrate.checks'] },
+    ])
+    assert.ok(Object.isFrozen(call.verificationCriteria) && call.verificationCriteria.every(Object.isFrozen))
+  }
   const reopened = done.events.findLast((e) => e.type === 'reopened')
   assert.deepEqual(reopened?.type === 'reopened' && reopened.reset, ['implement', 'satisfied-check', 'integrate.checks', 'integrate.publish', 'accept'])
   assert.deepEqual(reopened?.type === 'reopened' && reopened.caller, caller)
@@ -1168,7 +1193,18 @@ test('a no-change implement that no check reopened keeps failing with "no change
 })
 
 test('a manual reopen of implement given a previous change that the Attempt leaves as it is runs the checks on that change (sysfix-9)', async () => {
-  const h: Harness = harness({ verdict: 'inconclusive', worker: nthUnchanged(() => h, 2) })
+  const worker = nthUnchanged(() => h, 2)
+  const h: Harness = harness({
+    verdict: 'inconclusive',
+    worker: {
+      async run(request) {
+        const result = await worker.run!(request)
+        const evidence = id('side evidence')
+        h.specs.stored.add(evidence)
+        return { ...result, partial: { evidence } }
+      },
+    },
+  })
   const held = await runRerunUnchanged(h)
   assert.equal(held.state.status, 'held')
   const first = held.state.steps.implement!.outputs.change

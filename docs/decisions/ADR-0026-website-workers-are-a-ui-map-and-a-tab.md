@@ -76,7 +76,8 @@ accepted them the same day, with a first trial on real Sites ([PLAN.md](../../PL
    Account runs at once. Composing is one at a time per Account: from the mode check to the sent prompt showing as a
    turn, one tab holds the Account's compose lock and is the window's front tab, because the model, the Power level
    and the mode may be shared between tabs. Opening the page, the sign-in check, the wait for the answer and reading
-   it run side by side. A cancel or a failure closes that attempt's tab only. A page the session did not open is
+   it run side by side. A request already cancelled when it asks for a tab starts neither Xvfb nor Chrome.
+   A cancel or a failure closes that attempt's tab only. A page the session did not open is
    closed; one that cannot be closed, or a Chrome that dies, fails the open tabs, and the next attempt starts a new
    Chrome. A sign-in needs the whole browser: it is refused while attempts run, and the Worker is unavailable to
    routing while it runs. Site errors of attempts that ran at the same time count as one incident in the Account's

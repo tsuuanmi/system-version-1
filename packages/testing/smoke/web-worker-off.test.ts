@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fakeAgent, repo, systemCli } from '../support/cli.ts'
 import { gitIn } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 
 /** A deterministic public page the citation verifier fetches, in its own process (the test blocks in spawnSync while the Host fetches). */
 const SITE = `
@@ -100,10 +101,9 @@ test('a Software Engineering Work runs on the fake Runtime', { timeout: 120_000 
   const git = (...args: string[]) => gitIn(repository, args)
   git('init', '--quiet')
   writeFileSync(join(repository, 'README.md'), 'base\n')
-  mkdirSync(join(repository, '.system'))
-  writeFileSync(join(repository, '.system', 'checks.yaml'), 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n')
   git('add', '.')
   git('commit', '--quiet', '-m', 'base')
+  storeHostConfig(cli, repository, 'checks:\n  - name: note-exists\n    run: test -f NOTE.md\n')
   const task = system(['task', 'new', '--text', 'FAKE:edit', '--repo', repository])
   assert.equal(task.status, 0, task.stderr)
   const ran = system(['work', 'submit', '--workflow', SE, '--input', task.stdout.trim().split('\n').at(-1)!])

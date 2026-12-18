@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { parse } from 'yaml'
 import { buildProgram, type Run } from '../src/cli.ts'
 import type { HostClient } from '@system/host-protocol/client'
 import { fakeHost } from './fake-host.ts'
@@ -69,8 +70,33 @@ test('cat-1: artifact cat reads in parts to the end, and --offset and --max-byte
   assert.ok((await cat(['--offset', '1000', '--max-bytes', '900000'])).bytes.equals(all.subarray(1000, 901_000)))
   assert.ok((await cat(['--offset', String(all.length - 5)])).bytes.equals(all.subarray(all.length - 5)))
   assert.equal((await cat(['--offset', String(all.length + 5)])).bytes.length, 0)
-  await assert.rejects(cat(['--max-bytes', '0']), /--max-bytes/)
-  await assert.rejects(cat(['--offset', '-1']), /--offset/)
+  const beforeInvalid = calls
+  for (const offset of ['-1', '', '  ', '0x10', '1e-400', '9007199254740992']) await assert.rejects(cat(['--offset', offset]), /--offset/)
+  for (const count of ['0', '1e2', '1.0000000000000001', '9007199254740992']) await assert.rejects(cat(['--max-bytes', count]), /--max-bytes/)
+  assert.equal(calls, beforeInvalid)
+})
+
+test('task new rejects conflicting instruction sources and repository refs without --repo before storing a Task', async () => {
+  const seen: unknown[] = []
+  const host = fakeHost({
+    'task.new': (params) => {
+      seen.push(params)
+      return { task: 'sha256:task' }
+    },
+  })
+  const args = ['task', 'new', '--text', 'x']
+  for (const [text, file] of [
+    ['x', ''],
+    ['', import.meta.filename],
+  ] as const)
+    await assert.rejects(system(['task', 'new', '--text', text, '--file', file], host), /exactly one of --text and --file/)
+  for (const flag of ['--ref', '--against']) await assert.rejects(system([...args, flag, 'HEAD'], host), /--repo/)
+  await system(args, host)
+  await system([...args, '--repo', '.', '--ref', 'HEAD', '--against', 'HEAD^'], host)
+  assert.deepEqual(seen, [
+    { instructions: 'x', context: [] },
+    { instructions: 'x', context: [], repository: process.cwd(), ref: 'HEAD', against: 'HEAD^' },
+  ])
 })
 
 test('task new prints the Task ID alone on stdout, and the base commit on stderr', async () => {
@@ -271,14 +297,32 @@ test('retry --held with none held says so and asks nothing', async () => {
   assert.deepEqual(verified, [])
 })
 
-test('retry --held is refused with a Work ID, and without --repo or --step', async () => {
+test('retry refuses selectors and follow options from the other retry mode', async () => {
   const host = heldHost([], [])
   await assert.rejects(system(['work', 'retry', 'work:a', '--held', '--repo', '/r', '--step', 's'], host), /--held/)
   await assert.rejects(system(['work', 'retry', '--held', '--step', 's'], host), /--repo/)
   await assert.rejects(system(['work', 'retry', '--held', '--repo', '/r'], host), /--step/)
+  const held = ['work', 'retry', '--held', '--repo', '/r', '--step', 's']
+  await assert.rejects(system([...held, '--worker', 'w'], host), /--worker/)
+  await assert.rejects(system([...held, '--cancel-on-interrupt'], host), /--cancel-on-interrupt/)
+  await assert.rejects(system(['work', 'retry', 'work:a', '--repo', '/r'], retryHost([])), /--repo/)
 })
 
-test('work report --since with a date that has no zone says the UTC instant it uses, in the JSON and on stderr', async () => {
+test('work report rejects blank or imprecise --escaped counts before overriding recorded defects; explicit zero is allowed', async () => {
+  const seen: unknown[] = []
+  const host = fakeHost({
+    'work.report': (params) => {
+      seen.push(params)
+      return { works: 0 }
+    },
+  })
+  const args = ['work', 'report', '--since', '2026-11-18', '--escaped']
+  for (const count of ['', '  ', '9007199254740993', '1e-400']) await assert.rejects(system([...args, count], host), /--escaped/)
+  await system([...args, '0'], host)
+  assert.deepEqual(seen, [{ since: '2026-11-18', escaped: 0 }])
+})
+
+test('work report sends the UTC instants it announces for zoneless timestamps, leaving explicit offsets alone', async () => {
   const seen: unknown[] = []
   const host = fakeHost({
     'work.report': (params) => {
@@ -290,12 +334,20 @@ test('work report --since with a date that has no zone says the UTC instant it u
   assert.equal(JSON.parse(day.out).sinceUtc, '2026-11-18T00:00:00.000Z')
   assert.match(day.err, /2026-11-18T00:00:00\.000Z/)
   assert.match(day.err, /UTC/)
-  const time = await system(['work', 'report', '--since', '2026-11-18T10:30'], host)
+  const time = await system(['work', 'report', '--since', '2026-11-18T10:30', '--until', '2026-11-18 11:30'], host)
+  assert.deepEqual(seen[1], { since: '2026-11-18T10:30:00.000Z', until: '2026-11-18T11:30:00.000Z' })
+  assert.match(time.err, /--until .*UTC: 2026-11-18T11:30:00\.000Z/)
   assert.equal(JSON.parse(time.out).sinceUtc, '2026-11-18T10:30:00.000Z')
   const zoned = await system(['work', 'report', '--since', '2026-11-18T10:30:00+02:00'], host)
+  assert.deepEqual(seen[2], { since: '2026-11-18T10:30:00+02:00' })
   assert.equal(JSON.parse(zoned.out).sinceUtc, undefined)
   assert.equal(zoned.err, '')
   assert.deepEqual(seen[0], { since: '2026-11-18' })
+  // Date.parse treats both forms as local time on a non-UTC Host.
+  const range = await system(['work', 'report', '--since', ' 2026-11-18 ', '--until', '2026-11-18t12:30:00'], host)
+  assert.deepEqual(seen[3], { since: '2026-11-18', until: '2026-11-18T12:30:00.000Z' })
+  assert.equal(JSON.parse(range.out).sinceUtc, '2026-11-18T00:00:00.000Z')
+  assert.match(range.err, /--until .*UTC: 2026-11-18T12:30:00\.000Z/)
 })
 
 const heldRecord = (id: string) =>
@@ -489,6 +541,22 @@ test('rm-1: work report has no --classify option', async () => {
   }
   refuse(program)
   await assert.rejects(program.parseAsync(['node', 'system', 'work', 'report', 'w-1', '--classify']), /unknown option '--classify'/)
+})
+
+test('repo config show names the Artifact of the YAML printed even while a newer config waits', async () => {
+  const artifact = `sha256:${'a'.repeat(64)}`
+  const approved = `sha256:${'b'.repeat(64)}`
+  const row = { repository: '/r', artifact, pending: true, config: { checks: [] } }
+  const approvedConfig = { checks: [{ name: 'build' }] }
+  const host = fakeHost({ 'repo.config.show': () => ({ ...row, approved, approvedConfig }) })
+  const show = ['repo', 'config', 'show', '/r']
+  const current = await system(show, host)
+  assert.deepEqual(parse(current.out), row.config)
+  assert.equal(current.err.split('\n')[0], `artifact ${artifact}`)
+  const effective = await system([...show, '--approved'], host)
+  assert.deepEqual(parse(effective.out), approvedConfig)
+  assert.equal(effective.err.split('\n')[0], `artifact ${approved}`)
+  await assert.rejects(system([...show, '--approved'], fakeHost({ 'repo.config.show': () => row })))
 })
 
 test('w1: status --json and workers --json print the Host data as JSON and nothing else', async () => {

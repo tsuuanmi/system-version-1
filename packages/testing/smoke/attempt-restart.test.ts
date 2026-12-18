@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fakeAgent, repo, systemCli } from '../support/cli.ts'
 import { git } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
 
 const cli = systemCli('system-attempt-restart')
 const home = cli.home
@@ -50,7 +51,7 @@ test("after a Host restart during an attempt the lost attempt's directory and wo
   git(dir, 'init', '--quiet')
   writeFileSync(join(dir, 'README.md'), 'base\n')
   mkdirSync(join(dir, '.system'))
-  writeFileSync(join(dir, '.system', 'checks.yaml'), 'checks:\n  - name: ok\n    run: "true"\n')
+  storeHostConfig(cli, dir, 'checks:\n  - name: ok\n    run: "true"\n')
   git(dir, 'add', '.')
   git(dir, 'commit', '--quiet', '-m', 'base')
   const flag = join(home, 'hung')

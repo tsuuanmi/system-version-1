@@ -22,7 +22,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
+import { isDeepStrictEqual, parseArgs } from 'node:util'
 import {
   CLIENT_CAPABILITIES_META_KEY,
   CLIENT_INFO_META_KEY,
@@ -32,16 +32,28 @@ import {
   ProtocolErrorCode,
   Server,
   SUBSCRIPTION_ID_META_KEY,
+  UnsupportedProtocolVersionError,
   type JSONRPCMessage,
   type SubscriptionFilter,
   type Transport,
 } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import type { Caller } from '@system/work'
-import { CLOCKS } from '@system/work/contract'
-import { NotRunning, RpcError, annotationsOf, outputSchemaOf, paramsSchemaOf, structuredOf, tableOf, type Client, type Methods } from '@system/host-protocol'
+import { CLOCKS, TERMINAL, contentIdSchema } from '@system/work/contract'
+import {
+  NotRunning,
+  REFUSED,
+  RpcError,
+  annotationsOf,
+  outputSchemaOf,
+  paramsSchemaOf,
+  structuredOf,
+  tableOf,
+  type Client,
+  type Methods,
+} from '@system/host-protocol'
 import { operations, type Services } from '@system/host-protocol/operations'
-import { explain, hostDidNotAnswer, operatorId, repeatable, rowsOf, withCommandId, type Code, type Row } from '@system/host-protocol/client'
+import { explain, operatorId, repeatable, rowsOf, withCommandId, type Code, type Row } from '@system/host-protocol/client'
 import { readWorkflowFile } from '@system/work/workflow-files'
 import { releaseEntry } from '@system/install/service'
 import { isWorkflowName } from '@system/workflows'
@@ -49,18 +61,35 @@ import { isWorkflowName } from '@system/workflows'
 /** A code's operation table, for its shapes only (no handler runs here). */
 const tableOfCode = ({ operations, tableOf }: Code): Methods => tableOf(operations({} as Services))
 
+const EVENTS = 'work.events'
+const PAGE_EVENTS = 'Set `page: true` to get complete events in pages. While `hasMore` is true, call again with `after: nextAfter`, regardless of `status`.'
+
 /** The MCP tools of a code's table: one per row with `authority: 'caller'`. */
 export const toolsOf = (code: Code) =>
   Object.entries(tableOfCode(code))
     .filter(([name, row]) => row.authority === 'caller' && !HOST_ONLY.has(name))
-    .map(([name, row]) => ({
-      name,
-      description: row.summary,
-      inputSchema: paramsSchemaOf(row),
-      outputSchema: outputSchemaOf(row),
-      title: annotationsOf(name, row).title,
-      annotations: annotationsOf(name, row),
-    }))
+    .map(([name, row]) => {
+      const inputSchema = paramsSchemaOf(row)
+      const outputSchema = outputSchemaOf(row)
+      if (name === EVENTS) {
+        // An MCP presentation option, not a new Host parameter. Keep both the Host row and legacy result unchanged.
+        inputSchema.properties = { ...(inputSchema.properties as object), page: { type: 'boolean', description: PAGE_EVENTS } }
+        if (outputSchema)
+          outputSchema.properties = {
+            ...(outputSchema.properties as object),
+            hasMore: { type: 'boolean', description: 'Present in paged mode. If true, more events from this read remain.' },
+            nextAfter: { type: 'integer', description: 'Present only when hasMore is true; the seq of the last complete event.' },
+          }
+      }
+      return {
+        name,
+        description: name === EVENTS ? `${row.summary} ${PAGE_EVENTS}` : row.summary,
+        inputSchema,
+        outputSchema,
+        title: annotationsOf(name, row).title,
+        annotations: annotationsOf(name, row),
+      }
+    })
 
 /** Rows of the table that are the Host's answers to this server itself, not tools. */
 const HOST_ONLY = new Set(['approval.policy'])
@@ -102,11 +131,11 @@ When to use it
 - Quick edits and questions stay in this session.
 
 What a repository needs
-- A git remote (any host; on GitHub System also opens a pull request), an integration branch (\`dev\` by default), and a config in the Host's store (its checks, gate paths and settings; \`system repo add <path>\` drafts one, the operator approves it). A \`.system/checks.yaml\` is read only until the repository has a config.
+- A git remote (any host; on GitHub System also opens a pull request), an integration branch (\`dev\` by default), and a config in the Host's store (its checks, gate paths and settings; \`system repo add <path>\` drafts one, the operator approves it).
 - System merges a change into the integration branch when its checks pass. The
   operator merges it into the release branch (\`main\` by default). The names
   come from the config (\`integrationBranch\`,
-  \`releaseBranch\`, \`batchPrefix\`, \`remote\`; \`.system/repository.yaml\` until the repository has one); below, dev, main and m/ are the defaults.
+  \`releaseBranch\`, \`batchPrefix\`, \`remote\`); below, dev, main and m/ are the defaults.
 
 Steps (the tools may be shown as status, item_claim, task_new, work_submit, with _ for .)
 1. \`status\` with the repository: what is done, in progress (by whom) and to do.
@@ -204,7 +233,7 @@ always do.
 - \`approval.decide\`: approve or deny held Works;
 - \`work.verifyAgain\`: ask a verify step of a Work again;
 - \`release.approve\`: approve a commit of the integration branch for release;
-- \`workers.recheck\`: recheck a browser Account (\`system workers recheck <ref>\`);
+- \`workers.recheck\`: check browser Account readiness, or clear a CLI Account's local mark after the provider issue is resolved (\`system workers recheck <ref>\`);
 - \`workers.loginRemote\`: sign a browser Account in remotely (\`system workers login <ref> --remote\`).
 Print the terminal command only where the tool is not listed, or the client
 denied the call without asking (a \`claude -p\` or scheduled session). Never try
@@ -251,29 +280,51 @@ function boundShow(record: unknown): unknown {
   return trimmed(low)
 }
 
-/** The text of a tool result: itself when within the bound, else its first bytes and a marker line with the full size and the call that returns the rest. */
-function boundText(text: string, tool: string): string {
-  return cutText(text, tool).text
+/** A contiguous prefix of complete events, bounded by its actual UTF-8 JSON size, including the continuation. */
+function eventPage(result: unknown) {
+  const { events, status } = result as { events: { seq: number }[]; status: string }
+  const empty = { events: [], status, hasMore: false }
+  let bytes = sizeOf(empty)
+  let count = 0
+  for (const [i, event] of events.entries()) {
+    bytes += sizeOf(event) + (i === 0 ? 0 : 1) // JSON array separator.
+    if (bytes > RESULT_BOUND) break
+    const cursorBytes = i === events.length - 1 ? 0 : sizeOf({ hasMore: true, nextAfter: event.seq }) - sizeOf({ hasMore: false })
+    if (bytes + cursorBytes <= RESULT_BOUND) count = i + 1
+  }
+  if (count === events.length) return { ...empty, events }
+  if (count === 0) throw new Error(`work.events: event ${events[0]!.seq} does not fit in an MCP page; use \`system work show <id>\` for the full record`)
+  return { events: events.slice(0, count), status, hasMore: true, nextAfter: events[count - 1]!.seq }
 }
 
-/** `boundText` and whether it cut. */
-function cutText(text: string, tool: string): { text: string; cut: boolean } {
+/** Only reads can be recommended again: a new write can get a fresh commandId. */
+function cutHint(tool: string, result: unknown, read: boolean, requestedId?: unknown): string {
+  if (tool === 'artifact.cat') return 'call `artifact.cat` with `offset` and a smaller `maxBytes` to read the rest'
+  if (tool === 'artifact.show') {
+    // The only argument is the exact ID; there is no narrower query for an inline envelope.
+    const id = contentIdSchema.safeParse(requestedId)
+    return `run \`system artifact show ${id.success ? id.data : '<id>'}\` in the CLI for the full envelope and occurrences`
+  }
+  if (tool === 'work.show') return 'call `work.events` for the events or run `system work show <id>` for the full record'
+  if (tool === EVENTS) return 'call `work.events` with `page: true` for complete events, or run `system work show <id>` for the full record'
+  if (tool === 'work.trace') return 'call `artifact.cat` on the log or check-run IDs, or run `system work trace` in the CLI'
+  if (tool === 'item.new' || tool === 'item.update') return 'the Item was stored; run `system items show <id>` for its current YAML'
+  if (tool === 'milestone.merge') {
+    // The list of Items can push even the admitted Work's ID past the cut.
+    const id = (result as { work?: { id?: unknown } } | null)?.work?.id
+    if (typeof id === 'string' && /^work:[a-z0-9-]{1,36}$/.test(id)) return `read the integration Work with \`system work show ${id}\``
+  }
+  return read ? `call \`${tool}\` again with narrower arguments for the rest` : 'check the stored result before attempting another write'
+}
+
+/** The text of a tool result: itself when within the bound, else its first bytes and a marker line with the full size and how to follow up. */
+function cutText(result: unknown, tool: string, read: boolean, requestedId?: unknown): { text: string; cut: boolean } {
+  const text = JSON.stringify(result) ?? 'null'
   const size = Buffer.byteLength(text)
   if (size <= RESULT_BOUND) return { text, cut: false }
-  const kept = Buffer.from(text)
-    .subarray(0, RESULT_BOUND)
-    .toString('utf8')
-    .replace(/\uFFFD+$/, '')
-  const rest =
-    tool === 'artifact.cat'
-      ? 'call `artifact.cat` with `offset` and a smaller `maxBytes` to read the rest'
-      : tool === 'work.show'
-        ? 'call `work.events` for the events'
-        : tool === 'work.events'
-          ? 'call `work.events` again with `after` set to the last `seq` you read'
-          : tool === 'work.trace'
-            ? 'call `artifact.cat` on the log or check-run IDs, or run `system work trace` in the CLI'
-            : `call \`${tool}\` again with narrower arguments for the rest`
+  // Leave only an incomplete final code point buffered. A literal U+FFFD belongs to the result.
+  const kept = new TextDecoder('utf-8', { ignoreBOM: true }).decode(Buffer.from(text).subarray(0, RESULT_BOUND), { stream: true })
+  const rest = cutHint(tool, result, read, requestedId)
   return { text: `${kept}\n[cut: the result is ${size} bytes, the first ${Buffer.byteLength(kept)} are shown; ${rest}]`, cut: true }
 }
 
@@ -290,7 +341,7 @@ const metaOf = (name: string) => {
   return { title: annotations.title, annotations, _meta: { 'anthropic/requiresUserInteraction': true } }
 }
 
-/** The tools whose prompt `approval.confirm: false` takes away (ADR-0045); the two account tools open a browser and keep it. */
+/** The tools whose prompt `approval.confirm: false` takes away (ADR-0045); the two account tools keep it. */
 const NO_PROMPT = new Set(['approval.decide', 'work.verifyAgain', 'release.approve'])
 const withoutPrompt = <T extends object>(tool: T): T => {
   const { _meta: _dropped, ...rest } = tool as T & { _meta?: unknown }
@@ -363,20 +414,20 @@ const RECHECK = 'workers.recheck'
 const LOGIN_REMOTE = 'workers.loginRemote'
 const LOGIN_WAIT = 'workers.loginWait'
 
-/** The input of the two account tools: one browser Account. */
-const ACCOUNT_INPUT = {
+/** The same required ref for both tools; the descriptions name their different supported Accounts. */
+const accountInput = (description: string) => ({
   type: 'object' as const,
-  properties: { ref: { type: 'string', minLength: 1, description: 'The Account, `web/<site>/<name>`.' } },
+  properties: { ref: { type: 'string', minLength: 1, description } },
   required: ['ref'],
   additionalProperties: false,
-}
+})
 
-/** The tool `workers.recheck` (ADR-0038 decision 1): a quarantined or cooling-down browser Account rechecked. */
+/** The tool `workers.recheck` (ADR-0038 decision 1): check a browser Account or reset a CLI Account's local mark. */
 const recheckTool = {
   name: RECHECK,
   description:
-    'Recheck a browser Account that is quarantined or cooling down, like `system workers recheck <ref>`: its profile opens headed on a private display and the sign-in is checked; nothing is sent. Returns `{ ready, state, detail }`. The client asks the person to confirm every call; it is sent to the Host as a human caller with channel `mcp`.',
-  inputSchema: ACCOUNT_INPUT,
+    'Recheck a registered Account, like `system workers recheck <ref>`. For a quarantined or cooling-down browser Account, check sign-in and chat readiness without sending a prompt. For a CLI Account, clear its local locked or signed-out mark only after the provider issue is resolved; this does not sign in, contact the provider, or change its restrictions. Returns `{ ready, state, detail }`. The client asks the person to confirm every call; it is sent to the Host as a human caller with channel `mcp`.',
+  inputSchema: accountInput('The registered CLI or browser Account ref.'),
   outputSchema: outputOf('workers.recheck'),
   ...metaOf('workers.recheck'),
 }
@@ -386,7 +437,7 @@ const loginRemoteTool = {
   name: LOGIN_REMOTE,
   description:
     'Start a remote sign-in of a browser Account, like `system workers login <ref> --remote`: returns `{ url, port, ssh, expiresAt }`; the operator tunnels to the port over SSH. The client asks the person to confirm every call; it is sent to the Host as a human caller with channel `mcp`.',
-  inputSchema: ACCOUNT_INPUT,
+  inputSchema: accountInput('The browser Account, `web/<site>/<name>`.'),
   outputSchema: outputOf('workers.loginRemote'),
   ...metaOf('workers.loginRemote'),
 }
@@ -419,12 +470,19 @@ const ITEM_URI = /^system:\/\/item\/(.+)\/([^/]+)$/
 type Resource = { kind: 'work'; workId: string } | { kind: 'items'; repository: string } | { kind: 'item'; repository: string; item: string }
 
 const resourceOf = (uri: string): Resource => {
-  const work = WORK_URI.exec(uri)?.[1]
-  if (work) return { kind: 'work', workId: work }
-  const item = ITEM_URI.exec(uri)
-  if (item) return { kind: 'item', repository: item[1]!, item: item[2]! }
-  const items = ITEMS_URI.exec(uri)?.[1]
-  if (items) return { kind: 'items', repository: items }
+  // RFC 6570 simple expansion encodes even ':' and '/'. Match separators first, then decode each value once.
+  // A repository containing literal slashes is a directly supplied path, not a template expansion.
+  const repository = (path: string) => (path.includes('/') ? path : decodeURIComponent(path))
+  try {
+    const work = WORK_URI.exec(uri)?.[1]
+    if (work) return { kind: 'work', workId: decodeURIComponent(work) }
+    const item = ITEM_URI.exec(uri)
+    if (item) return { kind: 'item', repository: repository(item[1]!), item: decodeURIComponent(item[2]!) }
+    const items = ITEMS_URI.exec(uri)?.[1]
+    if (items) return { kind: 'items', repository: repository(items) }
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error
+  }
   // server/resources, Error Handling (2026-07-28): a resource that does not exist is -32602 with `data.uri`.
   throw new ProtocolError(
     ProtocolErrorCode.InvalidParams,
@@ -457,10 +515,10 @@ interface Request {
 /** What the adapter answers: a result or an error. */
 type Answer = { result: Record<string, unknown> } | { error: { code: number; message: string; data?: unknown } }
 
-/** A refusal the Host answered (not UPGRADING, which is a Host that did not answer): this process's RpcError, or one of another release's class (same name, as `client.ts` matches it). */
-const answeredRefusal = (error: unknown): boolean =>
-  !hostDidNotAnswer(error) &&
-  (error instanceof RpcError || (error instanceof Error && error.constructor.name === 'RpcError' && typeof (error as { code?: unknown }).code === 'number'))
+/* Only REFUSED is a refusal. Handler failures and upgrades say nothing about whether a Work exists.
+ * Another release's client uses its own RpcError class (as in host-protocol/client). */
+const answeredRefusal = (error: unknown): error is RpcError =>
+  (error instanceof RpcError || (error instanceof Error && error.constructor.name === 'RpcError')) && (error as RpcError).code === REFUSED
 
 /** The MCP Tasks extension of 2026-07-28, in `capabilities.extensions` and in a request's `clientCapabilities`. */
 const TASKS = 'io.modelcontextprotocol/tasks'
@@ -518,14 +576,23 @@ export function createMcpServer(
     toolsChanged()
   }
   let session: Promise<Client> | undefined
-  const link = () =>
-    (session ??= open(who, newCode).catch((error) => {
-      session = undefined
+  // A late failure of an old request must not evict the session another request opened in its place.
+  const forget = (connected: Promise<Client> | undefined) => {
+    if (connected !== undefined && session === connected) session = undefined
+  }
+  const link = () => {
+    if (session) return session
+    const connected = open(who, newCode).catch((error) => {
+      forget(connected)
+      // A refused hello is not a refusal of the Work lookup: no operation was sent.
+      if (answeredRefusal(error)) throw new Error(error.message, { cause: error })
       throw error
-    }))
+    })
+    return (session = connected)
+  }
   /** A failure as the message the client reads; a lost connection is opened again by the next call. */
-  const failed = (error: unknown): Error => {
-    if (!(error instanceof RpcError)) session = undefined
+  const failed = (error: unknown, connected?: Promise<Client>): Error => {
+    if (!(error instanceof RpcError)) forget(connected)
     const failure = explain(error, home)
     if (!(failure instanceof Error)) return new Error(String(failure))
     // A lost connection says why (the Host stopped or was restarted), so a session can tell it from a Host that never ran.
@@ -717,26 +784,37 @@ export function createMcpServer(
     const dated = DATED.has(method) && !('date' in given) ? { ...given, date: new Date().toISOString() } : given
     const params = withCommandId(row, dated, 'mcp-')
     const again = repeatable(row, params)
+    let connected: Promise<Client> | undefined
     let client: Client
     try {
-      client = await link()
+      connected = link()
+      client = await connected
     } catch (error) {
-      throw failed(error)
+      throw failed(error, connected)
     }
     try {
       return await client.call(method, params, undefined, signal)
     } catch (error) {
       if (signal?.aborted) throw error
-      if (!lost(error) || !again) throw failed(error)
-      session = undefined
+      if (!lost(error) || !again) throw failed(error, connected)
+      forget(connected)
     }
     try {
-      return await (await link()).call(method, params, undefined, signal)
+      connected = link()
+      return await (await connected).call(method, params, undefined, signal)
     } catch (error) {
       if (signal?.aborted) throw error
-      throw failed(error)
+      throw failed(error, connected)
     }
   }
+  /** Tasks need the original event times, before shownResult trims long Work records. */
+  const callerTool = async (name: string, given: Record<string, unknown>, cancelled?: AbortSignal) => {
+    if (!current.some((tool) => tool.name === name)) throw new Error(`unknown tool ${name}`)
+    let args = withWorkflowFile(name, given)
+    if (name === 'artifact.cat' && args.maxBytes === undefined) args = { ...args, maxBytes: CAT_PART }
+    return forwarded(name, args, cancelled)
+  }
+  const toolError = (error: unknown) => ({ isError: true, content: [{ type: 'text' as const, text: (error as Error).message }] })
   /** The result of a tool call, as `tools/call` answers it: an error is the result's `isError`, never a protocol error. */
   const callTool = async (name: string, given: Record<string, unknown>, meta: unknown, cancelled?: AbortSignal) => {
     try {
@@ -746,14 +824,18 @@ export function createMcpServer(
       }
       if (Object.hasOwn(FORWARDED, name)) {
         const result = await forwardApproval(name, given, meta)
+        if (name === VERIFY_AGAIN) return shownResult(name, result)
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: (result ?? {}) as Record<string, unknown> }
       }
-      if (!current.some((tool) => tool.name === name)) throw new Error(`unknown tool ${name}`)
-      let args = withWorkflowFile(name, given)
-      if (name === 'artifact.cat' && args.maxBytes === undefined) args = { ...args, maxBytes: CAT_PART }
-      return shownResult(name, await forwarded(name, args, cancelled))
+      if (name === EVENTS && Object.hasOwn(given, 'page')) {
+        const { page, ...args } = given
+        if (typeof page !== 'boolean') throw new Error('work.events: page must be a boolean')
+        const result = await callerTool(name, args, cancelled)
+        return shownResult(name, page ? eventPage(result) : result)
+      }
+      return shownResult(name, await callerTool(name, given, cancelled), given.id)
     } catch (error) {
-      return { isError: true, content: [{ type: 'text' as const, text: (error as Error).message }] }
+      return toolError(error)
     }
   }
   /**
@@ -764,11 +846,13 @@ export function createMcpServer(
   const shownResult = (
     name: string,
     result: unknown,
+    requestedId?: unknown,
   ): { content: { type: 'text'; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean } => {
     // A Work record (the result of any Work write or of work.show) is trimmed to the bound; any other result over it is cut (i-146).
-    const shown = name === 'work.show' || isWorkRecord(result) ? boundShow(result) : result
+    const work = name === 'work.show' || isWorkRecord(result)
+    const shown = work ? boundShow(result) : result
     const method = methods.get(name)
-    const { text, cut } = cutText(JSON.stringify(shown) ?? 'null', name)
+    const { text, cut } = cutText(shown, work ? 'work.show' : name, method?.read === true, requestedId)
     if (cut) return { isError: true, content: [{ type: 'text' as const, text }] }
     return {
       content: [{ type: 'text' as const, text }],
@@ -785,42 +869,38 @@ export function createMcpServer(
     const refuse = (code: number, text: string): Answer => ({ error: { code, message: text } })
     if (message.method === 'tools/call') {
       if (message.params?.name !== 'work.submit' || !offersTasks(message)) return undefined
-      const result = await callTool('work.submit', message.params.arguments ?? {}, message.params._meta)
-      const id = (result.structuredContent as { id?: unknown } | undefined)?.id
-      // A refused or failed admission is today's answer; the Work is admitted before a task is named.
-      if ('isError' in result || typeof id !== 'string') return { result }
-      const now = new Date().toISOString()
-      const record = result.structuredContent as { state?: { status?: string } }
-      return { result: { resultType: 'task', ...taskOf(id, record, now, now) } }
+      try {
+        const record = await callerTool('work.submit', message.params.arguments ?? {})
+        const task = taskFromRecord(record)
+        if (!task) return refuse(-32603, 'invalid Work record from work.submit')
+        return { result: { resultType: 'task', ...task } }
+      } catch (error) {
+        // A refused admission is a tool error, not a task.
+        return { result: toolError(error) }
+      }
     }
     if (!message.method.startsWith('tasks/')) return undefined
     if (!offersTasks(message)) return { error: tasksNotOffered(message.method) }
     if (message.method !== 'tasks/get' && message.method !== 'tasks/cancel') return undefined
     const taskId = message.params?.taskId
     if (typeof taskId !== 'string' || !taskId) return refuse(-32602, `${message.method}: taskId must be a Work ID`)
-    if (message.method === 'tasks/cancel') {
-      try {
-        const status = ((await forwarded('work.show', { workId: taskId }, cancelled)) as { state?: { status?: string } }).state?.status
-        // A Work already ended is left as it is; the next tasks/get reports its real end.
-        if (status === 'running' || status === 'held') await forwarded('work.cancel', { workId: taskId, reason: 'cancelled through MCP tasks/cancel' })
-      } catch (error) {
-        if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${(error as Error).message}`)
-        return refuse(-32603, (error as Error).message)
-      }
-      return { result: { resultType: 'complete' } }
-    }
     let record: unknown
+    let task: ReturnType<typeof taskFromRecord>
     try {
       record = await forwarded('work.show', { workId: taskId }, cancelled)
+      task = taskFromRecord(record)
+      if (task?.taskId !== taskId) return refuse(-32603, `invalid Work record for ${taskId}`)
+      if (message.method === 'tasks/cancel') {
+        // A Work already ended is left as it is; the next tasks/get reports its real end.
+        if (task.status === 'working') await forwarded('work.cancel', { workId: taskId, reason: 'cancelled through MCP tasks/cancel' })
+        return { result: { resultType: 'complete' } }
+      }
     } catch (error) {
-      // The Host answered and refused (it knows no such Work): the ID names no task. Anything else is a Host that does not answer.
-      if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${(error as Error).message}`)
-      // No answer: a JSON-RPC error, never a terminal status, so the client polls again while the Work goes on.
+      if (answeredRefusal(error)) return refuse(-32602, `no task ${taskId}: ${error.message}`)
+      // A Host outage or handler failure is not a terminal status: the client can poll again.
       return refuse(-32603, (error as Error).message)
     }
-    const events = (record as { events?: { at?: string }[] }).events ?? []
-    const state = (record as { state?: { status?: string } }).state?.status
-    const task = taskOf(taskId, record as never, events[0]?.at ?? new Date().toISOString(), events.at(-1)?.at ?? new Date().toISOString())
+    const state = (record as { state: { status: string } }).state.status
     return {
       result: {
         resultType: 'complete',
@@ -838,20 +918,34 @@ export function createMcpServer(
     })),
   }))
   /** The data of a resource: a Work's record, the `items.query` of a repository, or one Item of it. */
-  const readResource = async (resource: Resource, cancelled?: AbortSignal): Promise<{ data: unknown; tool: string }> => {
-    if (resource.kind === 'work') return { data: boundShow(await forwarded('work.show', { workId: resource.workId }, cancelled)), tool: 'work.show' }
+  const readResource = async (uri: string, cancelled?: AbortSignal): Promise<{ data: unknown; tool: string }> => {
+    const resource = resourceOf(uri)
+    if (resource.kind === 'work') {
+      const { workId } = resource
+      try {
+        return { data: boundShow(await forwarded('work.show', { workId }, cancelled)), tool: 'work.show' }
+      } catch (error) {
+        // A refused handshake is not a missing resource.
+        if (answeredRefusal(error) && isDeepStrictEqual(error.data, { missingWork: workId }))
+          throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message, { uri })
+        throw error
+      }
+    }
     const query = (await forwarded('items.query', { repository: resource.repository }, cancelled)) as { items: { id: string }[] }
     if (resource.kind === 'items') return { data: query, tool: 'items.query' }
     const item = query.items.find((i) => i.id === resource.item)
-    if (!item)
-      throw new ProtocolError(ProtocolErrorCode.InvalidParams, `resource not found: no Item ${resource.item} in ${resource.repository}`, {
-        uri: `system://item/${resource.repository}/${resource.item}`,
-      })
+    if (!item) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `resource not found: no Item ${resource.item} in ${resource.repository}`, { uri })
     return { data: { repository: resource.repository, item }, tool: 'items.query' }
   }
   server.setRequestHandler('resources/read', async ({ params }, ctx) => {
-    const { data, tool } = await readResource(resourceOf(params.uri), ctx.mcpReq.signal)
-    return { contents: [{ uri: params.uri, mimeType: 'application/json', text: boundText(JSON.stringify(data), tool) }] }
+    const { data, tool } = await readResource(params.uri, ctx.mcpReq.signal)
+    // The tool's text cut marker is not JSON. Resource clients need either a whole document or a read error.
+    const text = JSON.stringify(data)
+    if (Buffer.byteLength(text) > RESULT_BOUND) {
+      const next = tool === 'work.show' ? 'run `system work show` in the CLI' : 'call `items.query` with narrower arguments'
+      throw new ProtocolError(ProtocolErrorCode.InternalError, `resource exceeds ${RESULT_BOUND} bytes; ${next}`, { uri: params.uri })
+    }
+    return { contents: [{ uri: params.uri, mimeType: 'application/json', text }] }
   })
   server.setRequestHandler('resources/templates/list', () => ({
     resourceTemplates: [
@@ -880,15 +974,44 @@ export function createMcpServer(
   }
 }
 
+type TaskEvent = { at?: string; type?: string; outcome?: string; hold?: string }
+type TaskState = { status?: string; awaiting?: string; reason?: string }
+
+/** The Host supplies event times; neither replay nor a reconnect starts a new task clock. */
+function taskFromRecord(value: unknown) {
+  if (!isWorkRecord(value)) return undefined
+  const record = value as { id: string; events: TaskEvent[]; state: TaskState & { status: string } }
+  const terminal: ReadonlySet<string> = TERMINAL
+  if (record.state.status !== 'running' && !terminal.has(record.state.status)) return undefined
+  const first = record.events[0]?.at
+  const last = record.events.at(-1)?.at
+  if (typeof first !== 'string' || typeof last !== 'string') return undefined
+  return taskOf(record.id, record, first, last)
+}
+
 /** A Work's status as the fields of a task (ADR-0037 decision 2): a running or held Work is `working`; a succeeded or failed Work is `completed`, a failed one with `isError` on its result; a cancelled Work is `cancelled`, with its reason as the `statusMessage` (changed 2026-12-10, Item mcptask-3). */
-export function taskOf(taskId: string, record: { state?: { status?: string; awaiting?: string; reason?: string } }, createdAt: string, lastUpdatedAt: string) {
+export function taskOf(taskId: string, record: { state?: TaskState; events?: readonly TaskEvent[] }, createdAt: string, lastUpdatedAt: string) {
   const status = record.state?.status
   const ended = status !== undefined && status !== 'running' && status !== 'held'
+  let statusMessage: string | undefined
+  if (status === 'held') {
+    const terminal = record.events?.findLast((event) => event?.type === 'terminal')
+    const hold = terminal?.outcome === 'held' ? terminal.hold : undefined
+    const phase = record.state?.awaiting ? `held at ${record.state.awaiting}` : 'held'
+    // Report only the current typed hold; raw reasons may contain evidence or private diagnostic details.
+    statusMessage =
+      hold === 'approval'
+        ? `${phase}: awaiting operator approval; inspect work.show`
+        : hold === 'inconclusive'
+          ? `${phase}: inconclusive verification needs operator review; inspect work.show`
+          : `${phase}: inspect work.show for the blocker`
+  } else if (status === 'cancelled') {
+    statusMessage = record.state?.reason
+  }
   return {
     taskId,
     status: status === 'cancelled' ? ('cancelled' as const) : ended ? ('completed' as const) : ('working' as const),
-    ...(status === 'held' ? { statusMessage: `held, awaiting ${record.state?.awaiting ?? 'a decision'}` } : {}),
-    ...(status === 'cancelled' && record.state?.reason ? { statusMessage: record.state.reason } : {}),
+    ...(statusMessage ? { statusMessage } : {}),
     createdAt,
     lastUpdatedAt,
     ttlMs: null,
@@ -898,6 +1021,8 @@ export function taskOf(taskId: string, record: { state?: { status?: string; awai
 
 const isRequest = (message: JSONRPCMessage): message is JSONRPCMessage & { id: string | number; method: string; params?: any } =>
   'method' in message && 'id' in message
+
+const MCP_VERSION = '2026-07-28'
 
 /** The answer to a request that names no protocol version (-32602) or a 2025 `initialize`: the session predates MCP 2026-07-28 and reconnects. */
 const RECONNECT =
@@ -1009,12 +1134,19 @@ function stdioTransport(
   /** Delivers a message; resolves once the chain may go on, to the rest of a Tasks request (boxed: an async function would await a bare promise) that is still waiting for the Host. */
   const deliver = async (message: JSONRPCMessage, cancel = new AbortController()): Promise<{ detached: Promise<void> } | undefined> => {
     if (isRequest(message)) {
-      if (message.params?._meta?.[PROTOCOL_VERSION_META_KEY] === undefined) {
-        // basic/index `_meta`: a request missing a required field MUST get -32602 (an unsupported version is -32022, served by the SDK).
+      const version = message.params?._meta?.[PROTOCOL_VERSION_META_KEY]
+      if (typeof version !== 'string') {
+        // basic/index `_meta`: a request missing a required field MUST get -32602.
         // A 2025 `initialize` is a version no server of this era supports: -32022 with what is supported.
         const error =
-          message.method === 'initialize' ? { code: -32022, message: RECONNECT, data: { supported: ['2026-07-28'] } } : { code: -32602, message: RECONNECT }
+          message.method === 'initialize' ? { code: -32022, message: RECONNECT, data: { supported: [MCP_VERSION] } } : { code: -32602, message: RECONNECT }
         await wrapper.send({ jsonrpc: '2.0', id: message.id, error })
+        return undefined
+      }
+      // The Tasks adapter runs before the SDK, which only negotiates the version when the connection opens.
+      if (version !== MCP_VERSION) {
+        const { code, message: reason, data } = new UnsupportedProtocolVersionError({ requested: version, supported: [MCP_VERSION] })
+        await wrapper.send({ jsonrpc: '2.0', id: message.id, error: { code, message: reason, data } })
         return undefined
       }
       if (message.method === 'subscriptions/listen' && (message.params?.notifications as SubscriptionFilter | undefined)?.resourceSubscriptions !== undefined) {
@@ -1066,7 +1198,8 @@ function stdioTransport(
       if (message.method === 'subscriptions/listen') listens.set(keyOf(message.id), { id: message.id, filter: message.params?.notifications ?? {} })
       else open.add(keyOf(message.id))
       // Made on arrival and handed to its delivery, so a cancel that comes while the request waits its turn is not lost.
-      if (message.method === 'tools/call' || message.method.startsWith('tasks/')) cancels.set(keyOf(message.id), (cancel = new AbortController()))
+      if (message.params?._meta?.[PROTOCOL_VERSION_META_KEY] === MCP_VERSION && (message.method === 'tools/call' || message.method.startsWith('tasks/')))
+        cancels.set(keyOf(message.id), (cancel = new AbortController()))
     } else if ('method' in message && message.method === 'notifications/cancelled') {
       const id = (message.params as { requestId?: unknown } | undefined)?.requestId
       open.delete(keyOf(id))

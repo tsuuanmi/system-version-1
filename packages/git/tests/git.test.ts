@@ -13,6 +13,7 @@ import {
   isAncestor,
   listRefs,
   listTree,
+  mergeTree,
   readAt,
   readManyAt,
   readAtSync,
@@ -48,6 +49,11 @@ test('git runs in a directory and names the failure', async () => {
   try {
     assert.equal((await git(dir, ['rev-parse', 'HEAD'])).trim(), base)
     await assert.rejects(git(dir, ['rev-parse', '--verify', 'nope^{commit}']), /git rev-parse in .* failed/)
+    // Git treats -C '' as no directory change. Reject it before starting Git, even outside a checkout.
+    const missingDir = (error: unknown) => error instanceof GitError && error.exitCode === undefined
+    await assert.rejects(git('', ['--version']), missingDir)
+    assert.throws(() => gitSync('', ['--version']), missingDir)
+    await assert.rejects(readManyAt('', 'HEAD', ['a.txt']), missingDir)
   } finally {
     rmSync(dirname(dir), { recursive: true, force: true })
   }
@@ -69,9 +75,34 @@ test('a worktree is added, captured as an exact commit, and removed', async () =
     await removeWorktree(dir, wt)
     assert.equal(existsSync(wt), false)
     assert.doesNotMatch(await git(dir, ['worktree', 'list']), /wt-/)
+    // A later cleanup must not delete a directory that reused the old worktree path.
+    mkdirSync(wt)
+    writeFileSync(join(wt, 'keep.txt'), 'new owner')
+    await removeWorktree(dir, wt)
+    assert.equal(readFileSync(join(wt, 'keep.txt'), 'utf8'), 'new owner')
   } finally {
     rmSync(dirname(dir), { recursive: true, force: true })
     rmSync(wt, { recursive: true, force: true })
+  }
+})
+
+test('capture keeps files committed by the attempt even when a later ignore rule matches them', async () => {
+  const r = makeRepo({ files: { 'a.txt': 'base' } })
+  try {
+    const base = r.git('rev-parse', 'HEAD')
+    const wt = join(r.root, 'wt')
+    await addWorktree(r.dir, wt, base)
+    writeFileSync(join(wt, 'fixture.log'), 'expected')
+    sh(wt, 'add', 'fixture.log')
+    sh(wt, 'commit', '-qm', 'track fixture')
+    writeFileSync(join(wt, '.gitignore'), '*.log\n')
+    writeFileSync(join(wt, 'scratch.log'), 'ignored')
+    const captured = await captureTree(r.dir, wt, base, 'capture')
+    assert.equal(await readAt(r.dir, captured.commit, 'fixture.log'), 'expected')
+    assert.equal(await readAt(r.dir, captured.commit, 'scratch.log'), undefined)
+    assert.equal(await readAt(r.dir, captured.commit, '.gitignore'), '*.log\n')
+  } finally {
+    r.cleanup()
   }
 })
 
@@ -255,6 +286,9 @@ test('a failure carries its exit status and output as fields; input reaches stdi
   const { dir, base } = repo()
   try {
     assert.equal(gitSync(dir, ['rev-parse', 'HEAD']).trim(), base)
+    // With no input, both calls must send EOF rather than leaving git waiting on an open pipe.
+    const hash = ['hash-object', '--stdin']
+    assert.equal(await git(dir, hash, {}, { timeoutMs: 5000 }), gitSync(dir, hash))
   } finally {
     rmSync(dirname(dir), { recursive: true, force: true })
   }
@@ -273,6 +307,12 @@ test('readAt tells an absent path or rev from a failure', async () => {
     assert.equal(await readAt(dir, base, 'nope.txt'), undefined)
     assert.equal(readAtSync(dir, base, 'nope.txt'), undefined)
     assert.equal(await readAt(dir, 'no-such-rev', 'a.txt'), undefined)
+    // An empty revision must not turn a pinned read into Git's :path index lookup.
+    writeFileSync(join(dir, 'a.txt'), 'staged\n')
+    sh(dir, 'add', 'a.txt')
+    assert.equal(await readAt(dir, '', 'a.txt'), undefined)
+    assert.equal(readAtSync(dir, '', 'a.txt'), undefined)
+    assert.deepEqual(await readManyAt(dir, '', ['a.txt', 'nope.txt']), [undefined, undefined])
     mkdirSync(join(dir, 'sub'))
     writeFileSync(join(dir, 'sub', 'b.txt'), 'two\n')
     sh(dir, 'add', '.')
@@ -287,6 +327,23 @@ test('readAt tells an absent path or rev from a failure', async () => {
   }
 })
 
+test('a submodule is not a file even when its commit exists only in another repository', async (t) => {
+  const parent = makeRepo({ files: { 'a.txt': 'one' } })
+  t.after(() => parent.cleanup())
+  const other = makeRepo({ files: { 'b.txt': 'two' } })
+  t.after(() => other.cleanup())
+  parent.git('update-index', '--add', '--cacheinfo', '160000', other.git('rev-parse', 'HEAD'), 'vendor')
+  parent.git('commit', '-qm', 'pin vendor')
+  assert.deepEqual(await readManyAt(parent.dir, 'HEAD', ['vendor', 'a.txt']), [undefined, 'one'])
+  assert.equal(await readAt(parent.dir, 'HEAD', 'vendor'), undefined)
+  assert.equal(readAtSync(parent.dir, 'HEAD', 'vendor'), undefined)
+  // Missing file data is still an error; a type lookup failure alone is not proof of a submodule.
+  const input = `100644 blob ${other.git('rev-parse', 'HEAD:b.txt')}\tmissing.txt\n`
+  const tree = (await git(parent.dir, ['mktree', '--missing'], {}, { input })).trim()
+  await assert.rejects(readAt(parent.dir, tree, 'missing.txt'), GitError)
+  assert.throws(() => readAtSync(parent.dir, tree, 'missing.txt'), GitError)
+})
+
 test('reading many paths at a revision takes one git process and tells text, a missing path, a directory and a missing revision apart', async () => {
   const { dir } = repo()
   const outside = mkdtempSync(join(tmpdir(), 'system-notrepo-'))
@@ -296,18 +353,23 @@ test('reading many paths at a revision takes one git process and tells text, a m
     writeFileSync(join(dir, 'empty.txt'), '')
     writeFileSync(join(dir, 'nonl.txt'), 'no newline')
     writeFileSync(join(dir, 'odd\nname.txt'), 'odd')
+    writeFileSync(join(dir, 'a.txt\r'), 'distinct')
     writeFileSync(join(dir, 'uni.txt'), 'é→✓\n')
     sh(dir, 'add', '.')
     sh(dir, 'commit', '-qm', 'files')
-    const paths = ['a.txt', 'empty.txt', 'nonl.txt', 'nope.txt', 'sub', 'sub/b.txt', 'odd\nname.txt', 'uni.txt']
+    const paths = ['a.txt', 'empty.txt', 'nonl.txt', 'nope.txt', 'sub', 'sub/b.txt', 'odd\nname.txt', 'a.txt\r', 'empty.txt\r', 'uni.txt']
     const got = await readManyAt(dir, 'HEAD', paths)
     assert.deepEqual(got, await Promise.all(paths.map((p) => readAt(dir, 'HEAD', p))))
-    assert.deepEqual(got, ['one\n', '', 'no newline', undefined, undefined, 'two\n', 'odd', 'é→✓\n'])
+    assert.deepEqual(got, ['one\n', '', 'no newline', undefined, undefined, 'two\n', 'odd', 'distinct', undefined, 'é→✓\n'])
     assert.deepEqual(
       await readManyAt(dir, 'no-such-rev', paths),
       paths.map(() => undefined),
     )
     assert.deepEqual(await readManyAt(dir, 'HEAD', []), [])
+    // A NUL is invalid in a git argument, not the end of a shorter, valid filename or revision.
+    await assert.rejects(readAt(dir, 'HEAD', 'a.txt\0suffix'), GitError)
+    await assert.rejects(readManyAt(dir, 'HEAD', ['empty.txt', 'a.txt\0suffix']), GitError)
+    await assert.rejects(readManyAt(dir, 'HEAD\0suffix', ['a.txt']), GitError)
     await assert.rejects(readManyAt(outside, 'HEAD', ['a.txt']), GitError)
   } finally {
     rm(dirname(dir), outside)
@@ -335,6 +397,22 @@ test('listTree lists every file of a rev, paths with odd characters intact', asy
   }
 })
 
+test('mergeTree preserves conflict paths verbatim and returns the exact tree on a clean merge', async () => {
+  const path = 'tài liệu\nnotes.txt'
+  const r = makeRepo({ files: { [path]: 'base\n' } })
+  try {
+    const base = r.git('rev-parse', 'HEAD')
+    const tip = r.commit('tip', { [path]: 'left\n' })
+    assert.deepEqual(await mergeTree(r.dir, base, tip), { tree: r.git('rev-parse', 'HEAD^{tree}') })
+    r.git('switch', '-q', '--detach', base)
+    const change = r.commit('change', { [path]: 'right\n' })
+    assert.deepEqual(await mergeTree(r.dir, tip, change), { conflicts: [path] })
+    await assert.rejects(mergeTree(r.dir, tip, 'no-such-rev'), GitError)
+  } finally {
+    r.cleanup()
+  }
+})
+
 test('resolve gives an id or undefined, and throws on a real failure', async () => {
   const { dir, base } = repo()
   const outside = mkdtempSync(join(tmpdir(), 'system-notrepo-'))
@@ -348,18 +426,17 @@ test('resolve gives an id or undefined, and throws on a real failure', async () 
   }
 })
 
-test('toplevel is the realpath of the repository top; outside one it throws', async () => {
-  const { dir } = repo()
-  const link = `${dir}-link`
-  const outside = mkdtempSync(join(tmpdir(), 'system-notrepo-'))
+test('toplevel resolves symlinks without trimming the repository name; outside one it throws', async () => {
+  const source = makeRepo({ files: { 'deep/a.txt': 'one\n' } })
   try {
-    mkdirSync(join(dir, 'deep'))
+    const { dir } = source.clone('repo ') // Trimming the last space would select the sibling repo instead.
+    const link = join(source.root, 'link')
     symlinkSync(dir, link)
     assert.equal(await toplevel(join(link, 'deep')), realpathSync(dir))
     assert.equal(toplevelSync(join(link, 'deep')), realpathSync(dir))
-    await assert.rejects(toplevel(outside), GitError)
+    await assert.rejects(toplevel(source.root), GitError)
   } finally {
-    rm(dirname(dir), link, outside)
+    source.cleanup()
   }
 })
 
@@ -451,20 +528,49 @@ test('batch-1: a worktree with MERGE_HEAD is captured as a commit whose parents 
   try {
     sh(dir, 'switch', '-q', '-c', 'm/x')
     writeFileSync(join(dir, 'b.txt'), 'two\n')
-    sh(dir, 'add', '.')
+    writeFileSync(join(dir, '.gitignore'), '*.log\n')
+    writeFileSync(join(dir, 'fixture.log'), 'expected')
+    sh(dir, 'add', '--force', 'b.txt', '.gitignore', 'fixture.log')
     sh(dir, 'commit', '-qm', 'branch work')
     const branch = sh(dir, 'rev-parse', 'HEAD')
     sh(dir, 'switch', '-q', '--detach', base)
     await addWorktree(dir, wt, base)
+    // A branch of the same name is not worktree merge state.
+    sh(dir, 'branch', 'MERGE_HEAD', branch)
+    assert.equal((await captureTree(dir, wt, base, 'unchanged')).commit, base)
     sh(wt, 'merge', '--no-commit', '--no-ff', 'm/x')
+    writeFileSync(join(wt, 'fixture.log'), 'updated')
+    writeFileSync(join(wt, 'scratch.log'), 'ignored')
     const captured = await captureTree(dir, wt, base, 'integrate\n\nItem: x')
     assert.equal(captured.parent, base)
     assert.deepEqual((await git(dir, ['rev-list', '--parents', '-n1', captured.commit])).trim().split(' ').slice(1), [base, branch])
     assert.equal(await git(dir, ['show', `${captured.commit}:b.txt`]), 'two\n')
+    assert.equal(await readAt(dir, captured.commit, 'fixture.log'), 'updated')
+    assert.equal(await readAt(dir, captured.commit, 'scratch.log'), undefined)
+    assert.equal(sh(wt, 'show', ':fixture.log'), 'expected', 'capture leaves the merge index intact')
     assert.equal(await isAncestor(dir, branch, captured.commit), true)
     await removeWorktree(dir, wt)
   } finally {
     rmSync(dirname(dir), { recursive: true, force: true })
+  }
+})
+
+test('capture keeps every pending merge parent in order, not just the first MERGE_HEAD entry', async () => {
+  const r = makeRepo({ files: { 'base.txt': 'base' } })
+  try {
+    const base = r.git('rev-parse', 'HEAD')
+    const left = r.commit('left', { 'left.txt': 'left' })
+    r.git('switch', '-q', '--detach', base)
+    const right = r.commit('right', { 'right.txt': 'right' })
+    r.git('tag', '-a', 'right-tag', '-m', 'right')
+    const wt = join(r.root, 'wt')
+    await addWorktree(r.dir, wt, base)
+    sh(wt, 'merge', '--no-commit', '--no-ff', left, 'right-tag')
+    const captured = await captureTree(r.dir, wt, base, 'integrate both')
+    assert.equal(captured.tree, sh(wt, 'write-tree'))
+    assert.deepEqual(r.git('show', '-s', '--format=%P', captured.commit).split(' '), [base, left, right])
+  } finally {
+    r.cleanup()
   }
 })
 

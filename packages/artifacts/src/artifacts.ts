@@ -8,7 +8,9 @@ import { CONTENT_ID_RE, canonicalJson } from './canonical.ts'
 import {
   MAX_INLINE_BYTES,
   artifactId,
+  blobMetadataSchema,
   idSet,
+  recordSchema,
   stricter,
   type ArtifactRecord,
   type BlobRef,
@@ -80,6 +82,8 @@ export interface NewerArtifact {
 
 const needsNewer = (id: string, paths: string[]): string => `Artifact ${id} needs a newer release (does not read at ${paths.join(', ')})`
 
+const matchesId = (envelope: Envelope, id: string): boolean => envelope.id === id && artifactId(envelope) === id
+
 export class ArtifactError extends Error {
   readonly code: 'unknown-kind' | 'invalid-content' | 'unknown-input' | 'too-large' | 'stricter-on-dedup' | 'invalid-id' | 'unavailable' | 'newer-release'
 
@@ -109,9 +113,11 @@ export class Artifacts {
   registerKind(spec: KindSpec): () => void {
     const key = `${spec.kind}@${spec.schemaVersion}`
     if (this.kinds.has(key)) throw new TypeError(`kind ${key} is already registered`)
-    this.kinds.set(key, spec)
+    // Each mount owns a distinct registration, even if a plugin reuses its spec.
+    const registration = { ...spec }
+    this.kinds.set(key, registration)
     return () => {
-      if (this.kinds.get(key) === spec) this.kinds.delete(key)
+      if (this.kinds.get(key) === registration) this.kinds.delete(key)
     }
   }
 
@@ -133,8 +139,14 @@ export class Artifacts {
     const spec = this.spec(input)
     if (!('blob' in spec)) throw new ArtifactError('invalid-content', `kind ${input.kind}@${input.schemaVersion} stores inline content: use put`)
     this.checkRefs(input)
+    // Invalid metadata must not leave an orphan attachment: there is no blob garbage collection.
+    const metadata = blobMetadataSchema.safeParse(input)
+    if (!metadata.success) throw new ArtifactError('invalid-content', describeIssues(metadata.error))
+    const bytes = input.data.byteLength
     const saved = await this.blobs.save(input.data)
-    return this.store(input, { blob: { ...saved, mediaType: input.mediaType } })
+    // A bad length would make the immutable record unreadable and block a correct retry of this same ID.
+    if (saved.bytes !== bytes) throw new ArtifactError('invalid-content', `saved attachment reports ${saved.bytes} bytes, expected ${bytes}`)
+    return this.store(metadata.data, { blob: { ...saved, mediaType: metadata.data.mediaType } })
   }
 
   /** The record for an ID, read by ID only. */
@@ -153,13 +165,19 @@ export class Artifacts {
   content<T = unknown>(id: string, kind: string): T | undefined {
     const read = this.get(id)
     if (read.state === 'unreadable') throw new ArtifactError('newer-release', read.message)
-    if (read.state === 'missing' || read.envelope.kind !== kind || read.envelope.blob) return undefined
-    const { schemaVersion } = read.envelope
-    const spec = this.kinds.get(`${kind}@${schemaVersion}`)
-    if (!spec || !('content' in spec)) throw new ArtifactError('unknown-kind', `unknown kind ${kind}@${schemaVersion}`)
-    const parsed = spec.content.safeParse(read.envelope.content)
-    if (!parsed.success) throw new ArtifactError('invalid-content', `content of ${id} (${kind}@${schemaVersion}) is invalid: ${describeIssues(parsed.error)}`)
-    return parsed.data as T
+    if (read.state === 'missing') return undefined
+    let content: unknown
+    if (read.envelope.kind === kind && !read.envelope.blob) {
+      const { schemaVersion } = read.envelope
+      const spec = this.kinds.get(`${kind}@${schemaVersion}`)
+      if (!spec || !('content' in spec)) throw new ArtifactError('unknown-kind', `unknown kind ${kind}@${schemaVersion}`)
+      const parsed = spec.content.safeParse(read.envelope.content)
+      if (!parsed.success) throw new ArtifactError('invalid-content', `content of ${id} (${kind}@${schemaVersion}) is invalid: ${describeIssues(parsed.error)}`)
+      content = parsed.data
+    }
+    // A different kind is a normal miss only when the envelope still belongs to this ID.
+    if (!matchesId(read.envelope, id)) throw new ArtifactError('invalid-content', `stored Artifact does not match its ID: ${id}`)
+    return content as T | undefined
   }
 
   /** `content`, but an Artifact that is missing or not a `kind` throws one error. */
@@ -219,7 +237,16 @@ export class Artifacts {
     if (!record) return { problem: 'not stored' }
     if (isUnreadable(record)) return { problem: needsNewer(id, record.paths) }
     const { envelope } = record
-    if (artifactId(envelope) !== id || envelope.id !== id) return { problem: 'its ID is not the hash of its content' }
+    if (!matchesId(envelope, id)) return { problem: 'its ID is not the hash of its content' }
+    // The walk checks each row separately: an unreadable reference is still stored.
+    for (const ref of [...envelope.inputs, ...(envelope.lineage.supersedes ?? [])]) {
+      const source = this.records.get(ref)
+      if (!source) return { problem: `referenced Artifact ${ref} is not stored` }
+      // The classification floor, unlike the references, is not covered by the content hash.
+      if (!isUnreadable(source) && stricter(envelope.classification, source.envelope.classification) !== envelope.classification) {
+        return { problem: `classification is less strict than referenced Artifact ${ref}` }
+      }
+    }
     if (!envelope.blob) return { bytes: 0, blob: false }
     try {
       const data = await this.blobs.read(envelope.blob)
@@ -238,8 +265,12 @@ export class Artifacts {
     if (read.state === 'missing') throw new ArtifactError('unknown-input', `no Artifact ${id}`)
     const blob = read.envelope.blob
     if (!blob) throw new ArtifactError('invalid-content', `Artifact ${id} has inline content, not bytes`)
+    // The attachment store verifies its own digest, not that this is the attachment the requested Artifact names.
+    if (!matchesId(read.envelope, id)) throw new ArtifactError('invalid-content', `stored Artifact does not match its ID: ${id}`)
     const data = await this.blobs.read(blob)
     if (data === undefined) throw new ArtifactError('unavailable', `the bytes of Artifact ${id} (${blob.attachmentId}) are no longer stored`)
+    // The length is not hashed, and a provider may look up the bytes by attachment ID alone.
+    if (data.byteLength !== blob.bytes) throw new ArtifactError('invalid-content', `stored byte count does not match the attachment: ${id}`)
     return data
   }
 
@@ -256,6 +287,7 @@ export class Artifacts {
       const record = CONTENT_ID_RE.test(ref) ? this.records.get(ref) : undefined
       if (!record) throw new ArtifactError('unknown-input', `input ${ref} is not a stored Artifact`)
       if (isUnreadable(record)) throw new ArtifactError('newer-release', needsNewer(ref, record.paths))
+      if (!matchesId(record.envelope, ref)) throw new ArtifactError('invalid-content', `stored Artifact does not match its ID: ${ref}`)
       floor = stricter(floor, record.envelope.classification)
     }
     return floor
@@ -268,13 +300,17 @@ export class Artifacts {
       schemaVersion: input.schemaVersion,
       ...body,
       inputs: idSet(input.inputs),
-      subject: input.subject,
+      subject: input.subject && { ...input.subject },
       lineage: input.supersedes?.length ? { supersedes: idSet(input.supersedes) } : {},
     }
     const id = artifactId(fields)
     const classification = stricter(input.classification, floor)
     const at = this.now()
-    const occurrence: Occurrence = { producer: input.producer, workId: input.workId, attemptId: input.attemptId, at }
+    const occurrence: Occurrence = { producer: { ...input.producer }, workId: input.workId, attemptId: input.attemptId, at }
+    const envelope: Envelope = { id, ...fields, classification, createdAt: at }
+    // DSH validates on open, not on write. One bad occurrence would hide even an existing Artifact on restart.
+    const candidate = recordSchema.safeParse({ envelope, occurrences: [occurrence] })
+    if (!candidate.success) throw new ArtifactError('invalid-content', describeIssues(candidate.error))
     return this.locked(id, async () => {
       const existing = this.records.get(id)
       if (existing) {
@@ -286,6 +322,11 @@ export class Artifacts {
             'newer-release',
             `Artifact ${id} was written by a newer release (keys this release does not know: ${dropped.join(', ')}); an occurrence is not added`,
           )
+        // A stale or corrupt row must not acquire provenance for content it does not hold.
+        if (!matchesId(existing.envelope, id)) throw new ArtifactError('invalid-content', `stored Artifact does not match its ID: ${id}`)
+        // The byte count is outside artifact-id/v1, but DSH needs the exact length to read the attachment.
+        if (existing.envelope.blob?.bytes !== body.blob?.bytes)
+          throw new ArtifactError('invalid-content', `stored byte count does not match the attachment: ${id}`)
         // Deduplication never relabels stored content: a stricter request is refused, a laxer one keeps the stored label.
         if (stricter(classification, existing.envelope.classification) !== existing.envelope.classification) {
           throw new ArtifactError(
@@ -296,8 +337,7 @@ export class Artifacts {
         await this.records.update(id, (current) => ({ ...current, occurrences: [...current.occurrences, occurrence] }))
         return structuredClone(existing.envelope)
       }
-      const envelope: Envelope = { id, ...fields, classification, createdAt: at }
-      await this.records.put(id, { envelope, occurrences: [occurrence] })
+      await this.records.put(id, candidate.data)
       return structuredClone(envelope)
     })
   }

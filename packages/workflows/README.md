@@ -35,14 +35,14 @@ A caller submits a Workflow by its bare name (`research`, the file `research.yam
 system work submit --workflow research --input <artifactId>
 ```
 
-[`packages/runtime-web/bin/web-canary`](../runtime-web/bin/web-canary) runs it on a fixed question for the `web`
+[`packages/runtime-web/bin/web-canary`](../runtime-web/bin/web-canary) runs `canary` on a fixed question for the `web`
 Accounts ([accounts and workers](../../docs/operations/accounts-and-workers.md#the-web-canary)).
 
 ### The Item's line is the brief
 
 The Task of an Item is the Item's line (ADR-0020 decision 2): the Item names its files, its tests and what shows it is
-done, and the Workflow is `develop.yaml` unless the line ends with `(workflow: <name>)`, which picks that Workflow. A
-context pack is for a Task that names no Item.
+done. The default is `develop`; the Item’s `workflow` field selects another Workflow. A context pack is for a Task that
+names no Item.
 
 ### Context pack
 
@@ -65,104 +65,117 @@ that is small (ADR-0044 decision 7).
 
 ### Capabilities used
 
-A step's `capabilities` are of three kinds, defined in the [GLOSSARY](../../GLOSSARY.md) (Ability, Role, Tier).
-Abilities used here: `repo.read`, `repo.write`, `web.search` (a Claude Code or a web Account; [the boundary](../runtime-cli/README.md#abilities-and-grants)); Roles: `develop.implement`,
-`brainstorm.*`, `research.lane` (the two lanes of `research-lanes.yaml`, on any Accounts granted it, CLI or web, of two Providers when the Host has them) and `research.synthesis` (its merge, on a Claude Code Account), `critique.synthesis` (`review.yaml`, on a Claude Code Account; `critique.finding` is granted but no bundled Workflow uses it); Tiers: `tier.economy`, `tier.standard`, `tier.frontier`. `repo.write` is also what makes the working
-tree a step's output. The old names (`code-write`, `web-search`, `research.web`, `code.develop`) are unknown
-capabilities: a step needing one is refused at admission.
+A Worker step requests an Ability (such as `repo.read`, `repo.write` or `web.search`), a Role, a model Tier,
+or a combination. `repo.write` makes the working tree a step’s output. See the [glossary](../../GLOSSARY.md) and [runtime boundary](../runtime-cli/README.md#abilities-and-grants).
+The Host checks effective capabilities at admission. These are
+**eligibility and authority constraints**, not a score of intelligence
+or a declaration that a Task must be broken into one step per skill.
+One Worker may perform a complex, bounded, multi-step Task and
+return one Artifact subject to exact-subject verification.
+Decomposition and cross-provider execution should earn their
+quality/cost benefit; a preference for another Provider does not
+guarantee independent Providers or authorize publication.
 
 ### The bundled Workflows
 
-The canonical Workflows are `develop.yaml`, `maintain.yaml`, `research.yaml`, `canary.yaml`, `plan.yaml`,
-`research-lanes.yaml`, `review.yaml`, `brainstorm.yaml`, `investigate.yaml`, `synthesise.yaml`, `merge.yaml` and the Sub-workflows `integrate.yaml` (also run on its own: Land) and `verify.yaml`.
+**Product direction, not a shipped third config:** the operator
+prioritizes `engineering`, `develop` (Development) and `research`
+(Scientific Research) as three reusable Workflow choices sharing
+one Work Controller. An `engineering.yaml` is not bundled yet:
+it must be justified by an actual integration/operations Task
+and its end-to-end, authorized verifier; no new controller is needed.
+See [reuse-first architecture](../../docs/architecture/reuse-first-architecture.md#three-configurable-workflows-one-evidence-substrate).
 
-- [prompts/investigate.md](prompts/investigate.md) — the instructions of `research.yaml`'s, `canary.yaml`'s and `investigate.yaml`'s `investigate`.
-- [prompts/implement.md](prompts/implement.md) — the instructions of `develop.yaml`'s `implement` (`instructions: { file }`).
-- [develop.yaml](develop.yaml) — the default for any change to a repository: `implement` (`repo.write`,
-  `develop.implement`, `tier.standard`; works test-first: the tests for the new behaviour fail for the right reason,
-  then the code, the existing tests that pin changed behaviour updated, the repository's checks run before it
-  finishes) → `integrate` (uses `integrate.yaml`: steps `integrate.checks` and `integrate.publish`, the checked commit to
-  `system/<work>`, one draft pull request) → `accept`. `implement`'s `retry` names `integrate.checks` and `integrate.publish` (sc-7: a conflict or a failing check on the merge
-  reopens it on the base's new tip) and sets `rerunUnchanged` (sc-9: a flaky check is re-run on the same change, not
-  failed as "no change"). `implement` also runs the docs checks (`scripts/docs.py check`, `sync --check`,
-  `impact <base>`) when the repository has `scripts/docs.py`, so a stale doc is fixed inside the attempt.
-  - Satisfied (ro-15): `implement` may also write the optional output `satisfied`, naming existing tests
-    (`<test file> "<test name>"` per line) that show the Item already holds at the base; then `satisfied-check` runs
-    exactly those tests on the Task's base, `integrate` and `accept` are skipped, and a pass ends the Work succeeded with
-    the result "satisfied", publishing nothing. It counts only from an attempt that started from the Task's base and
-    changed nothing; the controller drops it from a reopened attempt and from one that changed files.
-- [merge.yaml](merge.yaml) — the Work that merges a Batch branch `m/<name>` into `dev` (ckt-8,
-  [using System](../../docs/operations/using-system.md)); not for an Item's line: `system milestone merge m/<name>`
-  and the MCP tool `milestone.merge` submit it. `implement` (`repo.write`, `develop.implement`, `tier.standard`; its
-  working directory is the tip of `dev`) runs `git merge --no-commit --no-ff` of the branch (a real merge: `captureTree` records it with `MERGE_HEAD` as second parent, so the branch's commits, their `Docs-Unchanged:` trailers and their Items' release state reach `dev`) and resolves conflicts, `integrate`
-  (`with: { event: merge_group }`: the `on:` event whose checks run) verifies the exact result and merges it into
-  `dev` (`merge: true`; `retry` on `integrate.publish`, once), `accept`. A failing `integrate.checks` leaves `dev` unchanged.
-- [maintain.yaml](maintain.yaml) — one `implement` step (`repo.write`, `develop.implement`, `tier.frontier`) looks at the
-  repository from three angles (docs, code, tree), drops the findings that are wrong or cost more than they gain, makes
-  the most valuable changes (`retry` on `integrate.checks` and `integrate.publish`, sc-7, and `rerunUnchanged`, sc-9; the
-  same docs checks as develop.yaml) → `integrate` → `accept`: one pull request of cleanup for any repository that has
-  `.system/checks.yaml`. It fits a change that keeps behaviour. One Worker of the best tier replaced the scouts and the
-  plan after the trial (ADR-0044 decision 6, PLAN.md).
-- [integrate.yaml](integrate.yaml) — the shared tail of develop, maintain and merge: `checks` (`code.required-checks` on the
-  input change, `event: $with.event`) → `publish` (`git.publish`, `merge: true`); steps `integrate.checks` and
-  `integrate.publish`. The using step passes `with: { event: ... }`. Run on its own it is Land
-  ([GLOSSARY](../../GLOSSARY.md)): merge a change that already exists, with no Worker, and `accept` on `checks`. The input is
-  a `git-tree` change Artifact made elsewhere (a Work whose publish was refused or held, a person); the repository's
-  `pull_request` checks (alone, `event` is left out and the verifier's default runs) judge that exact commit, with the criteria
-  pinned from the change's parent commit, and it is merged into the base only when they pass. Use it when a change passed or
-  was repaired outside the Work that made it, never by a push by hand: `system work submit --workflow integrate --input
-  <change>` or the MCP tool `work.submit`. A failing check merges nothing. The old name `land` is refused naming `integrate`.
-- [verify.yaml](verify.yaml) — `checks` (`code.required-checks` on the input change, criteria pinned from its base).
-  On its own, on a task with a base, it checks that commit as it is. `system work retry <work> --step integrate.checks`
-  verifies the same change again in Work that uses `integrate.yaml`.
-  - **Q0 rule:** a new criteria version is pinned in a Workflow only in a release after the one that added it,
-    because `system update` checks a release with the running Host's verifiers.
-  - A check that fails on the change and on its base, and again on both after one re-run (sc-13), is `inconclusive`
-    (df-25): the Work is held for approval, not retried (before `publish`)
-    ([recovery](../../docs/operations/recovery.md#a-check-the-base-fails-too)).
-- [research.yaml](research.yaml) — `investigate` (`web.search`, `tier.standard`, one `retry` after
-  its own failure and one after a failing `citations`;
-  outputs `report`, `sources`) → `citations` (`research.citation-check` on `sources`, with the `report` as an input;
-  criteria `citations-v9`: a below-ratio check is a `fail` that reopens `investigate` once, with the verdict as `failure`; a `partial` answer whose quotes hold is held for the operator) → `accept`. `investigate` needs `web.search`, which a Claude Code Account and a `web` Account have: a Host with neither refuses a `research` Work at admission, naming `web.search`; with `runtime-web` off a Claude Code Account takes it.
-- [canary.yaml](canary.yaml) — `research.yaml` (a step `research` that `uses` it, so `research.investigate` and `research.citations`) with its own `accept` that has `inconclusive: fail`: the web canary's Workflow, whose
-  inconclusive citation check fails the Work instead of holding it (an accept without the field holds).
-- [research-lanes.yaml](research-lanes.yaml) — research in two lanes (Scientific Research): `lane-a` and `lane-b`
-  (`research.lane`, `web.search`, `tier.standard`; each prefers another Provider than the other's; the instructions of
-  `investigate`; `retry` once after its own failure and once after its own failing check) each answer the question
-  alone → `citations-a` and `citations-b` (`research.citation-check`, `citations-v8`) → `synthesis`
-  (`research.synthesis`, `tier.frontier`; no browsing, each source's `url` and `quote` copied, ends with the section
-  "Where the lanes differ"; `retry` once) → `citations` on the merged sources → `accept` requiring the three checks.
-  `research.yaml` stays the one-lane form.
-- [review.yaml](review.yaml) — one `review` step (`critique.synthesis`, `repo.read`, `tier.frontier`; `retry` once after
-  its own failure) reads one repository at a ref, or one change against its base, from four angles in turn
-  (correctness, design and simplicity, tests and evidence, operational and security risk), checks each finding against the
-  checkout and writes the only Artifact the caller reads, `summary` (Outcome, Findings, Open questions, Not covered,
-  Next). No verifier and no `accept`: a finished Work means the summary exists, not that it is right. The Worker reads a
-  checkout that is not built, so a finding is read from the code and not run unless it says so. One Worker of the best
-  tier replaced the four Workers and the synthesis after the trial (ADR-0044 decision 6, PLAN.md). An idea with no
-  repository goes to `brainstorm`.
-- [brainstorm.yaml](brainstorm.yaml) — `idea-a` and `idea-b` (both `brainstorm.idea`, each preferring another Provider than the
-  other's) each write a `proposal` from the brief alone, with a stance each (pragmatist, skeptic); `synthesis` (`brainstorm.synthesis`)
-  reads both exact proposals and writes a `summary`. No verifier: success means the three outputs exist.
-- [investigate.yaml](investigate.yaml) — one `investigate` step (`web.search`, `tier.standard`; the instructions of `research.yaml`'s
-  `investigate`; `retry` once after its own failure) writes a `report` and its `sources` from the question. No verify and no accept:
-  success means the two outputs exist, and the report is not checked. It is the gathering of a research of many searches, each
-  an Item with `workflow: investigate`, followed by one checked synthesis; `research.yaml` stays the form whose report is checked.
-- [synthesise.yaml](synthesise.yaml) — `synthesise` (`research.synthesis`, `tier.frontier`, no `web.search`; the instructions of
-  [prompts/synthesise.md](prompts/synthesise.md), those of `research-lanes.yaml`'s `synthesis` for any number of reports; `retry` once
-  after its own failure and once after its failing check) merges the `report` and `sources` Artifacts of the Task's context into one
-  `report` and its `sources`, then `citations` (`research.citation-check`, criteria `citations-v8`) → `accept`. The last Item of a
-  research of many `investigate` Items; a Task with no report in its context is answered `"answered": "none"`, which fails the check.
-- [plan.yaml](plan.yaml) — `propose` (`repo.read`, never `repo.write`, `tier.standard`) reads the Intent in the
-  Task's context, `PLAN.md`, and the repository's Items (`.system/items/*.yaml`), and writes the output `items`: a YAML
-  stream of `item@1` documents accepted by `itemSchema` (each with the Intent's 12 hex as `intent`). Only YAML is
-  proposed: the Task's base must track `.system/items/` (a `.gitkeep` is enough) or admission of `check` refuses → `check`
-  (`plan.items-check`, `plan-items-v1`, refusing output that does not parse or omits the Intent's 12 hex) → `accept`. It writes nothing to the repository: the caller shows `items` to the
-  operator and only after the operator agrees writes them. The scheduled session never runs it.
+Choose by the result you need. Each name links to the executable definition. **Scope** means
+[in scope for stable-release qualification](../../docs/requirements/stability.md#frozen-scope), not proof of a
+successful run. **Shared** means in scope as part of the development path, not separately qualified.
+**Other** Workflows remain available outside that scope. Inputs describe what the caller supplies, not new schema fields.
+
+| Workflow | Purpose and input | Output, check and external action | Scope |
+|---|---|---|---|
+| [develop](develop.yaml) | Implement a change from a Task with a repository base. | `change` → `integrate`; an already satisfied Item takes the test-only path below instead. | In |
+| [merge](merge.yaml) | Merge a Batch branch via `system milestone merge m/<name>` or MCP `milestone.merge`, not an Item line. | A real merge `change` retaining both parents → `integrate` with `merge_group`. | Shared |
+| [integrate](integrate.yaml) | Check and publish a `git-tree` change, including one made outside this Work. | `code.required-checks` → `git.publish` requesting a merge. No Worker. | Shared |
+| [maintain](maintain.yaml) | Clean up code, docs and files without changing behaviour; give a Task with a repository base. | One `change` → `integrate`. | Other |
+| [verify](verify.yaml) | Check a Task’s base commit as-is, or a supplied change. | `code.required-checks` Verdict only; no publish. | Other |
+| [research](research.yaml) | Answer a question using web sources. | `report` and `sources`; `citations-v9` can hold a partial answer for the operator. | In |
+| [canary](canary.yaml) | Probe the research path with a test question. | Uses `research`; an inconclusive citation Verdict fails the canary instead of holding it. | Other |
+| [research-lanes](research-lanes.yaml) | Compare two answers to the same question. | Two `report`/`sources` pairs and one synthesis pair; all three require `citations-v8`. | Other |
+| [investigate](investigate.yaml) | Gather one answer to a question for later synthesis. | Unchecked `report` and `sources`; no verifier. | Other |
+| [synthesise](synthesise.yaml) | Combine existing reports and sources supplied in the Task’s context, without browsing. | Merged `report` and `sources` checked with `citations-v8`; no report in context fails the check. | Other |
+| [plan](plan.yaml) | Propose Items from a Task with a base, Intent, schema and current Item snapshots; see [preparation](#preparing-a-plan-task). | `items`: a YAML stream of `item@1` documents; `plan.items-check` checks the schema and supplied Intent prefix. Only the caller stores agreed Items; the Scheduled session never runs `plan`. | Other |
+| [review](review.yaml) | Assess a repository at a ref or a change against a named base, read-only. | `summary` of findings, gaps and next steps; no verifier. | Other |
+| [brainstorm](brainstorm.yaml) | Compare alternative approaches to a brief. | Two `proposal` Artifacts and a `summary`; no verifier. | Other |
+
+**Checks and publication.** At admission, [the verifier](../verifiers/src/checks.ts) pins the approved repository
+config from the Host’s store. A stand-alone `integrate` input must name a parent commit for the comparison base;
+the parent is not the source of policy. Use `system work submit --workflow integrate --input <change>`
+or MCP `work.submit`. The default check event is `pull_request`; `develop` and `maintain` pass that event via
+`with`, while `merge` passes `merge_group`. The shared steps `integrate.checks` and `integrate.publish` check the
+candidate against the current base tip and request publication of the checked commit. A failing check does not
+publish. [Gate paths](../../docs/decisions/ADR-0052-a-repository-needs-no-system-directory.md) may require
+operator approval. An `accept` step is neither permission to publish nor a separate operator approval.
+
+**Development exceptions.** [Implementation instructions](prompts/implement.md) require test-first work.
+When the approved repo config declares Preflight checks, the Worker runs
+`system checks preflight --base <base>`. This is feedback, not a Verdict. Only an attempt that started from the Task’s base and changed nothing can use
+`satisfied`: `satisfied-check` runs the named existing tests there. A pass skips integration and acceptance,
+publishing nothing. A new check failure or a rejected publish can reopen `implement` in `develop` and
+`maintain`; `rerunUnchanged` permits rechecking the same change. `merge` retries a rejected publish via
+`implement`, not a failed check. Unknown Effect outcomes are reconciled, never retried blindly.
+For an explicit recheck see [recovery](../../docs/operations/recovery.md#a-check-the-base-fails-too).
+
+**Research evidence.** [Investigation](prompts/investigate.md) and [synthesis](prompts/synthesise.md) produce
+separate report and source Artifacts. `research.citation-check` checks `sources` with the exact `report` as input, not the truth
+of every claim. A failing citation check can reopen the producing Worker once per trigger; an inconclusive Verdict does not
+trigger that retry. A report needs [operator confirmation](../../docs/requirements/stability.md#s2-scientific-research)
+on its own Artifact for qualification. A reproducible analysis uses `develop` and checks that rerun it against
+a hashed input, not another Workflow.
+
+#### Preparing a plan Task
+
+1. Read the current `entryTests` with `system repo config show <path>` (without
+   `--approved`), or `repo.config.show.config.entryTests`. Supply it in the Task
+   instructions, including `[]` if empty. Do not treat a missing config as `[]`.
+2. Export `system items schema` to a file on the caller's machine, store it
+   with `system artifact put <file> --media-type application/schema+json`, and
+   identify its Artifact ID in the Task instructions. Pass schema and Intent IDs
+   in the context (repeat `--context` or set `task.new.context`).
+3. Create the Task for the repository, without selecting an Item. The Host
+   adds the current Item snapshots. Submit the Task to `plan`; the Worker
+   reads context files, not Host operations. Only the caller stores approved Items.
+
+### Authoring convention
+
+For a new definition or a behavioural change, follow the [composition rules](../../docs/architecture/workflow-composition.md)
+and [compiler](../work/src/workflow.ts). Key order below is a reading convention, not a new schema.
+
+1. State the purpose and input, then write `schema`, `id`, `version`, `steps`. The caller or Schedule triggers a run.
+   A verifier’s `event` selects checks; it is not a trigger.
+2. Start each step with its stable `id`, then dependencies and conditions if applicable. Choose one operation.
+   For a Worker, list `capabilities`, named `inputs`, `outputs`, optional outputs, retry policy and instructions.
+   Bind inputs to `$work.input` or a declared dependency’s output. Reuse sequences with `uses` and explicit `with` parameters.
+3. Name retryable failures in `retry.onFail` and bound retries with `max` per trigger. Distinguish `fail`,
+   `error` and `inconclusive`. Bind verification to the subject and criteria. Gate effects on the required
+   Verdicts for that subject; put any `accept` last. Acceptance does not authorize an effect.
+4. Test the resolved graph and its failure paths before changing a definition. Do not reformat YAML in bulk:
+   [submission](../host-protocol/src/operations.ts) hashes the original workflow text (`fileHash`), even if
+   the compiled steps are identical. Preserve the submitted YAML and its referenced files for command replay.
+
+Design references, not compatible file formats: [GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
+for explicit dependencies, [T3 Code Workflows (Labs)](https://github.com/pingdotgg/t3code/blob/7616aa9f3133e7a9d6cc16ab0225ee779e66805f/docs/user/workflows.md)
+for checkpointed stages and [Orca orchestration (experimental)](https://github.com/stablyai/orca/blob/23c43daaad53cb495375d54b8d2f856b7acdc4bb/docs/site/content/docs/cli/orchestration.mdx)
+for separating worker dispatch from decision gates.
+
+**Q0 rule:** pin a new criteria version in a Workflow only in a release after the one that added it, because
+`system update` checks a release with the running Host’s verifiers.
 
 ### Observable outcomes and failures
 
+- If the bundled directory cannot be read, the reader reports the filesystem error and path.
 - An unknown bare name is refused, naming the bundled names and the path alternative.
+  Only regular files (including symlinks to them) with valid, non-retired bare names are offered.
+  A leftover `research-source.yaml` does not restore the retired bare name.
 - A bare old name (`hygiene`, `ship`, `land`, `plan-items`, `code-checks`, `checks`, `critique`) is refused, naming its new name (wf-4); `integrate` is a live Workflow.
 
 -----
@@ -200,7 +213,7 @@ check that is proven to block it; prose is allowed only when that is impossible,
 ### Tests
 
 [tests/README.md](tests/README.md): `workflows.test.ts` covers the directory of the bundled Workflows, bare names and
-the refusal of an unknown one. Both repository Workflow files and every preflight refusal are tested in
+the refusal of an unknown one. Workflow resolution and preflight refusals are tested in
 [work](../work/tests/README.md) (`workflow.test.ts`). The Q0 rule is pinned by
 `packages/verifiers/tests/criteria-pins.test.ts`.
 
@@ -214,7 +227,7 @@ the refusal of an unknown one. Both repository Workflow files and every prefligh
 - [ADR-0002](../../docs/decisions/ADR-0002-work-primitive-configured-workflows.md) — Work as the primitive, Workflows as configuration.
 - [Workflow composition](../../docs/architecture/workflow-composition.md) — the vocabulary and preflight rules.
 - [work](../work/README.md) — the compiler, `readWorkflowFile` and the controller.
-- [Accounts and workers](../../docs/operations/accounts-and-workers.md#the-web-canary) — the web canary that runs `research`.
+- [Accounts and workers](../../docs/operations/accounts-and-workers.md#the-web-canary) — the web canary that runs `canary`.
 - [Recovery](../../docs/operations/recovery.md#a-check-the-base-fails-too) — a check the base fails too.
 - [GLOSSARY](../../GLOSSARY.md) — Ability, Role, Tier and Land.
 

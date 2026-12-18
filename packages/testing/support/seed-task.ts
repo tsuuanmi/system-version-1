@@ -15,6 +15,8 @@ export interface SeedOptions {
   tree: string
   instructions: string
   item: string
+  /** Existing Artifact IDs the seeded Task includes. Omit for pre-context records. */
+  context?: string[]
   /** A Work record to store beside the Task; its admission is given `input` = the Task. */
   work?: WorkRecord
 }
@@ -55,8 +57,8 @@ export async function seedTask(home: string, options: SeedOptions): Promise<stri
     const task = (
       await artifacts.put({
         ...TASK_KIND,
-        content: { instructions: options.instructions, base, item: options.item },
-        inputs: [base],
+        content: { instructions: options.instructions, base, item: options.item, ...(options.context ? { context: options.context } : {}) },
+        inputs: [base, ...(options.context ?? [])],
         classification: 'local-private',
         producer,
       })

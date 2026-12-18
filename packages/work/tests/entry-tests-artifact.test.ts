@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Artifacts } from '@system/artifacts'
+import { storeConfig } from './stored-config.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { specStore } from '../src/index.ts'
@@ -21,7 +22,8 @@ const item = {
 
 async function setup(context: 'item' | 'none') {
   const r = makeRepo()
-  const base = r.commit('base', { '.system/repository.yaml': 'entryTests: [tests]\n', 'tests/entry.test.ts': 'one\n', 'src/a.ts': 'x\n' })
+  const base = r.commit('base', { 'tests/entry.test.ts': 'one\n', 'src/a.ts': 'x\n' })
+  storeConfig(r.dir, 'checks:\n  - name: t\n    run: "true"\n', { settings: 'entryTests: [tests]\n' })
   const change = r.commit('change', { 'src/a.ts': 'y\n' })
   const { artifacts } = memoryArtifacts(
     { ...GIT_TREE_KIND, content: gitTreeSchema },

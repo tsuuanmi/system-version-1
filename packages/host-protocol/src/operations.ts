@@ -52,6 +52,7 @@ export interface Services {
     caller: Caller,
     item?: string,
     against?: string,
+    expectedItemArtifact?: string,
   ): Promise<{ task: string; base?: string; note?: string }>
   /** ckt-8: the Task of the integration Work of milestone branch `branch` (base: `origin/dev`), and the Items merged into the branch since it was cut. */
   milestoneTask(repository: string, branch: string, caller: Caller): Promise<{ task: string; base?: string; items: string[] }>
@@ -133,7 +134,7 @@ const approvalPolicy = (services: Services) =>
 
 /** The sentence of the summaries that name `dev`, `main`, `m/<name>` and `origin`: written once. */
 const BRANCH_DEFAULTS =
-  "(`dev`, `main`, `m/<name>` and `origin` here are the defaults of the integration branch, release branch, Batch prefix and remote that the repository's `.system/repository.yaml` may change.)"
+  "(`dev`, `main`, `m/<name>` and `origin` here are the defaults of the integration branch, release branch, Batch prefix and remote that the repository's stored config may change.)"
 
 /** The shapes of results (ADR-0033 decision 5): loose objects that name what a caller relies on; the MCP tool's `outputSchema` is derived from them. */
 const workRecord = z.looseObject({ id: z.string(), events: z.array(z.unknown()), state: z.looseObject({ status: z.string() }) })
@@ -141,6 +142,7 @@ const anObject = z.looseObject({})
 const artifactResult = (key: string) => z.looseObject({ [key]: z.string() })
 const claimResult = z.looseObject({ repository: z.string(), item: z.string(), who: z.string() })
 const itemRef = z.looseObject({ id: z.string(), title: z.string(), state: z.enum(['todo', 'doing', 'done']) })
+const itemSelection = z.looseObject({ artifact: artifactId, workflow: z.string().min(1), paths: z.array(z.string().min(1)) })
 const notes = z.array(z.string())
 
 const commandId = z.string().min(1).optional()
@@ -184,6 +186,7 @@ interface SubmitParams {
   uses: Record<string, string>
   capabilities?: string[]
   input?: string
+  expectedItemArtifact?: string
   worker?: string
   force?: boolean
   run: boolean
@@ -230,6 +233,13 @@ export function operations(services: Services) {
         throw error
       }
     }
+    const common = {
+      input: p.input,
+      worker: p.worker,
+      force: p.expectedItemArtifact ? false : p.force,
+      caller,
+      ...(p.expectedItemArtifact ? { expectedItemArtifact: p.expectedItemArtifact } : {}),
+    }
     const admission: Admission = p.workflow
       ? {
           spec: resolve(
@@ -237,18 +247,12 @@ export function operations(services: Services) {
             available,
             usedFile(p.uses, (name) => services.workflowFile(name, p.input)),
           ),
-          input: p.input,
-          worker: p.worker,
-          force: p.force,
-          caller,
+          ...common,
           source: { kind: 'workflow-file', fileHash: `sha256:${createHash('sha256').update(p.workflow).digest('hex')}` },
         }
       : {
           spec: directTask(p.capabilities!, p.input !== undefined, available),
-          input: p.input,
-          worker: p.worker,
-          force: p.force,
-          caller,
+          ...common,
           source: { kind: 'direct-task' },
         }
     return host
@@ -261,20 +265,22 @@ export function operations(services: Services) {
       authority: 'caller',
       result: workRecord,
       summary:
-        "Admit a Work and run it (unless `run` is false), from the contents of a Workflow file (through MCP, `system mcp`, `workflow` may instead be a bundled Workflow's name (`develop`) or the path of a Workflow .yaml file on this machine, `~` expanded, and the Sub-workflows beside it are read too; the Host's own call takes contents only), or a single Task by capability, and return its record; with `run` false it only admits, and `work.run` starts it later, or a Host restart does, since the Host resumes every admitted Work that is not ended (ADR-0012); `work.cancel` keeps one from running. `uses` may hold the contents of the Workflow files it uses (Sub-workflows), by file name; a file not sent is read from `workflows/` at the input Task's base commit, else beside the Host's code. They are joined into the pinned spec now. With `worker`, only that Worker may take the Worker steps of the Work; it is refused when that Worker is not registered or lacks the capabilities of a step. Without `worker`, it is refused when no registered Account provides all capabilities of a Worker step. When the input Task names an Item that already has a running or held Work, or is Blocked (it comes after Items not done: `blocked by ...`), it is refused, naming the Work and its Account or what blocks it, unless `force` is true.",
+        "Admit a Work and run it (unless `run` is false), from the contents of a Workflow file (through MCP, `system mcp`, `workflow` may instead be a bundled Workflow's name (`develop`) or the path of a Workflow .yaml file on this machine, `~` expanded, and the Sub-workflows beside it are read too; the Host's own call takes contents only), or a single Task by capability, and return its record; with `run` false it only admits, and `work.run` starts it later, or a Host restart does, since the Host resumes every admitted Work that is not ended (ADR-0012); `work.cancel` keeps one from running. `uses` may hold the contents of the Workflow files it uses (Sub-workflows), by file name; a file not sent is read from `workflows/` at the input Task's base commit, else beside the Host's code. They are joined into the pinned spec now. With `worker`, only that Worker may take the Worker steps of the Work; it is refused when that Worker is not registered or lacks the capabilities of a step. Without `worker`, it is refused when no registered Account provides all capabilities of a Worker step. When the input Task names an Item that already has a running or held Work, or is Blocked (it comes after Items not done: `blocked by ...`), it is refused, naming the Work and its Account or what blocks it, unless `force` is true. With `expectedItemArtifact`, the input Task must pin that current, confirmed Item version from `status.items`; `force` does not bypass the checks.",
       params: z
         .object({
           workflow: z.string().min(1).optional(),
           uses: z.record(z.string(), z.string()).default({}),
           capabilities: z.array(z.string().min(1)).min(1).optional(),
           input: artifactId.optional(),
+          expectedItemArtifact: artifactId.optional(),
           worker: z.string().min(1).optional(),
           force: z.boolean().optional(),
           run: z.boolean().default(true),
           commandId,
         })
         .strict()
-        .refine((p) => Boolean(p.workflow) !== Boolean(p.capabilities), 'give exactly one of workflow and capabilities'),
+        .refine((p) => Boolean(p.workflow) !== Boolean(p.capabilities), 'give exactly one of workflow and capabilities')
+        .refine((p) => !p.expectedItemArtifact || p.input, 'expectedItemArtifact requires input'),
       handler: submit,
     }),
     'work.run': row({
@@ -467,7 +473,7 @@ export function operations(services: Services) {
       summary:
         'Store a `task@1` Artifact (and, with `repository`, the exact base commit): `{ task, base? }`. ' +
         BRANCH_DEFAULTS +
-        " With `against`, the base is a change from that commit of `repository`, so a verifier selects checks by the files that differ between the two. With `item`, the Task names that Item of the repository (see `status`); it adds the Item's current `item@1` Artifact of the Host's store to `context` beside any Intent, and writes instructions that name the Item and give its YAML; it is refused when the Host's store has no version of that ID for the repository, and when a succeeded Work of the same Item and repository merged (the refusal names it; a follow-up needs `force`), and when the Item breaks the Anchor rule (ADR-0029: an Anchor is a backticked path followed by `: \"excerpt\"` or an entry of `anchors[]` that holds at the commit it was read at; every other non-`new` path exists; the refusal names each problem, `force` does not lift it, and a Pass skips the Item as \"needs Anchors\"), and when the Item is Blocked (it comes after Items not done: `(after: id, id)`, or waits for a release: `(released: id, id)`; the refusal says \"blocked by ...\" or \"blocked until released: ...\") unless `force` is true. When the Item has `(branch: m/<name>)`, the Task records that milestone branch and its base is the tip of `origin/<branch>`, created from `origin/dev` when the origin has none (a branch name other than `m/<name>` is refused); its Work merges into that branch. For each Item it comes after directly (`after`, in that order) that a succeeded Work on a Workflow with no effect step finished, the Artifacts of that Work's result (the last such Work) are added to `context`, and the instructions get one line for it: its ID, its title and each result as `<step>.<output>: <Artifact ID>` (an Item done by a merge, by Satisfied or by hand adds nothing). When the Item has `(intent: <12 hex>)`, that `intent@1` Artifact is added to the Task's `context` (refused unless the prefix is exactly one stored `intent@1`). A `ref` that names a local branch with an `origin/<branch>` counterpart is fetched first (`origin <branch>`, bounded); it is refused, naming both commits, when the origin has commits the branch lacks (use `origin/<branch>`), and when the fetch fails the Task is stored and the result's `note` says so. An explicit `origin/...` ref or a commit is not checked. With `item`, no `ref` and no Batch branch, the base is the tip of the integration branch the Item was read from (`origin/dev`, fetched anew for this Task, never reused from an earlier read; the result's `note` says how, and how old the ref is when the fetch failed), not the checkout's `HEAD`; a Task without an Item and without `ref` starts the same way from the tip of the repository's remote integration branch, fetched anew (the checkout's `HEAD` when the repository has no such ref). An absent `ref` is left to that rule; `HEAD` given explicitly is the checkout's `HEAD`.",
+        " With `expectedItemArtifact`, `repository` and `item` are required and the selected version must still be current and confirmed; `force` does not bypass the checks. With `against`, the base is a change from that commit of `repository`, so a verifier selects checks by the files that differ between the two. With `item`, the Task names that Item of the repository (see `status`); it adds the Item's current `item@1` Artifact of the Host's store to `context` beside any Intent, and writes instructions that name the Item and give its YAML; it is refused when the Host's store has no version of that ID for the repository, and when a succeeded Work of the same Item and repository merged (the refusal names it; a follow-up needs `force`), and when the Item breaks the Anchor rule (ADR-0029: an Anchor is a backticked path followed by `: \"excerpt\"` or an entry of `anchors[]` that holds at the commit it was read at; every other non-`new` path exists; the refusal names each problem, `force` does not lift it, and a Pass skips the Item as \"needs Anchors\"), and when the Item is Blocked (it comes after Items not done: `(after: id, id)`, or waits for a release: `(released: id, id)`; the refusal says \"blocked by ...\" or \"blocked until released: ...\") unless `force` is true. When the Item has `(branch: m/<name>)`, the Task records that milestone branch and its base is the tip of `origin/<branch>`, created from `origin/dev` when the origin has none (a branch name other than `m/<name>` is refused); its Work merges into that branch. For each Item it comes after directly (`after`, in that order) that a succeeded Work on a Workflow with no effect step finished, the Artifacts of that Work's result (the last such Work) are added to `context`, and the instructions get one line for it: its ID, its title and each result as `<step>.<output>: <Artifact ID>` (an Item done by a merge, by Satisfied or by hand adds nothing). When the Item has `(intent: <12 hex>)`, that `intent@1` Artifact is added to the Task's `context` (refused unless the prefix is exactly one stored `intent@1`). A `ref` that names a local branch with an `origin/<branch>` counterpart is fetched first (`origin <branch>`, bounded); it is refused, naming both commits, when the origin has commits the branch lacks (use `origin/<branch>`), and when the fetch fails the Task is stored and the result's `note` says so. An explicit `origin/...` ref or a commit is not checked. With `item`, no `ref` and no Batch branch, the base is the tip of the integration branch the Item was read from (`origin/dev`, fetched anew for this Task, never reused from an earlier read; the result's `note` says how, and how old the ref is when the fetch failed), not the checkout's `HEAD`; a Task without an Item and without `ref` starts the same way from the tip of the repository's remote integration branch, fetched anew (the checkout's `HEAD` when the repository has no such ref). An absent `ref` is left to that rule; `HEAD` given explicitly is the checkout's `HEAD`.",
       params: z
         .object({
           instructions: z.string().min(1),
@@ -476,13 +482,24 @@ export function operations(services: Services) {
           context: z.array(artifactId).default([]),
           item: z.string().regex(ITEM_ID).optional(),
           against: z.string().min(1).optional(),
+          expectedItemArtifact: artifactId.optional(),
           force: z.boolean().optional(),
           commandId,
         })
-        .strict(),
+        .strict()
+        .refine((p) => !p.expectedItemArtifact || (p.item && p.repository), 'expectedItemArtifact requires item and repository'),
       async handler(host, p, caller) {
-        await host.gate.checkTask(p.item, p.repository, p.force)
-        return services.newTask(p.instructions, p.repository, p.repository ? p.ref : undefined, p.context, caller, p.item, p.repository ? p.against : undefined)
+        await host.gate.checkTask(p.item, p.repository, p.expectedItemArtifact ? false : p.force)
+        return services.newTask(
+          p.instructions,
+          p.repository,
+          p.repository ? p.ref : undefined,
+          p.context,
+          caller,
+          p.item,
+          p.repository ? p.against : undefined,
+          p.expectedItemArtifact,
+        )
       },
     }),
     'milestone.merge': row({
@@ -619,12 +636,12 @@ export function operations(services: Services) {
       read: true,
       authority: 'caller',
       result: z.looseObject({
-        items: z.array(itemRef.extend({ line: z.string() })),
+        items: z.array(itemRef.extend({ line: z.string(), selection: itemSelection.optional() })),
         notes,
         source: z.enum(['store', 'tip']).optional(),
       }),
       summary:
-        "The data behind `status`: `{ items, notes, source }`. `source` is `store` for a repository migrated to the Host's store (ADR-0049), whose second note says so, else `tip`. `items` is one `{ id, listed, title, state, line, blocked?, claimedBy?, workId?, since?, idleSince? }` per line `status` prints (same params, same order), where `state` is `todo`, `doing` or `done`, `line` is that human line, `blocked` is the reason of a Blocked `todo` Item (absent when it is Ready), `claimedBy` and `since` name a session that claimed an Item with no active Work, and `workId` and `since` the first running or held Work of a `doing` Item. `notes` are the `note:` lines without the prefix. Callers decide from these fields, not from `line`. `awaitsConfirmation` (ADR-0049 decision 6c) is true for an Item of the Host's store with no Work whose current `item@1` Artifact has no `confirmation@1` (`artifact.confirm`): the `line` ends `; waits for a confirmation`, and a Pass of the Scheduled session does not take it, nor retry a failed Work of it. A Work a newer release wrote shows its Item as `doing` with its ID in `workId` and the `line` ending `<work> needs a newer release`, and one note names it: no key and no `state` value is new, so a reader of the previous release reads the same shape.",
+        "The data behind `status`: `{ items, notes, source }`. `source` is `store` for a repository migrated to the Host's store (ADR-0049), whose second note says so, else `tip`. `items` is one `{ id, listed, title, state, line, blocked?, claimedBy?, workId?, since?, idleSince? }` per line `status` prints (same params, same order), where `state` is `todo`, `doing` or `done`, `line` is that human line, `blocked` is the reason of a Blocked `todo` Item (absent when it is Ready), `claimedBy` and `since` name a session that claimed an Item with no active Work, and `workId` and `since` the first running or held Work of a `doing` Item. `notes` are the `note:` lines without the prefix. Callers decide from these fields, not from `line`. A stored Item may include `selection: { artifact, workflow, paths }`; the caller chooses the Item and can pass `artifact` to both `task.new` and `work.submit` as `expectedItemArtifact`. `awaitsConfirmation` (ADR-0049 decision 6c) is true for an Item of the Host's store with no Work whose current `item@1` Artifact has no `confirmation@1` (`artifact.confirm`): the `line` ends `; waits for a confirmation`, and a Pass of the Scheduled session does not take it, nor retry a failed Work of it. A Work a newer release wrote shows its Item as `doing` with its ID in `workId` and the `line` ending `<work> needs a newer release`, and one note names it: no key and no `state` value is new, so a reader of the previous release reads the same shape.",
       params: z
         .object({ repository: z.string().min(1), state: z.enum(['todo', 'doing', 'done']).optional(), item: z.string().regex(ITEM_ID).optional() })
         .strict(),
@@ -640,7 +657,7 @@ export function operations(services: Services) {
         notes,
       }),
       summary:
-        'Query the Items of a repository (ADR-0033): `{ repository, intent?, state?, since? }` gives `{ repository, items, totals, notes }`. Each of `items` is `{ id, title, state, works, stale?, staleReason?, idleClaim?, claimedBy?, intent? }` with `state` as `status` derives it and `works` the `{ id, status, admittedAt }` of its Works, oldest first. `stale` marks a `todo` Item with an Anchor that no longer holds at the tip of the integration branch (`staleReason` names it); `idleClaim` a Claim with no Work for `claimIdleDays` of `.system/repository.yaml` (default 7). `totals` are `items` `{ done, doing, todo, stale }` and `works` `{ ended, accepted, successRate, costUsd, worksWithUnknownCost, duration }`, the definitions `work.report` uses (`successRate` is `unknown` with no ended Work). `intent` (12 hex) keeps the Items that carry it, `state` those in that state, `since` the Works admitted at or after it. Nothing is changed or deleted.',
+        'Query the Items of a repository (ADR-0033): `{ repository, intent?, state?, since? }` gives `{ repository, items, totals, notes }`. Each of `items` is `{ id, title, state, works, stale?, staleReason?, idleClaim?, claimedBy?, intent? }` with `state` as `status` derives it and `works` the `{ id, status, admittedAt }` of its Works, oldest first. `stale` marks a `todo` Item with an Anchor that no longer holds at the tip of the integration branch (`staleReason` names it); `idleClaim` a Claim with no Work for `claimIdleDays` of its stored config (default 7). `totals` are `items` `{ done, doing, todo, stale }` and `works` `{ ended, accepted, successRate, costUsd, worksWithUnknownCost, duration }`, the definitions `work.report` uses (`successRate` is `unknown` with no ended Work). `intent` (12 hex) keeps the Items that carry it, `state` those in that state, `since` the Works admitted at or after it. Nothing is changed or deleted.',
       params: z
         .object({
           repository: z.string().min(1),
@@ -659,6 +676,7 @@ export function operations(services: Services) {
           claims: host.view.claims(),
           releaseHolds,
           live: (workId) => host.view.live(workId),
+          newer: host.view.newer(),
           ...(p.intent ? { intent: p.intent } : {}),
           ...(p.state ? { state: p.state } : {}),
           ...(p.since ? { since: p.since } : {}),

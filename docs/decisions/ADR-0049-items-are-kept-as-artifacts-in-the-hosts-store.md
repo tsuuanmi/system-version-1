@@ -9,7 +9,7 @@ related: [RES-0061, RES-0062, ADR-0003, ADR-0012, ADR-0016, ADR-0029, ADR-0033, 
 
 # Items are kept as Artifacts in the Host's store
 
-**Accepted 2026-12-16 by the operator; the Host side (decisions 2 to 7, 6a, 6b) is built by Item i-223, and the readers of Items and 6c by Item i-224; the migration of System and DNA is not.** The operator asked on 2026-12-16 that adding or changing an
+**Accepted 2026-12-16 by the operator.** See [Host commands](../architecture/host.md#commands) for current Item storage and migration. The operator asked on 2026-12-16 that adding or changing an
 Item no longer cost a commit and no longer be tracked in the project's git, and that Items go to `.system` in the home
 directory. On the drafts of this record the operator chose (2026-12-16) to keep Items the way Artifacts are kept, not
 in a git repository of their own, and then to keep everything in `~/.dsh` for now rather than move the store into

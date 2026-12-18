@@ -74,6 +74,18 @@ describe('waitForAnswer: the idle limit restarts on progress, the backstop does 
     assert.equal((await drive(running.waitForAnswer({ turns: 0, userTurns: 1 }), 100, 20_000)).status, 'ok')
   })
 
+  it('requires the newest turn to hold its own text even when it starts like the previous turn', async () => {
+    mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+    // The next turn appears at 300 ms, just when the first turn would have held long enough.
+    const p = procedures({ answerTimeoutMs: 1000, answerBackstopMs: 5000 }, (poll) => ({
+      turns: poll < 3 ? 1 : 2,
+      text: poll < 4 ? 'Draft' : 'Final',
+      running: false,
+    }))
+    const result = await drive(p.waitForAnswer({ turns: 0, userTurns: 1 }), 100, 5000)
+    assert.equal(result.value?.text, 'Final')
+  })
+
   it('ends when nothing moves for the idle limit', async () => {
     mock.timers.enable({ apis: ['Date', 'setTimeout'] })
     const p = procedures({ answerTimeoutMs: 1000, answerBackstopMs: 600_000 }, () => ({ turns: 0, text: '', running: false }))

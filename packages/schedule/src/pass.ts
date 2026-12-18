@@ -5,10 +5,10 @@
  */
 import { resolve } from 'node:path'
 import { ANCHORS_REQUIRED, ITEM_FINISHED, NotAnswering, NotRunning, RpcError, UPGRADING } from '@system/host-protocol'
-import { CLOCKS, countedFailedWorks, dshHomeFromEnv, factsOf } from '@system/work/contract'
-import type { WorkRecord } from '@system/work'
+import { CLOCKS, TASK_KIND, countedFailedWorks, dshHomeFromEnv, factsOf } from '@system/work/contract'
+import type { Task, WorkRecord } from '@system/work'
 import { errorLine, explain, type HostClient } from '@system/host-protocol/client'
-import { namedPaths, parseStatusItems, trackedFiles, type ParsedStatusItem, type StatusItems } from './candidates.ts'
+import { namedPaths, parseStatusItems, scheduleClaimant, trackedFiles, type ParsedStatusItem, type StatusItems } from './candidates.ts'
 import { claimAndSubmit, prepareWork, runAndMaybeRetry, skipReason, type ItemCarryResult } from './carry.ts'
 import { heldWorks, type HeldWork } from './held.ts'
 import type { ItemsIo } from './io.ts'
@@ -20,6 +20,24 @@ import { capableAccounts, type WorkersView } from './workflow-choice.ts'
 
 const isHostDown = (error: unknown): boolean =>
   error instanceof NotRunning || error instanceof NotAnswering || (error instanceof RpcError && error.code === UPGRADING)
+
+// A stored Item can change while its Work runs. Never infer that Work's paths or retry from a newer version.
+async function checkRunningSelection(host: HostClient, id: string, artifact: string, active: WorkRecord): Promise<void> {
+  const input = active.state.input
+  const read = input
+    ? ((await host.call('artifact.show', { id: input })) as { state: string; envelope?: { kind: string; schemaVersion: number; content?: Task } })
+    : undefined
+  const task = read?.state === 'stored' ? read.envelope : undefined
+  if (
+    task?.kind !== TASK_KIND.kind ||
+    task.schemaVersion !== TASK_KIND.schemaVersion ||
+    task.content?.item !== id ||
+    !Array.isArray(task.content.context) ||
+    !task.content.context.includes(artifact)
+  ) {
+    throw new Error(`cannot verify the selected version of Item ${id} in running Work ${active.id}; no new starts for this repository`)
+  }
+}
 
 export interface CarryPassOptions {
   maxParallel?: number
@@ -65,7 +83,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
   }
 
   try {
-    const me = `scheduled/${options.name || 'pass'}`
+    const me = scheduleClaimant(options.name)
     const waitForHostMs = options.waitForHostMs ?? 0
     const waitIntervalMs = options.waitIntervalMs ?? Math.min(CLOCKS.scheduleHostWaitIntervalMs, waitForHostMs || CLOCKS.scheduleHostWaitIntervalMs)
     let hostAnswered = false
@@ -116,9 +134,12 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
     const pathsOf = async (item: ParsedStatusItem): Promise<Set<string>> => {
       let paths = pathsByItem.get(item.key)
       if (!paths) {
-        let tracked = trackedByRepo.get(item.canonical)
-        if (!tracked) trackedByRepo.set(item.canonical, (tracked = trackedFiles(item.repository)))
-        paths = namedPaths(item.itemLine, await tracked)
+        if (item.selection) paths = new Set(item.selection.paths)
+        else {
+          let tracked = trackedByRepo.get(item.canonical)
+          if (!tracked) trackedByRepo.set(item.canonical, (tracked = trackedFiles(item.repository)))
+          paths = namedPaths(item.itemLine, await tracked)
+        }
         pathsByItem.set(item.key, paths)
       }
       return paths
@@ -140,21 +161,27 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
       results.push(record)
       settled.add(item.key)
     }
+    const reportFailure = (id: string, reason: string) => {
+      io.err(`${id} failed: ${reason}\n`)
+      errors.push(`${id}: ${reason}`)
+    }
     /** A read for one Item failed: a Host that is down ends the Pass; any other error fails this Item alone and the Pass goes on. */
     const failItem = (item: ParsedStatusItem, error: unknown) => {
       if (isHostDown(error)) throw error
       const explained = explain(error, home)
       const reason = singleLine(explained instanceof Error ? explained.message : String(explained))
-      io.err(`${item.id} failed: ${reason}\n`)
-      errors.push(`${item.id}: ${reason}`)
+      reportFailure(item.id, reason)
       results.push({ repository: item.repository, item: item.id, works: [], outcome: 'failed', reason, account: null, tokens: 0, cost: null })
       settled.add(item.key)
     }
     const follow = (item: ParsedStatusItem, workId: string, failedCount: number) => {
       const works: string[] = []
-      const carried = runAndMaybeRetry(host, item.repository, item.id, item.itemLine, workId, failedCount, true, works, true)
+      const carried = runAndMaybeRetry(host, item, workId, failedCount, { works, who: me })
       const derived = carried.then(
-        (result) => ({ key: item.key, result }),
+        (result) => {
+          if (result.outcome === 'failed' && result.reason) reportFailure(item.id, singleLine(result.reason))
+          return { key: item.key, result }
+        },
         (error: unknown) => {
           // A Host that is down ends the Pass; any other refusal fails this Item alone and the Pass goes on.
           if (isHostDown(error)) {
@@ -163,8 +190,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
           }
           const explained = explain(error, home)
           const reason = singleLine(explained instanceof Error ? explained.message : String(explained))
-          io.err(`${item.id} failed: ${reason}\n`)
-          errors.push(`${item.id}: ${reason}`)
+          reportFailure(item.id, reason)
           return {
             key: item.key,
             result: { repository: item.repository, item: item.id, works, outcome: 'failed', reason, account: null, tokens: 0, cost: null },
@@ -177,6 +203,14 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
     }
     /** Follow a running Work a killed pass left, without submitting anything twice. The Host drives every running Work (it submitted with run, and `Host.start` runs the unfinished ones), so the Pass only waits. */
     const adopt = async (item: ParsedStatusItem, active: WorkRecord, records: WorkRecord[]) => {
+      if (item.selection) {
+        try {
+          await checkRunningSelection(host, item.id, item.selection.artifact, active)
+        } catch (error) {
+          unreadableRepos.add(item.repository)
+          throw error
+        }
+      }
       await pathsOf(item)
       follow(item, active.id, countedFailedWorks(records, nowMs()).length)
     }
@@ -186,6 +220,8 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
         throwIfFollowerDown()
         if (!interrupted) {
           trackedByRepo.clear() // merges move the base: read the tracked paths again
+          // Only running Works keep their path snapshot. A deferred Item or the tracked set may have changed.
+          for (const key of pathsByItem.keys()) if (!inFlight.has(key)) pathsByItem.delete(key)
           const candidates: ParsedStatusItem[] = []
           for (const repository of repos) {
             if (unreadableRepos.has(repository)) continue
@@ -201,7 +237,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
               unreadableRepos.add(repository)
               continue
             }
-            for (const item of parseStatusItems(repository, statusData.items)) {
+            for (const item of parseStatusItems(repository, statusData)) {
               if (inFlight.has(item.key) || settled.has(item.key)) continue
               if (item.kind === 'claimed' && item.claimedBy !== me) {
                 skipItem(item, `Item ${item.id} is claimed by ${item.claimedBy}; a Pass takes only its own Claims (${me})`)
@@ -209,6 +245,11 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
               }
               if (item.awaitsConfirmation) {
                 skipItem(item, `Item ${item.id} waits for a confirmation of its current version (artifact.confirm); a Pass takes only a confirmed version`)
+                continue
+              }
+              if (item.problem) {
+                if (item.kind === 'active') unreadableRepos.add(repository)
+                failItem(item, new Error(item.problem))
                 continue
               }
               candidates.push(item)
@@ -258,6 +299,7 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                 }
                 await adopt(item, active, records)
               } catch (error) {
+                if (item.selection) unreadableRepos.add(item.repository)
                 failItem(item, error)
               }
             }
@@ -270,12 +312,12 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
               const capable = capableAccounts((workers.accounts ?? []) as unknown as WorkersView['accounts'], startable)
               const registeredAccounts = room && room.accounts > 0 ? room.accounts : workers.registered.length
               const totalAccounts = capable ? Math.min(registeredAccounts, capable.length) : registeredAccounts
-              const freeFromRoom = room && room.accounts > 0 ? room.free : Math.max(0, totalAccounts - inFlight.size)
+              let free = room && room.accounts > 0 ? room.free : totalAccounts
               const cap = Math.min(totalAccounts, options.maxParallel ?? Infinity)
-              let canStart = Math.max(0, Math.min(freeFromRoom, cap - inFlight.size))
               let deferred = false
 
               for (const item of startable) {
+                if (unreadableRepos.has(item.repository)) continue
                 let records: WorkRecord[]
                 try {
                   records = await recordsFor(item)
@@ -304,20 +346,15 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                   failItem(item, error)
                   continue
                 }
-                if (canStart <= 0) {
+                // A Work adopted since workers.list counts toward the cap, not as a new use of a free Account.
+                if (free <= 0 || inFlight.size >= cap) {
                   deferred = true
                   break
                 }
                 throwIfFollowerDown()
                 let firstWorkId: string
                 try {
-                  const submit = await prepareWork(
-                    host,
-                    item.repository,
-                    item.id,
-                    item.itemLine,
-                    failed.length ? factsOf(failed.at(-1)!).failedVerdict : undefined,
-                  )
+                  const submit = await prepareWork(host, item, failed.length ? factsOf(failed.at(-1)!).failedVerdict : undefined, true)
                   firstWorkId = await claimAndSubmit(host, { repository: item.repository, item: item.id, who: me }, item.kind === 'claimed', submit)
                 } catch (error) {
                   if (isHostDown(error)) throw error
@@ -332,15 +369,14 @@ export async function carryPass(host: HostClient, repoPaths: string[], options: 
                     skipItem(item, `Item ${item.id} already finished in Work ${typeof work === 'string' ? work : 'unknown'}`)
                     continue
                   }
-                  io.err(`${item.id} failed: ${reason}\n`)
-                  errors.push(`${item.id}: ${reason}`)
+                  reportFailure(item.id, reason)
                   results.push({ repository: item.repository, item: item.id, works: [], outcome: 'failed', reason, account: null, tokens: 0, cost: null })
                   settled.add(item.key)
                   continue
                 }
                 follow(item, firstWorkId, failed.length)
                 throwIfFollowerDown()
-                canStart -= 1
+                free -= 1
               }
 
               if (deferred && inFlight.size === 0) {

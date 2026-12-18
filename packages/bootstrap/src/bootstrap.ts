@@ -1,6 +1,6 @@
 /**
- * `system bootstrap check --repo <path>` (Item bs-2): whether a repository is ready for System, read from git, and from the Host's store when the repository has a
- * config there (ADR-0052 decision 7: its `checks` and `guard` items read the store, and `.system/` is not read). It needs no Host (without one every repository is read from git) and writes nothing, not even to the working tree; the one thing it runs, `scripts/docs.py check`,
+ * `system bootstrap check --repo <path>` (Item bs-2): whether a repository is ready for System, read from git, and from the Host's store for its config
+ * (ADR-0052 decision 7: its `checks` and `guard` items read only the store; with no Host or no row they say so and name `system repo add`). It writes nothing to the working tree; the one thing it runs, `scripts/docs.py check`,
  * runs in a temporary worktree of dev.
  */
 import { spawn } from 'node:child_process'
@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Command } from 'commander'
 import { addWorktree, git, readAt, removeWorktree, resolve, toplevel } from '@system/git'
-import { branchRef, CHECKS_FILE, CLOCKS, parseChecksFile, repositoryConfig, settingsOf, type RepoConfigFile } from '@system/work/contract'
+import { branchRef, CLOCKS, settingsOf, storedConfig, withSetup, type RepoConfigFile } from '@system/work/contract'
+import { shell } from './shell.ts'
 
 interface BootstrapResult {
   name: string
@@ -18,7 +19,7 @@ interface BootstrapResult {
 }
 
 /** A glob that reaches only documentation: `*.md` (any depth) and `docs/**`. */
-const DOCS_ONLY = /^(?:docs\/.*|(?:\*\*\/)?[^/]*\.md)$/
+const docsOnly = (glob: string): boolean => glob.startsWith('docs/') || glob.endsWith('.md')
 
 const message = (error: unknown): string => (error as Error).message
 
@@ -45,8 +46,9 @@ export async function bootstrapCheck(
     return problem
   }
 
-  const stored = await options.stored?.(top)
-  const { integrationBranch, remote } = stored ? settingsOf(stored) : await repositoryConfig(top)
+  // A supplied lookup is authoritative even when it found no row.
+  const stored = options.stored ? await options.stored(top) : (await storedConfig(top))?.config
+  const { integrationBranch, remote } = settingsOf(stored ?? {})
   await item('origin', async () => {
     const url = (await git(top, ['remote', 'get-url', remote]).catch(() => '')).trim()
     // ADR-0043: any git host will do; a remote off GitHub is published over git alone.
@@ -56,30 +58,19 @@ export async function bootstrapCheck(
   // Read as `status` reads: the remote's integration branch (origin/dev by default), else the local one.
   const ref = await branchRef(top, integrationBranch, remote)
   await item('dev', async () => (ref ? undefined : `no ${integrationBranch} branch and no ${remote}/${integrationBranch}`))
-  const show = async (file: string): Promise<string | undefined> => (ref ? readAt(top, ref, file) : undefined)
-  const missing = (file: string): string =>
-    ref ? `no ${file} on ${ref.replace(/^refs\/(heads|remotes)\//, '')}` : `no ${integrationBranch} branch to read it from`
 
-  let checks: { name: string; paths?: string[] }[] | undefined
+  let checks: RepoConfigFile['checks'] | undefined
   await item('checks', async () => {
-    if (stored) {
-      checks = stored.checks
-      return undefined
-    }
-    // N-1: a repository with no row in the store is read from its file; release N+1 removes this path (ADR-0052 decision 9).
-    const text = await show(CHECKS_FILE)
-    if (text === undefined) return missing(CHECKS_FILE)
-    const parsed = parseChecksFile(text)
-    if ('problem' in parsed) return `${CHECKS_FILE} is invalid: ${parsed.problem}`
-    checks = parsed.checks
+    if (!stored) return `no config in the Host's store (or no Host runs): add one with \`system repo add ${shell(top)}\``
+    checks = stored.checks
     return undefined
   })
 
   await item('guard', async () => {
-    if (!checks) return `no valid ${CHECKS_FILE} to judge`
-    return checks.some((c) => !c.paths || c.paths.some((glob) => !DOCS_ONLY.test(glob)))
+    if (!checks) return `no config to judge`
+    return withSetup(checks).some((c) => !c.setup && (!c.paths || c.paths.some((glob) => !glob.startsWith('!') && !docsOnly(glob))))
       ? undefined
-      : 'every check is limited to documentation paths: a code change would pass with no check run'
+      : 'no non-setup check includes a path beyond documentation; exclusions do not select files'
   })
 
   // N-1: DNA still keeps its docs checker at tools/docs.py (the layout before a4b63077 moved System's own to scripts/). Remove this fallback in the first System release made after DNA's tools/ has moved to scripts/ (DNA has no Item for that move yet; look for it in DNA's STATUS.md before each release).
@@ -238,7 +229,7 @@ export async function bootstrapMain(
   const bootstrap = program.command('bootstrap').description('check that a repository is ready for System')
   bootstrap
     .command('check')
-    .description('read-only: origin remote, dev branch, checks file, false-green guard, Item files, docs check; one line per item, non-zero exit if any fails')
+    .description('read-only: remote, integration branch, stored checks, false-green guard, docs check; one line per item, non-zero exit if any fails')
     .option('--repo <path>', 'a git repository', '.')
     .action((options: { repo: string }) => {
       const stored = bootstrapOptions.stored
@@ -255,14 +246,12 @@ export async function bootstrapMain(
     })
   bootstrap
     .command('plan')
-    .description(
-      "read-only: print the file plan, the check results, a draft .system/checks.yaml from the repository's workflows and the commands to run; writes nothing",
-    )
+    .description("read-only: print the file plan, the check results, draft checks from the repository's workflows and the commands to run; writes nothing")
     .option('--repo <path>', 'a git repository', '.')
     .action((options: { repo: string }) => {
       run = async () => {
         const { bootstrapPlan } = await import('./bootstrap-plan.ts')
-        out((await bootstrapPlan(options.repo)).text)
+        out((await bootstrapPlan(options.repo, bootstrapOptions.stored)).text)
         return 0
       }
     })

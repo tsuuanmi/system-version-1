@@ -194,6 +194,10 @@ CT log) are in [PLAN.md at `4f6cb24`](https://github.com/tsuuanmi/System/blob/4f
 
 ### RB and later decisions
 
+- The root `NOTE.md` was a one-line probe from #1411, not a product input. Remove it; tests that create their own `NOTE.md` fixtures keep them.
+- Remove the two unused Antigravity `/usage` captures. The current quota path reports that no read is available without spending a turn; the no-spawn regression and live stream fixtures stay.
+- Remove the expired Host-reshape module re-exports and pre-reshape layout probes. The supported predecessor (release #1451) already uses `packages/host-protocol/lib/{index,socket,operations}.js`; durable Work and Artifact readers are unchanged.
+
 - i-213 (operator, 2026-12-15): removed, not reproduced and did not recur. A web Account's second tab ended the open stage only by its backstop on 2026-12-14 (work:0ba39a01, work:1efe91b0, work:cc296818; the canary's work:987d5fde). Two Works could not reproduce it on a fake Site and changed nothing (work:58ad2a34, work:b0409d9c), and the canary passed on every web Account at each of its 8 runs after it. A recurrence opens a new Item with the trace of the run.
 - i-127 (operator, 2026-12-13): commands that wait on a Work exit 130 on Ctrl-C (was 0) and 69 when the Host does not answer (was 6; 1 for no unit or no answer). Exit 6 is gone. Scripts must change 6 to 69 and 0-after-interrupt to 130; the Work's own codes 0, 1, 3, 4, 5 are unchanged.
 - `.system/items/` is retired (operator, Item i-227, 2026-12-16): System was migrated to the Host's store on 2026-12-16 (ADR-0049), the Host ignores the directory of a migrated repository, and `check-items.ts` and the `check-status.ts` shim that ran it are deleted with it; `.system/item.schema.json` stays.

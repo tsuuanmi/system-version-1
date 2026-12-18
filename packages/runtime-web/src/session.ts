@@ -229,6 +229,7 @@ export class BrowserSession {
       if (this.disposed) throw new Failure(DISPOSED, 'browser_failed')
       const held = this.hold()
       if (held) throw new Failure(`${held.reason}; no attempt starts on the Account until it ends`, 'browser_failed')
+      signal?.throwIfAborted() // Do not start Chrome for a caller that already gave up.
       this.pending += 1
       let gen: Generation
       try {
@@ -288,7 +289,9 @@ export class BrowserSession {
         },
         compose: (signal, run) =>
           this.compose(signal, async () => {
+            signal?.throwIfAborted()
             await within(clockMs(this.options.web, 'close'), page.bringToFront())
+            signal?.throwIfAborted()
             return run()
           }),
         release: () =>
@@ -338,6 +341,7 @@ export class BrowserSession {
       await this.before
       await this.starting?.catch(() => undefined)
       if (this.current) await this.end(this.current)
+      if (this.disposed) throw new Error(DISPOSED)
     } catch (error) {
       hold.open = false
       if (this.reserved === hold) this.reserved = undefined
@@ -414,8 +418,9 @@ export class BrowserSession {
         gen.dead = true
       })
       context.on('page', (page) => {
+        if (gen.own.has(page)) return // A previous tab's event can arrive during the next open.
         if (gen.opening) gen.opening.push(page)
-        else if (!gen.own.has(page)) this.foreign(gen, page)
+        else this.foreign(gen, page)
       })
       const inherited = context.pages()
       // A blank page of the session's own stays for the life of Chrome: closing the last page of a headed window may end the browser.

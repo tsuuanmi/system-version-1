@@ -91,23 +91,23 @@ test("split-8: the Pass code is @system/schedule's, not the thin client's", () =
   assert.ok(!lib('cli', 'pass.js') && !lib('cli', 'carry.js') && !lib('cli', 'schedule.js'))
 })
 
-test('smoke-1: a Pass from a Schedule file runs the Item with the stub Worker and sends one line', async () => {
+test('smoke-1: a Pass from a Schedule file reports a stub Worker success without merge once', async () => {
   const repo = await repository('pass', 's-1', 'Ready item')
   rmSync(log, { force: true })
   rmSync(sent, { force: true })
   const res = system(['items', 'carry', '--schedule', schedule('pass', repo)])
-  assert.match(res.stdout.trim(), /^sha256:[0-9a-f]{64}$/, res.stderr)
+  // The stub Work succeeds without merging, which does not make this Pass successful.
+  assert.equal(res.status, 1, res.stderr)
+  const reportId = res.stdout.trim()
+  assert.match(reportId, /^sha256:[0-9a-f]{64}$/, res.stderr)
   assert.deepEqual(
     lines(log).map((l) => l.split(' ')[1]),
     ['implement'],
   )
   const sentLines = lines(sent)
   assert.equal(sentLines.length, 1)
-  assert.match(
-    sentLines[0]!,
-    new RegExp(`^\\d{4}-\\d\\d-\\d\\d ${repo.split('/').pop()}: merged \\d+, held \\d+, failed \\d+, skipped 0, report sha256:[0-9a-f]{64}$`),
-  )
-  assert.match(sentLines[0]!, /merged 1|failed 1|held 1/)
+  assert.match(sentLines[0]!, /^\d{4}-\d\d-\d\d /)
+  assert.equal(sentLines[0]!.slice(11), `${repo.split('/').pop()}: merged 0, held 0, failed 0, skipped 0, succeeded without merge 1, report ${reportId}`)
 })
 
 test('smoke-1: --check on the healthy path is silent and exits 0', async () => {

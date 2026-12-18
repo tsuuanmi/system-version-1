@@ -246,6 +246,14 @@ function ancestors(steps: readonly Step[]): Map<string, Set<string>> {
   return memo
 }
 
+/** Check each Workflow before composition drops its accept step, as well as the final spec. */
+function singleAccept(steps: Step[], problems: string[], context = ''): AcceptStep | undefined {
+  const accepts = steps.filter(isAcceptStep)
+  if (accepts.length <= 1) return accepts[0]
+  problems.push(`${context}a workflow has at most one accept step; found ${accepts.map((s) => s.id).join(', ')}`)
+  return undefined
+}
+
 /**
  * Check the structure and capabilities; returns the steps in a dependency
  * order (stable: file order among ready steps). Throws `WorkflowError` with
@@ -264,8 +272,10 @@ export function preflight(workflow: { steps: Step[] }, available: AvailableCapab
       else if (!byId.has(dep)) problems.push(`step ${s.id} depends on unknown step ${dep}`)
     }
     for (const other of (isWorkerStep(s) && s.preferOtherProvider) || []) {
+      const target = byId.get(other)
       if (other === s.id) problems.push(`step ${s.id} prefers another Provider than itself`)
-      else if (!byId.has(other)) problems.push(`step ${s.id} prefers another Provider than unknown step ${other}`)
+      else if (!target) problems.push(`step ${s.id} prefers another Provider than unknown step ${other}`)
+      else if (!isWorkerStep(target)) problems.push(`step ${s.id} preferOtherProvider names ${other}, which is not a Worker step`)
     }
   }
   if (problems.length) throw new WorkflowError(problems)
@@ -298,8 +308,12 @@ export function preflight(workflow: { steps: Step[] }, available: AvailableCapab
     if (!producer) problems.push(`step ${s.id} ${where} ${value}: no step ${from}`)
     else if (!before.get(s.id)!.has(from)) problems.push(`step ${s.id} ${where} ${value}, but does not depend on ${from}`)
     else if (isWorkerStep(producer) && producer.optionalOutputs?.includes(slot)) {
-      if ((s as { when?: string }).when !== value)
-        problems.push(`step ${s.id} ${where} ${value}: an optional output is read only by a step with \`when\` naming it`)
+      if ((s as { when?: string }).when !== value) {
+        const reason = isWorkerStep(s)
+          ? 'Worker steps cannot read optional outputs; use a required output instead'
+          : 'an optional output is read only by a step with `when` naming it'
+        problems.push(`step ${s.id} ${where} ${value}: ${reason}`)
+      }
     } else if (!isWorkerStep(producer) || !producer.outputs.includes(slot)) problems.push(`step ${s.id} ${where} ${value}: step ${from} has no output ${slot}`)
   }
   const checkCondition = (s: Step): void => {
@@ -364,10 +378,9 @@ export function preflight(workflow: { steps: Step[] }, available: AvailableCapab
       }
     }
   }
-  const accepts = workflow.steps.filter(isAcceptStep)
-  if (accepts.length > 1) problems.push(`a workflow has at most one accept step; found ${accepts.map((s) => s.id).join(', ')}`)
+  const accept = singleAccept(workflow.steps, problems)
   const used = new Set(workflow.steps.flatMap((s) => s.dependsOn ?? []))
-  if (accepts.length === 1 && used.has(accepts[0]!.id)) problems.push(`accept step ${accepts[0]!.id} must be last: other steps depend on it`)
+  if (accept && used.has(accept.id)) problems.push(`accept step ${accept.id} must be last: other steps depend on it`)
   if (problems.length) throw new WorkflowError(problems)
   return order
 }
@@ -458,7 +471,14 @@ function join(workflow: Workflow, files: WorkflowFiles | undefined, chain: strin
   const joined: Step[] = []
   /** For each using step: the IDs of its steps, and its outputs as references to them. */
   const used = new Map<string, { ids: string[]; outputs: Record<string, string> }>()
+  // A uses step disappears during expansion, so the resolved IDs alone cannot reveal a duplicate in this file.
+  const declared = new Set<string>()
   for (const s of workflow.steps) {
+    if (declared.has(s.id)) {
+      problems.push(`duplicate step ${s.id}`)
+      continue
+    }
+    declared.add(s.id)
     if (s.id.includes('.')) problems.push(`step ${s.id}: a step ID has no "." (IDs under a step come from its uses)`)
     if (!('uses' in s)) {
       if ('instructions' in s && typeof s.instructions === 'object') {
@@ -502,14 +522,18 @@ function join(workflow: Workflow, files: WorkflowFiles | undefined, chain: strin
     for (const name of filled.unknown) problems.push(`step ${s.id} uses ${s.uses}: $with.${name} is not given by the using step`)
     for (const name of Object.keys(given)) if (!filled.read.has(name)) problems.push(`step ${s.id} passes with.${name}, which ${s.uses} does not read`)
     for (const t of filled.steps) {
-      const event = 'verify' in t ? t.verify.event : undefined
-      if (event && !(EVENTS as readonly string[]).includes(event) && !event.startsWith('$with.'))
+      if (!('verify' in t)) continue
+      const { event, criteria } = t.verify
+      if (!fileVerifyStep.shape.verify.shape.criteria.safeParse(criteria).success)
+        problems.push(`step ${s.id} uses ${s.uses}: step ${t.id} verify.criteria must be a nonempty string`)
+      if (!fileVerifyStep.shape.verify.shape.event.safeParse(event).success)
         problems.push(`step ${s.id} uses ${s.uses}: step ${t.id} verify.event is ${event}; one of ${EVENTS.join(', ')}`)
     }
     if (problems.length) continue
     const joinedInner = join({ ...inner, steps: filled.steps }, files, [...chain, inner.id])
     // The using Workflow accepts: the used file's accept step is dropped, unless it holds an Approval.
-    const accept = joinedInner.find(isAcceptStep)
+    const accept = singleAccept(joinedInner, problems, `step ${s.id} uses ${s.uses}: `)
+    if (problems.length) continue
     if (accept?.accept.approval) {
       problems.push(
         `step ${s.id} uses ${s.uses}, whose accept step ${accept.id} requires approval: ${accept.accept.approval}; an Approval is not dropped by composition`,

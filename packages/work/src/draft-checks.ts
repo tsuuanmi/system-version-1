@@ -1,5 +1,5 @@
 /**
- * A DRAFT `.system/checks.yaml` from GitHub Actions workflows (`system bootstrap plan`, Item bs-3). Only a plain `run:` step is
+ * A DRAFT of the checks (for `system repo add`) from GitHub Actions workflows (`system bootstrap plan`, Item bs-3). Only a plain `run:` step is
  * translated; every other step is listed with the reason. The draft is text for a human to review, never a file System writes.
  */
 import { parse, stringify } from 'yaml'
@@ -29,15 +29,24 @@ const slug = (s: string): string =>
     .replace(/^-+|-+$/g, '')
 const has = (v: unknown, re: RegExp): boolean => re.test(JSON.stringify(v) ?? '')
 
+const setsEnv = (scope: Obj): boolean => 'env' in scope && (!isObj(scope.env) || Object.keys(scope.env).length > 0)
+
 /** Why a step cannot be a plain check, or undefined when it can. */
-function why(job: Obj, step: Obj): string | undefined {
+function why(workflow: Obj, job: Obj, step: Obj): string | undefined {
   if (isObj(job.strategy) && 'matrix' in job.strategy) return 'the job has a matrix'
   if ('services' in job) return 'the job has services'
+  if ('if' in job) return 'the job sets if'
   if (typeof step.uses === 'string') return `uses ${step.uses}`
   if (typeof step.run !== 'string') return 'no run command'
   if (has(step, /secrets\./)) return 'it uses secrets'
   if (has(step, /\$\{\{/)) return 'it uses a ${{ }} expression'
   for (const key of ['if', 'env', 'working-directory', 'shell']) if (key in step) return `it sets ${key}`
+  if (setsEnv(job)) return 'it inherits job env'
+  if (setsEnv(workflow)) return 'it inherits workflow env'
+  for (const defaults of [job.defaults, workflow.defaults]) {
+    if (!isObj(defaults) || !isObj(defaults.run)) continue
+    for (const key of ['working-directory', 'shell']) if (key in defaults.run) return `it inherits defaults.run.${key}`
+  }
   return undefined
 }
 
@@ -75,13 +84,13 @@ export function draftChecks(files: WorkflowFile[]): DraftChecks {
       notTranslated.push(`not translated: ${workflow}: not valid YAML: ${(error as Error).message.split('\n')[0]}`)
       continue
     }
-    const jobs = isObj(doc) && isObj(doc.jobs) ? doc.jobs : {}
-    for (const [jobId, job] of Object.entries(jobs)) {
+    if (!isObj(doc) || !isObj(doc.jobs)) continue
+    for (const [jobId, job] of Object.entries(doc.jobs)) {
       if (!isObj(job) || !Array.isArray(job.steps)) continue
       job.steps.forEach((raw: unknown, index: number) => {
         const step = isObj(raw) ? raw : {}
         const label = typeof step.name === 'string' ? step.name : typeof step.uses === 'string' ? step.uses : `step-${index + 1}`
-        const reason = why(job, step)
+        const reason = why(doc, job, step)
         if (reason) {
           notTranslated.push(`not translated: ${workflow}/${jobId}/${label}: ${reason}`)
           return
@@ -103,7 +112,7 @@ export function draftChecks(files: WorkflowFile[]): DraftChecks {
       })
     }
   }
-  if (checks.length === 0) return { notTranslated, setup, note: 'no plain run steps to translate: write .system/checks.yaml by hand' }
+  if (checks.length === 0) return { notTranslated, setup, note: 'no plain run steps to translate: write the config by hand (`system repo config set`)' }
   const draft = stringify({ checks })
   const parsed = parseChecksFile(draft)
   if ('problem' in parsed) return { notTranslated, setup, note: `the draft does not pass the checks schema (${CHECKS_FILE}): ${parsed.problem}` }

@@ -2,7 +2,7 @@
  * `release.install-check` (Item fl-5): run the `afterInstall` checks of a release commit against the installed release.
  *
  * Subject: the release commit's git tree (or a task whose base it is). Criteria `install-check-v1`: the `afterInstall` list of
- * `.system/checks.yaml` at that commit, pinned as a `checks@1` Artifact. Each command runs `sh -c` in a worktree of the commit with
+ * approved config of its repository in the Host's store, pinned as a `checks@2` Artifact. Each command runs `sh -c` in a worktree of the commit with
  * the install's `bin` (its launcher, which follows `current`) first on PATH, so `system` is the installed one, not the checkout's, and with the Host's own
  * environment (the checks talk to the Host). They run outside the Sandbox: they are the released code the Operator approved, and the
  * Sandbox hides the install and the Host's socket (ADR-0023); `code.required-checks`, a Worker's code, stays confined. Every check runs; its exit, duration and output tails are one evidence Artifact.
@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import type { Spawner } from '@system/attempt'
 import type { Artifacts } from '@system/artifacts/contract'
 import type { FailureFields, GitTreeContent, Task, VerifyResult } from '@system/work'
-import { CHECKS_FILE, CLOCKS, TASK_KIND, installDir, type VerifierPort } from '@system/work/contract'
+import { CLOCKS, TASK_KIND, installDir, type VerifierPort } from '@system/work/contract'
 import { CHECK_RUN_KIND, pinChecks, readChecks } from './checks.ts'
 import { outputTail } from './check-run.ts'
 import { checkout } from './checkout.ts'

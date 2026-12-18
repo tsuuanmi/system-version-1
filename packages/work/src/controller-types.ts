@@ -8,7 +8,7 @@ import { LiveAttempts } from './live.ts'
 import type { VerifierPin } from './verification.ts'
 import { Slots } from './slots.ts'
 import type { ChangedTest } from './changed-tests.ts'
-import type { Capabilities, VerifierPort, WorkerPort, WorkerResult } from './registry.ts'
+import type { Capabilities, VerifierPort, WorkerPort, WorkerRequest, WorkerResult } from './registry.ts'
 import type { Caller, NewEvent, Receipt, WorkEvent, WorkRecord, WorkState } from './record.ts'
 import { stepSchema, type ResolvedSpec, type Step } from './workflow.ts'
 /** The Work table: one key per Work, changed only by atomic `update`. */
@@ -68,6 +68,8 @@ export const resolvedSpecSchema = z
   .strict()
 
 export interface Admission {
+  /** An unattended caller pins the confirmed Item version selected from status. */
+  expectedItemArtifact?: string
   spec: ResolvedSpec
   input?: string
   /** Only this Worker may take the Work's Worker steps; it must be enabled and offer each step's capabilities. */
@@ -121,6 +123,7 @@ export interface WorkerAttempt {
   step: Extract<Step, { capabilities: string[] }>
   worker: WorkerPort
   inputs: Record<string, string>
+  verificationCriteria?: WorkerRequest['verificationCriteria']
   reopenReason?: string
 }
 

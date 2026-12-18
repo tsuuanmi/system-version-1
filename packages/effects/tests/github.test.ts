@@ -34,8 +34,11 @@ let bareOf = ''
 let server: Server
 /** How long the fake API takes to answer each request. */
 let delayMs = 0
-/** When set, the fake answers the GraphQL mutation HTTP 200 with this `errors` body and changes nothing. */
-let graphqlErrors: unknown[] | undefined
+/** When set, the fake returns this HTTP 200 response without changing the draft. */
+let graphqlReply: unknown
+let omitDraft = false
+let omitBase = false
+let pullLink: string | undefined
 
 before(async () => {
   server = createServer((req, res) => {
@@ -60,13 +63,15 @@ before(async () => {
         }
         const view = (p: Pull) => ({
           ...p,
+          draft: omitDraft ? undefined : p.draft,
           html_url: `https://github.example/pull/${p.number}`,
-          base: { ref: p.base },
+          base: omitBase ? undefined : { ref: p.base },
           head: { ref: p.head, sha: headSha(p.head) },
           merged_at: p.merged ? '2026-11-06T00:00:00Z' : null,
           merge_commit_sha: p.mergeCommit ?? null,
         })
         if (req.method === 'GET' && url.pathname === '/repos/tester/scratch/pulls') {
+          if (pullLink) res.setHeader('Link', pullLink)
           const head = url.searchParams.get('head')!.split(':')[1]
           const state = url.searchParams.get('state') ?? 'open'
           return send(200, pulls.filter((p) => p.head === head && (state === 'all' || !p.merged)).map(view))
@@ -78,7 +83,7 @@ before(async () => {
           return send(201, view(pull))
         }
         if (req.method === 'POST' && url.pathname === '/graphql') {
-          if (graphqlErrors) return send(200, { data: null, errors: graphqlErrors })
+          if (graphqlReply !== undefined) return send(200, graphqlReply)
           const { variables } = JSON.parse(body) as { variables: { id: string } }
           const pull = pulls.find((p) => p.node_id === variables.id)!
           pull.draft = false
@@ -96,7 +101,45 @@ after(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-const store = () => memoryArtifacts({ ...GIT_TREE_KIND, content: gitTreeSchema }).artifacts
+/** A kind that takes any content: these tests read the pinned criteria and config as the publisher does, not the schemas of the verifiers. */
+const loose = (kind: string, schemaVersion: number) =>
+  ({ kind, schemaVersion, content: { safeParse: (v: unknown) => ({ success: true, data: v }) } }) as unknown as Parameters<typeof memoryArtifacts>[0]
+const store = () => memoryArtifacts({ ...GIT_TREE_KIND, content: gitTreeSchema }, loose('checks', 1), loose('checks', 2), loose('repo-config', 1)).artifacts
+
+/**
+ * The criteria a Work's checks were pinned with (ADR-0052): `checks@2` naming a `repo-config@1` version that holds `gates` and `checks`; `v1` pins them as `checks@1`, from a file at a commit, as a record
+ * stored before ADR-0052 does.
+ */
+async function pinnedCriteria(
+  artifacts: Artifacts,
+  work: string,
+  commit: string,
+  { gates = [], checks = [{ name: 't', run: 'true', timeoutSeconds: 60 }], v1 = false }: { gates?: string[]; checks?: object[]; v1?: boolean } = {},
+): Promise<string> {
+  const producer = { type: 'system' as const, ref: 't' }
+  if (v1)
+    return (
+      await artifacts.put({
+        kind: 'checks',
+        schemaVersion: 1,
+        classification: 'local-private',
+        producer,
+        content: { name: 'repo-checks-v2', source: { repository: work, commit, path: '.system/checks.yaml' }, checks },
+      })
+    ).id
+  const config = (await artifacts.put({ kind: 'repo-config', schemaVersion: 1, classification: 'local-private', producer, content: { gates, checks } })).id
+  return (
+    await artifacts.put({
+      kind: 'checks',
+      schemaVersion: 2,
+      classification: 'local-private',
+      producer,
+      inputs: [config],
+      content: { name: 'repo-checks-v2', source: { repository: work, config }, base: commit, checks },
+    })
+  ).id
+}
+const requiring = (criteria: string) => [{ capability: 'unit', criteria, verifier: { ref: 'v', version: '1' } }]
 
 /** A working repository whose `origin` is a fresh bare repository, and a commit to publish. */
 function setup(text = 'change\n') {
@@ -179,6 +222,8 @@ test('applying the same operation again and reconciling it never opens a second 
   const found = await publisher.reconcile(i)
   assert.equal(found.state, 'applied')
   assert.equal(found.state === 'applied' && found.detail.pullRequest, '1')
+  assert.equal(again.reason, `branch system/1111-aaaa holds ${again.detail.commit}; pull request #1 is open (draft)`)
+  assert.deepEqual(again, found)
 })
 
 test('a branch pushed before a lost host opened the pull request reconciles as absent; apply then opens it once', async () => {
@@ -236,28 +281,101 @@ test('ready: true needs approval, then marks the draft ready; other parameters a
   const outcome = await publisher.apply(i)
   assert.equal(outcome.detail.draft, 'false')
   assert.equal(pulls[0]!.draft, false)
+  const reused = await publisher.apply(intent(i.subject))
+  assert.equal(reused.reason, `branch system/1111-aaaa holds ${outcome.detail.commit}; pull request #1 is open (ready for review)`)
+  assert.deepEqual(reused, await publisher.reconcile(i))
   assert.throws(() => publisher.validate('git.publish', { branch: 'dev' }), /unknown parameter branch/)
   assert.throws(() => publisher.validate('git.publish', { ready: 'yes' }), /ready must be true or false/)
   assert.doesNotThrow(() => publisher.validate('git.publish', { ready: false }))
 })
 
-test('ready: a mutation the forge refuses with HTTP 200 and errors fails the apply and is not reported ready', async () => {
+test('ready: a mutation must confirm the draft is ready even on HTTP 200', async () => {
   fresh()
   const artifacts = store()
   const { work } = setup()
   const publisher = githubPublisher(artifacts, { token: async () => undefined }, config())
   const i = intent(await subjectOf(artifacts, work), { ready: true })
-  graphqlErrors = [{ message: 'Pull request is not ready: ' + 'x'.repeat(400) }, { message: 'second' }]
+  graphqlReply = { data: null, errors: [{ message: 'Pull request is not ready: ' + 'x'.repeat(400) }, { message: 'second' }] }
   try {
     await assert.rejects(
       () => publisher.apply(i),
       (e: Error) =>
         e.constructor.name === 'GitHubError' && e.message.includes('Pull request is not ready') && !e.message.includes('second') && e.message.length < 400,
     )
+    for (const data of [{ markPullRequestReadyForReview: { pullRequest: { isDraft: true } } }, null]) {
+      graphqlReply = { data }
+      await assert.rejects(() => publisher.apply(i), /did not confirm pull request #1 is ready/)
+      assert.equal((await publisher.reconcile(i)).state, 'absent')
+    }
   } finally {
-    graphqlErrors = undefined
+    graphqlReply = undefined
   }
   assert.equal(pulls[0]!.draft, true)
+})
+
+test('ready: a REST response without draft cannot establish readiness on create, recovery or reuse', async () => {
+  fresh()
+  const artifacts = store()
+  const { work } = setup()
+  const publisher = githubPublisher(artifacts, { token: async () => undefined }, config())
+  const i = intent(await subjectOf(artifacts, work), { ready: true })
+  omitDraft = true
+  try {
+    await assert.rejects(() => publisher.apply(i), /draft status/)
+    assert.equal((await publisher.reconcile(i)).state, 'unknown')
+    await assert.rejects(() => publisher.apply(i), /draft status/)
+    assert.equal(pulls.length, 1)
+    assert.equal(pulls[0]!.draft, true)
+  } finally {
+    omitDraft = false
+  }
+  assert.equal((await publisher.reconcile(i)).state, 'absent')
+})
+
+test('reconcile: an open pull request with an unreadable base is not proof the publish is absent', async () => {
+  fresh()
+  const artifacts = store()
+  const { work } = setup()
+  const publisher = githubPublisher(artifacts, { token: async () => undefined }, config())
+  const i = intent(await subjectOf(artifacts, work))
+  assert.equal((await publisher.apply(i)).state, 'applied')
+  calls.length = 0
+  omitBase = true
+  try {
+    const read = await publisher.reconcile(i)
+    assert.equal(read.state, 'unknown')
+    assert.match(read.reason, /base.*#1/)
+  } finally {
+    omitBase = false
+  }
+  assert.equal((await publisher.reconcile(i)).state, 'applied')
+  assert.ok(calls.every((call) => call.startsWith('GET ')))
+})
+
+test('a partial pull list can prove a match, not absence or permission to publish', async () => {
+  fresh()
+  const artifacts = store()
+  const { work, run } = setup()
+  run('push', '--quiet', 'origin', 'HEAD:refs/heads/system/1111-aaaa')
+  const publisher = githubPublisher(artifacts, { token: async () => undefined }, config())
+  const i = intent(await subjectOf(artifacts, work))
+  pullLink = `<${api}/pulls?page=3>; rel="last", <${api}/pulls?page=2>; rel="next"`
+  try {
+    pulls.push(foreignPull())
+    assert.equal((await publisher.reconcile(i)).state, 'unknown')
+    pulls = []
+    await assert.rejects(() => publisher.apply(i), /incomplete/)
+    pulls.push(foreignPull({ base: 'main', draft: true }))
+    assert.equal((await publisher.reconcile(i)).state, 'applied')
+    await assert.rejects(() => publisher.apply({ ...i, params: { ready: true } }), /incomplete/)
+    pullLink = `<${api}/pulls>; rel="alternate"`
+    pulls = []
+    assert.equal((await publisher.reconcile(i)).state, 'absent')
+    assert.equal(calls.length, 5)
+    assert.ok(calls.every((call) => call.startsWith('GET ')))
+  } finally {
+    pullLink = undefined
+  }
 })
 
 test('an unreachable remote reconciles as unknown, and apply throws', async () => {
@@ -340,15 +458,6 @@ test('github.com remotes in https, ssh and scp-like form are GitHub with their o
       url,
     )
   }
-})
-
-test('without merge: true, apply never calls the merge endpoint', async () => {
-  fresh()
-  const artifacts = store()
-  const { work } = setup()
-  const publisher = githubPublisher(artifacts, { token: async () => undefined }, config({ mergeInto: ['main'] }))
-  await publisher.apply(intent(await subjectOf(artifacts, work)))
-  assert.ok(calls.every((c) => !/merge/i.test(c)))
 })
 
 const mergeConfig = (extra: Partial<PublishConfig> = {}) => config({ mergeInto: ['main'], ...extra })
@@ -446,6 +555,7 @@ test('merge: two changes on the same tip; the second is merged only after its ch
   assert.equal(parents(bare, after.detail.mergeCommit!)[0], ahead.detail.mergeCommit)
   assert.equal(remoteRef('main'), after.detail.mergeCommit)
   assert.equal(after.detail.checkedOn, ahead.detail.mergeCommit)
+  assert.equal(after.detail.branchDeleted, 'true', 'the pinned merge is safe to clean up')
 })
 
 test("ADR-0050: the merge commit System writes repeats the change's subject and names its Work and branch in trailers", async () => {
@@ -554,6 +664,7 @@ test('merge: a held check leaves main alone and names the merge commit; once tha
   assert.equal(checked.length, 1)
   assert.equal(remoteRef('main'), merge)
   assert.equal(done.detail.mergeCommit, merge)
+  assert.equal(done.detail.checkedOn, undefined, 'operator approval alone is not a check')
 })
 
 test('merge: an approved merge commit that does not contain the change is not pushed', async () => {
@@ -599,6 +710,7 @@ test('merge: a publish whose base tip is unchanged pushes the checked merge and 
   assert.equal(done.state, 'applied', done.reason)
   assert.equal(checked.length, 0)
   assert.equal(w.remoteRef('main'), w.merge)
+  assert.equal(done.detail.checkedOn, parents(w.bare, w.merge)[0])
   assert.match(done.reason, /pushed the checked merge/)
 })
 
@@ -617,50 +729,41 @@ test('merge: a publish whose base tip moved checks a new merge once', async () =
   assert.equal(done.state, 'applied', done.reason)
   assert.equal(checked.length, 1)
   assert.notEqual(w.remoteRef('main'), w.merge)
+  assert.equal(done.detail.checkedOn, git(other, 'rev-parse', 'HEAD'))
   assert.doesNotMatch(done.reason, /pushed the checked merge/)
 })
 
 /**
- * Item gate-1: the base holds `.system/checks.yaml` with `gates` (a list of globs); main moves on by editing a line far from the
- * gates, so the change merges cleanly; the change, made on the base, rewrites `.system/checks.yaml` through `edit` (when given) and writes `files`.
+ * Item gate-1: the Work's checks are pinned from a config whose `gates` is a list of globs (`v1`: from a file, as before ADR-0052); main moves on by a commit of another file,
+ * so the change merges cleanly; the change, made on the base, writes `files`.
  */
-async function gatedChange(
-  artifacts: Artifacts,
-  files: Record<string, string>,
-  gates = '[".system/checks.yaml", "packages/effects/**"]',
-  edit?: (text: string) => string,
-) {
+async function gatedChange(artifacts: Artifacts, files: Record<string, string>, gates = ['packages/effects/**'], v1 = false) {
   const w = setup()
   const base = w.run('rev-parse', 'HEAD~1')
   w.run('checkout', '--quiet', '--force', '--detach', base)
-  mkdirSync(join(w.work, '.system'), { recursive: true })
-  const gap = '\n'.repeat(4)
-  const original = `gates: ${gates}\n${gap}checks:\n  - name: t\n    run: 'true'\n${gap}parallel: 1\n`
-  writeFileSync(join(w.work, '.system/checks.yaml'), original)
+  const head = w.run('rev-parse', 'HEAD')
+  writeFileSync(join(w.work, 'MAIN.md'), 'main\n')
   w.run('add', '.')
-  w.run('commit', '--quiet', '-m', 'gates')
-  const withGates = w.run('rev-parse', 'HEAD')
-  writeFileSync(join(w.work, '.system/checks.yaml'), original.replace('parallel: 1', 'parallel: 2'))
-  w.run('commit', '--quiet', '-am', 'main moves on')
+  w.run('commit', '--quiet', '-m', 'main moves on')
   w.run('push', '--quiet', 'origin', 'HEAD:main')
   const tip = w.run('rev-parse', 'HEAD')
-  w.run('checkout', '--quiet', '--detach', withGates)
-  if (edit) writeFileSync(join(w.work, '.system/checks.yaml'), edit(original))
+  w.run('checkout', '--quiet', '--detach', head)
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(dirname(join(w.work, file)), { recursive: true })
     writeFileSync(join(w.work, file), text)
   }
   w.run('add', '.')
   w.run('commit', '--quiet', '-m', 'change')
-  return { ...w, tip, subject: await subjectOf(artifacts, w.work) }
+  const criteria = await pinnedCriteria(artifacts, w.work, head, { gates, v1 })
+  return { ...w, tip, subject: await subjectOf(artifacts, w.work), required: requiring(criteria) }
 }
 
-test("gate-1: when the tip's .system/checks.yaml cannot be read for its gates, every file of the change is held for approval (fail closed)", async () => {
+test('gate-1: a Work whose criteria are a checks@1 (pinned from a file, before ADR-0052) cannot have its gates read, so every file of the change is held for approval (fail closed)', async () => {
   fresh()
   const artifacts = store()
-  const { subject, tip, remoteRef } = await gatedChange(artifacts, { 'src/any.ts': 'x\n' }, '["docs/**"]\nbogus: 1')
+  const { subject, tip, remoteRef, required } = await gatedChange(artifacts, { 'src/any.ts': 'x\n' }, ['docs/**'], true)
   const { publisher } = queue(artifacts)
-  const held: EffectOutcome & { held?: string } = await publisher.apply(intent(subject, merging, 'work:2222-bbbb'))
+  const held: EffectOutcome & { held?: string } = await publisher.apply({ ...intent(subject, merging, 'work:2222-bbbb'), required })
   assert.equal(held.state, 'failed')
   assert.ok(held.held, 'held for an approval')
   assert.match(held.reason, /cannot read the gates/)
@@ -670,16 +773,18 @@ test("gate-1: when the tip's .system/checks.yaml cannot be read for its gates, e
 test('gate-1: a change to a gate path is held after its checks pass, naming the paths and the approval; approving that commit merges it without a check', async () => {
   fresh()
   const artifacts = store()
-  const { subject, tip, remoteRef } = await gatedChange(artifacts, {}, undefined, (t) => t.replace('name: t', 'name: x'))
-  const { publisher, checked } = queue(artifacts)
-  const held: EffectOutcome & { held?: string } = await publisher.apply(intent(subject, merging, 'work:1111-aaaa'))
+  const { subject, tip, remoteRef, required } = await gatedChange(artifacts, { 'packages/effects/a.ts': 'x\n' })
+  const verdict = 'sha256:' + 'c'.repeat(64)
+  const { publisher, checked } = queue(artifacts, [{ verdict: 'pass', reason: 'checks passed', verdicts: [verdict] }])
+  const held: EffectOutcome & { held?: string } = await publisher.apply({ ...intent(subject, merging, 'work:1111-aaaa'), required })
   assert.equal(held.state, 'failed')
   assert.ok(held.held, 'the outcome names the commit to approve')
-  assert.match(held.reason, /gate paths \.system\/checks\.yaml/)
+  assert.match(held.reason, /gate paths packages\/effects\/a\.ts \(gates of the pinned config\)/)
   assert.match(held.reason, /`system approve work:1111-aaaa` approves commit [0-9a-f]{40}/)
   assert.equal(checked.length, 1, 'the checks ran first')
+  assert.equal(held.detail.verdicts, verdict, 'the hold names the passing verdict for this merge')
   assert.equal(remoteRef('main'), tip, 'nothing merged')
-  const done = await publisher.apply({ ...intent(subject, merging, 'work:1111-aaaa'), approvedMerge: held.held })
+  const done = await publisher.apply({ ...intent(subject, merging, 'work:1111-aaaa'), required, approvedMerge: held.held })
   assert.equal(done.state, 'applied', done.reason)
   assert.equal(checked.length, 1)
   assert.equal(remoteRef('main'), done.detail.mergeCommit)
@@ -688,38 +793,21 @@ test('gate-1: a change to a gate path is held after its checks pass, naming the 
 test('gate-1: a change elsewhere merges as today', async () => {
   fresh()
   const artifacts = store()
-  const { subject, remoteRef } = await gatedChange(artifacts, { 'docs/NOTE.md': 'note\n' })
+  const { subject, remoteRef, required } = await gatedChange(artifacts, { 'docs/NOTE.md': 'note\n' })
   const { publisher } = queue(artifacts)
-  const outcome = await publisher.apply(intent(subject, merging))
+  const outcome = await publisher.apply({ ...intent(subject, merging), required })
   assert.equal(outcome.state, 'applied', outcome.reason)
   assert.equal(remoteRef('main'), outcome.detail.mergeCommit)
 })
 
-test('gate-1: a gate list the change itself adds does not apply to it', async () => {
-  fresh()
-  const artifacts = store()
-  // The base has no gates; the change adds a list gating docs/** in the file it edits.
-  const own = await gatedChange(artifacts, { 'docs/NOTE.md': 'note\n' }, '[]', (t) => t.replace('gates: []', 'gates: ["docs/**"]'))
-  const outcome = await queue(artifacts).publisher.apply(intent(own.subject, merging))
-  assert.equal(outcome.state, 'applied', outcome.reason)
-})
-
-test("gate-1: a gate list the change empties does not free it: the base's list decides", async () => {
-  fresh()
-  const artifacts = store()
-  const emptied = await gatedChange(artifacts, {}, undefined, (t) => t.replace(/^gates:.*$/m, 'gates: []'))
-  const held: EffectOutcome & { held?: string } = await queue(artifacts).publisher.apply(intent(emptied.subject, merging))
-  assert.ok(held.held, held.reason)
-})
-
-/** Main moves on (the text of `.system/checks.yaml` through `edit`) after an Approval was asked for; the work tree returns to the change. */
-function moveMain(w: ReturnType<typeof setup>, edit: (text: string) => string): string {
+/** Main moves on after an Approval was asked for (a commit of another file); the work tree returns to the change. */
+function moveMain(w: ReturnType<typeof setup>): string {
   const change = w.run('rev-parse', 'HEAD')
   w.run('fetch', '--quiet', 'origin')
   w.run('checkout', '--quiet', '--force', '--detach', 'origin/main')
-  const file = join(w.work, '.system/checks.yaml')
-  writeFileSync(file, edit(readFileSync(file, 'utf8')))
-  w.run('commit', '--quiet', '-am', 'main moves again')
+  writeFileSync(join(w.work, 'MAIN2.md'), 'main again\n')
+  w.run('add', '.')
+  w.run('commit', '--quiet', '-m', 'main moves again')
   w.run('push', '--quiet', 'origin', 'HEAD:main')
   const tip = w.run('rev-parse', 'HEAD')
   w.run('checkout', '--quiet', '--detach', change)
@@ -729,12 +817,12 @@ function moveMain(w: ReturnType<typeof setup>, edit: (text: string) => string): 
 test('gate-3: an Approval of a gate-path change survives main moving: the merge is checked again and goes in without a second hold', async () => {
   fresh()
   const artifacts = store()
-  const g = await gatedChange(artifacts, {}, undefined, (t) => t.replace('name: t', 'name: x'))
+  const g = await gatedChange(artifacts, { 'packages/effects/a.ts': 'x\n' })
   const { publisher, checked } = queue(artifacts)
-  const held: EffectOutcome & { held?: string } = await publisher.apply(intent(g.subject, merging, 'work:1111-aaaa'))
+  const held: EffectOutcome & { held?: string } = await publisher.apply({ ...intent(g.subject, merging, 'work:1111-aaaa'), required: g.required })
   assert.ok(held.held)
-  moveMain(g, (t) => t.replace('parallel: 2', 'parallel: 3'))
-  const done = await publisher.apply({ ...intent(g.subject, merging, 'work:1111-aaaa'), approvedMerge: held.held })
+  moveMain(g)
+  const done = await publisher.apply({ ...intent(g.subject, merging, 'work:1111-aaaa'), required: g.required, approvedMerge: held.held })
   assert.equal(done.state, 'applied', done.reason)
   assert.equal(checked.length, 2, 'the merge checks ran on the new merge')
   assert.notEqual(done.detail.mergeCommit, held.held)
@@ -744,28 +832,19 @@ test('gate-3: an Approval of a gate-path change survives main moving: the merge 
 test('gate-3: an Approval given for another commit of the change holds again', async () => {
   fresh()
   const artifacts = store()
-  const g = await gatedChange(artifacts, {}, undefined, (t) => t.replace('name: t', 'name: x'))
+  const g = await gatedChange(artifacts, { 'packages/effects/a.ts': 'x\n' })
   const { publisher } = queue(artifacts)
-  const held: EffectOutcome & { held?: string } = await publisher.apply(intent(g.subject, merging, 'work:1111-aaaa'))
-  writeFileSync(join(g.work, '.system/checks.yaml'), readFileSync(join(g.work, '.system/checks.yaml'), 'utf8').replace('name: x', 'name: y'))
+  const held: EffectOutcome & { held?: string } = await publisher.apply({ ...intent(g.subject, merging, 'work:1111-aaaa'), required: g.required })
+  writeFileSync(join(g.work, 'packages/effects/a.ts'), 'y\n')
   g.run('commit', '--quiet', '-am', 'amended')
-  moveMain(g, (t) => t.replace('parallel: 2', 'parallel: 3'))
+  moveMain(g)
   const amended = await subjectOf(artifacts, g.work)
-  const again: EffectOutcome & { held?: string } = await publisher.apply({ ...intent(amended, merging, 'work:1111-aaaa'), approvedMerge: held.held })
+  const again: EffectOutcome & { held?: string } = await publisher.apply({
+    ...intent(amended, merging, 'work:1111-aaaa'),
+    required: g.required,
+    approvedMerge: held.held,
+  })
   assert.ok(again.held, again.reason)
-})
-
-test('gate-3: a gate list widened on main after the Approval holds again', async () => {
-  fresh()
-  const artifacts = store()
-  const g = await gatedChange(artifacts, { 'docs/NOTE.md': 'note\n' }, '[".system/checks.yaml"]', (t) => t.replace('name: t', 'name: x'))
-  const { publisher } = queue(artifacts)
-  const held: EffectOutcome & { held?: string } = await publisher.apply(intent(g.subject, merging, 'work:1111-aaaa'))
-  assert.ok(held.held)
-  moveMain(g, (t) => t.replace(/^gates:.*$/m, 'gates: [".system/checks.yaml", "docs/**"]'))
-  const again: EffectOutcome & { held?: string } = await publisher.apply({ ...intent(g.subject, merging, 'work:1111-aaaa'), approvedMerge: held.held })
-  assert.ok(again.held, again.reason)
-  assert.match(again.reason, /docs\/NOTE\.md/)
 })
 
 test('merge: main moving while the merge is checked is caught by the lease; the change is merged and checked again on the new tip', async () => {
@@ -798,9 +877,12 @@ test('merge: main moving while the merge is checked is caught by the lease; the 
     }
   }
   const { publisher, checked } = queue(artifacts, [], byHand)
+  const draft = await publisher.apply(intent(mine))
+  assert.equal(draft.detail.draft, 'true', draft.reason)
   const outcome = await publisher.apply(intent(mine, merging))
   assert.equal(outcome.state, 'applied', outcome.reason)
   assert.equal(checked.length, 2, 'checked again on the tip that moved')
+  assert.equal(calls.filter((c) => c.startsWith('POST /graphql ')).length, 1, 'retrying the lease does not mark the same draft ready twice')
   assert.equal(checked[1]!.parent, git(other, 'rev-parse', 'HEAD').trim())
   assert.equal(remoteRef('main'), outcome.detail.mergeCommit)
 })
@@ -838,13 +920,20 @@ test('merge: a push that landed but reported an error in the last round is appli
   }
   const publisher = githubPublisher(
     artifacts,
-    { token: async () => undefined, git: wrapped, check: async () => ({ verdict: 'pass', reason: 'all checks passed', evidence: [] }) },
-    mergeConfig(),
+    {
+      token: async () => undefined,
+      git: wrapped,
+      check: async () => ({ verdict: 'pass', reason: 'all checks passed', evidence: [], verdicts: [`verdict-${pushes}`] }),
+    },
+    mergeConfig({ mergeRounds: 3 }),
   )
   const outcome = await publisher.apply(intent(mine, merging))
   assert.equal(pushes, 3)
   assert.equal(outcome.state, 'applied', outcome.reason)
   assert.equal(remoteRef('main'), outcome.detail.mergeCommit)
+  assert.equal(outcome.detail.verdicts, 'verdict-2', 'the recorded verdict belongs to the exact merge that landed')
+  assert.equal(outcome.detail.checkedOn, git(other, 'rev-parse', 'HEAD').trim())
+  assert.equal(outcome.detail.pullRequest, '1')
 })
 
 test('reconcile with merge: true is applied once main holds the change, absent before, unknown when unreadable', async () => {
@@ -861,6 +950,7 @@ test('reconcile with merge: true is applied once main holds the change, absent b
   const merged = await publisher.reconcile(i)
   assert.equal(merged.state, 'applied', merged.reason)
   assert.equal(merged.state === 'applied' && merged.detail.merged, 'true')
+  assert.equal(merged.detail.forge, undefined, 'a recovered GitHub merge is not a git-only publish')
   assert.equal(calls.filter((c) => !c.startsWith('GET ')).length, 0, 'reconcile only reads')
   const dead = githubPublisher(artifacts, { token: async () => undefined }, mergeConfig({ remote: 'nowhere' }))
   assert.equal((await dead.reconcile(i)).state, 'unknown')
@@ -885,6 +975,10 @@ test('merge: the system branch is deleted after the merge; without merge, or whe
   assert.equal(draft.state, 'applied', draft.reason)
   assert.ok(kept.remoteRef('system/1111-aaaa'), 'no merge: kept')
   assert.equal(draft.detail.branchDeleted, undefined)
+  assert.ok(
+    calls.every((c) => !/merge/i.test(c)),
+    'without merge: true, apply never calls the merge endpoint',
+  )
   // A refused merge (conflict) keeps the branch.
   const clash = setup('one\n')
   const { publisher: queued } = queue(artifacts)
@@ -936,11 +1030,21 @@ const foreignPull = (extra: Partial<Pull> = {}): Pull => ({
 })
 
 test('an open pull request for the branch that targets another base fails, naming both, and is neither merged nor retargeted', async () => {
-  for (const params of [merging, {}]) {
+  for (const { params, matching } of [merging, {}].flatMap((params) => [
+    { params, matching: false },
+    { params, matching: true },
+  ])) {
     fresh()
     const artifacts = store()
-    const { work } = setup()
+    const { work, run, remoteRef } = setup()
+    const before = remoteRef('main')
+    const branch = 'system/1111-aaaa'
+    const previous = run('rev-parse', 'HEAD')
+    await pin(work, previous)
+    run('push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`)
+    commitFiles(run, work, { 'MORE.md': 'additional change' })
     pulls.push(foreignPull())
+    if (matching) pulls.push(foreignPull({ number: 2, node_id: 'PR_2', base: 'main' }))
     const publisher = githubPublisher(artifacts, { token: async () => undefined }, mergeConfig())
     const outcome = await publisher.apply(intent(await subjectOf(artifacts, work), params))
     assert.equal(outcome.state, 'failed', outcome.reason)
@@ -948,7 +1052,9 @@ test('an open pull request for the branch that targets another base fails, namin
     assert.match(outcome.reason, /other/)
     assert.match(outcome.reason, /main/)
     assert.equal(mergeCalls().length, 0)
-    assert.equal(pulls.length, 1)
+    assert.equal(pulls.length, matching ? 2 : 1)
+    assert.equal(remoteRef('main'), before)
+    assert.equal(remoteRef(branch), previous)
     assert.deepEqual([pulls[0]!.base, pulls[0]!.merged], ['other', undefined])
     assert.equal(calls.filter((c) => !c.startsWith('GET ')).length, 0)
   }
@@ -1040,14 +1146,11 @@ test("fl-8: a file the base's .gitignore ignores is refused; a file the change i
   assert.equal(pulls.length, 1)
 })
 
-// ckt-6: the merge re-check is skipped when no check of the pinned checks file selects both a file the Work changed and a file the target changed.
-const CHECKS_KIND_SPEC = { kind: 'checks', schemaVersion: 1, content: { safeParse: (v: unknown) => ({ success: true, data: v }) } } as unknown as Parameters<
-  typeof memoryArtifacts
->[0]
+// ckt-6: the merge re-check is skipped when no check of the pinned checks selects both a file the Work changed and a file the target changed.
 
 /** A change under `change`, then main moved by a commit under `target`; the intent requires the pinned checks `unit-web-driver`, `unit-verifiers`, `unit-work` (each limited to its package) and `docs` (no `paths`, only `pull_request`). */
 async function movedTarget(change: string, target: string) {
-  const artifacts = memoryArtifacts({ ...GIT_TREE_KIND, content: gitTreeSchema }, CHECKS_KIND_SPEC).artifacts
+  const artifacts = store()
   const w = setup()
   w.run('reset', '--quiet', '--hard', 'origin/main')
   mkdirSync(join(w.work, dirname(change)), { recursive: true })
@@ -1063,25 +1166,15 @@ async function movedTarget(change: string, target: string) {
   w.run('commit', '--quiet', '-m', 'target moves')
   w.run('push', '--quiet', 'origin', 'HEAD:main')
   w.run('checkout', '--quiet', '--detach', head)
-  const criteria = (
-    await artifacts.put({
-      kind: 'checks',
-      schemaVersion: 1,
-      classification: 'local-private',
-      producer: { type: 'system', ref: 't' },
-      content: {
-        name: 'repo-checks-v2',
-        source: { repository: w.work, commit: head, path: '.system/checks.yaml' },
-        checks: [
-          { name: 'unit-web-driver', run: 'true', timeoutSeconds: 60, paths: ['packages/web-driver/**', 'packages/work/**'] },
-          { name: 'unit-verifiers', run: 'true', timeoutSeconds: 60, paths: ['packages/verifiers/**'] },
-          { name: 'unit-work', run: 'true', timeoutSeconds: 60, paths: ['packages/work/**'] },
-          { name: 'docs', run: 'true', timeoutSeconds: 60, on: ['pull_request'] },
-        ],
-      },
-    })
-  ).id
-  return { ...w, artifacts, subject, required: [{ capability: 'unit', criteria, verifier: { ref: 'v', version: '1' } }] }
+  const criteria = await pinnedCriteria(artifacts, w.work, head, {
+    checks: [
+      { name: 'unit-web-driver', run: 'true', timeoutSeconds: 60, paths: ['packages/web-driver/**', 'packages/work/**'] },
+      { name: 'unit-verifiers', run: 'true', timeoutSeconds: 60, paths: ['packages/verifiers/**'] },
+      { name: 'unit-work', run: 'true', timeoutSeconds: 60, paths: ['packages/work/**'] },
+      { name: 'docs', run: 'true', timeoutSeconds: 60, on: ['pull_request'] },
+    ],
+  })
+  return { ...w, artifacts, subject, required: requiring(criteria) }
 }
 
 test('ckt-6: a Work changing packages/web-driver while the target changed only packages/verifiers merges with no re-check', async () => {
@@ -1091,6 +1184,7 @@ test('ckt-6: a Work changing packages/web-driver while the target changed only p
   const done = await publisher.apply({ ...intent(m.subject, merging), required: m.required })
   assert.equal(done.state, 'applied', done.reason)
   assert.deepEqual(checked, [])
+  assert.equal(done.detail.checkedOn, undefined)
   assert.match(done.reason, /re-check skipped: disjoint \(unit-web-driver\)/)
   assert.equal(parents(m.bare, m.remoteRef('main')).length, 2, 'main is the merge commit')
 })
@@ -1197,7 +1291,58 @@ test('no forge: apply pushes the exact commit to system/<work> and opens nothing
   assert.equal(outcome.detail.branch, 'system/1111-aaaa')
   const found = await publisher.reconcile(i)
   assert.equal(found.state, 'applied', found.reason)
+  assert.deepEqual(await publisher.apply(i), found)
   assert.deepEqual([ours(), pulls], [[], []], 'no forge API is called')
+})
+
+test('no forge: reconciliation reads only the exact branch in a multi-ref ls-remote result', async () => {
+  const artifacts = store()
+  const commit = 'a'.repeat(40)
+  const other = 'b'.repeat(40)
+  const subject = await artifacts.put({
+    ...GIT_TREE_KIND,
+    content: { repository: root, commit, tree: 'c'.repeat(40) },
+    classification: 'local-private',
+    producer: { type: 'worker', ref: 't' },
+  })
+  const ref = 'refs/heads/system/1111-aaaa'
+  const sibling = `refs/heads/archive/${ref}`
+  const state = async (listing: string) => {
+    const read: typeof runGit = async (_dir, [op]) => (op === 'remote' ? 'file:///origin' : listing)
+    const publisher = githubPublisher(artifacts, { token: async () => undefined, git: read }, config({ repository: undefined }))
+    return (await publisher.reconcile(intent(subject.id))).state
+  }
+  assert.equal(await state(`${other}\t${sibling}\n${commit}\t${ref}\n`), 'applied')
+  assert.equal(await state(`${commit}\t${sibling}\n${other}\t${ref}\n`), 'absent')
+  assert.equal(await state(`${commit}\t${sibling}\n`), 'absent')
+  assert.equal(await state(`${commit}\t${ref}\n${other}\t${ref}\n`), 'unknown')
+  assert.equal(await state(`${commit}\n`), 'unknown')
+})
+
+test('no forge: a held merge, failed merge check and rejected build output still identify a git-only remote', async () => {
+  fresh()
+  const artifacts = store()
+  const { work, run, subject, required, remoteRef, tip } = await gatedChange(artifacts, { 'packages/effects/a.ts': 'x' })
+  const i = { ...intent(subject, merging), required }
+  const publisher = (verdict: 'pass' | 'fail') =>
+    githubPublisher(
+      artifacts,
+      { token: async () => undefined, check: async () => ({ verdict, reason: verdict, evidence: [] }) },
+      mergeConfig({ repository: undefined }),
+    )
+  const held = await publisher('pass').apply(i)
+  const rejected = await publisher('fail').apply(i)
+  commitFiles(run, work, { 'cache.pyc': 'x' })
+  const output = await publisher('pass').apply(intent(await subjectOf(artifacts, work)))
+  assert.ok(held.held)
+  assert.equal(rejected.rejected, 'merge-check')
+  assert.equal(output.rejected, 'build-output')
+  assert.deepEqual(
+    [held, rejected, output].map((o) => o.detail.forge),
+    ['none', 'none', 'none'],
+  )
+  assert.equal(remoteRef('main'), tip)
+  assert.deepEqual(ours(), [])
 })
 
 test('no forge: merge: true merges into the base over git, deletes the branch and calls no API', async () => {
@@ -1215,8 +1360,40 @@ test('no forge: merge: true merges into the base over git, deletes the branch an
   assert.equal(outcome.state, 'applied', outcome.reason)
   assert.equal(remoteRef('main'), commit)
   assert.deepEqual([outcome.detail.merged, outcome.detail.branchDeleted, outcome.detail.pullRequest], ['true', 'true', undefined])
-  assert.equal((await publisher.reconcile(i)).state, 'applied')
+  assert.equal(outcome.detail.forge, 'none')
+  for (const operation of [publisher.reconcile, publisher.apply]) {
+    const recovered = await operation(i)
+    assert.equal(recovered.state, 'applied', recovered.reason)
+    assert.deepEqual(recovered.detail, outcome.detail)
+  }
   assert.deepEqual([ours(), pulls], [[], []], 'no forge API is called')
+})
+
+test('merge cleanup keeps a branch moved before deletion, including on recovery', async () => {
+  const artifacts = store()
+  const { work, run, remoteRef } = setup()
+  const i = intent(await subjectOf(artifacts, work), merging)
+  const merged = run('rev-parse', 'HEAD')
+  const branch = 'system/1111-aaaa'
+  writeFileSync(join(work, 'CHANGE.md'), 'unmerged work\n')
+  run('commit', '--quiet', '-am', 'another change')
+  const moved = run('rev-parse', 'HEAD')
+  await pin(work, moved) // A pinned commit still must not be deleted if it is not in the base.
+  let deletes = 0
+  const wrapped: typeof runGit = async (dir, args, ...rest) => {
+    if (args[0] === 'push' && args.includes('--delete') && ++deletes === 1) run('push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`)
+    return runGit(dir, args, ...rest)
+  }
+  const publisher = githubPublisher(artifacts, { token: async () => undefined, git: wrapped }, mergeConfig({ repository: undefined }))
+  for (const operation of [publisher.apply, publisher.reconcile, publisher.apply]) {
+    const outcome = await operation(i)
+    assert.equal(outcome.state, 'applied', outcome.reason)
+    assert.equal(outcome.detail.branchDeleted, 'false')
+    assert.ok(outcome.detail.branchDeleteReason)
+    assert.equal(remoteRef('main'), merged)
+    assert.equal(remoteRef(branch), moved)
+  }
+  assert.equal(deletes, 1, 'a stale lease is not retried against an unmerged commit')
 })
 
 test('no forge: ready: true has no pull request to mark and still applies', async () => {

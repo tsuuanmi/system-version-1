@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { operations, type Services } from '../src/operations.ts'
@@ -23,6 +24,96 @@ test('following a Work reconnects once when the Host closes the connection for a
   const followed = await hostClient({ open, err: () => {} }).wait('work:x')
   assert.equal(opened, 2)
   assert.equal((followed as { id: string }).id, 'work:x')
+})
+
+test('a late failure of an old Work follower reuses the replacement session', async () => {
+  const old = Promise.withResolvers<never>()
+  const record = { id: 'work:x', state: { status: 'succeeded' } }
+  let opened = 0
+  const open = async () => {
+    const connection = ++opened
+    return client(async (method, params) => {
+      assert.equal((params as { workId: string }).workId, record.id)
+      if (method === 'work.events') return connection === 1 ? old.promise : { events: [], status: 'succeeded' }
+      assert.equal(method, 'work.show')
+      if (connection === 1) throw new NotAnswering('snapshot timed out')
+      return record
+    })
+  }
+  const host = hostClient({ open, err: () => {} })
+  const following = host.wait(record.id)
+  // A concurrent snapshot times out and reconnects before the original events call sees the socket close.
+  await assert.rejects(host.call('work.show', { workId: record.id }), NotAnswering)
+  assert.deepEqual(await host.call('work.show', { workId: record.id }), record)
+  old.reject(new NotRunning('old socket closed'))
+  assert.deepEqual(await following, record)
+  assert.equal(opened, 2)
+})
+
+test('a patient follower releases its abort listeners after reconnecting and finishing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { signal } = new AbortController()
+  let opened = 0
+  const open = async () => {
+    if (++opened === 1) throw new NotRunning('Host restarted')
+    return client(async (method) => (method === 'work.events' ? { status: 'succeeded', events: [] } : { id: 'work:x' }))
+  }
+  const pending = hostClient({ open, err: () => {}, retryMs: 10 }).wait('work:x', { patient: true, signal })
+  await new Promise<void>((done) => setImmediate(done))
+  t.mock.timers.tick(10)
+  assert.deepEqual(await pending, { id: 'work:x' })
+  assert.equal(opened, 2)
+  assert.equal(getEventListeners(signal, 'abort').length, 0)
+})
+
+test('stopping a follower during its terminal work.show ignores the late answer', async () => {
+  const stop = new AbortController()
+  const open = async () =>
+    client(async (method) => {
+      if (method === 'work.events') return { events: [], status: 'succeeded' }
+      assert.equal(method, 'work.show')
+      stop.abort()
+      return { id: 'work:x', state: { status: 'succeeded' } }
+    })
+  assert.equal(await hostClient({ open, err: () => {} }).wait('work:x', { signal: stop.signal }), 'stopped')
+})
+
+test('interrupting a wait for all Works leaves no deciding Work even after one ended', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const open = async () =>
+    client(async (method, params) => {
+      const { workId } = params as { workId: string }
+      const status = workId === 'work:first' ? 'succeeded' : 'running'
+      return method === 'work.events' ? { events: [], status } : { id: workId, state: { status } }
+    })
+  const pending = hostClient({ open, err: () => {} }).waitFor(['work:first', 'work:next'], { any: false })
+  await new Promise<void>((done) => setImmediate(done))
+  process.emit('SIGINT')
+  const result = await pending
+  assert.equal(result.interrupted, true)
+  assert.equal(result.decided, undefined)
+  assert.deepEqual(
+    result.records.map((record) => record.state.status),
+    ['succeeded', 'running'],
+  )
+})
+
+test('work wait keeps its timeout through an outage on the final snapshot', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let shows = 0
+  const open = async () =>
+    client(async (method) => {
+      if (method === 'work.events') return { events: [], status: 'succeeded' }
+      // The follower saw the Work end. Only the final snapshot fails, and a retry would be past the deadline.
+      if (++shows === 2) throw new NotRunning('Host went away')
+      return { id: 'work:x', state: { status: 'succeeded' } }
+    })
+  const pending = hostClient({ open, err: () => {}, retryMs: 1000 }).waitFor(['work:x'], { any: false, timeoutMs: 10 })
+  await new Promise<void>((done) => setImmediate(done)) // Let the final read enter backoff before advancing the clock.
+  t.mock.timers.tick(1000)
+  const result = await pending
+  assert.equal(shows, 2)
+  assert.deepEqual(result, { records: [], timedOut: false, unreachable: 'Host went away' })
 })
 
 test('a Host that is still away after RECONNECT_MS is the error', { timeout: 120_000 }, async () => {
@@ -66,6 +157,25 @@ test("a write during a Host's upgrade wait is not sent over a read-only connecti
   await assert.rejects(hostClient({ open, err: () => {} }).call('intent.new', { title: 'T', body: 'B' }), /upgrading/)
   assert.ok(!opened.includes(true), 'a write was offered a read-only session')
   assert.deepEqual(sent, [])
+})
+
+test('a disconnect during a write does not replay it or poison the next call', async () => {
+  let opened = 0
+  const sent: string[] = []
+  const open = async () => {
+    const connection = ++opened
+    return client(async (method) => {
+      sent.push(method)
+      if (connection === 1) throw new NotRunning('Host closed the connection')
+      return { intent: 'sha256:i' }
+    })
+  }
+  const host = hostClient({ open, err: () => {} })
+  await assert.rejects(host.call('item.claim', { repository: '/r', item: 'i-1' }), NotRunning)
+  assert.deepEqual(sent, ['item.claim'])
+  assert.deepEqual(await host.call('intent.new', { title: 'T', body: 'B' }), { intent: 'sha256:i' })
+  assert.equal(opened, 2)
+  assert.deepEqual(sent, ['item.claim', 'intent.new'])
 })
 
 test('a write carries a fresh commandId, and a repeat after NotAnswering carries the same one', async () => {

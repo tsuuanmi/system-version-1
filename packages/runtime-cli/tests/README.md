@@ -3,7 +3,8 @@
 [fake-agent.mjs](fake-agent.mjs) stands in for `claude -p` and `codex exec`;
 markers in the task's instructions (`FAKE:edit`, `FAKE:sleep`, `FAKE:holdstdout` for a child that holds stdout open, ...) choose
 what it does; it records the model flag it was given and, for `--output-format stream-json`, prints events as lines (`FAKE:followup`: two results); `FAKE:grandchild`/`FAKE:escaped` start descendants for the time-limit kill tests. [agent.test.ts](agent.test.ts) runs the adapter with it against
-a real git repository, including a Codex takeover of cancelled Claude work.
+a real git repository, including a Codex takeover of cancelled Claude work and an unexpected mid-stream exit.
+[domain-close.test.ts](domain-close.test.ts) checks registration and teardown under an interrupted startup and replacement.
 
 The attempt lifecycle both Runtimes share is specified in [@system/attempt](../../attempt/tests/README.md).
 
@@ -21,4 +22,4 @@ The synthetic fixtures and CLIs live in [test support](../../testing/support/REA
 for the hook tests in `agent.test.ts`; `FAKE:unified=<five>,<seven>` emits both
 fractional windows in `unifiedWindows` for the ro-2 hook test. These tests use no real CLI or account.
 
-[antigravity.test.ts](antigravity.test.ts) specifies the Antigravity Runtime from the real outputs in [fixtures/antigravity](fixtures/antigravity/README.md) (parse, limits, argv and env, the staged permission rules, the `/usage` reading) and runs two Accounts sharing one home at once with the fake agent (`--mode` makes it print `agy`'s events), plus `finish-1` structured-result outcomes from [fixtures/antigravity](fixtures/antigravity/README.md) and [fixtures/codex](fixtures/codex/README.md).
+[antigravity.test.ts](antigravity.test.ts) specifies the Antigravity Runtime from the real outputs in [fixtures/antigravity](fixtures/antigravity/README.md) (parse, limits, argv and env, the staged permission rules, no quota-reading turn is spawned) and runs two Accounts sharing one home at once with the fake agent (`--mode` makes it print `agy`'s events), plus `finish-1` structured-result outcomes from [fixtures/antigravity](fixtures/antigravity/README.md) and [fixtures/codex](fixtures/codex/README.md).

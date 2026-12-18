@@ -17,6 +17,14 @@ each in the Role it fits.
 
 **Tagline:** Work persists. Workers change. Humans govern.
 
+**What sets System apart:** the evidence and authority for a result belong to
+the Work, not to the agent session that produced it. Changing a caller,
+Worker, model or execution machine should not change what was authorized,
+which Artifact was checked or what remains unresolved. The test is whether a
+replacement can continue or read back the same Work under the same evidence
+and policy. This is the product promise, not a claim that every combination
+has been qualified.
+
 System works for one **operator** (GLOSSARY Operator) across several
 repositories and possibly several machines. Other people or a team are a
 non-goal until a second operator exists. Installing System on a new machine
@@ -29,10 +37,13 @@ host are recorded in [ADR-0001](../decisions/ADR-0001-control-plane-on-dsh.md).
 
 ## Mission
 
-System turns the operator's Intents (what they want done, in plain prose) into
-results **primarily for Software Development and Scientific Research**:
-verified changes in repositories and trustworthy, inspectable research
-outputs, with as little of the operator's attention as possible. Durable Work, Artifacts
+System turns the operator's Intents (what they want done, in plain prose)
+into evidence-backed outcomes in three priority directions:
+**Engineering, Development and Scientific Research**. Engineering
+concerns operating systems, workflows, pipelines and integrations;
+Development builds applications, tools and software products; Research
+investigates questions and claims. They overlap in a single Work
+control plane, with as little operator attention as possible. Durable Work, Artifacts
 and Verdicts are how; P1 to P3 below are the constraints that hold while it
 does so. The supply of Items is part of that attention: turning a product's
 evidence into a Batch the operator accepts in one act is done by a caller's
@@ -84,14 +95,13 @@ exceptions.** The long-term form of this (versioned Intents, graphs of
 Items and Works across projects, outcome-level evidence, review at
 milestones) is the [draft Vision](vision.md), and is not implemented.
 
-**Current boundary:** Work, Artifact and verifier continuity, the step
-DAG inside one Work, Item lines with `(after:)` and `(released:)`
-dependencies, the `plan` Workflow that proposes Item lines from an Intent
-for a caller to submit, and the deterministic scheduled caller are
-implemented. System has no cross-project Intent planning and no
-Intent-level acceptance. ADR-0012 still assigns Item selection and Work
-submission to a caller; changing that authority requires a separate
-accepted decision.
+**Current boundary:** A Work pins its Workflow and verification criteria;
+Attempts exchange immutable Artifact IDs. The [plan Workflow](../../packages/workflows/plan.yaml)
+proposes `item@1` documents for a caller to submit after operator agreement.
+`system status` derives readiness from `after` and `released`. Callers,
+including the deterministic Scheduled session, select Items and submit Work
+under [ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md).
+Cross-project planning and Intent-level acceptance are not implemented.
 
 ## Fundamental purposes
 
@@ -101,12 +111,15 @@ the identity of the task or force unsafe effect replay.
 
 **P2 — Workflow generality.** The core stays the same; what differs with the
 nature of the work is the Workflow, the Role and the Verifier. A kind of work
-enters System when its result has a Verifier and a place to live (a merged
-change or a stored report). **Software Development** and
-**Scientific Research** are the two primary product use cases
-([GLOSSARY](../../GLOSSARY.md)), not variations of one coding template.
-The Workflows and tests that serve them today keep their names, Software
-Engineering (`develop`) and Research (`research`).
+enters System when its result has a Verifier and a durable Artifact
+or authorized delivery effect. **Engineering, Development and Scientific Research** are three
+configurable Workflow directions, not separate controllers, stored
+Work kinds or mandatory multi-agent teams
+([GLOSSARY](../../GLOSSARY.md)). The currently implemented
+configurations remain `develop` and `research`; `engineering`
+is a **proposed third Workflow**, awaiting a real use case and
+outcome-specific operational verification. The frozen stable-release
+gate qualifies only existing Development/Research behaviors.
 The `research` Workflows answer a question from cited sources: their
 verifier checks that quotations are at their URLs, not that a claim
 follows from them. An analysis is a `develop` Work in a repository whose
@@ -115,7 +128,9 @@ required checks re-run it.
 **P3 — Bounded autonomy.** Authorized routine work advances without an
 approval for every command; privileged or uncertain effects are subject to
 explicit policy and operator authority. Autonomy is never permission to
-evade policy.
+evade policy. A single eligible Worker may perform a multi-step Task
+without mandatory decomposition; whether it *can* deliver that outcome
+is established by evidence, not declared capability labels.
 
 ## Philosophy
 
@@ -138,11 +153,12 @@ evade policy.
 7. **Reliability before feature breadth:** prioritize safe recovery, effects,
    authority and accounting over the number of services and plugins.
 8. **Reuse standards and DSH before building:** DSH/Cordis is the chosen host
-   and composition foundation. Reuse its mechanisms and community ecosystem,
-   and established standards (git, JSON Schema, MCP, systemd), before
-   inventing anything. What System records is deterministic, artifact-based
-   and explainable by logic: a new format or mechanism names the standard it
-   considered first.
+   and composition foundation. **Build less. Reuse more. Verify outcomes.
+   Stay replaceable. Do not build the wheel.** Test a suitable existing
+   AI system, tool, method or standard (git, JSON Schema, MCP, systemd)
+   before writing a replacement; a new mechanism must explain why reuse
+   was insufficient. Canonical System records stay evidence-backed and
+   explainable.
 9. **Complexity must earn its place:** every required module needs a measurable
    guarantee or use case. A small *active composition* is the target, not
    deleting code merely to reduce its directory size.
@@ -170,18 +186,22 @@ evade policy.
    [draft principles](../architecture/plugin-composition-principles.md)
    elaborate.
 14. **Use before expansion; stable is a measured product state:**
-   after the MVP, real Software Development and Scientific Research
-   outcomes, and the defects they reveal, come before new features. A
+   real outcomes in the prioritized directions, and their revealed
+   defects, come before new features. The existing stable-release
+   qualification remains scoped to its declared Development and
+   Research cases; Engineering is not silently added to that gate. A
    release scope is frozen, used and released when its declared gate
    passes; a feature without a real blocking use case belongs to a
    later version. The gate is the [stable release page](stability.md).
-15. **Build for a smarter model** (operator, 2026-12-12): System's
-   value does not rest on what today's models cannot do. It invests in
-   what grows in value as models improve (records, evidence,
-   authority, the operator's Intent and measures) and treats what makes
-   up for a model's weakness as scaffolding to remove once a newer
-   model no longer needs it. [ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md)
-   says how.
+15. **Build for the best tools of tomorrow, using the best tools
+   available today** (operator, 2026-12-18): **Build less. Reuse more.
+   Verify outcomes. Stay replaceable. Do not build the wheel.** Never
+   assume existing AI cannot solve a multi-step Task. Qualify the
+   best available authorized end-to-end path first; do not force
+   decomposition, and do not equate declared capabilities with
+   demonstrated competence. Let users change providers without
+   losing Work or evidence. Remove superseded orchestration scaffolding
+   ([ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md)).
 
 ## Success means
 
@@ -264,7 +284,8 @@ System results or automatically adopted release thresholds.
 
 The test-backed criteria above describe the **implemented MVP core**;
 they do not by themselves establish a stable product for the two
-primary use cases. The [stable release gate](stability.md) is that
+currently qualified use cases (Development and Research), nor prove
+the distinct Engineering direction. The [stable release gate](stability.md) is that
 separate qualification. No structured-Intent planner or
 graph expansion is required for the first stable release unless real
 use shows it is a blocker.

@@ -1,6 +1,11 @@
-/** repoconfig-read (ADR-0052, Item i-231): a repository with a row is read from the store and its files are ignored; one without a row is read from the files. */
+/** repoconfig-read (ADR-0052, Item i-231; the file path is gone, Item repoconfig-dropfiles): a repository is read from its row in the store, never from `.system/`; one without a row has the defaults. */
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import { Artifacts } from '@system/artifacts'
+import { memoryBlobStore, memoryRecordTable } from '../../testing/support/memory.ts'
+import * as work from '../src/index.ts'
+import { WorkError } from '../src/errors.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
 import { installRepoConfigSource, approvedOf, type StoredConfig } from '../src/repo-config-source.ts'
 import { repositoryConfig } from '../src/repository.ts'
@@ -12,7 +17,7 @@ afterEach(() => installRepoConfigSource(undefined))
 const config = (extra: Record<string, unknown>): StoredConfig['config'] =>
   ({ integrationBranch: 'dev', releaseBranch: 'main', batchPrefix: 'm/', remote: 'origin', entryTests: [], claimIdleDays: 7, checks: [], ...extra }) as never
 
-test('repositoryConfig reads the current version of a row and never the file; a repository without a row reads its file', async () => {
+test('repositoryConfig reads the current version of a row and never the file; a repository without a row has the defaults', async () => {
   const withRow = makeRepo({ files: { '.system/repository.yaml': 'integrationBranch: from-file\n' } })
   const without = makeRepo({ files: { '.system/repository.yaml': 'integrationBranch: from-file\n' } })
   try {
@@ -22,7 +27,7 @@ test('repositoryConfig reads the current version of a row and never the file; a 
     const stored = await repositoryConfig(withRow.dir)
     assert.equal(stored.integrationBranch, 'from-store')
     assert.equal(stored.claimIdleDays, 3)
-    assert.equal((await repositoryConfig(without.dir)).integrationBranch, 'from-file')
+    assert.equal((await repositoryConfig(without.dir)).integrationBranch, 'dev')
   } finally {
     withRow.cleanup()
     without.cleanup()
@@ -47,6 +52,83 @@ test('entryTests of a row decide the anchor rule and the repository file is not 
   }
 })
 
+test('entryTests of a repository with no row are none: the anchor rule is off and the file is not read', async () => {
+  const repo = makeRepo({ files: { '.system/repository.yaml': 'entryTests: [from-file]\n', 'README.md': 'x\n' } })
+  try {
+    const read: string[] = []
+    const problems = await anchorProblemsOfFiles(repo.dir, 'HEAD', [], {
+      listTree: async () => [],
+      readManyAt: async (_r, _v, paths) => {
+        read.push(...paths)
+        return paths.map(() => undefined)
+      },
+    })
+    assert.deepEqual(problems, [])
+    assert.ok(!read.includes('.system/repository.yaml'), read.join(','))
+  } finally {
+    repo.cleanup()
+  }
+})
+
 test('approvedOf refuses a row whose first version waits for approval, naming the command', () => {
   assert.throws(() => approvedOf({ artifact: 'sha256:a', config: config({}) }, '/r'), /system approve --config \/r/)
+})
+
+test('each Work row releases only its own repository reader when its domain unloads', async () => {
+  const repo = makeRepo({ files: { '.system/repository.yaml': 'integrationBranch: from-file\n' } })
+  const reads: string[] = []
+  const mount = (name: string) => {
+    const ctx = new Context()
+    let closed = false
+    const domain = {
+      table: (table: string) => ({
+        get() {
+          assert.equal(closed, false, 'a retired storage domain was read')
+          if (table === 'repo_config') reads.push(name)
+        },
+      }),
+      async close() {
+        closed = true
+      },
+    }
+    ctx.provide('artifacts', new Artifacts(memoryRecordTable(), memoryBlobStore()))
+    ctx.provide('storageDomain', { open: async () => domain } as never)
+    return ctx
+  }
+  const first = mount('first')
+  const next = mount('next')
+  try {
+    const oldRow = first.plugin(work, work.Config())
+    await oldRow.await()
+    await repositoryConfig(repo.dir)
+    const newRow = next.plugin(work, work.Config())
+    await newRow.await()
+    await oldRow.dispose()
+    await repositoryConfig(repo.dir)
+    await newRow.dispose()
+    assert.equal((await repositoryConfig(repo.dir)).integrationBranch, 'dev')
+    assert.deepEqual(reads, ['first', 'next'])
+  } finally {
+    await first.fiber.dispose()
+    await next.fiber.dispose()
+    repo.cleanup()
+  }
+})
+
+test('an in-flight lookup cannot switch owners or silently use defaults during reload', async () => {
+  const repo = makeRepo({ files: { '.system/repository.yaml': 'integrationBranch: from-file\n' } })
+  try {
+    const read = () => ({ artifact: 'sha256:a', config: config({ integrationBranch: 'from-store' }) })
+    const release = installRepoConfigSource(read)
+    const pending = repositoryConfig(repo.dir)
+    const unload = installRepoConfigSource(read)
+    await assert.rejects(pending, WorkError)
+    release()
+    assert.equal((await repositoryConfig(repo.dir)).integrationBranch, 'from-store')
+    const last = repositoryConfig(repo.dir)
+    unload()
+    await assert.rejects(last, WorkError)
+  } finally {
+    repo.cleanup()
+  }
 })

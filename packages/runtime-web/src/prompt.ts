@@ -1,4 +1,5 @@
 /** The prompt of one attempt, built like a CLI Worker's, with each output asked for as a labelled tilde-fenced block. */
+import { isUtf8 } from 'node:buffer'
 import { readFileSync } from 'node:fs'
 import type { Workspace } from '@system/attempt'
 import type { WorkerRequest } from '@system/work'
@@ -29,8 +30,7 @@ export function webPrompt(ws: Workspace, request: WorkerRequest, attachMinChars:
       if (!item.where.startsWith(ws.root)) return `- ${item.name}: (${item.where}; not available to this Worker)`
       const label = 'artifact' in item ? `${item.name} (artifact ${item.artifact}, ${item.kind})` : item.name
       const data = readFileSync(item.where)
-      const content = data.toString('utf8')
-      return content.includes('�') ? `- ${label}: (binary, not inlined)` : `- ${label}:\n${fenced(content)}`
+      return !isUtf8(data) || data.includes(0) ? `- ${label}: (binary, not inlined)` : `- ${label}:\n${fenced(data.toString('utf8'))}`
     })
   const inputs = [
     ...(ws.listed.some((i) => i.where.startsWith(ws.root)) ? ['Inputs (read-only):', ...inline(ws.listed.filter((i) => i.where.startsWith(ws.root))), ''] : []),

@@ -13,17 +13,22 @@ import { localSandbox } from '../../testing/support/local-sandbox.ts'
 import { layerSkip } from '../../testing/support/layer-gate.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { makeRepo } from '../../testing/support/repo.ts'
-import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, gitTreeSchema, putVerdict, snapshot, taskSchema, verdictSchema } from '@system/work'
+import { REPO_CONFIG_KIND, repoConfigSchema } from '@system/work/contract'
+import { taskOn } from './support.ts'
+import { storeConfig } from '../../testing/support/repo-config.ts'
+import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, gitTreeSchema, putVerdict, taskSchema, verdictSchema } from '@system/work'
 import { z } from 'zod'
 import { checkOutput } from '../../testing/support/check-run.ts'
 import {
   CHECKS_KIND,
+  CHECKS_V2_KIND,
   CHECK_OUTPUT_KIND,
   CHECK_RUN_KIND,
   CHECK_RUN_V2_KIND,
   checkRunSchema,
   checkRunV2Schema,
   checksSchema,
+  checksV2Schema,
   requiredChecks,
 } from '../src/checks.ts'
 import { runCheck, scratchOf } from '../src/check-run.ts'
@@ -33,7 +38,6 @@ import { INSTALL_CHECK_V1, installCheck } from '../src/install-check.ts'
 const skip = layerSkip('bwrap', 'unprivileged user namespaces are off here (bubblewrap cannot start)')
 const root = mkdtempSync(join(tmpdir(), 'system-verifier-sandbox-'))
 const RUN = `s${process.pid}-${Date.now().toString(36)}`
-const producer = { type: 'operator' as const, ref: 'tester' }
 const was = process.env.DSH_HOME
 let state = ''
 
@@ -54,6 +58,8 @@ const store = () =>
     { ...TASK_KIND, content: taskSchema },
     { ...GIT_TREE_KIND, content: gitTreeSchema },
     { ...CHECKS_KIND, content: checksSchema },
+    { ...CHECKS_V2_KIND, content: checksV2Schema },
+    { ...REPO_CONFIG_KIND, content: repoConfigSchema },
     { ...CHECK_RUN_KIND, content: checkRunSchema },
     { ...CHECK_RUN_V2_KIND, content: checkRunV2Schema },
     { ...CHECK_OUTPUT_KIND },
@@ -61,15 +67,15 @@ const store = () =>
   ).artifacts
 
 function repo(yaml: string): string {
-  return makeRepo({ tmp: root, files: { '.system/checks.yaml': yaml } }).dir
+  const dir = makeRepo({ tmp: root, files: { 'README.md': 'x\n' } }).dir
+  storeConfig(dir, yaml)
+  return dir
 }
 
-async function taskOn(artifacts: ReturnType<typeof store>, repository: string) {
-  const treeId = (await artifacts.put({ ...GIT_TREE_KIND, content: await snapshot(repository), classification: 'local-private', producer })).id
-  const task = (
-    await artifacts.put({ ...TASK_KIND, content: { instructions: 'x', base: treeId }, inputs: [treeId], classification: 'local-private', producer })
-  ).id
-  return { task, treeId }
+function repoWith(tmp: string, yaml: string): string {
+  const dir = makeRepo({ tmp, files: { 'README.md': 'x\n' } }).dir
+  storeConfig(dir, yaml)
+  return dir
 }
 
 const READ = () => `checks:\n  - name: reads-state\n    run: cat ${join(state, 'credentials', 'TOKEN')}\n`
@@ -540,7 +546,7 @@ test('a bind inside the workspace gives cause load, and one holding tmpdir() or 
   }
 
   const repoParent = mkdtempSync(join(root, 'repos-'))
-  const repoDir = makeRepo({ tmp: repoParent, files: { '.system/checks.yaml': RAN } }).dir
+  const repoDir = repoWith(repoParent, RAN)
   const artifacts = store()
   const { task, treeId } = await taskOn(artifacts, repoDir)
   const policies: Policy[] = []
@@ -617,7 +623,7 @@ test('a writable checkEnv holding or inside a readOnlyRoots entry, or holding a 
   }
 
   const repoParent = mkdtempSync(join(root, 'sbxenv8-repos-'))
-  const repoDir = makeRepo({ tmp: repoParent, files: { '.system/checks.yaml': RAN } }).dir
+  const repoDir = repoWith(repoParent, RAN)
   const artifacts = store()
   const { task, treeId } = await taskOn(artifacts, repoDir)
   const verifier = requiredChecks({
@@ -705,8 +711,9 @@ test("a check that times out in the Sandbox while its test runner is a grandchil
   const artifacts = store()
   const dir = makeRepo({
     tmp: root,
-    files: { '.system/checks.yaml': 'checks:\n  - name: hung\n    timeoutSeconds: 8\n    run: node wrap.mjs\n', ...hungRunnerFiles() },
+    files: { ...hungRunnerFiles() },
   }).dir
+  storeConfig(dir, 'checks:\n  - name: hung\n    timeoutSeconds: 8\n    run: node wrap.mjs\n')
   const { task, treeId } = await taskOn(artifacts, dir)
   const verifier = requiredChecks({ artifacts, spawner: processSpawner, sandbox: () => localSandbox() })
   const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })

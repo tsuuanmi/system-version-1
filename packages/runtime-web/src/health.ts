@@ -110,6 +110,8 @@ export class AccountHealth {
       const known = found?.schema === SCHEMA || found?.schema === PREVIOUS_SCHEMA
       const validCooldown = found?.state !== 'cooling' || (typeof found.cooldownUntil === 'string' && Number.isFinite(Date.parse(found.cooldownUntil)))
       if (known && STATES.includes(found.state) && typeof found.since === 'string' && Number.isInteger(found.consecutive) && validCooldown) {
+        // A bad optional streak must not count as several drifts or discard a valid quarantine.
+        if (found.driftConsecutive !== undefined && (!Number.isSafeInteger(found.driftConsecutive) || found.driftConsecutive < 0)) delete found.driftConsecutive
         return { ...found, schema: SCHEMA }
       }
     } catch {
@@ -179,16 +181,12 @@ export class AccountHealth {
       }
       const lastSiteError = new Date(this.now()).toISOString()
       const consecutive = this.data.consecutive + 1
-      const seconds = this.settings.cooldownSeconds[Math.min(consecutive - 1, this.settings.cooldownSeconds.length - 1)] ?? 120
-      this.data = {
-        ...this.data,
-        consecutive,
-        driftConsecutive,
-        lastSiteError,
-        cooldownUntil: new Date(this.now() + seconds * 1000).toISOString(),
-      }
-      // A quarantine is not softened by a cooldown.
+      // A late site error still counts, but only a cooling Account has a deadline.
+      const { cooldownUntil: _until, ...current } = this.data
+      this.data = { ...current, consecutive, driftConsecutive, lastSiteError }
       if (this.data.state === 'needs-sign-in' || this.data.state === 'challenged') return this.save()
+      const seconds = this.settings.cooldownSeconds[Math.min(consecutive - 1, this.settings.cooldownSeconds.length - 1)] ?? 120
+      this.data.cooldownUntil = new Date(this.now() + seconds * 1000).toISOString()
       const reason =
         failure.kind === 'ui_drift' ? 'the page no longer fits the map' : failure.kind === 'quota_exhausted' ? 'a suspected rate limit' : 'a site error'
       this.enter('cooling', reason)

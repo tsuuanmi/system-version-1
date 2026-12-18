@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { hostname, tmpdir } from 'node:os'
@@ -211,26 +212,30 @@ test('closeBrowser: a live child with no start time is never signalled, and its 
 test('launchBounded: a failed launch whose lock names a live child naming this profile kills it', async () => {
   const web = config('launch-same-profile-child')
   mkdirSync(web.profileDir, { recursive: true })
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', '--', `--user-data-dir=${web.profileDir}`], {
+  const child = spawn(process.execPath, ['-e', 'process.send("ready"); setInterval(() => {}, 1000)', '--', `--user-data-dir=${web.profileDir}`], {
     detached: true,
-    stdio: 'ignore',
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   })
-  child.unref()
   const pid = child.pid!
   const display: Display = { display: ':stand-in', pid: 0, env: {}, stop: async () => {} }
   try {
-    await assert.rejects(
-      launchBounded(
-        async () => {
-          symlinkSync(`${hostname()}-${pid}`, join(web.profileDir, 'SingletonLock'))
-          throw new Error('launch failed')
-        },
-        web,
-        display,
+    // Publish the stand-in's lock only after its own code is running and /proc has its argv.
+    const [ready] = await once(child, 'message', { signal: AbortSignal.timeout(5000) })
+    assert.equal(ready, 'ready')
+    await Promise.all([
+      once(child, 'exit', { signal: AbortSignal.timeout(5000) }),
+      assert.rejects(
+        launchBounded(
+          async () => {
+            symlinkSync(`${hostname()}-${pid}`, join(web.profileDir, 'SingletonLock'))
+            throw new Error('launch failed')
+          },
+          web,
+          display,
+        ),
+        /launch failed/,
       ),
-      /launch failed/,
-    )
-    await Promise.race([new Promise((r) => child.once('exit', r)), new Promise((r) => setTimeout(r, 1000))])
+    ])
     assert.equal(child.signalCode, 'SIGKILL', 'a child whose command line names the profile was killed')
     assert.equal(processAlive(pid), false)
   } finally {

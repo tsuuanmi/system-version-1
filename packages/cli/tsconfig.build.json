@@ -35,9 +35,6 @@
       "path": "../mcp/tsconfig.build.json"
     },
     {
-      "path": "../runtime-cli/tsconfig.build.json"
-    },
-    {
       "path": "../schedule/tsconfig.build.json"
     },
     {

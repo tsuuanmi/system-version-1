@@ -81,3 +81,21 @@ test('i-31: absence is not refusal, and a relative path cannot leave the root', 
   const read = readSafe(out, 'f')
   assert.equal(read.state === 'read' && read.data.toString(), 'x')
 })
+
+test('capture labels the original bytes, not JSON inferred from lossy UTF-8 decoding', async () => {
+  const { ws, out } = setup()
+  const { artifacts } = memoryArtifacts()
+  const files = [
+    ['binary', Buffer.from([0x22, 0xff, 0x22]), 'application/octet-stream'],
+    ['nul', Buffer.from([0]), 'application/octet-stream'],
+    ['json', Buffer.from('"\uFFFD"'), 'application/json'],
+    ['text', Buffer.from('Báo cáo'), 'text/plain'],
+  ] as const
+  for (const [slot, data] of files) writeFileSync(join(out, slot), data)
+  const { outputs } = await capture(artifacts, ws, request(files.map(([slot]) => slot)), 'x/y')
+  for (const [slot, data, type] of files) {
+    const stored = artifacts.get(outputs[slot]!)
+    assert.equal(stored.state === 'stored' && stored.envelope.blob?.mediaType, type, slot)
+    assert.deepEqual(Buffer.from(await artifacts.readBytes(outputs[slot]!)), data)
+  }
+})

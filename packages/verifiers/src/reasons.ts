@@ -26,7 +26,7 @@ function lastLines(text: string, secrets: readonly string[] = [], max = OWN_ERRO
   for (const line of lines.reverse()) {
     const next = size + line.length + (picked.length ? 3 : 0)
     if (next > max) {
-      if (!picked.length) picked.push(line.slice(-max))
+      if (!picked.length) picked.push(line.slice(-max).replace(/^\p{Surrogate}/u, ''))
       break
     }
     picked.unshift(line)

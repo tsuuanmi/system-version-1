@@ -48,6 +48,34 @@ test('flaky has one meaning: the Verifier re-run and another Work passing the sa
   assert.deepEqual([b.kind, b.cause, b.class], [a.kind, a.cause, a.class])
 })
 
+test('a rerun pass only marks the earlier failure of its own step when verdict content repeats', () => {
+  const r = build([
+    admitted,
+    verified('fail', id('1'), id('c')),
+    verified('fail', id('1'), id('c'), { stepId: 'other', attemptId: 'attempt:other' }),
+    verified('pass', id('2'), id('c'), { attemptId: 'attempt:rerun', flaky: { firstRun: id('1') } }),
+    verified('fail', id('1'), id('c'), { attemptId: 'attempt:later' }),
+  ])
+  assert.deepEqual(
+    classify(r, laterPasses([r])).map((f) => f.cause),
+    ['flaky', 'change', 'change'],
+  )
+  assert.equal(isChangeFailure(r), true)
+})
+
+test('a later pass must cover the failed check under the same criteria and verifier version to count as flaky', () => {
+  const verifier = { ref: 'code.required-checks', version: '1' }
+  const failed = build([admitted, verified('fail', id('1'), id('c'), { criteria: id('a'), verifier })])
+  const later = (extra: object) =>
+    build([admitted, verified('pass', id('2'), id('c'), { at: '2026-11-17T01:00:00.000Z', criteria: id('a'), verifier, ...extra })], 'work:2', 'succeeded')
+  const cause = (extra: object) => classify(failed, laterPasses([failed, later(extra)]))[0]!.cause
+  assert.equal(cause({ skipped: ['unit'] }), 'change')
+  assert.equal(cause({ criteria: id('b') }), 'change')
+  assert.equal(cause({ verifier: { ...verifier, version: '2' } }), 'change')
+  assert.equal(cause({ verifier: { ...verifier, ref: 'other' } }), 'change')
+  assert.equal(cause({ skipped: ['lint'] }), 'flaky')
+})
+
 test('classify places a cause per failure: change, Outside, unrecorded, unknown; isChangeFailure reads it', () => {
   const change = build([admitted, verified('fail', id('1'), id('c'))])
   assert.deepEqual(

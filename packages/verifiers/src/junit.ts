@@ -72,6 +72,7 @@ function firstLine(message: string): string {
 interface Frame {
   name: string
   attrs: Map<string, string>
+  failed?: true
 }
 
 /** The first failing testcase and the count of failing testcases, or `undefined`. */
@@ -130,6 +131,7 @@ function read(xml: string): FailingTests | undefined {
         const c = xml[end]
         if (c === undefined) reject()
         if (c === '>' || c === '/') break
+        if (!isSpace(xml[end - 1])) reject() // XML 1.0 requires whitespace before each attribute.
         const nameStart = end
         while (end < xml.length && isNameChar(xml[end]!)) end++
         const key = xml.slice(nameStart, end)
@@ -154,10 +156,11 @@ function read(xml: string): FailingTests | undefined {
       rootSeen = true
 
       const parent = stack[stack.length - 1]
-      if (name === 'failure' && parent?.name === 'testcase') {
+      if (name === 'failure' && parent?.name === 'testcase' && !parent.failed) {
+        parent.failed = true
         const file = parent.attrs.get('file')
         const test = parent.attrs.get('name')
-        if (file === undefined) reject()
+        if (file === undefined || file === '') reject()
         count++
         if (first === undefined) {
           const message = firstLine(attrs.get('message') ?? '')

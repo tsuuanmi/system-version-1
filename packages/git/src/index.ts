@@ -5,7 +5,7 @@
  * its worktree ownership and landing are not used.
  */
 import { execFile, execFileSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -46,7 +46,7 @@ interface CapturedTree {
 export interface GitOptions {
   /** A backstop only: the call is killed after this long in total. Absent, nothing kills a call that is making progress. */
   timeoutMs?: number
-  /** Largest output taken, in bytes (default 16 MiB). */
+  /** Optional output limit in bytes (unbounded by default). */
   maxBuffer?: number
   /** Written to git's standard input, which is then closed. */
   input?: string
@@ -110,19 +110,24 @@ function failure({
   return new GitError(`git ${args[0]} in ${dir} failed: ${said}`, exitCode, (e.stdout ?? '').toString(), stderr)
 }
 
+function gitArgs(dir: string, args: string[]): string[] {
+  // Git silently ignores -C '' and would operate on the caller's checkout instead.
+  if (dir === '') throw new GitError(`git ${args[0]} failed: empty working directory`, undefined, '', '')
+  return ['-C', dir, ...SAFE, ...args]
+}
+
 export async function git(dir: string, args: string[], env: Record<string, string> = {}, options: GitOptions = {}): Promise<string> {
   const { timeoutMs, maxBuffer = Infinity, input } = options
+  const command = gitArgs(dir, args)
   try {
-    const call = run('git', ['-C', dir, ...SAFE, ...args], {
+    const call = run('git', command, {
       env: environment(env),
       maxBuffer,
       ...(timeoutMs === undefined ? {} : { timeout: timeoutMs, killSignal: 'SIGKILL' as const }),
     })
-    if (input !== undefined) {
-      // An error of git's stdin (EPIPE when git exits before it reads) is not the call's result: git's exit is, and a late error changes nothing.
-      call.child.stdin?.on('error', () => {})
-      call.child.stdin?.end(input)
-    }
+    // Always send EOF, including when no input was supplied. Git's exit, not a late EPIPE, is the call's result.
+    call.child.stdin?.on('error', () => {})
+    call.child.stdin?.end(input)
     return (await call).stdout
   } catch (error) {
     const e = error as { code?: number | string; killed?: boolean }
@@ -132,8 +137,9 @@ export async function git(dir: string, args: string[], env: Record<string, strin
 
 /** `git`, blocking: for the few places that cannot wait (a synchronous interface). The same environment and errors, with no options. */
 export function gitSync(dir: string, args: string[], env: Record<string, string> = {}): string {
+  const command = gitArgs(dir, args)
   try {
-    return execFileSync('git', ['-C', dir, ...SAFE, ...args], {
+    return execFileSync('git', command, {
       env: environment(env),
       maxBuffer: Infinity,
       encoding: 'utf8',
@@ -157,7 +163,7 @@ export async function addWorktree(repository: string, path: string, commit: stri
 /**
  * Capture everything in the worktree, tracked or not (ignored files excepted),
  * as one commit on `base`; an unchanged worktree is `base` itself. A worktree in the middle of a merge (`MERGE_HEAD`, from
- * `git merge --no-commit --no-ff`) is recorded as a merge commit: its second parent is the commit `MERGE_HEAD` names (batch-1),
+ * `git merge --no-commit --no-ff`) is recorded as a merge commit: its additional parents are the commits `MERGE_HEAD` names (batch-1),
  * so the merged branch's commits are ancestors of the result. `carried` is a commit whose change was applied uncommitted to the worktree
  * (a reopened step's previous change on a moved base): its waivers are kept as those of the attempt's own commits (carrywaiver-1).
  */
@@ -166,7 +172,12 @@ export async function captureTree(repository: string, worktree: string, base: st
   try {
     const index = { GIT_INDEX_FILE: join(scratch, 'index') }
     const inside = (args: string[]) => git(worktree, args, index)
-    await inside(['read-tree', base])
+    // Seed tracked paths from the attempt's commits: a later ignore rule must not hide a newly committed file.
+    await inside(['read-tree', 'HEAD'])
+    // An uncommitted merge or cherry-pick can track additional ignored files. Pass Git's quoted paths
+    // through to the scratch index; add --all then captures the working copies, not the staged bytes.
+    const ignored = await git(worktree, ['-c', 'core.quotePath=true', 'ls-files', '--stage', '--cached', '--ignored', '--exclude-standard'])
+    if (ignored) await git(worktree, ['update-index', '--index-info'], index, { input: ignored })
     await inside(['add', '--all', '--', '.'])
     const tree = (await inside(['write-tree'])).trim()
     const baseTree = (await git(repository, ['rev-parse', `${base}^{tree}`])).trim()
@@ -186,10 +197,17 @@ export async function captureTree(repository: string, worktree: string, base: st
     }
     const waivers = found.filter(Boolean)
     // sysfix-1: a waiver alone (same tree) is still a change, so it is recorded rather than lost as "no change".
-    const merged = await verify(worktree, 'MERGE_HEAD^{commit}')
-    if (tree === baseTree && !waivers.length && !merged) return { repository, commit: base, tree, parent: base }
+    // A bare revision lookup can resolve a branch or tag named MERGE_HEAD even when no merge is in progress.
+    const mergeHead = (await git(worktree, ['rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD'])).trimEnd()
+    const parents = ['-p', base]
+    if (existsSync(mergeHead)) {
+      // Resolving MERGE_HEAD as a single revision loses every head after the first. Peel annotated tags too.
+      for (const oid of readFileSync(mergeHead, 'utf8').trimEnd().split('\n')) {
+        parents.push('-p', (await git(worktree, ['rev-parse', '--verify', '--end-of-options', `${oid}^{commit}`])).trim())
+      }
+    } else if (tree === baseTree && !waivers.length) return { repository, commit: base, tree, parent: base }
     const full = waivers.length ? `${message}\n${[...new Set(waivers)].map((w) => `Docs-Unchanged: ${w}`).join('\n')}` : message
-    const commit = (await inside(['commit-tree', tree, '-p', base, ...(merged ? ['-p', merged] : []), '-m', full])).trim()
+    const commit = (await inside(['commit-tree', tree, ...parents, '-m', full])).trim()
     return { repository, commit, tree, parent: base }
   } finally {
     rmSync(scratch, { recursive: true, force: true })
@@ -199,32 +217,47 @@ export async function captureTree(repository: string, worktree: string, base: st
 /** The exit status of a failed git call, whatever its message says. */
 const code = (e: unknown) => (e instanceof GitError ? e.exitCode : undefined)
 
+// A gitlink names a commit that can be absent from this repository. On a failed type lookup,
+// only the exact tree entry can distinguish that case from an unreadable blob.
+const entryArgs = (rev: string, path: string) => ['--literal-pathspecs', 'ls-tree', '--full-tree', '-z', '--end-of-options', rev, '--', path]
+const gitlink = (oid: string, path: string) => `160000 commit ${oid}\t${path}\0`
+
 /**
  * The content of `path` at `rev`, or undefined when that path (or rev) does not exist. Absent is told by git's own status:
  * `rev-parse --verify --quiet <rev>:<path>` exits 1 for a missing path or rev and 128 for a real failure (not a repository,
  * unreadable); the blob is then read by its id. A path that is not a file (a directory, `cat-file -t` is `tree`) is undefined, not an error.
  */
 export async function readAt(repo: string, rev: string, path: string): Promise<string | undefined> {
+  if (rev === '') return undefined // :path would read the mutable index instead of a revision.
   const oid = await verify(repo, `${rev}:${path}`)
   if (oid === undefined) return undefined
-  return (await git(repo, ['cat-file', '-t', oid])).trim() === 'blob' ? git(repo, ['cat-file', 'blob', oid]) : undefined
+  try {
+    if ((await git(repo, ['cat-file', '-t', oid])).trim() !== 'blob') return undefined
+  } catch (error) {
+    if (code(error) === 128 && (await git(repo, entryArgs(rev, path))) === gitlink(oid, path)) return undefined
+    throw error
+  }
+  return git(repo, ['cat-file', 'blob', oid])
 }
 
 /**
  * `readAt` for many paths at one revision with one git process (`cat-file --batch`, fed `<rev>:<path>` lines). The output is
  * git's specified format: `<oid> <type> <size>\n`, the bytes and a newline, or `<name> missing\n`. Each result is the text of a
  * blob, or undefined for a path that is missing, is not a blob (a directory) or lies on a missing revision; a real failure
- * (not a repository) is a `GitError`. A path holding a newline cannot be asked of the batch protocol: it is read with `readAt`.
+ * (not a repository) is a `GitError`. Read paths containing LF or ending in CR with `readAt`: git treats both LF and CRLF as line endings.
+ * Route embedded NULs through the same argument validation as readAt; cat-file would silently truncate the request.
  */
 export async function readManyAt(repo: string, rev: string, paths: string[]): Promise<(string | undefined)[]> {
   const out: (string | undefined)[] = paths.map(() => undefined)
+  if (rev === '') return out
   const batched: { path: string; i: number }[] = []
+  const batchableRev = !rev.includes('\n') && !rev.includes('\0')
   for (const [i, path] of paths.entries()) {
-    if (path.includes('\n') || rev.includes('\n')) out[i] = await readAt(repo, rev, path)
+    if (!batchableRev || path.includes('\n') || path.endsWith('\r') || path.includes('\0')) out[i] = await readAt(repo, rev, path)
     else batched.push({ path, i })
   }
   if (batched.length === 0) return out
-  const args = ['-C', repo, ...SAFE, 'cat-file', '--batch']
+  const args = gitArgs(repo, ['cat-file', '--batch'])
   let stdout: Buffer
   try {
     const call = run('git', args, { env: environment({}), maxBuffer: Infinity, encoding: 'buffer' })
@@ -253,9 +286,16 @@ export async function readManyAt(repo: string, rev: string, paths: string[]): Pr
 
 /** `readAt`, blocking: for a synchronous interface. Like `readAt`, a path that is not a file (a directory) is undefined, not an error. */
 export function readAtSync(repo: string, rev: string, path: string): string | undefined {
+  if (rev === '') return undefined
   const oid = verifySync(repo, `${rev}:${path}`)
   if (oid === undefined) return undefined
-  return gitSync(repo, ['cat-file', '-t', oid]).trim() === 'blob' ? gitSync(repo, ['cat-file', 'blob', oid]) : undefined
+  try {
+    if (gitSync(repo, ['cat-file', '-t', oid]).trim() !== 'blob') return undefined
+  } catch (error) {
+    if (code(error) === 128 && gitSync(repo, entryArgs(rev, path)) === gitlink(oid, path)) return undefined
+    throw error
+  }
+  return gitSync(repo, ['cat-file', 'blob', oid])
 }
 
 /** Every file of the tree at `rev` (`ls-tree -r -z --full-tree`, a format git specifies): mode, type (`blob`, or `commit` for a submodule), object id and path. */
@@ -306,14 +346,17 @@ function verifySync(repo: string, spec: string): string | undefined {
   }
 }
 
+// Remove only the LF written by rev-parse: trailing whitespace may distinguish two sibling repositories.
+const topPath = (output: string): string => realpathSync(output.endsWith('\n') ? output.slice(0, -1) : output)
+
 /** The top directory of the repository or worktree holding `path`, with symlinks resolved. Not inside one is a GitError. */
 export async function toplevel(path: string): Promise<string> {
-  return realpathSync((await git(path, ['rev-parse', '--show-toplevel'])).trim())
+  return topPath(await git(path, ['rev-parse', '--show-toplevel']))
 }
 
 /** `toplevel`, blocking: for a synchronous interface. */
 export function toplevelSync(path: string): string {
-  return realpathSync(gitSync(path, ['rev-parse', '--show-toplevel']).trim())
+  return topPath(gitSync(path, ['rev-parse', '--show-toplevel']))
 }
 
 /** Whether `a` is an ancestor of `b` (or the same commit): `merge-base --is-ancestor` exits 0 for yes and 1 for no; any other status (an unknown rev, not a repository) is a GitError. */
@@ -330,9 +373,13 @@ export async function isAncestor(repo: string, a: string, b: string): Promise<bo
 /** `git merge-tree --write-tree` of `commit` into `tip`: the merged tree, or the files in conflict (exit 1); any other failure throws. */
 export async function mergeTree(repo: string, tip: string, commit: string): Promise<{ tree: string } | { conflicts: string[] }> {
   try {
-    return { tree: (await git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', tip, commit])).trim().split('\n')[0]! }
+    const result = await git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', tip, commit])
+    return { tree: result.split('\0', 1)[0]! }
   } catch (error) {
-    if (error instanceof GitError && error.exitCode === 1) return { conflicts: error.stdout.trim().split('\n').slice(1).filter(Boolean) }
+    // An invalid revision can also exit 1, but only a completed merge writes a tree id followed by NUL.
+    if (error instanceof GitError && error.exitCode === 1 && error.stdout.indexOf('\0') > 0) {
+      return { conflicts: error.stdout.split('\0').slice(1).filter(Boolean) }
+    }
     throw error
   }
 }
@@ -340,8 +387,8 @@ export async function mergeTree(repo: string, tip: string, commit: string): Prom
 /**
  * Remove the worktree at `path` and its registration, locked or not, its directory present or not (`--force` twice). It never runs a
  * repository-wide `git worktree prune`: from a Sandbox that hides other worktrees, that would drop theirs.
+ * Cleanup is best-effort. Never unlink the path after Git returns: it may no longer be our worktree.
  */
 export async function removeWorktree(repository: string, path: string): Promise<void> {
   await git(repository, ['worktree', 'remove', '--force', '--force', path]).catch(() => undefined)
-  rmSync(path, { recursive: true, force: true })
 }

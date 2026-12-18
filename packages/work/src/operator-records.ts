@@ -215,9 +215,9 @@ type InputOf<K extends RecordKind> = Parameters<Records[K]['prepare']>[0]
 type RowOf<K extends RecordKind> = ReturnType<Records[K]['row']>
 type ResultOf<K extends RecordKind> = { [R in Records[K]['result']]: string }
 
-/** Register the record kinds with the Artifact store; returns what unregisters them. */
-export function registerRecordKinds(artifacts: Artifacts): (() => void)[] {
-  return Object.values(RECORDS).map((r) => artifacts.registerKind({ ...r.stored, content: r.schema }))
+/** Publish each disposer to the owner before registering the next kind. */
+export function registerRecordKinds(artifacts: Artifacts, dispose: (() => void)[] = []): void {
+  for (const r of Object.values(RECORDS)) dispose.push(artifacts.registerKind({ ...r.stored, content: r.schema }))
 }
 
 /** The Artifact kind of a record, for a reader that looks one up by ID prefix (an Item's `intent:`). */

@@ -1,8 +1,9 @@
 Several Workers each answered the question of the Task with a "report" and its
 "sources". The Task names those Artifacts in its context, by Item: each Item's
-"report" and "sources". Every quote in a sources file was checked against its
-page. Do not browse and do not add a source of your own: work only from the
-"report" and "sources" files of the Task's context.
+"report" and "sources". Do not assume the supplied quotes have already been
+checked. The citation check applies to the merged report and sources.
+Do not browse and do not add a source of your own: work only from the "report"
+and "sources" files of the Task's context.
 If the Task's context holds no report, write no report of your own: write the
 output "report" as one line saying so, and set "answered" to "none" with an
 empty "sources" list.

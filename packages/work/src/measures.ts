@@ -35,11 +35,11 @@ interface RangeOptions {
   /** relgate-1: the caller's releases that touched what PLAN does not delegate (`releasesBy`); those in the range are `releaseViolations`. */
   violations?: readonly { merge: string; paths: string[]; at: string }[]
   /** meas-1: merges into an Item's branch that no Work made (from git: a commit of the Item's branch not in any Work's merge effect); each is an assisting act of its Item. */
-  handMerges?: readonly { item: string; commit: string; at: string }[]
+  handMerges?: readonly { repository: string; item: string; commit: string; at: string }[]
   /** The active core's lines at the range's start and end (`activeCoreLines`, from git); a trend, never a gate (ADR-0015). */
   activeCoreLines?: CoreLines
-  /** ct-2 (ADR-0014): the names of the checks whose `on:` lacks `pull_request` (a Work's checks step skips them); a failed `release` verdict on one is a late-caught defect. Without it none is counted. */
-  lateChecks?: ReadonlySet<string>
+  /** ct-2 (ADR-0014): whether this exact criteria Artifact pins a release check skipped on pull requests. */
+  isLateCheck?: (criteria: string, check: string, repository?: string) => boolean
 }
 
 export interface RangeReport {
@@ -134,13 +134,17 @@ export function rangeReport(
     callerReleases,
     violations,
     activeCoreLines,
-    lateChecks,
+    isLateCheck,
     handMerges,
   }: RangeOptions,
 ): RangeReport {
-  const inRange = records
-    .filter((r) => r.events[0]!.at >= since && (until === undefined || r.events[0]!.at < until))
-    .sort((a, b) => ms(a.events[0]!.at) - ms(b.events[0]!.at))
+  const from = ms(since)
+  const to = until === undefined ? Infinity : ms(until)
+  const inRangeAt = (at: string) => {
+    const time = ms(at)
+    return time >= from && time < to
+  }
+  const inRange = records.filter((r) => inRangeAt(r.events[0]!.at)).sort((a, b) => ms(a.events[0]!.at) - ms(b.events[0]!.at))
   const later = laterPasses(records)
   let accepted = 0
   let ended = 0
@@ -174,30 +178,31 @@ export function rangeReport(
   const failedAfterCap: string[] = []
   const shares: number[] = []
   const late: string[] = []
+  const itemKey = (repository: string | undefined, id: string) => `${repositoryKey(repository)}\0${id}`
   const itemWorks = new Map<string, { item: string; works: string[]; acts: string[]; open: boolean }>()
   for (const record of inRange) {
     const facts = factsOf(record)
     const { item } = facts
     if (item) {
-      const key = `${repositoryKey(item.repository)}\0${item.id}`
+      const key = itemKey(item.repository, item.id)
       const entry = itemWorks.get(key) ?? { item: item.id, works: [], acts: [], open: false }
       entry.works.push(record.id)
       entry.acts.push(...assistingActs(record))
       if (record.state.status === 'running' || record.state.status === 'held') entry.open = true
       itemWorks.set(key, entry)
     }
+    const summary = summarize(record, later)
     const status = record.state.status
     if (status !== 'running' && status !== 'held') ended += 1
     if (status === 'succeeded') {
       accepted += 1
-      resolution.push(ms(facts.lastEventAt) - ms(facts.admittedAt))
+      resolution.push(summary.durationMs)
     }
     if (facts.merged) {
-      merged.add(item ? `${repositoryKey(item.repository)}\0${item.id}` : record.id)
+      merged.add(item ? itemKey(item.repository, item.id) : record.id)
       if (item) mergedItems.add(item.id)
       if (facts.mergeCommit) mergedCommits.push(facts.mergeCommit)
     }
-    const summary = summarize(record, later)
     rounds.push({ work: record.id, rounds: summary.reopenRounds, status })
     if (status === 'succeeded') toPass.push(summary.reopenRounds)
     if (status === 'failed' && record.events.some((e) => e.type === 'reopened' && e.automatic)) failedAfterCap.push(record.id)
@@ -239,9 +244,9 @@ export function rangeReport(
       tally.set(c, { count: (t?.count ?? 0) + 1, example: record.id, last: at, first: Math.min(t?.first ?? at, at), parts })
     }
     for (const event of record.events) {
-      if (event.type === 'verified' && event.verdict === 'fail' && event.criteria === 'repo-checks-release-v1') {
+      if (event.type === 'verified' && event.verdict === 'fail') {
         const check = event.failure?.check
-        if (check !== undefined && lateChecks?.has(check)) late.push(check)
+        if (check !== undefined && isLateCheck?.(event.criteria, check, item?.repository)) late.push(check)
       }
       if (event.type !== 'observed') continue
       if (event.summary && typeof event.summary.toolShare === 'number') shares.push(event.summary.toolShare)
@@ -252,10 +257,9 @@ export function rangeReport(
       if (status === 'succeeded') acceptedWithKnownCost += 1
     }
   }
+  for (const h of handMerges ?? []) itemWorks.get(itemKey(h.repository, h.item))?.acts.push('hand-merge')
   const endedItems = [...itemWorks.values()].filter((i) => !i.open)
-  for (const h of handMerges ?? []) endedItems.find((i) => i.item === h.item)?.acts.push('hand-merge')
   const assisted = endedItems.filter((i) => i.acts.length > 0).map(({ item, works, acts }) => ({ item, works, acts }))
-  const inRangeAt = (at: string) => at >= since && (until === undefined || at < until)
   const parts = {
     intentsSettled: intents?.filter((i) => i.settledBy === 'operator' && inRangeAt(i.at)).length ?? 0,
     confirmations: confirmations?.filter((c) => inRangeAt(c.date)).length ?? 0,

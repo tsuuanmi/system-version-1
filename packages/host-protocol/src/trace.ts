@@ -377,13 +377,11 @@ export async function traceWork(record: WorkRecord, store: TraceStore): Promise<
   const admitted = first.type === 'admitted' ? first : undefined
   const observedByAttempt = new Map<string, Extract<WorkEvent, { type: 'observed' }>>()
   const lostByAttempt = new Map<string, Extract<WorkEvent, { type: 'attempt-lost' }>>()
-  const effectObservedByOp = new Map<string, Extract<WorkEvent, { type: 'effect-observed' }>>()
-  const pairedOps = new Set<string>()
+  const pendingEffects = new Map<string, Extract<TraceEntry, { kind: 'effect' }>>()
 
   for (const event of record.events) {
     if (event.type === 'observed') observedByAttempt.set(event.attemptId, event)
     else if (event.type === 'attempt-lost') lostByAttempt.set(event.attemptId, event)
-    else if (event.type === 'effect-observed') effectObservedByOp.set(event.operationId, event)
   }
 
   const timeline: TraceEntry[] = []
@@ -448,9 +446,7 @@ export async function traceWork(record: WorkRecord, store: TraceStore): Promise<
         ...(event.reset ? { reset: event.reset } : {}),
       })
     } else if (event.type === 'effect-intended') {
-      const obs = effectObservedByOp.get(event.operationId)
-      if (obs) pairedOps.add(event.operationId)
-      timeline.push({
+      const intent: Extract<TraceEntry, { kind: 'effect' }> = {
         kind: 'effect',
         stepId: event.stepId,
         operationId: event.operationId,
@@ -458,25 +454,25 @@ export async function traceWork(record: WorkRecord, store: TraceStore): Promise<
         subject: event.subject,
         provider: event.provider,
         intendedAt: event.at,
-        ...(obs ? { observedAt: obs.at } : {}),
-        state: obs ? obs.state : 'intended',
-        ...(obs?.reason ? { reason: obs.reason } : {}),
-        ...(obs?.detail ? { detail: obs.detail } : {}),
-        ...(obs?.rejected ? { rejected: obs.rejected } : {}),
-        ...(obs?.held ? { held: obs.held } : {}),
-      })
-    } else if (event.type === 'effect-observed' && !pairedOps.has(event.operationId)) {
-      timeline.push({
-        kind: 'effect',
-        stepId: event.stepId,
-        operationId: event.operationId,
+        state: 'intended',
+      }
+      timeline.push(intent)
+      pendingEffects.set(event.operationId, intent)
+    } else if (event.type === 'effect-observed') {
+      // Recovery may observe the same operation again or issue a fresh intent under the same ID.
+      // Only the first observation completes an intent; later reconciliations stand on their own.
+      const intent = pendingEffects.get(event.operationId)
+      pendingEffects.delete(event.operationId)
+      const observed = {
         observedAt: event.at,
         state: event.state,
         reason: event.reason,
         ...(event.detail ? { detail: event.detail } : {}),
         ...(event.rejected ? { rejected: event.rejected } : {}),
         ...(event.held ? { held: event.held } : {}),
-      })
+      }
+      if (intent) Object.assign(intent, observed)
+      else timeline.push({ kind: 'effect', stepId: event.stepId, operationId: event.operationId, ...observed })
     } else if (event.type === 'decided') {
       timeline.push({
         kind: 'decided',
@@ -519,6 +515,6 @@ export async function traceWork(record: WorkRecord, store: TraceStore): Promise<
     ...(admitted?.item ? { item: admitted.item } : {}),
     admittedAt: first.at,
     timeline,
-    ...(outcome ? { outcome } : {}),
+    ...(outcome?.outcome === record.state.status ? { outcome } : {}),
   }
 }

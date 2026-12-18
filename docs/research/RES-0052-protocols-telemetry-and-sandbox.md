@@ -4,7 +4,7 @@ type: research
 status: active
 date: 2026-12-12
 summary: Agent Client Protocol, the headless interfaces of the agent CLIs, A2A, OpenTelemetry GenAI conventions and Linux sandbox and resource-control options, measured on System's machine where possible, with eleven ranked proposals.
-related: [RES-0022, RES-0044, RES-0045, RES-0048]
+related: [RES-0022, RES-0044, RES-0048]
 ---
 
 # Protocols, telemetry and sandbox standards System could reuse (2026-12-12)
@@ -16,7 +16,7 @@ Method: upstream pages read with WebFetch/WebSearch on 2026-12-12; local facts f
 (Linux 5.4, Ubuntu, systemd 245, bubblewrap 0.4.0, claude 2.1.345, codex 0.171.0). "Upstream documents" = their
 description, not something I ran. Not read: Codex `[otel]` reference page, Amp docs, Goose exit codes (official),
 Cursor token fields, the GenAI "inference token metrics" page. Those are "unknown" below.
-Not repeated: RES-0044/0045 (MCP Tasks adapter conditional, OTel `_meta` trace linkage as PR-E), RES-0025 (ACP and A2A one-liners:
+Not repeated: RES-0044 (MCP Tasks adapter conditional, OTel `_meta` trace linkage as PR-E), RES-0025 (ACP and A2A one-liners:
 "prefer protocol spike to bespoke parser", "only at a remote agent boundary"), RES-0022 (ACP adapters exist in DSH's ecosystem).
 
 ## What System does today (anchors)

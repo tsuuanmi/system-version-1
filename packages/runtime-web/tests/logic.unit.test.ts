@@ -14,7 +14,7 @@ import { ProviderError, type ProviderErrorKind } from '../src/driver/index.ts'
 import { TimedOut, webDefaults } from '../src/config.ts'
 import { Failure } from '../src/failure.ts'
 import { CHROME_ARGS, IGNORED_DEFAULT_ARGS, prepareProfile, profileLockPid } from '../src/launch.ts'
-import { fillOutputs, parseBlocks, stripLanguageLabel, stripLeaked, unblocked } from '../src/outputs.ts'
+import { fillMarkdownOutputs, fillOutputs, parseBlocks, stripLanguageLabel, stripLeaked, unblocked } from '../src/outputs.ts'
 import { webPrompt } from '../src/prompt.ts'
 import { parseCookies } from '../src/login.ts'
 import { failureOf } from '../src/worker.ts'
@@ -52,6 +52,7 @@ test('parseBlocks reads the labelled blocks by CommonMark: a longer fence or a t
     ['a four-backtick fence holding a block', `\`\`\`\`review\n${review}\n\`\`\`\``, ['review'], { blocks: { review }, missing: [] }],
     ['closed by a longer fence', `intro\n\`\`\`\`\`review\n${review}\n\`\`\`\`\`\`\n`, ['review'], { blocks: { review }, missing: [] }],
     ['a bare long fence fills no slot', `\`\`\`\`\n${review}\n\`\`\`\``, ['review'], { blocks: {}, missing: ['review'] }],
+    ['CRLF fences', '~~~~review\r\nx\r\ny\r\n~~~~', ['review'], { blocks: { review: 'x\ny' }, missing: [] }],
     ['a shorter closing line is content: never closed', '````review\nx\n```', ['review'], { blocks: {}, missing: ['review'] }],
     ['tilde fence holding backticks', `intro\n~~~~review\n${review}\n~~~~\n`, ['review'], { blocks: { review }, missing: [] }],
     ['a tilde fence closed by its equal', '~~~~~review\nx\n~~~~\ny\n~~~~~', ['review'], { blocks: { review: 'x\n~~~~\ny' }, missing: [] }],
@@ -86,6 +87,17 @@ test('unblocked counts the page text outside the label and the code of the block
   const text = 'Done, here it is.\nreview\nthe review\nAnd a closing remark.'
   assert.equal(unblocked(text, [{ label: 'review', code: 'the review' }]), 'Done,hereitis.Andaclosingremark.'.length)
   assert.equal(unblocked(text, []), text.replace(/\s/g, '').length)
+  // Code that begins with the label does not hide the separate label above it.
+  const block = { label: 'report', code: 'report summary' }
+  assert.equal(unblocked('Intro.\nreport\nreport summary\nEnd.', [block]), 'Intro.End.'.length)
+  assert.equal(unblocked('report summary\nEnd.', [block]), 'End.'.length)
+  // A short answer can itself appear inside the label; the label is not the code.
+  for (const code of ['report', 'port']) {
+    const blocks = [{ label: 'report', code }]
+    assert.equal(unblocked(`Intro.\nreport\n${code}\nEnd.`, blocks), 'Intro.End.'.length)
+    assert.equal(unblocked(`${code}\nEnd.`, blocks), 'End.'.length)
+  }
+  assert.equal(unblocked('report\nSee report.', [{ label: 'report', code: 'report' }]), 'Seereport.'.length)
   // A label that is not shown, or code that is not in the text, takes nothing out.
   assert.equal(unblocked('x y', [{ label: '', code: 'y' }]), 1)
   assert.equal(unblocked('x y', [{ label: 'a', code: 'nope' }]), 2)
@@ -187,6 +199,19 @@ test('webPrompt splits a prompt into its header and its fenced body, keeps a sho
   assert.equal(webPrompt({ ...ws, context: [] }, req, 0).body, undefined)
 })
 
+test('webPrompt inlines valid UTF-8 even with a replacement character, not invalid bytes or NULs', () => {
+  const dir = join(root, 'prompt-bytes')
+  mkdirSync(dir)
+  const listed = ['note', 'invalid', 'binary'].map((name) => ({ name, where: join(dir, name) }))
+  writeFileSync(join(dir, 'note'), 'marked \uFFFD here')
+  writeFileSync(join(dir, 'invalid'), Buffer.from([0xff]))
+  writeFileSync(join(dir, 'binary'), Buffer.from([65, 0, 66]))
+  const ws = { root: dir, home: dir, inputs: dir, outputs: dir, work: dir, listed, context: [] }
+  const { text } = webPrompt(ws, request({}, ['report']), 4000)
+  assert.deepEqual(text.match(/^- .*: \(binary, not inlined\)$/gm), ['- invalid: (binary, not inlined)', '- binary: (binary, not inlined)'])
+  assert.ok(text.includes('marked \uFFFD here'))
+})
+
 // WW1 defect 1: a profile that held 14 tabs (5.5 GB) stalled Chrome's launch for the 60 s limit, so restore is prevented before launch.
 
 test('before launch the profile is told to open a new tab and its last exit is marked clean; sessions go, the signed-in state stays', async () => {
@@ -282,6 +307,16 @@ test('fillOutputs: a missing output is listed and the others kept; an empty one 
   assert.deepEqual(twice.contents, {})
 })
 
+test('fillOutputs counts only actual claims on an output named constructor', () => {
+  const slots = ['constructor']
+  const block = { label: 'constructor', code: 'A' }
+  const fence = '~~~~constructor\nB\n~~~~'
+  assert.deepEqual(fillOutputs({ text: '', blocks: [] }, slots, []).missing, slots)
+  assert.deepEqual(fillOutputs({ text: fence, blocks: [] }, slots, []).contents, { constructor: 'B' })
+  assert.deepEqual(fillOutputs({ text: 'constructor\nA', blocks: [block] }, slots, []).contents, { constructor: 'A' })
+  assert.deepEqual(fillOutputs({ text: `constructor\nA\n${fence}`, blocks: [block] }, slots, []).ambiguous, { slot: 'constructor', blocks: 2 })
+})
+
 test('fillOutputs counts the characters outside the blocks, strips and records a leaked token, and drops a JSON block’s language label', () => {
   const text = 'Here it is.\nsources\n<escape>JSON {"a":1}\nBye.'
   const found = fillOutputs({ text, blocks: [{ label: 'sources', code: '<escape>JSON {"a":1}' }] }, ['sources'], ['<escape>'])
@@ -290,6 +325,11 @@ test('fillOutputs counts the characters outside the blocks, strips and records a
   assert.equal(found.contents.sources, 'JSON {"a":1}')
   const labelled = fillOutputs({ text: 'x', blocks: [{ label: 'sources', code: '\nJSON\n\n{"a":1}' }] }, ['sources'], [])
   assert.equal(labelled.contents.sources, '{"a":1}')
+  // A rendered label may end with CR alone. Strip the label, not the JSON's own line endings.
+  const body = '{\r"items": []\r}'
+  const code = `JSON\r${body}`
+  const rendered = fillOutputs({ text: `sources\n${code}`, blocks: [{ label: 'sources', code }] }, ['sources'], [])
+  assert.equal(rendered.contents.sources, body)
   // The Site showed the fences as text: they are read from it.
   const shown = fillOutputs({ text: '~~~~report\nA\n~~~~', blocks: [] }, ['report'], [])
   assert.deepEqual([shown.contents, shown.filled, shown.outside], [{ report: 'A' }, { report: 'rendered' }, 0])
@@ -301,7 +341,7 @@ test('fillOutputs: fences the page joined to the line next to them fill their ou
   const report = '\nHTTP/3 runs on QUIC. [s1]\n'
   const joined = `~~~~report\n${report}\n~~~~~~~~sources\n{\n"sources": []\n}\n~~~~`
   const glued = `~~~~report\n${report}\n~~~~~~~~sources{\n"sources": []\n}~~~~`
-  for (const text of [joined, glued]) {
+  for (const text of [joined, glued, glued.replaceAll('\n', '\r\n')]) {
     const found = fillOutputs({ text, blocks: [] }, ['report', 'sources'], [])
     assert.deepEqual(
       [found.contents, found.missing, found.filled, found.outside],
@@ -448,6 +488,10 @@ test('fillOutputs: an output shown as fenced text fills a missing slot even when
   assert.deepEqual(counted.contents, { report: 'The report\nlines.', sources: '[1, 2]' })
   assert.equal(counted.outside, 'Hi.Byenow.'.length)
 
+  const report = 'The report\r\nlines.'
+  const crlf = fillOutputs({ text: `report\r\n${report}\r\n~~~~sources\r\n[]\r\n~~~~`, blocks: [blk('report', report)] }, ['report', 'sources'], [])
+  assert.deepEqual([crlf.contents, crlf.outside], [{ report, sources: '[]' }, 0])
+
   // Two rendered blocks of one name stay ambiguous even when fenced text is present.
   const twice = fillOutputs({ text: '~~~~sources\n[]\n~~~~', blocks: [blk('report', 'A'), blk('report', 'B')] }, ['report', 'sources'], [])
   assert.deepEqual(twice.ambiguous, { slot: 'report', blocks: 2 })
@@ -460,9 +504,34 @@ test('fillOutputs: a fence inside a rendered block’s content is content, not a
   const inside = fillOutputs({ text: `report\n${example}`, blocks: [blk('report', example)] }, ['report'], [])
   assert.equal(inside.ambiguous, undefined)
   assert.deepEqual([inside.contents, inside.filled], [{ report: example }, { report: 'block' }])
-  // (2) a block whose code is one bare fence line that opens a fenced text for the same output is ambiguous.
+  assert.deepEqual(fillOutputs({ text: `report\r\n${example.replaceAll('\n', '\r\n')}`, blocks: [blk('report', example)] }, ['report'], []), inside)
+  // The page may trim the last block's trailing space. Its example still belongs to that block.
+  const trimmed = fillOutputs({ text: `report\n${example}`, blocks: [blk('report', example + ' ')] }, ['report'], [])
+  assert.equal(trimmed.ambiguous, undefined)
+  assert.deepEqual(trimmed.contents, { report: example + ' ' })
+  // (2) An example of another slot cannot supply it or take precedence over an actual output after the block.
+  const report = 'Example:\n~~~~sources\n[]\n~~~~\nDone.'
+  const mixed = (tail: string) => fillOutputs({ text: `report\n${report}${tail}`, blocks: [blk('report', report)] }, ['report', 'sources'], [])
+  const absent = mixed('')
+  assert.deepEqual([absent.contents, absent.missing, absent.outside], [{ report }, ['sources'], 0])
+  const present = mixed('\n~~~~sources\n[1]\n~~~~')
+  assert.deepEqual([present.contents, present.missing, present.outside], [{ report, sources: '[1]' }, [], 0])
+  // A bare fence line from a later block is not taken out of an earlier output.
+  const before = fillOutputs({ text: '~~~~sources\n[1]\n~~~~\nreport\n~~~~sources', blocks: [blk('report', '~~~~sources')] }, ['report', 'sources'], [])
+  assert.deepEqual([before.contents, before.outside], [{ report: '~~~~sources', sources: '[1]' }, 0])
+  // (3) a block whose code is one bare fence line that opens a fenced text for the same output is ambiguous.
   const bare = fillOutputs({ text: 'report\n~~~~report\n~~~~report\nbody\n~~~~', blocks: [blk('report', '~~~~report')] }, ['report'], [])
   assert.deepEqual(bare.ambiguous, { slot: 'report', blocks: 2 })
+})
+
+test('fillOutputs: a fence with a multiword info string keeps an example from filling another slot', () => {
+  const example = '~~~~markdown example\n```sources\n[123]\n```\n~~~~'
+  const read = (tail: string) => fillOutputs({ text: example + tail, blocks: [] }, ['sources'], [])
+  assert.deepEqual(read('').missing, ['sources'])
+  assert.deepEqual(fillOutputs({ text: example.replaceAll('\n', '\r\n'), blocks: [] }, ['sources'], []).missing, ['sources'])
+  const result = read('\n```sources\n[456]\n```')
+  assert.deepEqual(result.contents, { sources: '[456]' })
+  assert.equal(result.outside, example.replace(/\s/g, '').length)
 })
 
 test('fillOutputs: a block’s code that is part of a real second fenced claim’s fence line stays ambiguous', () => {
@@ -532,10 +601,27 @@ test('webstream-2: length-prefixed frames of base64 protobuf give the value at a
   const cut = decodeStream(body.slice(0, body.length - 5), section)
   assert.equal(cut.answer, undefined)
   assert.equal(cut.conversation, undefined)
+  // Even complete JSON is short when its declared length includes the missing final newline.
+  const short = body.slice(0, -1)
+  assert.deepEqual(decodeStream(geminiStream('first', 'c_1') + short, section), { answer: 'first', conversation: 'c_1' })
   assert.deepEqual(decodeStream('', section), {})
   // A payload that is no protobuf is named when nothing else gave an answer, and the later frames are still read.
   const bad = '[[1,["/////w=="]]]'
   const broken = `${bad.length + 1}\n${bad}\n`
   assert.match(decodeStream(broken, section).error ?? '', /protobuf/)
   assert.deepEqual(decodeStream(broken + body, section), { answer: 'Hello — wörld\n```a\nx\n```', conversation: 'c_42' })
+})
+
+test('stream Markdown counts each fence once and retains unclaimed blocks and prose', () => {
+  const text = 'intro\n~~~~report\nAlpha\n~~~~\n```other\nBeta\n```'
+  const result = fillMarkdownOutputs(text, ['report'], [])
+  assert.equal(result.ambiguous, undefined)
+  assert.deepEqual(result.contents, { report: 'Alpha' })
+  assert.deepEqual(fillMarkdownOutputs(text.replaceAll('\n', '\r\n'), ['report'], []), result)
+  assert.equal(result.outside, 'intro```otherBeta```'.length)
+  assert.deepEqual(fillMarkdownOutputs(text + '\n~~~~report\nGamma\n~~~~', ['report'], []).ambiguous, { slot: 'report', blocks: 2 })
+  assert.deepEqual(fillMarkdownOutputs('~~~~report\nAlpha', ['report'], []).missing, ['report'])
+  const ordered = fillMarkdownOutputs('intro\n~~~~\nAlpha\n~~~~', ['report'], [], { inOrder: true })
+  assert.deepEqual(ordered.contents, { report: 'Alpha' })
+  assert.equal(ordered.outside, 'intro'.length)
 })

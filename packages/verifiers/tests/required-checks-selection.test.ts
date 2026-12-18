@@ -6,10 +6,10 @@ import { test } from 'node:test'
 import { checkOutput } from '../../testing/support/check-run.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git } from '../../testing/support/repo.ts'
-import { GIT_TREE_KIND, TASK_KIND, snapshot, type GitTreeContent } from '@system/work'
+import type { GitTreeContent } from '@system/work'
 import { requiredChecks } from '../src/checks.ts'
 import { parseChecksFile } from '@system/work/contract'
-import { RUN, store, producer, repo, taskOn, change, CHECKS, ranOf } from './support.ts'
+import { RUN, store, repo, taskOn, change, CHECKS, ranOf } from './support.ts'
 
 test('repo-checks-v2: no check ran because every one is limited by paths the change does not touch is inconclusive; v1 still passes; a touched path still runs its check', async () => {
   const artifacts = store()
@@ -20,10 +20,12 @@ test('repo-checks-v2: no check ran because every one is limited by paths the cha
   const verify = (subject: string, criteria: string) =>
     verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'checks', capability: 'code.required-checks', subject, criteria })
   const untouched = await change(artifacts, repository, tree.commit, { 'README.md': 'x\n' })
-  const v2 = await verify(untouched, await pin('repo-checks-v2'))
-  assert.equal(v2.verdict, 'inconclusive', v2.reason)
-  assert.equal(v2.reason, 'no check ran: every check in .system/checks.yaml is limited by paths the change does not touch')
-  assert.equal(v2.evidence.length, 0)
+  for (const name of ['repo-checks-v2', 'repo-checks-release-v1']) {
+    const result = await verify(untouched, await pin(name))
+    assert.equal(result.verdict, 'inconclusive', result.reason)
+    assert.equal(result.reason, 'no check ran: every check in the config is limited by paths the change does not touch')
+    assert.equal(result.evidence.length, 0)
+  }
   const v1 = await verify(untouched, await pin('repo-checks-v1'))
   assert.equal(v1.verdict, 'pass', v1.reason)
   const touched = await verify(await change(artifacts, repository, tree.commit, { 'docs/a.md': 'x\n' }), await pin('repo-checks-v2'))
@@ -49,15 +51,8 @@ test('a check with paths runs only when the change touches one of them, and the 
   assert.match(code.reason, /run: always [\d.]+ s, packages [\d.]+ s$/)
   assert.deepEqual(code.skipped, [])
   assert.equal(code.evidence.length, 2)
-  await assert.rejects(
-    verifier.criteria({
-      capability: 'code.required-checks',
-      name: 'repo-checks-v1',
-      input: (await taskOn(artifacts, repo('checks:\n  - name: a\n    run: "true"\n    paths: []\n'))).task,
-      operatorId: 't',
-    }),
-    /is invalid/,
-  )
+  // The store refuses a config whose check has `paths: []` before any Work is admitted from it.
+  assert.throws(() => repo('checks:\n  - name: a\n    run: "true"\n    paths: []\n'), /paths/)
 })
 
 test('a check with paths runs when the change touches only a file whose name git would quote', async () => {
@@ -185,76 +180,6 @@ test("release boundary: the previous release's verifier (a glob match, no `!` me
   assert.equal(old(['!**/*.md'], ['README.md']), false)
 })
 
-test("System's own checks: a change to docs alone runs docs, its setup checks and tools; code, tests or the Charter run the main checks; the web Runtime adds web", async () => {
-  const { readFileSync } = await import('node:fs')
-  const { parse } = await import('yaml')
-  const { checksFileSchema } = await import('../../work/src/checks-file.ts')
-  const { checkSelected: selected } = await import('@system/work/contract')
-  const own = checksFileSchema.parse(parse(readFileSync(new URL('../../../.system/checks.yaml', import.meta.url), 'utf8')))
-  // The secrets check (Item rb-5) has no `paths`: a secret can be added anywhere, so it runs for every change and is left out of the lists below.
-  const secrets = own.checks.find((c) => c.name === 'secrets')!
-  for (const touched of [['docs/architecture/host.md'], ['packages/work/src/controller.ts'], ['.system/items/a-1.yaml']])
-    assert.ok(selected(secrets, touched, 'release'), touched.join())
-  // `paths` are checked on the `release` event here, which `on:` leaves every check (ADR-0014; the per-event selection is tests/repo-checks.test.ts).
-  const run = (touched: string[]) => own.checks.filter((c) => c.name !== 'secrets' && selected(c, touched, 'release')).map((c) => c.name)
-  // The tools check (Item i-36) has no `paths`: its tests list every tracked file or walk every package, so a docs-only change runs it beside `docs`.
-  // The setup checks `install` and `build` run whenever any non-setup check runs (`wantedChecks`: `needsSetup` is true for `docs` too), so the chosen list of a docs-only change has them.
-  const { planChecks } = await import('../src/check-plan.ts')
-  const chosen = planChecks({
-    checks: own.checks as never,
-    event: 'pull_request',
-    touched: ['docs/architecture/host.md', 'PLAN.md'],
-    asItIs: false,
-    failedBefore: new Set(),
-    reusedNames: new Map(),
-  }).chosen.map((c) => c.name)
-  assert.deepEqual(
-    chosen,
-    own.checks.filter((c) => ['install', 'build', 'docs', 'tools'].includes(c.name) || c.name === 'secrets').map((c) => c.name),
-  )
-  assert.deepEqual(run(['docs/architecture/host.md', 'PLAN.md']), ['docs', 'tools'])
-  // Markdown among code paths runs no code check (2026-11-17), unless the check names it (the runbook, the Charter).
-  assert.deepEqual(run(['packages/runtime-web/README.md', 'packages/runtime-web/ui/README.md']), ['docs', 'tools'])
-  const all = own.checks.map((c) => c.name).filter((name) => name !== 'secrets')
-  // The upgrade rehearsal (Item rb-1) has its own `paths`: the release surface only, so it is not in `main` below.
-  // The install guide check (Item install-1) has its own `paths` too: bin, the bundle, the runbook, the script.
-  const main = all.filter((name) => name !== 'web' && name !== 'items' && name !== 'upgrade' && name !== 'install-guide' && name !== 'references')
-  // The references check (Item refchk-1) has its own `paths`: a package's src, tsconfig.build.json or package.json (what build-references.test.ts reads).
-  const ordered = (names: string[]) => all.filter((name) => names.includes(name))
-  const withUpgrade = (names: string[]) => all.filter((name) => names.includes(name) || name === 'upgrade')
-  assert.deepEqual(
-    run(['.system/checks.yaml']),
-    all.filter((name) => name !== 'web' && name !== 'references'),
-  )
-  assert.deepEqual(
-    run(['packages/install/bin/service.mjs']),
-    all.filter((name) => name !== 'web' && name !== 'items' && name !== 'references'),
-  )
-  assert.deepEqual(run(['packages/bundle/src/index.ts']), ordered([...main, 'references', 'install-guide']))
-  for (const file of ['docs/operations/install-and-update.md', 'scripts/install.sh']) assert.deepEqual(run([file]), ['docs', 'tools', 'install-guide'], file)
-  // The format and typecheck checks (Biome, tsconfig.json) also cover the scripts' TypeScript, so a scripts test runs them beside `tools` (Item i-35); a change to biome.json runs it.
-  assert.deepEqual(run(['scripts/tests/docs.test.ts', 'docs/research/review-evalset/st-1.json']), ['docs', 'typecheck', 'format', 'tools'])
-  assert.ok(run(['biome.json']).includes('format') && run(['scripts/lint-affected.ts']).includes('format') && !run(['scripts/install.sh']).includes('format'))
-  // Item speed-3: `upgrade` selects the install, Host and update-path files only (the Host and its protocol, the install, the bundle's profile), no longer all of work, verifiers, cli and workflows.
-  assert.deepEqual(run(['packages/host-protocol/src/host.ts']), withUpgrade([...main, 'references', 'install-guide']))
-  assert.deepEqual(run(['packages/work/src/controller.ts']), ordered([...main, 'references']))
-  // Item i-35: a file that defines a stored schema selects `upgrade` (packages/testing/tests/checks-paths-guard.test.ts).
-  assert.deepEqual(run(['packages/verifiers/src/checks.ts']), withUpgrade([...main, 'references']))
-  assert.deepEqual(run(['packages/workflows/verify.yaml']), main)
-  // Item refchk-1: a change to an import or a build reference runs the test that reads them (att-1's import of @system/git without its reference broke `build` on dev).
-  for (const file of ['packages/runtime-cli/src/reopen.ts', 'packages/runtime-cli/tsconfig.build.json', 'packages/runtime-cli/package.json'])
-    assert.ok(run([file]).includes('references'), file)
-  assert.ok(!run(['packages/runtime-cli/README.md']).includes('references') && !run(['packages/runtime-cli/tests/reopen.test.ts']).includes('references'))
-  for (const file of ['packages/testing/smoke/work.test.ts', 'docs/requirements/purpose.md']) assert.deepEqual(run([file]), main, file)
-  // The Website Worker's headed-browser tests run only when the web Runtime, its driver, its test or the headed helper change (PLAN WW).
-  for (const file of ['packages/runtime-web/src/driver/procedures.ts', 'packages/runtime-web/src/ask.ts'])
-    assert.deepEqual(run([file]), ordered([...main, 'references', 'web']), file)
-  for (const file of ['packages/testing/smoke/chatgpt-web.test.ts', 'packages/testing/support/headed.ts']) assert.deepEqual(run([file]), [...main, 'web'], file)
-  // The lint check (Item fl-10) runs for a change to the ESLint config as for any code.
-  for (const file of ['packages/testing/support/fixture.ts', 'pnpm-lock.yaml', 'eslint.config.js']) assert.deepEqual(run([file]), main, file)
-  assert.deepEqual(run(['package.json']), main)
-})
-
 test('a commit checked as it is (checks.yaml on its own) runs every check, paths or not', async () => {
   const artifacts = store()
   const repository = repo('checks:\n  - name: always\n    run: "true"\n  - name: packages\n    run: "true"\n    paths: ["packages/**"]\n')
@@ -283,11 +208,7 @@ test('a release is checked as a change from the running one: the web check runs 
   const worker = commit('packages/runtime-web/a.ts')
   const verifier = requiredChecks({ artifacts, spawner: processSpawner })
   const reason = async (commitId: string, parent?: string) => {
-    const tree = { ...(await snapshot(repository, commitId)), ...(parent ? { parent } : {}) }
-    const treeId = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
-    const task = (
-      await artifacts.put({ ...TASK_KIND, content: { instructions: 'x', base: treeId }, inputs: [treeId], classification: 'local-private', producer })
-    ).id
+    const { task } = await taskOn(artifacts, repository, commitId, parent)
     const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
     const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'checks', capability: 'code.required-checks', subject: task, criteria })
     assert.equal(result.verdict, 'pass', result.reason)
@@ -310,11 +231,7 @@ test('a release is checked against the running one: SYSTEM_CHECK_BASE is the par
   const release = sh('rev-parse', 'HEAD')
   const verifier = requiredChecks({ artifacts, spawner: processSpawner })
   const baseSeen = async (parent?: string) => {
-    const tree = { ...(await snapshot(repository, release)), ...(parent ? { parent } : {}) }
-    const treeId = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
-    const task = (
-      await artifacts.put({ ...TASK_KIND, content: { instructions: 'x', base: treeId }, inputs: [treeId], classification: 'local-private', producer })
-    ).id
+    const { task } = await taskOn(artifacts, repository, release, parent)
     const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
     const result = await verifier.verify({ workId: 'w', attemptId: `${RUN}-a`, stepId: 'checks', capability: 'code.required-checks', subject: task, criteria })
     assert.equal(result.verdict, 'pass', result.reason)
@@ -403,17 +320,25 @@ test('on: combines with paths, and a check that failed earlier in the Work runs 
 })
 
 test('on: a run where no check is chosen for the event stays inconclusive', async () => {
-  const w = await eventWorld('checks:\n  - name: rel\n    run: "true"\n    on: [release]\n')
+  const w = await eventWorld('checks:\n  - name: pr\n    run: "true"\n    on: [pull_request]\n')
   const subject = await change(w.artifacts, w.repository, w.tree.commit, { 'docs/a.md': 'x\n' })
-  const result = await w.verify(subject, await w.pin('repo-checks-v2'), { event: 'merge_group' })
-  assert.equal(result.verdict, 'inconclusive', result.reason)
-  assert.equal(result.evidence.length, 0)
+  const merge = await w.verify(subject, await w.pin('repo-checks-v2'), { event: 'merge_group' })
+  const release = await w.verify(subject, await w.pin('repo-checks-release-v1'))
+  for (const result of [merge, release]) {
+    assert.equal(result.verdict, 'inconclusive', result.reason)
+    assert.equal(result.evidence.length, 0)
+    assert.deepEqual(result.skipped, ['pr'])
+  }
+  assert.equal(merge.reason, 'no check ran: no check was selected for merge_group')
+  assert.equal(release.reason, 'no check ran: no check was selected for release')
 })
 
 test('on: setup checks (install, build) run whenever a later chosen check needs them', async () => {
   const w = await eventWorld('checks:\n  - name: install\n    run: "true"\n    on: [release]\n  - name: unit\n    run: "true"\n    on: [pull_request]\n')
   const subject = await change(w.artifacts, w.repository, w.tree.commit, { 'docs/a.md': 'x\n' })
-  assert.deepEqual(ranOf((await w.verify(subject, await w.pin('repo-checks-v2'), { event: 'pull_request' })).reason), ['install', 'unit'])
+  const { reason } = await w.verify(subject, await w.pin('repo-checks-v2'), { event: 'pull_request' })
+  assert.deepEqual(ranOf(reason), ['install', 'unit'])
+  assert.ok(!reason.includes('(failed earlier)'), reason)
 })
 
 test('on: the schema accepts the three events and refuses an unknown one, an empty list and a string', () => {
@@ -437,13 +362,4 @@ test('a checks file holds up to 40 checks and refuses 41, naming the limit; afte
   const after = parseChecksFile(`${file(1)}${file(21, 'afterInstall')}`)
   assert.ok('problem' in after)
   assert.match((after as { problem: string }).problem, /20/)
-})
-
-test('ADR-0049: the repository has no items check; the Host checks every Item write, and .system/items/ is not read once migrated', async () => {
-  const { readFileSync } = await import('node:fs')
-  const { parse } = await import('yaml')
-  const { checksFileSchema } = await import('../../work/src/checks-file.ts')
-  const own = checksFileSchema.parse(parse(readFileSync(new URL('../../../.system/checks.yaml', import.meta.url), 'utf8')))
-  assert.ok(!own.checks.some((c) => c.name === 'statusmd' || c.name === 'items'))
-  assert.ok(!own.checks.some((c) => c.run.includes('check-items.ts')))
 })

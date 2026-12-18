@@ -8,7 +8,7 @@ covers: [scripts/install.sh, packages/cli/src/bin.ts, packages/install/bin/servi
 
 # Install and update
 
-Part of the [runbook](runbook.md).
+Part of the [runbook](README.md).
 
 ## Install and start
 
@@ -51,6 +51,7 @@ The store and the secrets stay in `$DSH_HOME/system` (`~/.dsh`, DSH's).
 `system update` installs the newest commit of `main` ([Upgrading](releases.md#upgrading));
 `system update --to <release>` switches back to a kept earlier release ([Rollback](releases.md#rollback)).
 `system init --help` and `system update --help` (or `-h`) print usage and run nothing.
+`system update` rejects unknown options (including `--dry-run`) before changing the install. Use `--finish-pending` alone.
 `system --version` (or `-V`) prints the installed release: the version and, for a release of the install, its commit.
 The entry of a release is the `bin` field of its `packages/cli/package.json` (`lib/bin.js`, built from
 `packages/cli/src/bin.ts`), which `node` runs: the launcher, the unit, `system update`, the Host's pending install
@@ -86,7 +87,7 @@ claude mcp add --scope user system -- ~/.system/bin/system mcp
 
 ## Install gitleaks
 
-The `secrets` check of `.system/checks.yaml`
+The `secrets` check of the stored config
 ([scripts/secrets-check.sh](../../scripts/secrets-check.sh), Item rb-5) runs
 [gitleaks](https://github.com/gitleaks/gitleaks) on what a change adds to its base, with values redacted. The operator
 installs the binary (8.30.1 on 2026-11-17); a machine without it fails the check with "install gitleaks", never
@@ -122,7 +123,11 @@ effect waits for `system work run` or `retry` (verifying again, a verify step's 
 Operator's at a terminal: `system work retry <work> --step <step>`). (A
 Host that stopped itself for new code waits for its attempts first and leaves
 `$DSH_HOME/system/upgrade.json` (mode 0600, written atomically); see
-[Upgrading](releases.md#upgrading).)
+[Upgrading](releases.md#upgrading).) If startup logs `ignoring malformed upgrade.json`,
+the Host discarded the whole list without resuming any Work from it. If it logs
+`could not read upgrade.json`, it left the path intact and resumed no Work from
+that handoff. In either case normal recovery still runs; check `system status`
+before asking to run a Work again.
 
 The Host serves the operations of the rows mounted in its profile: with the
 `credentials` row disabled, `credentials.*` answers as an unknown method.

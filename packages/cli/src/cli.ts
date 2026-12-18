@@ -5,10 +5,9 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { Command } from 'commander'
 import { CLASSIFICATIONS, CONTENT_ID_RE, type Envelope, type ReadResult } from '@system/artifacts/contract'
-import { TERMINAL } from '@system/work/contract'
+import { type AccountView, TERMINAL } from '@system/work/contract'
 import type { WorkRecord } from '@system/work'
 import { readWorkflowFile } from '@system/work/workflow-files'
-import type { QuotaReport } from '@system/runtime-cli/contract'
 import { MAX_FRAME, fitsFrame, schemaOf, tableOf, type WorkTrace } from '@system/host-protocol'
 import { hostDidNotAnswer, type Followed, type HostClient } from '@system/host-protocol/client'
 import { operations, type Services } from '@system/host-protocol/operations'
@@ -97,8 +96,11 @@ function roomLine(room: NonNullable<WorkersView['room']>): string {
   return `room: ${room.free} of ${room.accounts} Accounts free (slot and Headroom under Ceiling)${unknown}${ready ? `; Ready Items: ${ready}` : ''}`
 }
 
+/** Worker quota metadata is optional; runtimes may report just the measured windows. */
+type QuotaView = AccountView['quota'] & { observedAt?: string; source?: string }
+
 /** `quota: 5h 18% (resets 23:03), 7d 10%, read 2 min ago`, ending ` (from the last attempt)` for a reading told by an attempt's rate-limit event, or why it is unreadable. Reset times are local. */
-export function quotaLine(quota: QuotaReport, now: number): string {
+export function quotaLine(quota: QuotaView, now: number): string {
   if ('unreadable' in quota) return `quota: unreadable - ${quota.unreadable}`
   const at = (iso: string): string => {
     const d = new Date(iso)
@@ -111,10 +113,14 @@ export function quotaLine(quota: QuotaReport, now: number): string {
     ['seven_day', '7d'],
   ] as const) {
     const w = quota.windows[name]
-    if (w) parts.push(`${label} ${Math.round(w.percentUsed)}%${w.resetsAt && !Number.isNaN(Date.parse(w.resetsAt)) ? ` (resets ${at(w.resetsAt)})` : ''}`)
+    if (w) parts.push(`${label} ${w.percentUsed}%${w.resetsAt && !Number.isNaN(Date.parse(w.resetsAt)) ? ` (resets ${at(w.resetsAt)})` : ''}`)
   }
-  const minutes = Math.max(0, Math.floor((now - Date.parse(quota.observedAt)) / 60_000))
-  parts.push(`read ${minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ago`}`)
+  const observed = Date.parse(quota.observedAt ?? '')
+  if (Number.isNaN(observed)) parts.push('read time unknown')
+  else {
+    const minutes = Math.max(0, Math.floor((now - observed) / 60_000))
+    parts.push(`read ${minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ago`}`)
+  }
   return `quota: ${parts.join(', ')}${quota.source === 'rate_limit_event' ? ' (from the last attempt)' : ''}`
 }
 
@@ -146,7 +152,7 @@ interface WorkersView {
     version?: string
     capabilities?: string[]
     models?: Record<string, string>
-    quota?: QuotaReport
+    quota?: QuotaView
   }[]
 }
 
@@ -158,12 +164,16 @@ export interface SelectOptions {
   waits?: boolean
 }
 
-/** The UTC instant a date or timestamp without a zone stands for (the Host compares ISO UTC strings), or undefined when it names a zone. */
-function zonelessUtc(text: string): string | undefined {
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(text)
-  if (!date && !/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text)) return undefined
-  const at = new Date(date ? text : `${text.replace(' ', 'T')}Z`)
-  return Number.isNaN(at.getTime()) ? undefined : at.toISOString()
+/** Date.parse reads a date as UTC, but a timestamp without a zone in the Host's local time. Send the instant we announce. */
+function reportBound(text: string): { value: string; utc?: string } {
+  // A padded date falls back to local-time parsing too. Normalize only recognized zoneless bounds.
+  const bound = text.trim()
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(bound)
+  if (!date && !/^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(bound)) return { value: text }
+  const at = new Date(date ? bound : `${bound.replace(/[t ]/, 'T')}Z`)
+  if (Number.isNaN(at.getTime())) return { value: text }
+  const utc = at.toISOString()
+  return { value: date ? bound : utc, utc }
 }
 
 /** What a package that depends on this one gets to add commands with (`@system/schedule` adds `items`); no cycle, since this package imports none of them. */
@@ -194,7 +204,7 @@ export function buildProgram(
     .description("the repository's checks, run here")
     .command('preflight')
     .description(
-      "run the Preflight checks (preflight: true) that the files changed against the base select, in the current directory; one line per check, exit 1 if one fails. The checks are the file SYSTEM_CHECKS names (an Attempt's pinned config), else the approved config of the repository in the Host's store when a Host runs, else .system/checks.yaml. Not a Verdict; nothing is recorded",
+      "run the Preflight checks (preflight: true) that the files changed against the base select, in the current directory; one line per check, exit 1 if one fails. The checks are the file SYSTEM_CHECKS names (an Attempt's pinned config), else the approved config of the repository in the Host's store (with no Host or no row it says so and names `system repo add`). Not a Verdict; nothing is recorded",
     )
     .option('--base <ref>', 'what the change is measured against (default: the integration branch of the repository)')
     .action((options: { base?: string }) => {
@@ -238,9 +248,10 @@ export function buildProgram(
     .action((id: string, options: { offset: string; maxBytes?: string }) => {
       select(async () => {
         let offset = Number(options.offset)
-        if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('--offset is a byte count from 0')
+        if (!/^\d+$/.test(options.offset) || !Number.isSafeInteger(offset)) throw new Error('--offset is a byte count from 0')
         const maxBytes = options.maxBytes === undefined ? Infinity : Number(options.maxBytes)
-        if (options.maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 1)) throw new Error('--max-bytes is a positive byte count')
+        if (options.maxBytes !== undefined && (!/^\d+$/.test(options.maxBytes) || !Number.isSafeInteger(maxBytes) || maxBytes < 1))
+          throw new Error('--max-bytes is a positive byte count')
         const end = offset + maxBytes
         // One reply carries at most a frame (MAX_FRAME, in base64): a part of CAT_PART bytes fits it with room for the rest of the reply.
         for (;;) {
@@ -436,14 +447,16 @@ export function buildProgram(
     .option('--force', 'store the Task although its Item is Blocked (comes after Items not done)')
     .action((options: { text?: string; file?: string; repo?: string; ref?: string; context: string[]; item?: string; against?: string; force?: boolean }) => {
       select(async () => {
-        if (Boolean(options.text) === Boolean(options.file)) throw new Error('give exactly one of --text and --file')
+        if (options.text === '' || options.file === '' || (options.text === undefined) === (options.file === undefined))
+          throw new Error('give exactly one of --text and --file')
+        if (!options.repo && (options.ref !== undefined || options.against !== undefined)) throw new Error('--ref and --against require --repo')
         const instructions = options.text ?? readFileSync(options.file!, 'utf8')
         const created = await host.call(
           'task.new',
           given({
             instructions,
             repository: options.repo && resolve(options.repo),
-            ref: options.repo ? options.ref : undefined,
+            ref: options.ref,
             context: options.context,
             item: options.item,
             against: options.against,
@@ -597,7 +610,8 @@ export function buildProgram(
       (options: { workflow?: string; capability?: string[]; input?: string; worker?: string; force?: boolean; run: boolean; cancelOnInterrupt?: boolean }) => {
         select(
           async () => {
-            if (Boolean(options.workflow) === Boolean(options.capability)) throw new Error('give exactly one of --workflow and --capability')
+            if (options.workflow === '') throw new Error('--workflow needs a file or bundled name')
+            if ((options.workflow === undefined) === (options.capability === undefined)) throw new Error('give exactly one of --workflow and --capability')
             const admitted = await host.call(
               'work.submit',
               given({
@@ -696,8 +710,11 @@ export function buildProgram(
               if (workId) throw new Error('--held takes no Work ID')
               if (!options.repo) throw new Error('--held needs --repo <path>')
               if (!options.step) throw new Error('--held needs --step <verify step>')
+              if (options.worker !== undefined) throw new Error('--held retries verify steps only; --worker names Workers only')
+              if (options.cancelOnInterrupt) throw new Error('--held does not follow Works; --cancel-on-interrupt requires a single Work ID')
               return retryHeld(options.repo, options.step, options.reason)
             }
+            if (options.repo !== undefined) throw new Error('--repo requires --held')
             if (!workId) throw new Error('give a Work ID, or --held with --repo and --step')
             // Choosing among runs of a check is the operator's (ADR-0011): the same typed confirmation as `system approve`.
             if (options.step && (await isVerifyStep(workId, options.step))) {
@@ -735,7 +752,7 @@ export function buildProgram(
   work
     .command('wait <workId...>')
     .description(
-      'return when every Work, or with --any the first, has ended, is held or awaits approval; one line per Work (or one JSON object per Work with --json). Exit: with --any the code of the first Work to end; otherwise the worst among the Works (failed, cancelled, held, succeeded; 0 succeeded, 1 failed, 3 held or awaiting the Operator, 5 cancelled), 4 on timeout, 130 when Ctrl-C detached (the Works go on in the Host), 69 when the Host stayed unreachable (the code a follower such as submit also has when the Host does not answer)',
+      'return when every Work, or with --any the first, has ended, is held or awaits approval; one line per Work (or one JSON object per Work with --json). Exit: with --any the code of the first Work to end; otherwise the worst among the Works (failed, cancelled, held, running, succeeded; 0 succeeded, 1 failed, 3 held or awaiting the Operator, 4 running again, 5 cancelled), 4 on timeout, 130 when Ctrl-C detached (the Works go on in the Host), 69 when the Host stayed unreachable (the code a follower such as submit also has when the Host does not answer)',
     )
     .option('--any', 'return at the first Work that ended, not when all have')
     .option(
@@ -762,7 +779,7 @@ export function buildProgram(
               }
             }
             io.err(
-              `system: the System Host did not answer${timeoutMs === undefined ? '' : ` within the ${Math.round((timeoutMs / 60_000) * 10) / 10} minutes of --timeout`}; the Works were not read and may still be running (exit ${EXIT_HOST_UNREACHABLE}); see docs/operations/recovery.md, "The Host is not answering"\n`,
+              `system: the System Host did not answer${options.timeout === undefined ? '' : ` within the ${options.timeout} minutes of --timeout`}; the Works were not read and may still be running (exit ${EXIT_HOST_UNREACHABLE}); see docs/operations/recovery.md, "The Host is not answering"\n`,
             )
             return EXIT_HOST_UNREACHABLE
           }
@@ -781,7 +798,7 @@ export function buildProgram(
           }
           if (waited.interrupted) return EXIT_INTERRUPTED
           if (waited.timedOut) {
-            io.err(`system: timed out after ${options.timeout} minutes; the Works above had not ended (exit 4)\n`)
+            io.err(`system: timed out after ${options.timeout} minutes (exit 4)\n`)
             return 4
           }
           if (options.any) {
@@ -855,11 +872,13 @@ export function buildProgram(
           return 0
         }
         const escaped = options.escaped === undefined ? undefined : Number(options.escaped)
-        if (escaped !== undefined && !(Number.isInteger(escaped) && escaped >= 0)) throw new Error('--escaped is a count')
-        const report = await host.call('work.report', given({ since: options.since!, until: options.until, escaped }))
-        // A date with no zone is read as UTC, not as the caller's local time: say which instant that is.
-        const sinceUtc = zonelessUtc(options.since!)
+        // An empty option (for example an unset shell variable) must not silently replace recorded defects with zero.
+        if (options.escaped !== undefined && (!/^\d+$/.test(options.escaped) || !Number.isSafeInteger(escaped))) throw new Error('--escaped is a count')
+        const { value: since, utc: sinceUtc } = reportBound(options.since!)
+        const until = options.until === undefined ? undefined : reportBound(options.until)
+        const report = await host.call('work.report', given({ since, until: until?.value, escaped }))
         if (sinceUtc) io.err(`system: --since ${options.since} has no zone and is read as UTC: ${sinceUtc}\n`)
+        if (until?.utc) io.err(`system: --until ${options.until} has no zone and is read as UTC: ${until.utc}\n`)
         for (const n of (report as { needsOperator?: { cause: string; count: number; example: string; last: string }[] }).needsOperator ?? [])
           io.err(`system: needs operator: ${n.cause} × ${n.count}, latest ${n.example} at ${n.last}\n`)
         for (const v of (report as { releaseViolations?: { merge: string; paths: string[] }[] }).releaseViolations ?? [])
@@ -1020,9 +1039,9 @@ function formatTrace(trace: WorkTrace): string {
 /** The exit code of a followed Work; a detach (Ctrl-C) leaves it running in the Host: `EXIT_INTERRUPTED`, so `&& deploy` does not run. */
 const exitOf = (followed: Followed): number => (typeof followed === 'string' ? EXIT_INTERRUPTED : exitCode(followed.state.status))
 
-/** The worst of ended statuses: failed, then cancelled (an operator stopped it), then held, then succeeded; others are ignored. */
+/** A held Work can resume before waitFor reads the final records. Only all successes should exit 0. */
 const worst = (statuses: string[]): string => {
-  const rank = ['failed', 'cancelled', 'held', 'succeeded']
+  const rank = ['failed', 'cancelled', 'held', 'running', 'succeeded']
   return rank.find((status) => statuses.includes(status)) ?? 'succeeded'
 }
 

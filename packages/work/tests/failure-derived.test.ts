@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { WorkEvent, WorkRecord } from '../src/record.ts'
 import { classify } from '../src/failures.ts'
+import { summarize } from '../src/summary.ts'
 
 const id = (c: string) => `sha256:${c.repeat(64)}`
 type Unnumbered = WorkEvent extends infer E ? (E extends WorkEvent ? Omit<E, 'seq'> : never) : never
@@ -58,6 +59,8 @@ test('a verdict without fields takes its pinned verifier ref, the hold on it inh
   assert.deepEqual(classes([publish()]), [['unrecorded', 'unrecorded']])
   const wait = (extra: object) => ({ type: 'terminal', at, outcome: 'held', reason: 'w', awaiting: 'gate', ...extra }) as unknown as Unnumbered
   assert.deepEqual(classes([verdict('pass'), wait({})]), [])
+  assert.equal(summarize(build([admitted, verdict('pass'), wait({})])).approvalHolds, 1)
+  assert.equal(summarize(build([admitted, verdict('fail'), wait({})])).approvalHolds, undefined)
   assert.deepEqual(classes([verdict('fail'), wait({})]), [
     ['unrecorded', 'unrecorded'],
     ['unrecorded', 'unrecorded'],

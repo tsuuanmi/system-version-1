@@ -3,11 +3,12 @@
  * processes and clock. `bin.ts` of `@system/cli` parses the arguments, finds the code root and calls these.
  */
 import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { isAlive } from '../bin/records.mjs'
+import { parseArgs } from 'node:util'
+import { fileIo, isAlive } from '../bin/records.mjs'
 import { switchLink, unitPath } from '../bin/service.mjs'
 import { finishPending, update } from '../bin/update.mjs'
 import { UPGRADING } from '@system/host-protocol'
@@ -15,20 +16,10 @@ import type { InstallContext } from './init.ts'
 
 /** The deps of `update` and of `finishPending` that read and write the install's files. */
 const files = {
+  ...fileIo,
   write: (path: string, text: string, mode?: number): void => {
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, text)
+    fileIo.write(path, text)
     if (mode !== undefined) chmodSync(path, mode)
-  },
-  read: (path: string): string | undefined => {
-    try {
-      return readFileSync(path, 'utf8')
-    } catch {
-      return undefined
-    }
-  },
-  remove: (path: string): void => {
-    rmSync(path, { force: true })
   },
   exists: existsSync,
   switchLink,
@@ -51,28 +42,25 @@ export function capture(
   return new Promise((done) => {
     const child = spawn(command, args, { cwd, stdio: [stdin, 'pipe', 'inherit'], env })
     let stdout = ''
-    child.stdout.on('data', (data) => {
+    child.stdout.setEncoding('utf8').on('data', (data) => {
       stdout += data
       if (basename(command) === 'corepack') process.stderr.write(data)
     })
     child.on('error', (error) => done({ status: 127, stdout: `${error.message}\n` }))
-    child.on('exit', (code) => done({ status: code ?? 1, stdout }))
+    // Wait for stdout to drain, including the decoder's final buffered bytes.
+    child.on('close', (code) => done({ status: code ?? 1, stdout }))
   })
 }
 
 /**
  * The Host's client side of another release, loaded by path on purpose: this reads the *other* release's code, not this one's.
- * The socket paths are in `lib/socket.js` since the Host reshape (2026-12-03); a release laid before it has them in `lib/process.js`.
- * N-1: the `process.js` fallback and the `packages/host` directory (the Host client's name before it became `host-protocol`) serve the releases the previous release laid; remove both in the release after this one.
  */
 export async function loadHostApi(
   release: string,
 ): Promise<{ VERSION: string; connectHello: typeof import('@system/host-protocol').connectHello; socketPath: (home: string) => string }> {
-  const dir = existsSync(join(release, 'packages', 'host-protocol')) ? 'host-protocol' : 'host'
-  const lib = (file: string) => pathToFileURL(join(release, 'packages', dir, 'lib', file)).href
+  const lib = (file: string) => pathToFileURL(join(release, 'packages', 'host-protocol', 'lib', file)).href
   const { VERSION, connectHello } = (await import(lib('index.js'))) as typeof import('@system/host-protocol')
-  const socket = existsSync(join(release, 'packages', dir, 'lib', 'socket.js')) ? 'socket.js' : 'process.js'
-  const { socketPath } = (await import(lib(socket))) as typeof import('@system/host-protocol/socket')
+  const { socketPath } = (await import(lib('socket.js'))) as typeof import('@system/host-protocol/socket')
   return { VERSION, connectHello, socketPath }
 }
 
@@ -96,12 +84,12 @@ export async function probeHost(home: string, operatorId: string, release: strin
 /** `system update [--wait <minutes>] [--to <release>]`: see update.mjs. Resolves the exit status; throws an Error whose message `bin.ts` prints for a bad argument. */
 export async function runUpdate(context: InstallContext, args: string[], origin: () => Promise<string>): Promise<number> {
   const { entry, home } = context
-  const at = args.indexOf('--wait')
-  const waitMs = (at >= 0 ? Number(args[at + 1]) : 75) * 60_000
-  if (!(waitMs > 0)) throw new Error('--wait takes a number of minutes')
-  const toAt = args.indexOf('--to')
-  const to = toAt >= 0 ? args[toAt + 1] : undefined
-  if (toAt >= 0 && !to) throw new Error('--to takes a release (a commit in ~/.system/releases)')
+  const {
+    values: { wait, to },
+  } = parseArgs({ args, options: { wait: { type: 'string' }, to: { type: 'string' } } })
+  const waitMs = Number(wait ?? 75) * 60_000
+  if (!Number.isFinite(waitMs) || waitMs <= 0) throw new Error('--wait takes a positive finite number of minutes')
+  if (to === '') throw new Error('--to takes a release (a commit in ~/.system/releases)')
   const base = installBase()
   mkdirSync(join(base, 'releases'), { recursive: true })
   const env = { ...process.env, PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(':') }

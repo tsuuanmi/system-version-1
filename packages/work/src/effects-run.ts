@@ -51,11 +51,10 @@ export async function recover(core: Core, record: WorkRecord): Promise<WorkRecor
   return record
 }
 
-/** An effect a run settles before it advances: read the remote first (`reconcile`), or apply it at once (an approved merge commit, read as absent). */
+/** An effect a run must reconcile before it advances. */
 export interface PendingEffect {
   provider: EffectPort
   intent: EffectIntent
-  reconcile: boolean
 }
 
 /**
@@ -63,31 +62,41 @@ export interface PendingEffect {
  * whose outcome is not recorded, for `settleEffect` to settle outside the lane.
  */
 export async function recoverToRun(core: Core, record: WorkRecord): Promise<PendingEffect[]> {
+  // A run can resolve an unknown outcome, but cannot revive finished Work or approve a held merge.
+  const { status, awaiting, effects } = record.state
+  if (status !== 'running' && !(status === 'held' && !awaiting && Object.values(effects).some((e) => e.state === 'unknown'))) return []
   record = await markLost(core, record)
   const pending: PendingEffect[] = []
   for (const [operationId, effect] of Object.entries(record.state.effects)) {
     // Read as absent by a Host's start or held for an Approval, which applies nothing: an explicit run applies it.
     const unapplied = effect.state === 'absent' && record.state.steps[effect.stepId]!.state === 'running'
     if (effect.state !== 'intended' && effect.state !== 'unknown' && !unapplied) continue
+    if (unapplied && effect.held && effect.approvedMerge !== effect.held) {
+      // The previous Host stopped between observing the hold and recording its terminal event.
+      await holdMerge(core, record, effect.stepId, effect.held)
+      return []
+    }
     const routed = await routedEffect(core, record, operationId)
     record = routed.record
-    if (routed.provider) pending.push({ provider: routed.provider, intent: routed.intent, reconcile: !unapplied })
+    if (routed.provider) pending.push({ provider: routed.provider, intent: routed.intent })
   }
   return pending
 }
 
 /**
- * Outside the lane: read the remote when asked, and apply the effect when it
- * is absent; only the observations enter the lane. A merge that runs the
- * checks on its merge commit takes minutes, and every other Work's submit,
- * run, dispatch and observation would wait for it in the lane.
+ * Even a recorded absence may predate a lost apply. Read the remote outside
+ * the lane, then authorize a new apply and persist its intent in the lane.
+ * The provider runs outside it, as on first dispatch.
  */
-export async function settleEffect(core: Core, workId: string, { provider, intent, reconcile: first }: PendingEffect): Promise<void> {
-  if (first) {
-    const found = await readRemote(provider, intent)
-    const record = await core.lane(`effect:reconcile ${workId}`, () => recordRemote(core, core.require(workId), intent, found))
-    if (record.state.effects[intent.operationId]!.state !== 'absent') return
-  }
+export async function settleEffect(core: Core, workId: string, { provider, intent }: PendingEffect): Promise<void> {
+  const found = await readRemote(provider, intent)
+  const dispatch = await core.lane(`effect:reconcile ${workId}`, async () => {
+    const record = await recordRemote(core, core.require(workId), intent, found)
+    if (found.state !== 'absent' || TERMINAL.has(record.state.status) || core.cancels.has(workId)) return false
+    await recordIntent(core, record, provider, intent)
+    return true
+  })
+  if (!dispatch) return
   const applied = await executeEffect(core, provider, intent)
   await core.lane(`effect:observe ${workId}`, () => observeEffect(core, workId, provider, intent, applied))
 }
@@ -214,10 +223,7 @@ export async function observeEffect(
       detail: applied.detail,
       held: applied.held,
     })
-    return core.finish(absent, 'held', `${intent.stepId}: merge commit ${applied.held} awaits operator approval: ${applied.reason}`, {
-      awaiting: intent.stepId,
-      hold: 'approval',
-    })
+    return holdMerge(core, absent, intent.stepId, applied.held)
   }
   const failure: FailureFields | undefined =
     applied.failure ?? (applied.cause ? { kind: applied.cause } : applied.rejected === 'conflict' ? { kind: 'conflict' } : undefined)
@@ -231,6 +237,12 @@ export async function observeEffect(
     ...(applied.rejected ? { rejected: applied.rejected } : {}),
     ...(failure ? { failure } : {}),
   })
+}
+
+function holdMerge(core: Core, record: WorkRecord, stepId: string, held: string): Promise<WorkRecord> {
+  const observation = record.events.findLast((e) => e.type === 'effect-observed' && e.stepId === stepId && e.held === held)
+  const reason = observation?.type === 'effect-observed' ? `: ${observation.reason}` : ''
+  return core.finish(record, 'held', `${stepId}: merge commit ${held} awaits operator approval${reason}`, { awaiting: stepId, hold: 'approval' })
 }
 
 /**
@@ -299,14 +311,17 @@ export async function dispatchEffect(
   }
   const why = provider.approval(intent)
   if (why && !decided) return { record: await core.finish(record, 'held', `${s.id} awaits operator approval: ${why}`, { awaiting: s.id, hold: 'approval' }) }
-  record = await core.append(record, {
+  return { record: await recordIntent(core, record, provider, intent), attempt: { provider, intent } }
+}
+
+function recordIntent(core: Core, record: WorkRecord, provider: EffectPort, intent: EffectIntent): Promise<WorkRecord> {
+  return core.append(record, {
     type: 'effect-intended',
-    stepId: s.id,
+    stepId: intent.stepId,
     operationId: intent.operationId,
     capability: intent.capability,
-    subject,
+    subject: intent.subject,
     params: intent.params,
     provider: { ref: provider.ref, version: provider.version },
   })
-  return { record, attempt: { provider, intent } }
 }

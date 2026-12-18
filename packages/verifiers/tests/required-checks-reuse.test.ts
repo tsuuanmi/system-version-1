@@ -6,10 +6,12 @@ import { test } from 'node:test'
 import type { Artifacts } from '@system/artifacts/contract'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { checkOutput } from '../../testing/support/check-run.ts'
+import { storeConfig } from '../../testing/support/repo-config.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git } from '../../testing/support/repo.ts'
-import { GIT_TREE_KIND, TASK_KIND, VERDICT_KIND, putVerdict, verdictSchema, snapshot, taskSchema } from '@system/work'
+import { TASK_KIND, VERDICT_KIND, putVerdict, verdictSchema, taskSchema } from '@system/work'
 import { reuseIndex } from '../src/check-reuse.ts'
+import type { Check } from '../src/checks.ts'
 import { CHECK_RUN_KIND, CHECK_RUN_V2_KIND, DEFAULT_NAMED_TEST_TIMEOUT_SECONDS, checkRunSchema, checkRunV2Schema, requiredChecks } from '../src/checks.ts'
 import { inDependencyOrder } from '../src/check-run.ts'
 import { parseChecksFile } from '@system/work/contract'
@@ -248,11 +250,7 @@ async function verifiedAt(
   event: 'merge_group' | 'release',
   parent?: string,
 ) {
-  const tree = { ...(await snapshot(repository, commit)), ...(parent ? { parent } : {}) }
-  const treeId = (await artifacts.put({ ...GIT_TREE_KIND, content: tree, classification: 'local-private', producer })).id
-  const task = (
-    await artifacts.put({ ...TASK_KIND, content: { instructions: 'x', base: treeId }, inputs: [treeId], classification: 'local-private', producer })
-  ).id
+  const { task } = await taskOn(artifacts, repository, commit, parent)
   const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: task, operatorId: 't' })
   const result = await verifier.verify({
     workId: 'w',
@@ -337,6 +335,11 @@ test('w1: a check named deps with `setup: true` runs first and once, and is neve
   assert.equal(release.verdict, 'pass', release.reason)
   assert.deepEqual(ranOf(release.reason), ['later'])
   assert.match(release.reason, /skipped: deps/)
+  // A newly approved setup changes what 'later' sees, even at the same commit.
+  storeConfig(repository, yaml.replace('touch "$HOME/deps.done"', '"true"'))
+  const changed = await verifiedAt(artifacts, verifier, repository, b, 's3', 'release', running)
+  assert.equal(changed.verdict, 'fail', changed.reason)
+  assert.deepEqual(changed.failure, { kind: 'check', check: 'later' })
 })
 
 test('w1: a file that declares `setup:` on one check does not read the names install and build as setup', async () => {
@@ -371,6 +374,34 @@ test('w1: `reads: [release]` keys on the release commit without the text being i
     /run: rehearse [\d.]+ s, impact pass \(reused [^)]+\), unaware pass \(reused [^)]+\)$/,
   )
 })
+
+for (const mode of ['declared', 'scanned']) {
+  test(`reuse keys inherit ${mode} base and release inputs from preceding setup checks only`, async () => {
+    const { repository, running, a, b } = releaseWorld(REUSE, { 'tools/release.sh': 'echo origin/main\n' })
+    const plain = { run: 'true', timeoutSeconds: 600 }
+    const input = (read: 'release' | 'base', run: string) => (mode === 'declared' ? { reads: [read] } : { run })
+    const checks: Check[] = [
+      { ...plain, name: 'before' },
+      { ...plain, name: 'prepare', setup: true, ...input('release', 'sh tools/release.sh') },
+      { ...plain, name: 'between' },
+      { ...plain, name: 'build', setup: true, ...input('base', 'echo "$SYSTEM_CHECK_BASE"') },
+      { ...plain, name: 'after' },
+    ]
+    const index = reuseIndex(store(), repository, {
+      checks: { name: 'c', source: { repository, commit: b, path: '.system/checks.yaml' }, checks },
+      extraNames: [],
+      nodeVersion: 'v',
+    })
+    const keys = (base: string) => Promise.all(checks.filter((check) => !check.setup).map((check) => index.keyOf(check, b, base)))
+    git(repository, 'update-ref', 'refs/remotes/origin/main', running)
+    const original = await keys(running)
+    const changed = async (base: string) => (await keys(base)).map((key, i) => key !== original[i])
+    assert.deepEqual(await changed(running), [false, false, false])
+    const base = await changed(a)
+    git(repository, 'update-ref', 'refs/remotes/origin/main', a)
+    assert.deepEqual({ base, release: await changed(running) }, { base: [false, false, true], release: [false, true, true] })
+  })
+}
 
 test('w1: timeoutSeconds has no ceiling, and the named-test bound is a documented default', () => {
   const parsed = parseChecksFile('checks:\n  - name: slow\n    run: x\n    timeoutSeconds: 7200\n')

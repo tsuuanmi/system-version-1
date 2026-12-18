@@ -1,4 +1,5 @@
 /** The required checks (code.required-checks) against real git repositories: pinning, the base run, failure reasons, timeouts, checkEnv and `parallel`. */
+import { storeConfig } from '../../testing/support/repo-config.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -16,7 +17,7 @@ import { inDependencyOrder, runCheck, stopLeftovers } from '../src/check-run.ts'
 import { parseChecksFile } from '@system/work/contract'
 import { root, RUN, store, repo, taskOn, change, CHECKS, verifyChange, ranOf, waitFor } from './support.ts'
 
-test('criteria are pinned from .system/checks.yaml at the base commit, refused when absent or invalid', async () => {
+test("criteria are pinned from the repository's approved config in the store, refused with no row (naming system repo add)", async () => {
   const artifacts = store()
   const verifier = requiredChecks({ artifacts, spawner: processSpawner })
   const pinned = await verifier.criteria({
@@ -35,17 +36,7 @@ test('criteria are pinned from .system/checks.yaml at the base commit, refused w
   await assert.rejects(
     async () =>
       verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v1', input: (await taskOn(artifacts, repo())).task, operatorId: 't' }),
-    /no \.system\/checks\.yaml at commit/,
-  )
-  await assert.rejects(
-    async () =>
-      verifier.criteria({
-        capability: 'code.required-checks',
-        name: 'repo-checks-v1',
-        input: (await taskOn(artifacts, repo('checks: []\n'))).task,
-        operatorId: 't',
-      }),
-    /is invalid/,
+    /system repo add/,
   )
 })
 
@@ -96,7 +87,7 @@ test('checks run on the exact subject commit: a good change passes with one evid
   assert.equal(git(repository, 'worktree', 'list').trim().split('\n').length, 1, 'the check worktree is removed')
 })
 
-test('a change that breaks a check fails; a Worker editing checks.yaml cannot weaken the pinned criteria', async () => {
+test('a change that breaks a check fails; a Worker editing a checks file cannot weaken the pinned criteria', async () => {
   const artifacts = store()
   const repository = repo(CHECKS)
   const { task, tree } = await taskOn(artifacts, repository)
@@ -151,10 +142,15 @@ test("a base that passes on re-run makes the change's failure count", async () =
 })
 
 test('still inconclusive after the re-run is held with all four runs as evidence', async () => {
-  const { result, runs, commits, base } = await verifyChange('checks:\n  - name: ok\n    run: "true"\n  - name: broken\n    run: "false"\n', {
+  const { result, runs, commits, base, repository } = await verifyChange('checks:\n  - name: ok\n    run: "true"\n  - name: broken\n    run: "false"\n', {
     'NOTES.md': 'x\n',
   })
   assert.equal(result.verdict, 'inconclusive', result.reason)
+  assert.match(result.reason, /broken/)
+  assert.match(result.reason, /the base fails it too/)
+  // i-38: all four failing runs agree, so this is base-broken, not load.
+  assert.equal(result.cause, undefined)
+  assert.deepEqual(result.failure, { kind: 'check', check: 'broken', cause: 'base-broken' })
   assert.match(result.reason, /also on a re-run/)
   assert.equal(result.evidence.length, 7)
   assert.notEqual(commits[0], base)
@@ -167,6 +163,7 @@ test('still inconclusive after the re-run is held with all four runs as evidence
     runs.map((run) => run.exitCode),
     [0, 1, 0, 1, 1, 0, 1],
   )
+  assert.equal(git(repository, 'worktree', 'list').trim().split('\n').length, 1, 'both worktrees are removed')
 })
 
 test('the re-run is bounded to one', async () => {
@@ -186,31 +183,7 @@ test("a red: key of DNA's checks.yaml still parses and changes nothing, in a pas
   assert.doesNotMatch(failing.result.reason, /red:/)
 })
 
-test('a check the base fails too is inconclusive, with the evidence of both runs', async () => {
-  const { result, commits, base, repository } = await verifyChange('checks:\n  - name: ok\n    run: "true"\n  - name: broken\n    run: "false"\n', {
-    'NOTES.md': 'x\n',
-  })
-  assert.equal(result.verdict, 'inconclusive')
-  assert.match(result.reason, /broken/)
-  assert.match(result.reason, /the base fails it too/)
-  // i-38: `false` fails the same way in all four runs, so it is base-broken (a `check` failure with that cause), not `load`.
-  assert.equal(result.cause, undefined)
-  assert.deepEqual(result.failure, { kind: 'check', check: 'broken', cause: 'base-broken' })
-  assert.match(result.reason, /also on a re-run/)
-  assert.equal(result.evidence.length, 7)
-  assert.notEqual(commits[0], base)
-  assert.deepEqual(commits, [commits[0], commits[0], base, base, commits[0], base, base])
-  assert.equal(git(repository, 'worktree', 'list').trim().split('\n').length, 1, 'both worktrees are removed')
-})
-
-test('a check that passes on the base keeps the fail verdict, and the base was run', async () => {
-  const { result } = await verifyChange('checks:\n  - name: value-is-good\n    run: grep -qx good value.txt\n', { 'value.txt': 'bad\n' })
-  assert.equal(result.verdict, 'fail')
-  assert.match(result.reason, /value-is-good \(exit 1\)/)
-  assert.equal(result.evidence.length, 3, 'change, base, and the one re-run of the change')
-})
-
-test('i-43: a check that fails once on the change and passes on the base and on a re-run passes with flaky, three runs in the evidence; failing again it fails', async () => {
+test('i-43: a recovered change passes with flaky; on partial recovery only the check still failing is blamed', async () => {
   const { result, runs, commits, base } = await verifyChange(flakyChecks(1), { 'NOTES.md': 'x\n' })
   assert.equal(result.verdict, 'pass', result.reason)
   assert.match(result.reason, /re-run/)
@@ -220,13 +193,16 @@ test('i-43: a check that fails once on the change and passes on the base and on 
     runs.map((run) => run.exitCode),
     [1, 0, 0],
   )
-  const again = await verifyChange('checks:\n  - name: value-is-good\n    run: grep -qx good value.txt\n', { 'value.txt': 'bad\n' })
+  const again = await verifyChange(`${flakyChecks(1)}  - name: value-is-good\n    run: grep -qx good value.txt\n`, { 'value.txt': 'bad\n' })
   assert.equal(again.result.verdict, 'fail')
+  assert.match(again.result.reason, /value-is-good \(exit 1\)/)
+  assert.deepEqual(again.result.failure, { kind: 'check', check: 'value-is-good' }, again.result.reason)
+  assert.doesNotMatch(again.result.reason, /transient: the change broke it/)
   assert.equal(again.result.flaky, undefined)
   assert.deepEqual(
     again.runs.map((run) => run.exitCode),
-    [1, 0, 1],
-    'change, base, change: no third run of the change',
+    [1, 1, 0, 0, 0, 1],
+    'change, base, change: only the second check still fails on the re-run',
   )
 })
 
@@ -248,6 +224,11 @@ test("a failed check's reason is the tail of its output, unfiltered, bounded and
   assert.equal(failureLine('unit', 1, null, 'plain stderr').reason, 'unit: plain stderr')
   const long = failureLine('docs', 1, null, `${'x'.repeat(1000)}\n`).reason
   assert.ok(long.length <= 'docs: '.length + 300 + 1, String(long.length))
+  // The tail must not start with the second half of a character at the truncation boundary.
+  for (const n of [298, 299]) {
+    const suffix = 'x'.repeat(n)
+    assert.equal(failureLine('docs', 1, null, `prefix𝛼${suffix}`).reason, `docs: ${n === 298 ? '𝛼' : ''}${suffix}`)
+  }
   assert.equal(failureLine('docs', 1, null, '').reason, 'docs (exit 1)')
   assert.equal(failureLine('docs', 1, null, 'token=abc123\n', ['abc123']).reason, 'docs: token=[redacted]')
 })
@@ -271,6 +252,7 @@ test('i-42: a missing, empty or malformed report keeps the output tail and no te
     missing: 'echo tail-text; exit 1',
     empty: ': > "$SYSTEM_CHECK_REPORT"; echo tail-text; exit 1',
     malformed: 'echo "<testsuites><oops" > "$SYSTEM_CHECK_REPORT"; echo tail-text; exit 1',
+    emptyFile: `echo '${JUNIT('', 'adds up', 'boom')}' > "$SYSTEM_CHECK_REPORT"; echo tail-text; exit 1`,
   }
   for (const [name, run] of Object.entries(cases)) {
     const { result } = await verifyChange(`checks:\n  - name: unit\n    run: ${JSON.stringify(`[ -e NOTES.md ] || exit 0; ${run}`)}\n`, { 'NOTES.md': 'x\n' })
@@ -781,8 +763,9 @@ test('basetip-1: a merge that fails a check runs "the base fails it too" on the 
   const verifier = requiredChecks({ artifacts, spawner: processSpawner })
   const yaml = 'checks:\n  - name: check\n    run: grep -qx good base.txt && grep -qx good mine.txt\n'
   let attempt = 0
-  const runMerge = async (pinnedFiles: Record<string, string>, tipFiles: Record<string, string>, changeFiles: Record<string, string>) => {
-    const origin = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { '.system/checks.yaml': yaml, ...pinnedFiles } })
+  const runMerge = async (pinnedFiles: Record<string, string>, tipFiles: Record<string, string>, changeFiles: Record<string, string>, checks = yaml) => {
+    const origin = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { ...pinnedFiles } })
+    storeConfig(origin.dir, checks)
     const { task, tree } = await taskOn(artifacts, origin.dir)
     const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v2', input: task, operatorId: 't' })
     const subject = await change(artifacts, origin.dir, tree.commit, changeFiles)
@@ -816,6 +799,16 @@ test('basetip-1: a merge that fails a check runs "the base fails it too" on the 
   )
   assert.ok(!fixedOnTip.runs.some((r) => r.commit === fixedOnTip.pinned), 'base check did not run on pinned commit')
 
+  // The tip passes only on the re-run. The failed merge must reopen on that tip as well.
+  const recovered = await runMerge({ 'base.txt': 'start\n' }, { 'base.txt': 'updated\n' }, { 'mine.txt': 'x\n' }, flakyChecks(3))
+  assert.equal(recovered.result.verdict, 'fail', recovered.result.reason)
+  assert.deepEqual(
+    recovered.runs.map((r) => r.exitCode),
+    [1, 1, 1, 0],
+  )
+  assert.ok(recovered.result.base, 'the failing merge names the tip even after the base re-run')
+  assert.equal(artifacts.requireContent<GitTreeContent>(recovered.result.base, GIT_TREE_KIND.kind).commit, recovered.tip)
+
   // Tip fails too: verdict stays inconclusive, and reason names the tip commit.
   const brokenOnTip = await runMerge({ 'base.txt': 'good\n', 'mine.txt': 'good\n' }, { 'base.txt': 'bad\n' }, { 'notes.txt': 'x\n' })
   assert.equal(brokenOnTip.result.verdict, 'inconclusive', brokenOnTip.result.reason)
@@ -831,7 +824,8 @@ test('reopentip-1: a failing merge verdict names the tip as its base; a failing 
   const artifacts = store()
   const verifier = requiredChecks({ artifacts, spawner: processSpawner })
   const yaml = 'checks:\n  - name: check\n    run: grep -qx good mine.txt\n'
-  const origin = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { '.system/checks.yaml': yaml, 'mine.txt': 'good\n' } })
+  const origin = makeRepo({ tmp: root, branch: 'dev', remote: true, files: { 'mine.txt': 'good\n' } })
+  storeConfig(origin.dir, yaml)
   const { task, tree } = await taskOn(artifacts, origin.dir)
   const criteria = await verifier.criteria({ capability: 'code.required-checks', name: 'repo-checks-v2', input: task, operatorId: 't' })
   const subject = await change(artifacts, origin.dir, tree.commit, { 'mine.txt': 'bad\n' })

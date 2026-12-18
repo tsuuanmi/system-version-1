@@ -11,7 +11,9 @@ const cli = { ref: 'claude-code/c2', runtime: 'claude-code', capabilities: ['dev
 const web = { ref: 'web/chatgpt/1', runtime: 'web', site: 'chatgpt', capabilities: ['research.lane-a'] }
 
 /** The rows the refusal prints: the YAML after its first blank line. */
-const printed = (message: string): { id: string; disabled?: boolean; config?: { accounts?: { ref: string }[]; attemptTimeoutMinutes?: number } }[] =>
+const printed = (
+  message: string,
+): { id: string; name?: string; disabled?: boolean; config?: { accounts?: { ref: string }[]; attemptTimeoutMinutes?: number } }[] =>
   parse(message.slice(message.indexOf('\n\n') + 2).split('\n\n')[0]!) as never
 
 test('a profile with the new rows and no web Account under the CLI row is not refused', () => {
@@ -28,15 +30,18 @@ test('a profile with the new rows and no web Account under the CLI row is not re
 
 test('the old row ids are refused naming both rows, with the new rows to write', () => {
   const message = profileMigration([
-    { id: 'agents', config: { attemptTimeoutMinutes: 30, accounts: [cli, web] } },
-    { id: 'web-worker', disabled: false, config: { registerWaitSeconds: 10 } },
+    { id: 'agents', name: '@system/agents', config: { attemptTimeoutMinutes: 30, accounts: [cli, web] } },
+    { id: 'web-worker', name: '@system/web-worker', disabled: false, config: { registerWaitSeconds: 10 } },
   ])!
   assert.match(message, /\bagents\b/)
   assert.match(message, /\bweb-worker\b/)
   const rows = printed(message)
   assert.deepEqual(
-    rows.map((row) => row.id),
-    ['runtime-cli', 'runtime-web'],
+    rows.map(({ id, name }) => [id, name]),
+    [
+      ['runtime-cli', '@system/runtime-cli'],
+      ['runtime-web', '@system/runtime-web'],
+    ],
   )
   assert.deepEqual(
     rows[0]!.config!.accounts!.map((a) => a.ref),
@@ -51,13 +56,24 @@ test('the old row ids are refused naming both rows, with the new rows to write',
   assert.doesNotMatch(message, /registerWaitSeconds: 10/, 'the 30 s and 60 s waits are gone')
 })
 
-test('a web Account under the old agents row alone turns the web row on', () => {
+test('a web-only patch turns the web row on without clearing inherited CLI Accounts', () => {
   const rows = printed(profileMigration([{ id: 'agents', config: { accounts: [web] } }])!)
   assert.deepEqual(
     rows.map((row) => row.id),
     ['runtime-cli', 'runtime-web'],
   )
+  assert.equal(rows[0]!.config!.accounts, undefined)
   assert.equal(rows[1]!.disabled, false)
+  assert.deepEqual(rows[1]!.config!.accounts, [web])
+})
+
+test('an explicit patch still removes inherited CLI Accounts', () => {
+  const [removed] = printed(profileMigration([{ id: 'agents', config: { accounts: null } }])!)
+  assert.deepEqual(removed!.config, { accounts: null })
+  for (const config of [{ accounts: [] }, { $patch: 'replace', accounts: [web] }]) {
+    const [row] = printed(profileMigration([{ id: 'agents', config }])!)
+    assert.deepEqual(row!.config, { ...config, accounts: [] })
+  }
 })
 
 test('a web Account under the new CLI row is refused, and its row moves', () => {

@@ -18,8 +18,6 @@ import { exitWithin, serveHost } from './serve.ts'
 import { completePendingInstallCheck, upgradeHoldFollower } from '@system/install'
 
 export * from './contract.ts'
-/** N-1 (remove in the release after the one that renamed host-server to host): the previous release imports `VERSION`, `connectHello` and `tableOf` from `packages/host/lib/index.js` by path. */
-export { VERSION, connectHello, tableOf } from '@system/host-protocol'
 
 export const name = 'system-host'
 
@@ -106,11 +104,19 @@ export async function workersView(mounted: Pick<Mounted, 'get'>): Promise<Worker
   return { registered: capabilities?.workerRefs() ?? [], accounts: ((await capabilities?.accounts()) as WorkersView['accounts']) ?? [] }
 }
 
-/** Whether `commit` is in the code this Host runs (its commit read once): false when it is not (git exits 1), undefined when git cannot say. */
-let running: Promise<string> | undefined
+// Keep the original checkout even if the install's current link switches during a failed Git lookup.
+let runningRoot: string | undefined
+let running: Promise<string | undefined> | undefined
+/** Whether `commit` is in the code this Host runs: false when it is not (git exits 1), undefined when git cannot say. */
 export async function releaseHolds(repository: string, commit: string): Promise<boolean | undefined> {
   try {
-    const head = await (running ??= resolve(realpathSync(codeRoot()), 'HEAD').then((oid) => oid ?? Promise.reject(new Error('HEAD names no commit'))))
+    runningRoot ??= realpathSync(codeRoot())
+    const lookup = (running ??= resolve(runningRoot, 'HEAD').catch(() => undefined))
+    const head = await lookup
+    if (!head) {
+      if (running === lookup) running = undefined
+      return undefined
+    }
     return await isAncestor(repository, commit, head)
   } catch {
     return undefined // the contract: a hold is judged only on what git says, and a failure says nothing
@@ -146,7 +152,6 @@ async function runHost(ctx: Context, mounted: Mounted): Promise<number> {
     for (const listener of launcher) process.off(signal, listener)
   }
   const host = await work.startHost(home, { releaseHolds, logger })
-  const credentials = credentialCommands(mounted)
   const pollOverride = Number(process.env.SYSTEM_UPGRADE_POLL_MS)
   const upgradePoll = Number.isFinite(pollOverride) && pollOverride > 0 ? pollOverride : undefined
   serving = await serveHost({
@@ -168,7 +173,7 @@ async function runHost(ctx: Context, mounted: Mounted): Promise<number> {
       artifact: (id) => artifacts.get(id),
       readBytes: (id) => artifacts.readBytes(id),
       milestoneTask: (repository, branch, who) => work.milestoneTask(repository, branch, who),
-      newTask: (instructions, repository, ref, context, who, item, against) => work.newTask(instructions, repository, ref, who, context, item, against),
+      newTask: (instructions, repository, ref, context, who, ...itemOptions) => work.newTask(instructions, repository, ref, who, context, ...itemOptions),
       writeItem: (repository, file, mode, options) => work.writeItem(repository, file, mode, options),
       migrateItems: (repository, who, lane) => work.migrateItems(repository, who, lane),
       repoImport: (repository, who, lane) => work.repoImport(repository, who, lane),
@@ -182,7 +187,9 @@ async function runHost(ctx: Context, mounted: Mounted): Promise<number> {
       operatorRecords: work.operatorRecords,
       approvalPolicy: () => work.approvalPolicy(),
       workflowFile: (name, input) => workflowFile(artifacts, name, input),
-      credentials,
+      get credentials() {
+        return credentialCommands(mounted)
+      },
       workers: () => workersView(mounted),
       releaseHolds,
     },

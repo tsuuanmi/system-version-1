@@ -12,8 +12,9 @@
  *
  * `io` is `{ read(path): string | undefined, write(path, text), remove(path) }`, the same functions update.mjs is given.
  */
-import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { closeSync, fchmodSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 
 export const HOLD = 'upgrade-hold.json'
 export const PENDING = 'pending-install-check.json'
@@ -31,7 +32,24 @@ export const fileIo = {
   },
   write: (path, text) => {
     mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, text)
+    if (basename(path) !== PENDING) return writeFileSync(path, text)
+
+    // Publish each step by same-directory rename so a Host never reads a truncated Install record.
+    const previous = statSync(path, { throwIfNoEntry: false })
+    const temp = `${path}.${randomUUID()}.tmp`
+    const fd = openSync(temp, 'wx', 0o600)
+    try {
+      try {
+        writeFileSync(fd, text)
+        if (previous?.isFile()) fchmodSync(fd, previous.mode & 0o777)
+      } finally {
+        closeSync(fd)
+      }
+      renameSync(temp, path)
+    } catch (error) {
+      rmSync(temp, { force: true })
+      throw error
+    }
   },
   remove: (path) => {
     rmSync(path, { force: true })
@@ -88,9 +106,13 @@ export const updateAlive = (record, alive = isAlive) => typeof record.updatePid 
 
 /** The hold: `{}` (none), `{ hold }` or `{ invalid }`. */
 export function readHold(io, install) {
-  const loaded = load(io.read, join(install, HOLD), HOLD, (hold) =>
-    isObject(hold) && typeof hold.commit === 'string' && typeof hold.pid === 'number' ? undefined : 'has no `commit` and `pid`',
-  )
+  const loaded = load(io.read, join(install, HOLD), HOLD, (hold) => {
+    if (!isObject(hold) || typeof hold.commit !== 'string') return 'has no `commit`'
+    // Zero and negative values can probe a process group instead of the updater.
+    if (!Number.isInteger(hold.pid) || hold.pid <= 0) return 'has no valid `pid`'
+    // The Host uses this timestamp to remember that it must lift the hold when the update ends.
+    if (typeof hold.since !== 'string' || !Number.isFinite(Date.parse(hold.since))) return 'has no valid `since` timestamp'
+  })
   return loaded.record ? { hold: loaded.record } : loaded
 }
 export function writeHold(io, install, hold) {
@@ -140,7 +162,10 @@ export function acquireUpdateLock(install, { pid = process.pid, commit, alive = 
   const holderOf = (text) => {
     try {
       const parsed = JSON.parse(text)
-      return isObject(parsed) && typeof parsed.pid === 'number' ? parsed : undefined
+      // process.kill needs a signed 32-bit pid; a rejected probe is not evidence of a dead updater.
+      if (!isObject(parsed) || !Number.isInteger(parsed.pid) || parsed.pid <= 0 || parsed.pid >= 2 ** 31) return undefined
+      if (parsed.commit !== undefined && typeof parsed.commit !== 'string') return undefined
+      return parsed
     } catch {
       return undefined
     }

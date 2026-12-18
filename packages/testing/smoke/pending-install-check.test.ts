@@ -11,6 +11,13 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { copyRelease, entryOf, repo, systemCli } from '../support/cli.ts'
 import { git } from '../support/repo.ts'
+import { storeHostConfig } from '../support/host-config.ts'
+
+/** A checkout whose `origin` is the install's repo, as `<install>/source` is: the row of the install's repository is keyed by that URL (ADR-0052). */
+const asInstall = (base: string): string => {
+  git(base, 'clone', '-q', '--no-checkout', join(base, 'repo'), join(base, 'as-install'))
+  return join(base, 'as-install')
+}
 
 const until = async (what: string, ok: () => boolean, ms = 90_000) => {
   const end = Date.now() + ms
@@ -48,16 +55,14 @@ async function scenario(
     const source = join(base, 'src')
     mkdirSync(source)
     git(source, 'init', '-q')
-    const commit = (n: number, after: string) => {
-      mkdirSync(join(source, '.system'), { recursive: true })
-      writeFileSync(join(source, '.system', 'checks.yaml'), `checks:\n  - name: x\n    run: "true"\nafterInstall:\n  - name: answers\n    run: "${after}"\n`)
+    const commit = (n: number) => {
       writeFileSync(join(source, 'n'), String(n))
       git(source, 'add', '-A')
       git(source, 'commit', '-qm', `c${n}`)
       return git(source, 'rev-parse', 'HEAD')
     }
-    const c1 = commit(1, 'true')
-    const c2 = commit(2, afterInstall)
+    const c1 = commit(1)
+    const c2 = commit(2)
     mkdirSync(join(base, 'releases'), { recursive: true })
     for (const sha of [c1, c2]) {
       copyRelease(join(base, 'releases', sha))
@@ -67,12 +72,13 @@ async function scenario(
     const original = readFileSync(file, 'utf8')
     rmSync(file)
     writeFileSync(file, `${original}\n// c2\n`)
-    // The install's repo (what `git show <commit>:.system/checks.yaml` and the install-check worktree read).
+    // The install's repo (what the install-check worktree reads); its config is in the Host's store (ADR-0052), stored once the Host runs.
     git(base, 'clone', '-q', '--no-checkout', source, join(base, 'repo'))
     symlinkSync(`releases/${c1}`, join(base, 'current.tmp'))
     renameSync(join(base, 'current.tmp'), current)
     assert.equal(cli.run(['init']).status, 0)
     const oldHost = await cli.start()
+    storeHostConfig(cli, asInstall(base), `checks:\n  - name: x\n    run: "true"\nafterInstall:\n  - name: answers\n    run: "${afterInstall}"\n`)
     const driver = spawn(
       process.execPath,
       [

@@ -19,6 +19,7 @@ import { entryOf, fakeAgent, repo, systemCli } from '../support/cli.ts'
 import { git as gitRun } from '../support/repo.ts'
 import { createPublishEnv } from '../support/publish.ts'
 import { appendFileSync, rmSync as removeFile } from 'node:fs'
+import { storeHostConfig } from '../support/host-config.ts'
 
 const cli = systemCli('authority', {})
 const table = tableOf(operations({} as Services))
@@ -387,11 +388,7 @@ ${extra}`,
   const dir = mkdtempSync(join(v.home, 'repo-'))
   gitRun(dir, 'init', '--quiet')
   writeFileSync(join(dir, 'README.md'), 'base\n')
-  mkdirSync(join(dir, '.system'))
-  writeFileSync(
-    join(dir, '.system', 'checks.yaml'),
-    'checks:\n  - name: environment\n    run: test ! -f NOTE.md || test -f "$(git rev-parse --git-common-dir)/environment-fixed"\n',
-  )
+  storeHostConfig(v, dir, 'checks:\n  - name: environment\n    run: test ! -f NOTE.md || test -f "$(git rev-parse --git-common-dir)/environment-fixed"\n')
   gitRun(dir, 'add', '.')
   gitRun(dir, 'commit', '--quiet', '-m', 'base')
   const SE = join(v.home, 'software-engineering-checks.yaml')

@@ -54,6 +54,32 @@ test('parse: a structured done result is ok with its reason and the token counts
   assert.equal(parsed.usage?.outputTokens, 18)
   assert.equal(parsed.usage?.cacheReadTokens, 200)
   assert.match(parsed.usage!.source, /antigravity/)
+  // Leading JSON whitespace must not hide a terminal result or its usage.
+  assert.deepEqual(adapter.parse(fixture('stream-done.jsonl').replaceAll('\n', '\n \t')), parsed)
+})
+
+test('parse: invalid token counts leave usage unknown without changing the terminal result', () => {
+  const parse = (counts: Record<string, unknown>) =>
+    adapter.parse(
+      JSON.stringify({
+        event: 'result',
+        result: { status: 'SUCCESS', response: JSON.stringify({ status: 'done', reason: 'ok' }), usage: { input_tokens: 10, output_tokens: 2, ...counts } },
+      }),
+    )
+  for (const counts of [
+    { input_tokens: -1 },
+    { output_tokens: Number.MAX_SAFE_INTEGER + 1 },
+    { cache_read_tokens: 1.5 },
+    { cache_read_tokens: Number.MAX_SAFE_INTEGER },
+  ]) {
+    const parsed = parse(counts)
+    assert.equal(parsed.ok, true)
+    assert.equal(parsed.usage, undefined, JSON.stringify(counts))
+    assert.ok(parsed.usageGap)
+  }
+  const unsplit = parse({}).usage
+  assert.equal(unsplit?.inputTokens, 10)
+  assert.equal(unsplit?.cacheReadTokens, undefined)
 })
 
 test('parse: a structured blocked result fails with the Worker own reason and keeps finalResult', () => {
@@ -111,6 +137,8 @@ test('parse: a run that ended with denied actions and no response fails naming t
   assert.equal(parsed.ok, false)
   assert.match(parsed.message, /read_file/)
   assert.match(parsed.message, /headless/)
+  assert.deepEqual([parsed.usage?.inputTokens, parsed.usage?.outputTokens, parsed.usage?.cacheReadTokens], [14012, 822, 0])
+  assert.equal(parsed.usageGap, undefined)
 })
 
 test('parse: denied actions with a structured done response are only noted, the run stays ok', () => {
@@ -128,6 +156,10 @@ test('parse: an ERROR result fails with its text and fields: a quota status or e
   const result = (error: string, status = 'ERROR') => JSON.stringify({ event: 'result', result: { status, error } })
   assert.deepEqual([adapter.parse(result('boom')).ok, adapter.parse(result('boom')).message, adapter.parse(result('boom')).failure], [false, 'boom', undefined])
   // The result's own status code is a field; no vendor text is read for it.
+  const failed = adapter.parse(
+    JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'boom', usage: { input_tokens: 20, cache_read_tokens: 5, output_tokens: 7 } } }),
+  )
+  assert.deepEqual([failed.ok, failed.message, failed.usage?.inputTokens, failed.usage?.outputTokens, failed.usageGap], [false, 'boom', 25, 7, undefined])
   assert.deepEqual(adapter.parse(result('anything', 'RESOURCE_EXHAUSTED')).failure, { kind: 'quota', cause: 'RESOURCE_EXHAUSTED' })
   assert.deepEqual(adapter.parse(result('anything', 'UNAUTHENTICATED')).failure, { kind: 'signed-out', cause: 'UNAUTHENTICATED' })
   // Only where the status says nothing is the message read, at the vendor-text boundary.
