@@ -1,7 +1,52 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { test } from 'node:test'
-import { exited, lazyVersion, parentOf, processAlive, readIdentity, startOf } from '../src/index.ts'
+import { setImmediate } from 'node:timers/promises'
+import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
+import { exited, lazyVersion, parentOf, processAlive, readIdentity, startOf, subprocessSpawner } from '../src/index.ts'
+
+test('a late abort preserves the command exit and only an unconfirmed drain requires explicit termination', async () => {
+  for (const [drained, outcome] of [
+    [true, { exitCode: 0, signal: null }],
+    [false, { exitCode: 7, signal: null }],
+    ['reject', { exitCode: null, signal: 'SIGTERM' }],
+  ] as const) {
+    const caller = new AbortController()
+    const waiting = Promise.withResolvers<AbortSignal | undefined>()
+    const drain = Promise.withResolvers<boolean>()
+    let terminations = 0
+    const subprocess = {
+      spawn(spec) {
+        assert.equal(spec.signal, caller.signal)
+        return {
+          stdin: undefined,
+          stdout: undefined,
+          stderr: undefined,
+          control: undefined,
+          collected: {},
+          done: Promise.resolve(outcome),
+          waitForExit(bound) {
+            waiting.resolve(bound)
+            return drain.promise
+          },
+          terminate() {
+            terminations++
+          },
+        }
+      },
+    } as SubprocessRuntime
+    const command = subprocessSpawner(subprocess).spawn({ argv: ['fake'], cwd: process.cwd(), env: {}, signal: caller.signal, graceMs: 123 })
+    const bound = await waiting.promise
+    caller.abort()
+    assert.equal(bound?.aborted, false)
+    assert.equal(await Promise.race([command.done, setImmediate('pending')]), 'pending')
+    assert.equal(terminations, 0)
+    if (drained === 'reject') drain.reject(new Error('range no longer observable'))
+    else drain.resolve(drained)
+    assert.deepEqual(await command.done, outcome)
+    assert.equal(terminations, drained === true ? 0 : 1)
+  }
+})
 
 test('a failed or truncated version probe cannot become the cached executor version', async () => {
   const probes = [

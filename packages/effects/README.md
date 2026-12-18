@@ -73,8 +73,10 @@ only when the remote shows the effect `absent`. `unknown` holds the Work for the
   captured); any other commit there is refused, never overwritten.
 - **Reconcile:** `applied` when the branch holds the commit and its pull request is open (and ready, if asked) or, with
   `merge: true`, when the base holds the change; `absent` otherwise; `unknown` when the remote or the API cannot be
-  read. If no pull request matches the target and an open one for the branch has no readable base, the result is
-  `unknown`, not proof that the publish is absent. Reconciliation only reads the remote, except for branch deletion after a merge.
+  read. If no pull request matches the target, an unreadable base or a `Link` with `rel="next"` makes the result
+  `unknown`, not proof that the publish is absent. Only the first page is read. A match there can confirm a publish,
+  but apply stops before writing if another page could contain a conflicting base. Reconciliation only reads the
+  remote, except for branch deletion after a merge.
 - **Parameters:** `ready: true|false`, `merge: true|false` and `base: m/<name>` (a Batch branch the Work publishes
   against instead of the configured `base`; the controller sets it from the Task's `branch`, ckt-7; it needs the same
   `mergeInto` entry as the configured base to merge, and the branch must exist on the remote). `ready: true` marks the

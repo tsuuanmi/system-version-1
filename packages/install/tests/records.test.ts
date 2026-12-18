@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -7,6 +7,7 @@ import {
   HOLD,
   LOCK,
   acquireUpdateLock,
+  fileIo,
   PENDING,
   installCheckPending,
   readHold,
@@ -35,6 +36,35 @@ test('the records keep the names and the on-disk shape of the last release', () 
   assert.equal(files['/i/upgrade-hold.json'], '{"commit":"c","pid":1,"since":"s"}')
   writeInstallRecord(io, '/i', { commit: 'c', previous: 'p' })
   assert.equal(files['/i/pending-install-check.json'], JSON.stringify({ commit: 'c', previous: 'p' }, null, 2))
+})
+
+test('an open Install record stays complete when the updater publishes its next step', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'install-record-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, PENDING)
+  const before = { commit: 'c', built: true }
+  const next = { ...before, previous: 'p', installCheck: 'pending' }
+  writeFileSync(path, JSON.stringify(before), { mode: 0o600 })
+  const reader = openSync(path, 'r')
+  try {
+    writeInstallRecord(fileIo, dir, next)
+    assert.deepEqual(JSON.parse(readFileSync(reader, 'utf8')), before)
+    assert.deepEqual(readInstallRecord(fileIo, dir), { record: next })
+    assert.equal(statSync(path).mode & 0o777, 0o600)
+    assert.deepEqual(readdirSync(dir), [PENDING])
+  } finally {
+    closeSync(reader)
+  }
+})
+
+test('a failed Install record publication leaves no temporary file and preserves the destination', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'install-record-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, PENDING)
+  mkdirSync(path)
+  assert.throws(() => writeInstallRecord(fileIo, dir, { commit: 'c' }))
+  assert.ok(statSync(path).isDirectory())
+  assert.deepEqual(readdirSync(dir), [PENDING])
 })
 
 test('a record is absent, valid or invalid; an unreadable one is reported, never taken for absent', () => {

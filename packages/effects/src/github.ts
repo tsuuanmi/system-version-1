@@ -283,7 +283,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
     return listed.trim().split(/\s+/)[0] ?? ''
   }
 
-  async function api<T>(t: Awaited<ReturnType<typeof target>>, method: string, path: string, body?: unknown): Promise<T> {
+  async function request(t: Awaited<ReturnType<typeof target>>, method: string, path: string, body?: unknown): Promise<Response> {
     const response = await fetch(`${config.apiUrl}${path}`, {
       method,
       headers: {
@@ -299,6 +299,11 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       const text = (await response.text()).slice(0, 300)
       throw new GitHubError(`GitHub ${method} ${path}: HTTP ${response.status} ${text}`, response.status, text)
     }
+    return response
+  }
+
+  async function api<T>(t: Awaited<ReturnType<typeof target>>, method: string, path: string, body?: unknown): Promise<T> {
+    const response = await request(t, method, path, body)
     const answer = (await response.json()) as T
     // GitHub answers a refused GraphQL call HTTP 200 with `errors`: the call failed.
     if (path === '/graphql') {
@@ -311,15 +316,21 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
     return answer
   }
 
-  /** The branch's open pull requests. */
-  const pullsOf = async (t: Awaited<ReturnType<typeof target>>): Promise<Pull[]> =>
-    t.forge === 'none' ? [] : api<Pull[]>(t, 'GET', `/repos/${t.slug}/pulls?head=${encodeURIComponent(`${t.slug.split('/')[0]}:${t.branch}`)}&state=open`)
+  /** Read one page only. A match is evidence, but an unseen page could contain the target or a conflicting base. */
+  async function pullsOf(t: Awaited<ReturnType<typeof target>>): Promise<{ pulls: Pull[]; incomplete?: Error }> {
+    if (t.forge === 'none') return { pulls: [] }
+    const response = await request(t, 'GET', `/repos/${t.slug}/pulls?head=${encodeURIComponent(`${t.slug.split('/')[0]}:${t.branch}`)}&state=open`)
+    const pulls = (await response.json()) as Pull[]
+    const more = /;\s*rel\s*=\s*(?:"next"|next)\s*(?=[,;]|$)/i.test(response.headers.get('link') ?? '')
+    return { pulls, incomplete: more ? new Error('GitHub pull request list is incomplete') : undefined }
+  }
 
   /** The open pull request for the branch that targets the configured base. */
   async function openPull(t: Awaited<ReturnType<typeof target>>): Promise<Pull | undefined> {
-    const pulls = await pullsOf(t)
+    const { pulls, incomplete } = await pullsOf(t)
     const match = pulls.find((p) => p.base?.ref === t.base)
     if (match) return match
+    if (incomplete) throw incomplete
     // Only a known different base rules out an open pull. An absent outcome can trigger another apply.
     const unreadable = pulls.find((p) => typeof p.base?.ref !== 'string' || !p.base.ref.trim())
     if (unreadable) throw new Error(`GitHub did not return the base of pull request #${unreadable.number}`)
@@ -667,7 +678,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
         }
       }
       // ADR-0008 decision 2: a pull request for the branch aimed elsewhere is never merged or retargeted.
-      const open = await pullsOf(t)
+      const { pulls: open, incomplete } = await pullsOf(t)
       const pull = open.find((p) => p.base?.ref === t.base)
       const elsewhere = open.find((p) => p.base?.ref !== t.base)
       if (elsewhere) {
@@ -677,6 +688,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
           detail: detail(t, elsewhere),
         }
       }
+      if (incomplete) throw incomplete
       if (merge) return inQueue(`${t.url}#${t.base}`, () => mergeIn(t, intent, pull))
       return published(t, await publishBranch(t, intent, t.tree.commit, pull, intent.params.ready === true))
     },

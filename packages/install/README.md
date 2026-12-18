@@ -53,7 +53,8 @@ configuration.
   refuses while that process lives): names, shape (an unreadable record is reported, not taken for absent), read, write,
   remove and whether
   the writer lives (`isAlive`; the hold's `pid`, the Install record's `updatePid`). `update.mjs` and the two Host readers
-  below use it. The Install record keeps its old name and the shape of the previous release (N-1), so a Host of either
+  below use it. The updater publishes each Install record by same-directory rename. An open reader keeps the previous
+  contents. The record keeps its old name and the shape of the previous release (N-1), so a Host of either
   release reads what the other writes; a new key in it follows the two-release rule of
   [AGENTS.md](../../AGENTS.md#product-invariants) (No petty failures).
 

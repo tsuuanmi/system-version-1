@@ -38,6 +38,7 @@ let delayMs = 0
 let graphqlReply: unknown
 let omitDraft = false
 let omitBase = false
+let pullLink: string | undefined
 
 before(async () => {
   server = createServer((req, res) => {
@@ -70,6 +71,7 @@ before(async () => {
           merge_commit_sha: p.mergeCommit ?? null,
         })
         if (req.method === 'GET' && url.pathname === '/repos/tester/scratch/pulls') {
+          if (pullLink) res.setHeader('Link', pullLink)
           const head = url.searchParams.get('head')!.split(':')[1]
           const state = url.searchParams.get('state') ?? 'open'
           return send(200, pulls.filter((p) => p.head === head && (state === 'all' || !p.merged)).map(view))
@@ -348,6 +350,32 @@ test('reconcile: an open pull request with an unreadable base is not proof the p
   }
   assert.equal((await publisher.reconcile(i)).state, 'applied')
   assert.ok(calls.every((call) => call.startsWith('GET ')))
+})
+
+test('a partial pull list can prove a match, not absence or permission to publish', async () => {
+  fresh()
+  const artifacts = store()
+  const { work, run } = setup()
+  run('push', '--quiet', 'origin', 'HEAD:refs/heads/system/1111-aaaa')
+  const publisher = githubPublisher(artifacts, { token: async () => undefined }, config())
+  const i = intent(await subjectOf(artifacts, work))
+  pullLink = `<${api}/pulls?page=3>; rel="last", <${api}/pulls?page=2>; rel="next"`
+  try {
+    pulls.push(foreignPull())
+    assert.equal((await publisher.reconcile(i)).state, 'unknown')
+    pulls = []
+    await assert.rejects(() => publisher.apply(i), /incomplete/)
+    pulls.push(foreignPull({ base: 'main', draft: true }))
+    assert.equal((await publisher.reconcile(i)).state, 'applied')
+    await assert.rejects(() => publisher.apply({ ...i, params: { ready: true } }), /incomplete/)
+    pullLink = `<${api}/pulls>; rel="alternate"`
+    pulls = []
+    assert.equal((await publisher.reconcile(i)).state, 'absent')
+    assert.equal(calls.length, 5)
+    assert.ok(calls.every((call) => call.startsWith('GET ')))
+  } finally {
+    pullLink = undefined
+  }
 })
 
 test('an unreachable remote reconciles as unknown, and apply throws', async () => {
