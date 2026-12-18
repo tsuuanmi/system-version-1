@@ -217,10 +217,12 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     steps:
+      - name: Reject a cancelled run
+        if: cancelled()
+        run: exit 1
       - name: Every part must have succeeded
         env:
           DRAFT_DEV: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.draft == true }}
-          RUN_CANCELLED: ${{ cancelled() }}
           RESULTS: ${{ needs.static.result }} ${{ needs.unit.result }} ${{ needs.tools.result }} ${{ needs.smoke.result }} ${{ needs.smoke-full.result }} ${{ needs.web.result }}
         shell: bash
         run: |
@@ -228,7 +230,6 @@ jobs:
             echo "Integration checks are deferred. Mark the final candidate ready for review to run them."
             exit 1
           fi
-          [[ "$RUN_CANCELLED" != true ]] || { echo "Run cancelled."; exit 1; }
           echo "part results: $RESULTS"
           read -r -a results <<< "$RESULTS"
           [[ "${#results[@]}" == 6 ]] || { echo "A required result is missing."; exit 1; }
