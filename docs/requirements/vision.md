@@ -1,7 +1,7 @@
 ---
 type: requirement
 status: draft
-reviewed: 2026-12-15
+reviewed: 2026-12-18
 related: [requirements/purpose, architecture/plugin-composition-principles, RES-0033, ADR-0002, ADR-0003, ADR-0012, ADR-0017, ADR-0020, ADR-0025]
 ---
 
@@ -64,6 +64,36 @@ Intent, approved plan revision, Item, Work, Attempt, Artifact, check and
 effect. An apparently green progress number is never a substitute for
 verifiable evidence or the remaining unknowns.
 
+## The moat to earn: reliable delegation over days
+
+The operator should be able to give System an idea, agree on the outcome and
+boundaries where needed, and step away. When they return, they should be
+reviewing the product and its evidence, not reconstructing the project from
+chat transcripts. A round of clarification is useful only if its answer
+materially changes the objective, authority, cost or acceptance.
+
+The moat is not more agents, more quota or unattended time. It is the
+ability to keep an Intent moving through interruptions, then show exactly
+what was delivered, what proves it, what is still uncertain and what
+decision, if any, belongs to the operator. The Work history should make
+each subsequent decision better: avoid repeating disproved ideas, inspect
+where the evidence is weak, and spend the next Attempt where it can change
+the outcome. This is a product hypothesis, not a demonstrated advantage.
+
+A long-running project should have a reliable return path:
+
+- **Before leaving:** agree on the objective, acceptance examples,
+  permitted effects and recovery budget. System proposes the plan;
+  the operator decides only what cannot be safely delegated.
+- **While away:** Work can proceed independently, test and repair within
+  scope, or stop when a limit is reached. After a disconnect or restart,
+  re-open the same Work from its recorded state; do not treat an unknown
+  external effect as a reason to repeat it or invent missing evidence.
+- **On return:** show the deliverable first, then exact Artifact/Verdict
+  pairs, unmet criteria, why anything is waiting, and the one decision
+  needed next. A completed plan or green check list is not proof that the
+  Intent was satisfied.
+
 ## Future lifecycle: from Intent to evidence
 
 1. **Capture and version.** Store an Intent with a stable logical ID,
@@ -101,6 +131,73 @@ verifiable evidence or the remaining unknowns.
 
 A Work may finish without an Item or milestone being accepted, and every
 Work in a plan may finish without the original Intent being **proved**.
+
+## Proactive discovery: choose the next useful question
+
+Running ready work and deciding what work is worth doing are different
+problems. The [Scheduled session](../operations/scheduled-session.md)
+selects eligible Ready Items deterministically or runs a supplied question.
+Do not turn it into a model-driven scheduler. Keep the Host responsible
+for admitted Work and the caller responsible for selecting and submitting
+new Work, as described under [Present boundaries](#present-boundaries-and-future-decisions).
+
+[Claude Conjectures](https://www.anthropic.com/conjectures) provides
+a discovery pattern, not a runtime to port: people set a broad research
+direction, agents surface candidate findings, and scientists refine
+the candidates worth testing. [Anthropic's account of its review process](https://www.anthropic.com/podcast/the-latest-from-our-biology-team)
+also describes agents challenging leads. The catalog is not a set of
+confirmed discoveries. Borrow the separation between search, criticism
+and confirmation, not the scale or domain-specific tools.
+
+A periodic review by an authorized caller starts from one active Intent,
+recent Work, Artifacts and Verdicts, and rejected or already tried leads.
+Its output is either **no worthwhile action** or one question with the
+observation, why it matters to the Intent now, an evidence gap, a
+disconfirming check and its expected cost. Count a repeated hypothesis as
+one lead unless new evidence could change the conclusion. An independent
+reviewer tries to disprove the proposed finding using the same frozen
+inputs. Record what was tested, the source IDs or revisions, contrary
+evidence and the result, including null and inconclusive outcomes.
+
+Read-only investigation can be preauthorized for a bounded Intent. Turning
+findings into Ready Items, changing priorities or producing effects must
+follow existing caller and approval rules. Treat unknown capacity as
+unknown, never as spare. When the scope or budget is exhausted, pause;
+no work is a valid outcome. Do not add a package, scheduler, ledger or
+general-purpose meta-agent to try this.
+
+### First experiment: one 7-day CI pilot
+
+[RES-0056](../research/RES-0056-scheduled-research-findings.md) is the
+local warning: an early batch of 14 static-question reports yielded one
+Item; the next 15 evidence-driven or comparison reports yielded none.
+That is a historical sample, not today's baseline. Use it as a reason to
+measure decision value, not report volume.
+
+**Intent:** find ways to reduce time from revision ready for review to
+verifiable CI evidence without weakening checks. Use authorized System
+PRs, GitHub Actions metadata and existing Work evidence only. No changes
+to code, workflows, CI, branches or approval settings. No new permission
+or account. Compare a proactive caller against the normal review process
+using paired daily evidence snapshots, the same model and equal review
+budgets where possible; record any mismatch. Cap each arm at one
+investigation per day and one independent review of its finding. A
+decision not to investigate costs no extra Work and stays in the
+denominator. Do not spend unused capacity merely to equalize usage.
+
+| Question | What to record |
+| --- | --- |
+| Did we find something new and useful? | Distinct findings that reproduce from the pinned input and change a named engineering decision; report the rejected and inconclusive counts too. |
+| Did we take work off the operator? | Active review and coordination minutes, intervention count, and accepted findings per operator hour when defined; also report raw counts and model/compute use. |
+| Can the operator safely step away? | In an authorized disposable fixture, return with a fresh client after an interruption; recover the same Work and correctly identify its current result or blocker, without resubmitting or treating stale proof as current. |
+
+A useful first signal is at least two accepted findings the baseline
+missed without higher operator time, a successful recovery rehearsal, and
+no scope violation or false pass. If the two arms produce no measurable
+advantage, dependencies are unavailable, or the sample is inconclusive,
+report that rather than ship automation. Any scope violation or false
+acceptance stops the pilot. This is a proposed screening rule, not a
+statistical conclusion or authorization to run the pilot.
 
 ## Three separate types of graph
 
@@ -181,10 +278,10 @@ contract tests, measured benefit and rollback.
 
 ## What comes first
 
-This page sets no implementation order. The next step is research, in
-[RES-0057](../research/RES-0057-verification-research.md)
-(what a pass proves today, and the first experiment); the later ideas
-are in [RES-0033](../research/RES-0033-intent-to-evidence-graph-vision.md).
+The proposed CI pilot tests proactive work selection before any new
+capability is built. It does not replace the verifier experiments in
+[RES-0057](../research/RES-0057-verification-research.md) or commit to the
+later ideas in [RES-0033](../research/RES-0033-intent-to-evidence-graph-vision.md).
 None of it may delay the usage-based [stable release gate](stability.md).
 
 ## Any client, any Machine, any Account (direction, 2026-12-15)
