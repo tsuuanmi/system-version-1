@@ -55,14 +55,18 @@ only for evidenced gaps and remove superseded scaffolding
 ([ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md)).
 See the [reuse-first architecture](../architecture/reuse-first-architecture.md).
 
-## Three directions and a stable stopping point
+## Three configurable Workflows; one controller
 
-The Work/Attempt/Artifact/Verifier control plane is **outcome-agnostic**:
-it must not assume a Git diff, a live service or a paper is the only
-deliverable. Each Intent owns its evidence obligations. The shipped
-`develop` and `research` Workflows remain unchanged; Engineering
-as a distinct outcome lens is **not** a newly implemented Workflow
-or an expansion of the current stable-release gate.
+Target choices: `engineering`, `develop` (Development) and
+`research` (Scientific Research). Only `develop` and `research`
+ship today; `engineering` is a proposed Workflow, not a new engine.
+An Intent can use several; acceptance depends on the outcome.
+
+**Whole-task first:** one Worker may solve many steps autonomously.
+Do not force decomposition or Professor/multi-agent overhead.
+Declared capabilities gate eligibility/authority, **not competence**:
+prove competence on complete tasks with evidence. Preserve portable
+Work and checks across providers and clients.
 
 The long-term planner, structured Intent schema and multi-project graph
 are **not** blockers for the initial stable release. The
@@ -72,14 +76,10 @@ workflows, record actual results, repair demonstrated blockers,
 release a pinned version, then iterate based on evidence.
 Continuous architecture updates without real use are not progress.
 
-A stronger model or new harness should replace an execution detail without
-rewriting the Work, its acceptance criteria or its effect history. Evaluate
-each candidate behind an existing seam: run matched work against the old
-path, measure accepted results, operator time and recovery, and retain the
-old path until the new one has evidence and a reversal plan. Prefer a
-standard or reusable tool only where it reduces maintained code or operator
-work without weakening the recorded proof. See
-[ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md).
+A new model or harness should replace an execution detail without
+rewriting Work, criteria or effect history. Compare against the
+best existing route; measure accepted outcomes, cost and recovery,
+and retain rollback ([ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md)).
 
 ## Desired experience
 
