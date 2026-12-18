@@ -195,6 +195,14 @@ appropriate operator-reviewed ADR/test changes.
 
 ## Capability evolution and replacement readiness (draft)
 
+**Build for the best tools of tomorrow, using the best tools available
+today.** Before authoring an adapter, role, verifier or package, test
+whether an existing AI product/tool can deliver the intended application,
+tool, workflow, pipeline or scientific result. An asserted limitation
+of today's model is not a lasting architectural requirement; compare
+an end-to-end baseline, retain only the durable evidence/authority gap,
+and plan to remove workarounds when better capabilities arrive.
+
 A capability is not replaceable because it implements a TypeScript
 interface. Demonstrate a frozen input/output contract, pinned
 dependency/model/tool version, qualified abilities, safe admission and
