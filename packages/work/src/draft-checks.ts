@@ -35,6 +35,7 @@ const setsEnv = (scope: Obj): boolean => 'env' in scope && (!isObj(scope.env) ||
 function why(workflow: Obj, job: Obj, step: Obj): string | undefined {
   if (isObj(job.strategy) && 'matrix' in job.strategy) return 'the job has a matrix'
   if ('services' in job) return 'the job has services'
+  if ('if' in job) return 'the job sets if'
   if (typeof step.uses === 'string') return `uses ${step.uses}`
   if (typeof step.run !== 'string') return 'no run command'
   if (has(step, /secrets\./)) return 'it uses secrets'

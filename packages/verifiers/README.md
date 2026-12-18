@@ -259,6 +259,8 @@ else `main`, in the repository now), so its pass is not reused once the release 
 without declaring it is not seen: its pass is reused while its selected files are the same. Compatibility, removed in
 the release after the one that ships `reads:`: a file where no check has a `reads` key keeps the old scan (a check whose
 `run`, or a file of the commit its `run` names, contains `SYSTEM_CHECK_BASE` reads the base, `origin/main` the release).
+In either mode, a check's key also includes the IDs read by any preceding setup check, since its output can change
+even when its definition and the selected files do not.
 
 Only a check run with exit 0, no timeout and nothing left running, held as evidence by a `pass` verdict of this
 verifier, is reused; a failure never is. The reused run is the verdict's evidence and the reason reads

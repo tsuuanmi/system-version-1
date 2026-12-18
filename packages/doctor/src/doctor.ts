@@ -57,13 +57,17 @@ export interface DoctorHost {
   cpuPressure?(): string
 }
 
+function storageRowsMounted(rows: readonly RowStatus[]): boolean {
+  return REQUIRED_ROWS.filter((id) => id.startsWith('storage')).every((id) => rows.some((row) => row.id === id && row.mounted))
+}
+
 export async function runDoctor(host: DoctorHost): Promise<DoctorReport> {
   const rows = host.rows()
   const problems: string[] = []
   for (const row of rows) {
     if (row.required && !row.mounted) problems.push(`required row ${row.id} (${row.name}) is not mounted`)
   }
-  const storageMounted = REQUIRED_ROWS.filter((id) => id.startsWith('storage')).every((id) => rows.some((row) => row.id === id && row.mounted))
+  const storageMounted = storageRowsMounted(rows)
   const storage = storageMounted ? await host.probeStorage() : { ok: false, backend: REQUIRED_BACKEND, detail: 'not probed: storage rows are not mounted' }
   if (storageMounted && !storage.ok) problems.push(`storage probe failed: ${storage.detail}`)
   return {
@@ -83,7 +87,9 @@ export function formatReport(report: DoctorReport): string {
     const state = row.mounted ? 'mounted' : row.required ? 'MISSING' : row.disabled ? 'disabled' : 'inactive'
     lines.push(`  ${row.id.padEnd(17)} ${state.padEnd(8)} ${row.required ? 'required' : 'optional'}  ${row.name}`)
   }
-  lines.push(`  storage probe     ${report.storage.ok ? 'ok' : 'failed'}  backend ${report.storage.backend}: ${report.storage.detail}`)
+  const { ok, backend, detail } = report.storage
+  const probe = storageRowsMounted(report.rows) ? `${ok ? 'ok' : 'failed'}  backend ${backend}: ${detail}` : detail
+  lines.push(`  storage probe     ${probe}`)
   lines.push(`  host              ${report.host.answering ? 'answering' : report.host.busy ? 'busy' : 'not answering'}: ${report.host.detail}`)
   lines.push(`  ${report.cpuPressure}`)
   for (const problem of report.problems) lines.push(`  problem: ${problem}`)

@@ -51,7 +51,7 @@ A workflow that cannot be read is listed as `not translated` without discarding 
 A draft is absent when no step could be translated or the draft fails the checks schema; `note` says why. A plain step
 that only installs or sets up a tool (`cargo install`, `npm ci`, `rustup target add`, ...) is listed as
 `setup, not a check: <workflow>/<job>/<step>: <command>`. Any other step that is not a plain `run:` is listed as
-`not translated: <workflow>/<job>/<step>: <why>`: a job with a matrix or services, a `uses:` step, a step with
+`not translated: <workflow>/<job>/<step>: <why>`: every step in a job with a matrix, services or `if`, a `uses:` step, a step with
 secrets, a `${{ }}` expression, or `if`, `env`, `working-directory` or `shell`. The draft cannot preserve a workflow's
 or job's `env` or its `defaults.run` settings (`working-directory`, `shell`), so steps inheriting them are listed too.
 

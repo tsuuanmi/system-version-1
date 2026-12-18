@@ -51,8 +51,9 @@ The row has no configuration (a config that is not an object is refused at activ
 
 ### Observable outcomes and failures
 
-The report fails closed when a required row is not mounted or the probe fails. The probe is not run (`not probed:
-storage rows are not mounted`) when a `storage*` required row is not mounted; otherwise it reports
+The report fails closed when a required row is not mounted or the probe fails. If a required `storage*` row is
+not mounted, the report says `not probed: storage rows are not mounted`. Only a probe that ran can say
+`failed`. Both cases set `storage.ok` to `false` in JSON. Probe failures include
 `storage services unavailable`, `backend not registered: ...`, or `read back a different record`. A failed probe-row deletion or domain close also fails the
 probe and is reported alongside any read error. `checkStore` throws
 when the `work` or `artifacts` service is not available. The store walk distinguishes a failed Artifact lookup

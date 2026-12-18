@@ -3,8 +3,7 @@
  * files its `paths` select (every file without `paths`), plus the package manifests and the lockfile when the checks install dependencies. `find` returns the
  * earlier passing run with that key and a `pass` verdict that holds it as evidence (the controller stores verdicts, so a run no verdict names is not reused).
  * Item inst-1: never the commit ID or the event (`on` selects whether a check runs, not what it computes), so a release reuses the integration Work's passes;
- * except for a check that declares `reads: [base]`, whose result depends on the history between `SYSTEM_CHECK_BASE` and the commit: its key also holds both commit IDs;
- * and a check that declares `reads: [release]` (the upgrade rehearsal's last release): its key also holds that commit.
+ * except when the check or a preceding setup reads the history from `SYSTEM_CHECK_BASE` to the commit (include both IDs) or the last release (include its ID).
  * Item i-125: it also holds whether a Sandbox is mounted, the SHA-256 of each `checkEnv` value and the Sandbox binds, so a pass is not reused in another environment.
  */
 import { createHash } from 'node:crypto'
@@ -145,8 +144,13 @@ export function reuseIndex(
       if (isSetup(prior)) setup.push({ name: prior.name, run: prior.run, timeoutSeconds: prior.timeoutSeconds, reads: prior.reads })
     }
     const { releaseBranch, remote } = await configOf()
-    const readsBase = scansReads ? await reads(check, commit, BASE_VARIABLE) : check.reads?.includes('base') === true
-    const readsRelease = scansReads ? await reads(check, commit, `${remote}/${releaseBranch}`) : check.reads?.includes('release') === true
+    // A setup can change what later checks see even when its definition and the selected files are unchanged.
+    let readsBase = false
+    let readsRelease = false
+    for (const input of [check, ...setup]) {
+      readsBase ||= scansReads ? await reads(input, commit, BASE_VARIABLE) : input.reads?.includes('base') === true
+      readsRelease ||= scansReads ? await reads(input, commit, `${remote}/${releaseBranch}`) : input.reads?.includes('release') === true
+    }
     const history = readsBase ? { base, commit } : {}
     // A check that reads the last release depends on that commit too: its pass is not reused once the release moved.
     const release = readsRelease ? { release: await lastRelease() } : {}

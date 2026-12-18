@@ -1,10 +1,11 @@
 /** The Runtime adapters (adapters/): one per CLI Runtime, found by name, so no other module branches on a Runtime's name. */
 import assert from 'node:assert/strict'
 import { linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { test } from 'node:test'
+import ts from 'typescript'
 import { fakeCodexHome, tempDir } from '../../testing/support/accounts.ts'
-import { adapterFor } from '../src/adapters/index.ts'
+import { ADAPTERS, adapterFor } from '../src/adapters/index.ts'
 import { agentWorker, type Account } from '../src/agent.ts'
 import { RUNTIME_ABILITIES } from '../src/runtimes.ts'
 
@@ -18,16 +19,48 @@ const account = (runtime: Account['runtime'], extra: Partial<Account> = {}): Acc
   ...extra,
 })
 
+function runtimeBranchLines(source: string): number[] {
+  const file = ts.createSourceFile('source.ts', source, ts.ScriptTarget.Latest)
+  const lines: number[] = []
+  const comparesRuntime = (expr: ts.Expression, value: ts.Expression): boolean => {
+    if (ts.isParenthesizedExpression(expr)) return comparesRuntime(expr.expression, value)
+    if (!ts.isStringLiteralLike(value) && !ts.isTemplateExpression(value)) return false
+    return (ts.isIdentifier(expr) && expr.text === 'runtime') || (ts.isPropertyAccessExpression(expr) && expr.name.text === 'runtime')
+  }
+  function visit(node: ts.Node) {
+    const comparison =
+      ts.isBinaryExpression(node) &&
+      ['==', '===', '!=', '!=='].includes(node.operatorToken.getText(file)) &&
+      (comparesRuntime(node.left, node.right) || comparesRuntime(node.right, node.left))
+    const adapterCase = ts.isCaseClause(node) && ts.isStringLiteralLike(node.expression) && Object.hasOwn(ADAPTERS, node.expression.text)
+    if (comparison || adapterCase) lines.push(file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1)
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  return lines
+}
+
+test('the guard catches comparisons in both orders and switch cases for every CLI Runtime', () => {
+  for (const name of Object.keys(ADAPTERS)) {
+    assert.deepEqual(runtimeBranchLines(`runtime === '${name}';\n"${name}" === account.runtime;\nswitch (runtime) { case '${name}': break }`), [1, 2, 3], name)
+  }
+  assert.deepEqual(runtimeBranchLines("'web' !==\n(account.runtime)"), [1])
+  assert.deepEqual(
+    runtimeBranchLines(`
+    adapterFor(account.runtime)
+    runtime === other.runtime
+    provider === 'codex'
+    const example = "runtime === 'codex'"
+    // runtime === 'codex'
+  `),
+    [],
+  )
+})
+
 test('no `runtime ===` branch exists outside the adapters and the web seam (web.ts)', () => {
-  const branch = /\bruntime\s*[!=]==?\s*['"`]|['"`](?:claude-code|codex|web)['"`]\s*[!=]==?\s*\S*runtime\b|\bcase\s+['"`](?:claude-code|codex)['"`]/
-  const offenders = readdirSync(src)
-    .filter((f) => f.endsWith('.ts') && f !== 'web.ts')
-    .flatMap((f) =>
-      readFileSync(join(src, f), 'utf8')
-        .split('\n')
-        .map((text, i) => ({ at: `${f}:${i + 1}`, text }))
-        .filter(({ text }) => branch.test(text.replace(/\/\/.*$/, ''))),
-    )
+  const offenders = readdirSync(src, { recursive: true, encoding: 'utf8' })
+    .filter((f) => f.endsWith('.ts') && f !== 'web.ts' && !f.startsWith(`adapters${sep}`))
+    .flatMap((f) => runtimeBranchLines(readFileSync(join(src, f), 'utf8')).map((line) => `${f}:${line}`))
   assert.deepEqual(offenders, [])
 })
 

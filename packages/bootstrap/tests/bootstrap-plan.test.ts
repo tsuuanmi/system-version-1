@@ -158,6 +158,11 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { shell: python } }
     steps: [{ run: import unittest }]
+  disabled: { runs-on: ubuntu-latest, if: false, steps: [{ run: npm test }] }
+  gated:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    steps: [{ run: npm ci }, { run: npm run build }]
   plain: { runs-on: ubuntu-latest, env: {}, steps: [{ run: npm run lint }] }
 `,
     }),
@@ -167,7 +172,11 @@ jobs:
     'not translated: node/test/step-1: it inherits workflow env',
     'not translated: tools/suite/step-1: it inherits job env',
     'not translated: tools/script/step-1: it inherits defaults.run.shell',
+    'not translated: tools/disabled/step-1: the job sets if',
+    'not translated: tools/gated/step-1: the job sets if',
+    'not translated: tools/gated/step-2: the job sets if',
   ])
+  assert.deepEqual(plan.setup, [])
   const parsed = parseChecksFile(plan.draft!)
   assert.ok('checks' in parsed)
   assert.deepEqual(

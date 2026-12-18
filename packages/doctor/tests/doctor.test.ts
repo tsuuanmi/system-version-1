@@ -62,13 +62,17 @@ test('storage is not probed when a storage row is missing', async () => {
   const report = await runDoctor(fake)
   assert.equal(fake.probes, 0)
   assert.equal(report.ok, false)
-  assert.equal(report.storage.ok, false)
+  assert.deepEqual(report.storage, { ok: false, backend: 'sqlite', detail: 'not probed: storage rows are not mounted' })
+  assert.ok(formatReport(report).includes('storage probe     not probed: storage rows are not mounted'))
 })
 
 test('a failed storage probe fails the report', async () => {
-  const report = await runDoctor(host([], { ok: false, backend: 'sqlite', detail: 'read back a different record' }))
+  const fake = host([], { ok: false, backend: 'sqlite', detail: 'read back a different record' })
+  const report = await runDoctor(fake)
+  assert.equal(fake.probes, 1)
   assert.equal(report.ok, false)
   assert.deepEqual(report.problems, ['storage probe failed: read back a different record'])
+  assert.ok(formatReport(report).includes('storage probe     failed  backend sqlite: read back a different record'))
 })
 
 test('the report says whether a Host answers; none answering does not fail it', async () => {
