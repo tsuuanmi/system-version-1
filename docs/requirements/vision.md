@@ -132,6 +132,119 @@ A long-running project should have a reliable return path:
 A Work may finish without an Item or milestone being accepted, and every
 Work in a plan may finish without the original Intent being **proved**.
 
+## Research machine direction: a Professor role with heterogeneous Workers
+
+**Product target, not a claim that it runs today.** Learn the scientific
+research loop described in Anthropic's
+[Inside Anthropic episode 2 (2026-12-11)](https://www.anthropic.com/podcast/what-could-ai-help-us-discover)
+and [episode 3 (2026-12-17)](https://www.anthropic.com/podcast/the-latest-from-our-biology-team),
+while distinguishing reported behavior from an unpublished implementation.
+The target is a reusable discovery system for both Scientific Research and
+Software Development: a human supplies a bounded mission, an agent proposes
+a strategy, specialized workers investigate in parallel, critical reviewers
+challenge claims, and the human accepts or redirects the evidence-backed
+outcome. **Unlike the reported Claude-only biology deployment, System should
+support heterogeneous, authorized Workers** whose models, runtimes, tools,
+Accounts and Machines can differ. Diversity is a capability and resilience
+option, not proof that mixing models improves research.
+
+### What the sources actually support
+
+| Evidence | Reported Anthropic behavior | What is *not* established |
+| --- | --- | --- |
+| [Episode 2, transcript](https://www.anthropic.com/podcast/what-could-ai-help-us-discover) | A scientist defines a high-level mission; a coordinator manages the project; a **Professor** decides how to structure and split the problem and spawns many grad-student-style agents. Agents use databases, literature, web and code, exchange warnings about broken tools, escalate important choices, and rank reports for human review. | No public implementation contract for the Professor, model choice, context format, routing algorithm, authority, recovery, or exact coordinator/Professor boundary. |
+| [Episode 3, transcript](https://www.anthropic.com/podcast/the-latest-from-our-biology-team) | The team broadened from directed missions to continuous exploratory search; additional agents criticize and filter leads; humans challenge claims and sometimes consult external experts before calling them conjectures. | Continuous operation, discovery yield, and independent verification are not automatically transferable to System; a conjecture is not a validated discovery. |
+| [Claude Conjectures announcement, 2026-12-17](https://www.anthropic.com/conjectures) and [earlier enzyme finding](https://www.anthropic.com/research/claude-discovers-novel-enzyme-system) | Thousands of agents analyzed public data, several hundred curated conjectures were shared from tens of thousands of candidates; the earlier enzyme search involved about 950 agents over 21 hours. | Agent count, generated reports and model-rated significance are not verified outcomes or a cost-effectiveness baseline. |
+
+The Professor is best modeled as a **logical research-strategy role**,
+not a new authority-owning meta-agent, mandatory model, package or service.
+It is distinct from the operator's Claude Projects coordinator: the client
+coordinator converses with the operator, holds the caller's selection
+responsibility, and submits authorized Work; a Professor-capable Worker
+*proposes* the question decomposition, evidence plan, tool needs,
+dependency structure, stopping conditions and disconfirming checks. A
+single Worker can fill different roles in separate Attempts, and the same
+role may use different compatible runtimes. A proposed plan or follow-up
+is evidence to review, **not** permission to select Ready Items, widen
+scope, admit Work, or publish effects.
+
+### Proposed end-to-end research loop
+
+1. **Mission:** the operator/caller fixes the Intent revision, research
+   boundary, allowed data, permitted effects, cost/time budget and
+   evidence needed for acceptance.
+2. **Professor proposal:** from those pinned inputs, an authorized Worker
+   emits an inspectable *plan proposal Artifact* with questions,
+   hypotheses, decomposition, method, capabilities, dependencies, expected
+   evidence, negative controls and stop/escalate conditions. A plan is
+   provisional until admitted through existing caller/Host boundaries.
+3. **Heterogeneous investigation:** the caller admits bounded Work via
+   existing Workflows. The Host selects eligible, configured Workers
+   according to declared capabilities and effective permissions; Claude
+   Code, Codex, supported website Workers or future local/remote runtimes
+   can contribute without pretending their Abilities are identical.
+   Machine placement, quota awareness and remote execution must be
+   qualified separately; no fleet scheduling is claimed.
+4. **Durable exchange:** each Attempt publishes retrievable Artifact
+   evidence: source/dataset revision, query or method, tool/code version,
+   worker/runtime/account identity where permitted, result, uncertainty,
+   and failures. Workers may *suggest* discoveries and useful warnings for
+   other workers; transient chat or private reasoning is not the record.
+   Share privacy-safe, verifiable observations rather than opaque summaries.
+5. **Criticism and replication:** a separate reviewer/Verifier challenges
+   novelty, confounders, contrary evidence, stale sources and reproducibility
+   against pinned input. Different providers may reduce correlated errors
+   but **do not guarantee independence**; record shared tools, data and
+   assumptions. A model's score alone never establishes a pass.
+6. **Triage and continuation:** return a small set of findings with
+   evidence strength, importance *if true*, next falsifying test, expected
+   cost and clear state (candidate, challenged, supported, inconclusive or
+   externally validated as applicable). These are descriptive research
+   stages, **not** new stored System enums or changed Verdict semantics.
+   The caller decides whether to propose another Item; human approval
+   remains required where authority or effects change.
+7. **Recovery and delivery:** after a crash, retry or client switch,
+   resume from the Work ledger and immutable Artifacts, distinguishing
+   captured evidence from lost/unknown attempts. Never promote an
+   undocumented partial to proof, re-run an ambiguous external effect
+   blindly or count a finished Work as a proved Intent. Deliver the
+   claim, provenance, counterevidence, Verdict and remaining decision.
+
+The purpose is **high-quality verified discovery per operator minute and
+bounded cost**, not continuously burning available Accounts. A valid
+Professor conclusion is to narrow a mission, ask the human one material
+question, or recommend **no Work**.
+
+### Follow-up research PR, separately scoped
+
+Use **both episode 2 and episode 3 as primary sources**, supplemented by
+the two Anthropic research announcements above, in a *separate
+research-only PR*. Before implementation, that PR should:
+
+- Map each observed Anthropic behavior to the exact existing System
+  package/contract and a code-backed **Implemented / Tested / Real Host /
+  Gap** assessment; do not assume podcast behavior is source-code proof.
+- Compare **client coordinator + logical Professor role** with a single
+  coordinating agent doing both, and with no Professor specialization.
+  Trace who owns the plan, Item selection, Work admission and escalation.
+- Define capability-aware heterogeneous-Worker examples (research,
+  coding, retrieval, criticism, offline/local compute) with realistic
+  limits on data locality, tool access, provider rules, cost, concurrency,
+  and failure/recovery. Check whether existing Worker/Runtime seams
+  suffice before proposing a new package.
+- Identify the minimum read-only vertical slice, frozen input/output
+  Artifacts, independent criticism, recovery fault case and matched
+  homogeneous-versus-heterogeneous comparison. Measure verified useful
+  findings, false positives, repeatability, operator minutes and cost.
+- Return evidence-gated options: reuse existing capabilities, refine an
+  existing Workflow/role, add a narrowly justified seam, or do nothing.
+  Preserve accepted ADRs unless an operator-reviewed change is necessary.
+
+This research does **not** authorize background exploration, a second
+orchestrator, a new scheduler, a new ledger, provider switching outside
+Terms, automatic Item selection or unattended effects. It is complementary
+to the small CI pilot below, not an expansion of that pilot's scope.
+
 ## Proactive discovery: choose the next useful question
 
 Running ready work and deciding what work is worth doing are different
@@ -141,13 +254,15 @@ Do not turn it into a model-driven scheduler. Keep the Host responsible
 for admitted Work and the caller responsible for selecting and submitting
 new Work, as described under [Present boundaries](#present-boundaries-and-future-decisions).
 
-[Claude Conjectures](https://www.anthropic.com/conjectures) provides
-a discovery pattern, not a runtime to port: people set a broad research
-direction, agents surface candidate findings, and scientists refine
-the candidates worth testing. [Anthropic's account of its review process](https://www.anthropic.com/podcast/the-latest-from-our-biology-team)
-also describes agents challenging leads. The catalog is not a set of
-confirmed discoveries. Borrow the separation between search, criticism
-and confirmation, not the scale or domain-specific tools.
+The [episode 2 Professor/delegation account](https://www.anthropic.com/podcast/what-could-ai-help-us-discover)
+and [episode 3 continuous discovery/criticism account](https://www.anthropic.com/podcast/the-latest-from-our-biology-team)
+inform the [research-machine direction](#research-machine-direction-a-professor-role-with-heterogeneous-workers).
+[Claude Conjectures](https://www.anthropic.com/conjectures) provides a
+discovery pattern, not a runtime to port: people set a broad research
+direction, agents surface candidate findings, and scientists refine the
+candidates worth testing. The catalog is not a set of confirmed
+discoveries. Borrow the separation between search, criticism and
+confirmation, not the scale or domain-specific tools.
 
 A periodic review by an authorized caller starts from one active Intent,
 recent Work, Artifacts and Verdicts, and rejected or already tried leads.
