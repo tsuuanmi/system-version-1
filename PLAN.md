@@ -8,6 +8,19 @@
 
 ## 0. Read and align
 
+### Overnight handoff (draft; review on 2026-12-19)
+
+Coordinate in this draft PR's comments; use separate PRs for implementation.
+The [Charter](docs/requirements/purpose.md) and
+[reuse-first architecture](docs/architecture/reuse-first-architecture.md)
+define scope. Start from one bounded Engineering task, one qualified Worker
+and an existing Workflow. Propose a new step or Workflow only for a gap
+demonstrated by exact-subject evidence.
+
+Record a claim or handoff with the owner, pinned inputs, expected evidence
+and next decision. Keep observations, proposals and completed checks distinct.
+Nothing in this draft changes Gate policy or authorizes publishing or merging.
+
 **Stable-use focus (operator, 2026-12-03; Intent `701b95cf11b4`, scope by `095ad8bd1a0c` of 2026-12-07; Charter philosophy 14):**
 use System on real Software Development and Scientific Research tasks and
 fix what they reveal, before new features. The gate a release passes to be
