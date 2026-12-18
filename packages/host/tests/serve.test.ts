@@ -139,7 +139,7 @@ test('a missing upgrade handoff is silent; an unreadable one does not interrupt 
   const lines: string[] = []
   const options = { host: { resume }, home, log: (line: string) => lines.push(line) }
   continueHeld(options)
-  assert.deepEqual(lines, [])
+  assert.equal(lines.length, 0)
   // The failed handoff below leaves this directory in place for the next start.
   mkdirSync(file)
   continueHeld(options)
