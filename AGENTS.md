@@ -22,6 +22,8 @@ in the Host's store (`system repo config show <path>`; ADR-0052).
    source you change.
 5. A change to a package's plugin shape (its entry `apply`/`inject`/`Config`, services, or `packages/bundle/cordis.patch.yml`) follows [.agents/skills/dsh-doc/SKILL.md](.agents/skills/dsh-doc/SKILL.md).
 
+For unfamiliar or complex features, research existing open-source projects on GitHub before implementing. Compare their approaches, architecture, licenses, and trade-offs. Choose the most suitable solution for the current project instead of reinventing the wheel.
+
 ## Product invariants
 
 - **Use before expansion** (Charter 14): the primary use cases are
