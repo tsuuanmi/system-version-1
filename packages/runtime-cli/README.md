@@ -330,8 +330,8 @@ The directory READMEs are [src/README.md](src/README.md), [src/adapters/README.m
    `stream-json` prints a `result` for each turn). Claude Code's tokens come from each result's `modelUsage`, summed over
    its models, because that counts subagents while `usage` does not; `usage` is the fallback, and `source` says which
    was used. Fields: the total `inputTokens` plus `cacheReadTokens` and `cacheWriteTokens` when the CLI splits them, so
-   fresh input is the total minus both. Codex and Claude Code require nonnegative safe integer token counts.
-   An invalid cache count makes Claude Code usage unknown because its input excludes the cache; for Codex,
+   fresh input is the total minus both. All three CLIs require nonnegative safe integer token counts.
+   An invalid cache count makes Claude Code and Antigravity usage unknown because their input excludes the cache; for Codex,
    a missing or invalid cache count (including one above that turn's input) omits only the split. Claude Code alone
    reports `costUsd`, the CLI's client-side API-equivalent estimate, when every part reports a nonnegative finite cost. A successful
    Claude Code prose follow-up keeps the last structured result; a terminal error takes precedence and supplies the

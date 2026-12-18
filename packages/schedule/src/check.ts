@@ -53,14 +53,16 @@ export async function carryCheck(
     for (const entry of room?.ready ?? []) {
       if (entry.error !== undefined) findings.push(`${entry.repository}: status cannot be read: ${singleLine(entry.error)}`)
       else if (entry.count !== undefined) {
-        ready += entry.count
         const data = await host.call('status.items', { repository: entry.repository })
-        const items = parseStatusItems(entry.repository, data).filter(
-          (i) => !i.awaitsConfirmation && (i.kind === 'ready' || (i.kind === 'claimed' && i.claimedBy === me)),
-        )
+        const candidates = parseStatusItems(entry.repository, data)
+        const items = candidates.filter((i) => !i.awaitsConfirmation && (i.kind === 'ready' || (i.kind === 'claimed' && i.claimedBy === me)))
         // The Host already subtracts Items with two recent failures from its count, even when that leaves zero.
         const skipped = await skippedByTheRule(host, entry.repository, now.getTime(), items)
         findings.push(...skipped.values())
+        // workers.list counts Claims of every Schedule. Cap it by this Pass's candidates, rather than
+        // subtracting foreign Claims that the Host might already have excluded for two failed Works.
+        const otherClaim = candidates.some((i) => i.claimedBy?.startsWith('scheduled/') && i.claimedBy !== me)
+        ready += otherClaim ? Math.min(entry.count, items.length - skipped.size) : entry.count
         if (entry.count === 0) continue
         for (const item of items) {
           if (item.problem) findings.push(`${entry.repository}: Item ${item.id}: ${item.problem}`)

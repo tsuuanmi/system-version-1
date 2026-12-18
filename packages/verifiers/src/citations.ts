@@ -332,7 +332,9 @@ export async function looseMatch(page: string, quote: string, minWordMatch: numb
     if (matched > best.matched) best = { matched, from: i, to: end }
   }
   if (!best.matched) return { ratio: 0, passage: '' }
-  return { ratio: best.matched / q.length, passage: page.slice(words[best.from]!.start, words[best.to - 1]!.end).slice(0, MAX_PASSAGE) }
+  const passage = page.slice(words[best.from]!.start, words[best.to - 1]!.end).slice(0, MAX_PASSAGE)
+  // Unicode mode keeps a complete pair and drops only a surrogate left by the cut.
+  return { ratio: best.matched / q.length, passage: passage.replace(/\p{Surrogate}$/u, '') }
 }
 
 /** `report` without fenced code blocks (``` or ~~~, closed or running to the end) and inline code spans (a backtick run closed by a run of the same length). */

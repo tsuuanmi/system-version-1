@@ -300,6 +300,16 @@ test('fillOutputs: a missing output is listed and the others kept; an empty one 
   assert.deepEqual(twice.contents, {})
 })
 
+test('fillOutputs counts only actual claims on an output named constructor', () => {
+  const slots = ['constructor']
+  const block = { label: 'constructor', code: 'A' }
+  const fence = '~~~~constructor\nB\n~~~~'
+  assert.deepEqual(fillOutputs({ text: '', blocks: [] }, slots, []).missing, slots)
+  assert.deepEqual(fillOutputs({ text: fence, blocks: [] }, slots, []).contents, { constructor: 'B' })
+  assert.deepEqual(fillOutputs({ text: 'constructor\nA', blocks: [block] }, slots, []).contents, { constructor: 'A' })
+  assert.deepEqual(fillOutputs({ text: `constructor\nA\n${fence}`, blocks: [block] }, slots, []).ambiguous, { slot: 'constructor', blocks: 2 })
+})
+
 test('fillOutputs counts the characters outside the blocks, strips and records a leaked token, and drops a JSON block’s language label', () => {
   const text = 'Here it is.\nsources\n<escape>JSON {"a":1}\nBye.'
   const found = fillOutputs({ text, blocks: [{ label: 'sources', code: '<escape>JSON {"a":1}' }] }, ['sources'], ['<escape>'])

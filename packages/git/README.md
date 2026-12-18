@@ -75,7 +75,8 @@ Reads that tell "absent" from a failure by git's own exit status, never by messa
   keep their current working copies even if an ignore rule matches them; ignored untracked files are excluded.
   An unchanged worktree is the base itself, unless the attempt committed `Docs-Unchanged:` trailers, which a new commit
   of the same tree keeps. A worktree with `MERGE_HEAD` (`git merge --no-commit --no-ff`, the integration Work of a Batch branch)
-  is recorded as a merge commit, its second parent the commit `MERGE_HEAD` names, so the branch's commits are ancestors of it.
+  is recorded as a merge commit, with the base first and every commit named by `MERGE_HEAD` in order,
+  so all merged branches remain ancestors of it.
   A branch or tag named `MERGE_HEAD` does not itself put a worktree into a merge.
 
 -----

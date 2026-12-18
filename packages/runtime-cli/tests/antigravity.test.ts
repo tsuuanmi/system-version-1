@@ -58,6 +58,30 @@ test('parse: a structured done result is ok with its reason and the token counts
   assert.deepEqual(adapter.parse(fixture('stream-done.jsonl').replaceAll('\n', '\n \t')), parsed)
 })
 
+test('parse: invalid token counts leave usage unknown without changing the terminal result', () => {
+  const parse = (counts: Record<string, unknown>) =>
+    adapter.parse(
+      JSON.stringify({
+        event: 'result',
+        result: { status: 'SUCCESS', response: JSON.stringify({ status: 'done', reason: 'ok' }), usage: { input_tokens: 10, output_tokens: 2, ...counts } },
+      }),
+    )
+  for (const counts of [
+    { input_tokens: -1 },
+    { output_tokens: Number.MAX_SAFE_INTEGER + 1 },
+    { cache_read_tokens: 1.5 },
+    { cache_read_tokens: Number.MAX_SAFE_INTEGER },
+  ]) {
+    const parsed = parse(counts)
+    assert.equal(parsed.ok, true)
+    assert.equal(parsed.usage, undefined, JSON.stringify(counts))
+    assert.ok(parsed.usageGap)
+  }
+  const unsplit = parse({}).usage
+  assert.equal(unsplit?.inputTokens, 10)
+  assert.equal(unsplit?.cacheReadTokens, undefined)
+})
+
 test('parse: a structured blocked result fails with the Worker own reason and keeps finalResult', () => {
   const parsed = adapter.parse(fixture('stream-blocked.jsonl'))
   assert.equal(parsed.ok, false)

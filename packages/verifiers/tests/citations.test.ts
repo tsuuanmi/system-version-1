@@ -952,6 +952,15 @@ function looseMatchBefore(page: string, quote: string, minWordMatch: number): { 
   return { ratio: best.matched / q.length, passage: page.slice(words[best.from]!.start, words[best.to - 1]!.end).slice(0, 300) }
 }
 
+test('citation evidence never cuts a mathematical symbol in half at the passage limit', async () => {
+  for (const size of [298, 299]) {
+    const prefix = 'alpha '.repeat(50).slice(0, size)
+    const page = `${prefix}𝛼 varies`
+    const passage = size === 298 ? `${prefix}𝛼` : prefix
+    assert.deepEqual(await looseMatch(page, page, 0.8), { ratio: 1, passage })
+  }
+})
+
 test('a long quote matched against a long page lets a timer tick and gives the same ratio and passage as before', async () => {
   let seed = 777
   const next = (n: number) => {

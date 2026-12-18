@@ -16,7 +16,7 @@ function readBlocks(markdown: string, slots: readonly string[]): { blocks: Recor
   const outside: string[] = []
   let cursor = 0
   for (const block of fencedBlocks(lines)) {
-    if (!slots.includes(block.label) || block.label in blocks) continue
+    if (!slots.includes(block.label) || Object.hasOwn(blocks, block.label)) continue
     blocks[block.label] = block.code
     if (cursor < block.start) outside.push(lines.slice(cursor, block.start).join('\n'))
     cursor = block.end + 1
@@ -50,7 +50,7 @@ function fencedBlocks(lines: readonly string[]): Array<{ label: string; code: st
 /** The labelled fenced blocks of Markdown that fill `slots`; the first block with a name wins. */
 export function parseBlocks(markdown: string, slots: readonly string[]): { blocks: Record<string, string>; missing: string[] } {
   const { blocks } = readBlocks(normalizeLineEndings(markdown), slots)
-  return { blocks, missing: slots.filter((slot) => !(slot in blocks)) }
+  return { blocks, missing: slots.filter((slot) => !Object.hasOwn(blocks, slot)) }
 }
 
 /**
@@ -226,7 +226,7 @@ export function fillOutputs(
       return end && rest.endsWith(end) ? rest.slice(0, -end.length) : rest
     }, text)
     const claims = readBlocks(unjoin(bare, given), given).blocks
-    const slot = given.find((name) => name in claims)
+    const slot = given.find((name) => Object.hasOwn(claims, name))
     if (slot) return { contents: {}, missing: [], empty: [], filled: {}, outside: 0, stripped: {}, ambiguous: { slot, blocks: 2 } }
   }
   // A fence inside a named block is an example, not a missing output. Only take out multiline blocks with fences

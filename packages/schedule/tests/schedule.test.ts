@@ -470,6 +470,26 @@ test('check reports two recent failures for Ready Items and its own interrupted 
   assert.match(stderr, /no Account can run the Worker steps of any Ready Item/)
 })
 
+test('check counts only Claims this Schedule can resume when reporting Account room', async () => {
+  const items = [{ ...storedItem, state: 'doing', claimedBy: 'scheduled/other' }]
+  const host = {
+    async call(method: string) {
+      if (method === 'workers.list')
+        return { room: { accounts: 1, free: 0, ready: [{ repository: '/r', count: items.length }] }, accounts: [{ ref: 'reviewer', available: true }] }
+      if (method === 'status.items') return { source: 'store', items }
+      if (method === 'work.list') return []
+      throw new Error(`unexpected method: ${method}`)
+    },
+  } as unknown as HostClient
+  let stderr = ''
+  const check = () => carryCheck(host, ['/r'], { name: 'daily' }, { out: ok, err: (s) => (stderr += s) })
+  assert.equal(await check(), 0)
+  assert.equal(stderr, '')
+  items.push({ ...items[0]!, id: 'a-2', claimedBy: 'scheduled/daily' })
+  assert.equal(await check(), 1)
+  assert.match(stderr, /1 Ready Item and no free Account/)
+})
+
 test('check refuses missing or unsafe stored selections and uses declared Workflow capabilities, not display markers', async () => {
   let stderr = ''
   const host = {

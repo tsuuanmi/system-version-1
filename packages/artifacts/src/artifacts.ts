@@ -162,14 +162,19 @@ export class Artifacts {
   content<T = unknown>(id: string, kind: string): T | undefined {
     const read = this.get(id)
     if (read.state === 'unreadable') throw new ArtifactError('newer-release', read.message)
-    if (read.state === 'missing' || read.envelope.kind !== kind || read.envelope.blob) return undefined
-    const { schemaVersion } = read.envelope
-    const spec = this.kinds.get(`${kind}@${schemaVersion}`)
-    if (!spec || !('content' in spec)) throw new ArtifactError('unknown-kind', `unknown kind ${kind}@${schemaVersion}`)
-    const parsed = spec.content.safeParse(read.envelope.content)
-    if (!parsed.success) throw new ArtifactError('invalid-content', `content of ${id} (${kind}@${schemaVersion}) is invalid: ${describeIssues(parsed.error)}`)
+    if (read.state === 'missing') return undefined
+    let content: unknown
+    if (read.envelope.kind === kind && !read.envelope.blob) {
+      const { schemaVersion } = read.envelope
+      const spec = this.kinds.get(`${kind}@${schemaVersion}`)
+      if (!spec || !('content' in spec)) throw new ArtifactError('unknown-kind', `unknown kind ${kind}@${schemaVersion}`)
+      const parsed = spec.content.safeParse(read.envelope.content)
+      if (!parsed.success) throw new ArtifactError('invalid-content', `content of ${id} (${kind}@${schemaVersion}) is invalid: ${describeIssues(parsed.error)}`)
+      content = parsed.data
+    }
+    // A different kind is a normal miss only when the envelope still belongs to this ID.
     if (!matchesId(read.envelope, id)) throw new ArtifactError('invalid-content', `stored Artifact does not match its ID: ${id}`)
-    return parsed.data as T
+    return content as T | undefined
   }
 
   /** `content`, but an Artifact that is missing or not a `kind` throws one error. */

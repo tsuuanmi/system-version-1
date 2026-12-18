@@ -538,6 +538,25 @@ test('batch-1: a worktree with MERGE_HEAD is captured as a commit whose parents 
   }
 })
 
+test('capture keeps every pending merge parent in order, not just the first MERGE_HEAD entry', async () => {
+  const r = makeRepo({ files: { 'base.txt': 'base' } })
+  try {
+    const base = r.git('rev-parse', 'HEAD')
+    const left = r.commit('left', { 'left.txt': 'left' })
+    r.git('switch', '-q', '--detach', base)
+    const right = r.commit('right', { 'right.txt': 'right' })
+    r.git('tag', '-a', 'right-tag', '-m', 'right')
+    const wt = join(r.root, 'wt')
+    await addWorktree(r.dir, wt, base)
+    sh(wt, 'merge', '--no-commit', '--no-ff', left, 'right-tag')
+    const captured = await captureTree(r.dir, wt, base, 'integrate both')
+    assert.equal(captured.tree, sh(wt, 'write-tree'))
+    assert.deepEqual(r.git('show', '-s', '--format=%P', captured.commit).split(' '), [base, left, right])
+  } finally {
+    r.cleanup()
+  }
+})
+
 test('a batch read of more paths than a pipe holds, in a directory that is not a repository, rejects with GitError and leaves no uncaught error', async () => {
   const outside = mkdtempSync(join(tmpdir(), 'system-notrepo-'))
   const seen: unknown[] = []

@@ -69,7 +69,7 @@ function invocation({ command, ws, prompt, model, env, sandbox }: InvocationInpu
   }
 }
 
-const count = (value: unknown) => (Number.isInteger(value) ? (value as number) : undefined)
+const count = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined)
 /**
  * Why a failed run failed: its `result.status` is a gRPC code name (`RESOURCE_EXHAUSTED`, `UNAUTHENTICATED`), so those are fields; any other
  * failure's error text is read only at the vendor-text boundary (vendor-text.ts), where agy offers nothing else.
@@ -92,11 +92,13 @@ function parse(stdout: string, options?: ParseOptions): Parsed {
   const input = count(u.input_tokens)
   const output = count(u.output_tokens)
   const cached = count(u.cache_read_tokens)
+  // Fresh input excludes cache reads. An invalid split cannot be dropped as if it were omitted.
+  const inputTokens = input === undefined || (u.cache_read_tokens !== undefined && cached === undefined) ? undefined : count(input + (cached ?? 0))
   const usage =
-    input === undefined || output === undefined
+    inputTokens === undefined || output === undefined
       ? undefined
       : {
-          inputTokens: input + (cached ?? 0),
+          inputTokens,
           ...(cached === undefined ? {} : { cacheReadTokens: cached }),
           outputTokens: output,
           source: 'antigravity result usage over the run (input_tokens is fresh; inputTokens adds cache_read_tokens)',
@@ -107,8 +109,8 @@ function parse(stdout: string, options?: ParseOptions): Parsed {
     : {
         usageGap:
           result.status === 'SUCCESS'
-            ? 'the antigravity result carried no input and output token counts'
-            : `the antigravity run ended ${String(result.status)} without usage counts`,
+            ? 'the antigravity result lacked valid token totals'
+            : `the antigravity run ended ${String(result.status)} without valid token totals`,
       }
   if (result.status !== 'SUCCESS')
     return {
