@@ -211,7 +211,7 @@ provider/credential isolation and a tested rollback after failure.
 Do not silently replace a running Attempt or repeat an unknown Effect.
 Qualify new clients, Workers, verification methods and machines against
 the same evidence and authority contract as the incumbent, with
-domain-specific tasks for Development and Scientific Research.
+outcome-specific tasks for Engineering, Development and Scientific Research.
 Record comparative cost, quality, operator time and negative cases;
 keep the existing path if no measured benefit is shown.
 
