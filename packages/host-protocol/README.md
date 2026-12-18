@@ -1,6 +1,5 @@
 ---
-description: "The Host's transport and operation table (JSON-RPC 2.0 over a Unix socket), for people who write or change
-a Host client or an operation."
+description: "Host operations and JSON-RPC 2.0 client over Unix sockets."
 kind: "package-reference"
 ---
 
@@ -8,22 +7,17 @@ kind: "package-reference"
 
 ## Summary
 
-`@system/host-protocol` is a library with no Cordis entry: the Host's transport (PROP-0004
-([retired](../../docs/governance/retired.md)) C5 and C17, [architecture](../../docs/architecture/host.md#commands)). It
-holds the socket in front of the in-process `Host` of `@system/work`, the table of operations it serves, and the Host
-client the callers use (the CLI, `system mcp`, `system items`). It uses Node built-ins only, and the zod `@system/work`
-exports. It does not run the Host process, hold the lock or watch the code on disk: [`@system/host`](../host/README.md)
-does (`serveHost`).
+The CLI, `system mcp` and `system items` reach the in-process `@system/work` Host through this
+socket client and operation table. The library uses only Node built-ins and zod from `@system/work`;
+no Cordis entry. [Host](../host/README.md) owns the process, lock and upgrade watch (`serveHost`).
+See [commands](../../docs/architecture/host.md#commands) and
+[retired PROP-0004](../../docs/governance/retired.md) C5 and C17.
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-
------
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -92,13 +86,14 @@ await serving.stop()                                // server, then the Host cor
   `operations(services)` (`src/operations.ts`) builds the rows of the Work
   operations; `Services` is what they need besides the `Host`: Artifacts,
   credentials and the Workers view; `system host` brings the DSH-backed ones.
-- **Receipts.** A row marked `once` (for example `work.submit`, `work.run`, `work.retry`, `work.verifyAgain`, `work.cancel`,
-  `approval.decide`, `release.approve`, `artifact.confirm`, `defect.add`, `item.new`) takes an optional `commandId`, which the
-  Host core turns into a receipt: the same call again answers from the record, and the same `commandId` with other params is
-  refused. `item.claim` and `item.release` also keep one, through `host.claim` and `host.release`, but are not marked `once`.
-  A row marked `idempotent` (for example `intent.new`, `item.update`, `artifact.put`, `credentials.set`) accepts a `commandId`
-  too, so a client sends every write the same way, but it stores by content, so a repeat gives the same result and no receipt
-  is kept. Any other write is not repeat-safe.
+- **Receipts.** A `once` write accepts an optional `commandId`. Reuse it with identical parameters
+  to get the recorded answer; changed parameters are refused. Examples: `work.submit`, `work.run`,
+  `work.retry`, `work.verifyAgain`, `work.cancel`, `approval.decide`, `release.approve`, `artifact.confirm`,
+  `defect.add`, `item.new` and `item.update`. **Do not replay `item.update` as a fresh write**:
+  without `base` it could overwrite a newer version. `item.claim` and `item.release` also keep receipts
+  via `host.claim` and `host.release`, but are not marked `once`.
+  The `idempotent` writes (`intent.new`, `artifact.put`, `credentials.set`) accept a `commandId`
+  but need no receipt. The client retries writes only for `idempotent` or `once` with a `commandId`.
 - **Long calls.** `work.run`, `work.retry` and `approval.decide` answer as soon
   as the Work is held and being driven (a refusal before that, such as another
   run holding the Work, is the answer), and `work.submit` runs the Work it admits the same way unless `run` is false
@@ -155,13 +150,11 @@ reply to it, even an old Host's "unknown method", is a sign of life. `call` reje
 `NotRunning`,
 "the Host is not running", on ENOENT, ECONNREFUSED or ECONNRESET. A server error rejects with an `RpcError` carrying its `code`.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### Source map
 
@@ -182,8 +175,6 @@ The server side, `serveHost`, is in [`@system/host`](../host/src/README.md).
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -197,14 +188,10 @@ The server side, `serveHost`, is in [`@system/host`](../host/src/README.md).
 - [`@system/cli`](../cli/README.md) and [`@system/mcp`](../mcp/README.md) - the callers of the client.
 - [source notes](src/README.md).
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a session sees.
-
------
+[@system/mcp](../mcp/README.md) owns the caller-facing interface.
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

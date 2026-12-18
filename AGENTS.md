@@ -1,113 +1,85 @@
 # Agent instructions
 
-System is a DSH-hosted **durable work control plane**, not a new agent runtime.
-The source is in [packages](packages/README.md); [test support](packages/testing/support/README.md)
-holds the shared test stand-ins. Finished milestones and open work are in
-[PLAN.md](PLAN.md) and the Items in the Host's store (`items_show`, `item_new`; ADR-0049); [GLOSSARY.md](GLOSSARY.md) is the
-vocabulary. Changes to this repository are checked by the checks of its config
-in the Host's store (`system repo config show <path>`; ADR-0052).
+System is a DSH-hosted **durable work control plane**, not an agent runtime.
+See [packages](packages/README.md), [test stand-ins](packages/testing/support/README.md),
+[PLAN.md](PLAN.md) and [GLOSSARY.md](GLOSSARY.md). The Host stores open Items
+(`items_show`, `item_new`; ADR-0049) and repository checks
+(`system repo config show <path>`; ADR-0052).
 
 ## Read before changing
 
-1. Read [how the operator uses System today](README.md#how-the-operator-uses-system-today)
-   and the [Product Charter](docs/requirements/purpose.md) (it holds the MVP scope).
-2. Read the [documentation router](docs/README.md), the
-   [local governance profile](docs/governance/documentation.md) and the
-   [decisions index](docs/decisions/README.md), which is the list of ADRs
-   (start with the founding ADR-0001 to ADR-0003).
-3. Read relevant [control-plane architecture](docs/architecture/control-plane.md)
-   and the [reuse-first whole-System map](docs/architecture/reuse-first-architecture.md),
-   then research and proposals. The reuse-first map is a draft; research is
-   evidence, not a production promise.
-4. Run `python3 scripts/docs.py trace <path-or-ID>` on existing affected
-   documents/IDs. Read the nearest README, implementation and tests of the
-   source you change.
-5. A change to a package's plugin shape (its entry `apply`/`inject`/`Config`, services, or `packages/bundle/cordis.patch.yml`) follows [.agents/skills/dsh-doc/SKILL.md](.agents/skills/dsh-doc/SKILL.md).
+1. Read [operator usage](README.md#how-the-operator-uses-system-today) and
+   [Product Charter](docs/requirements/purpose.md) for MVP scope.
+2. Read the [docs router](docs/README.md), [governance profile](docs/governance/documentation.md)
+   and [decisions](docs/decisions/README.md), starting with ADR-0001 to ADR-0003.
+3. Read relevant [architecture](docs/architecture/control-plane.md) and
+   [reuse-first map](docs/architecture/reuse-first-architecture.md) (draft)
+   before research and proposals. Research is evidence, not a production promise.
+4. Run `python3 scripts/docs.py trace <path-or-ID>` for affected documents
+   and IDs. Read the nearest README, implementation and tests.
+5. For changes to plugin `apply`/`inject`/`Config`, services or
+   `packages/bundle/cordis.patch.yml`, follow [.agents/skills/dsh-doc/SKILL.md](.agents/skills/dsh-doc/SKILL.md).
 
 For unfamiliar or complex features, research existing open-source projects on GitHub before implementing. Compare their approaches, architecture, licenses, and trade-offs. Choose the most suitable solution for the current project instead of reinventing the wheel.
 
 ## Product invariants
 
-- **Use before expansion** (Charter 14): the three priority outcome
-  lenses are **Engineering** (systems, workflows, automation and
-  pipelines), **Development** (apps, services, tools and features)
-  and **Scientific Research** (tested, traceable claims). Target
-  configurable `engineering`, `develop` and `research` Workflows,
-  **not** three engines or stored Work types. Only `develop` and
-  `research` are bundled; `engineering` needs a separate measured
-  implementation and domain-specific verification. No expansion of the
-  frozen stable-release gate. A Work can span these outcomes. Prefer using
-  System on real tasks and fixing what they reveal to adding a planner,
-  a graph or a plugin nobody has needed yet. The gate a release passes to
-  be called a stable release, and the scope frozen for it, are in
-  [docs/requirements/stability.md](docs/requirements/stability.md).
-- **Drafts are not decisions:** the [Vision](docs/requirements/vision.md)
-  and the [Everything Is A Plugin principles](docs/architecture/plugin-composition-principles.md)
-  (Charter 13) are drafts. Nothing in them is implemented or overrides an
-  accepted ADR (ADR-0012, ADR-0017, ADR-0020 and ADR-0025 among them); a
-  change of behaviour needs its own ADR.
-- **Work-first, whole-task first:** Task is the primitive; a Workflow
-  is an optional versioned **config file**. One eligible Worker may
-  execute an authorized complex multi-step Task in one Attempt.
-  Decompose only when independent evidence, failure isolation or
-  measured quality/cost warrants it, not because tasks have stages.
-  Worker capabilities gate eligibility and permissions, **not actual
-  problem-solving competence**. Use end-to-end tests and exact-subject
-  verification; keep DAGs and verifier selection in Workflow config,
-  never domain-specific controller code.
-- **Artifact-first:** inter-Worker handoff uses immutable **Artifact IDs**,
-  not copied conversation transcripts or mutable workspace paths. Controller
-  replay is deterministic from pinned specs and recorded observations, not
-  repeated LLM inference.
-- **Verification as capability:** bind each configured verification verdict
-  to an exact Artifact ID, criteria and version; do not force a universal
-  code-review or model-review pipeline onto unrelated workflows.
-- **Control plane on DSH:** reuse DSH/Cordis for hosting, plugin composition
-  and available Worker execution. Do not build a parallel plugin manager or
-  general-purpose model loop.
-- **Config-first optionality:** optional plugins are disabled/enabled in the
-  effective DSH composition. Plugin admission must respect dependency, version
-  and security checks. Unused code is decided three ways (operator, 2026-12-02):
-  - code nothing reads (no caller in src, bin or a check) is deleted;
-  - an optional feature that is in use is disabled in config, not deleted;
-  - a retired feature is deleted, with one line why in PLAN.md or an ADR.
-- **Cross-domain MVP:** one core supports both Software Engineering and
-  Research, with domain differences in Worker adapters, task definitions and
-  verification policies. No domain-specific controller branch.
-- **Authority and effects:** no Worker or community plugin silently expands
-  authority. An Effect whose outcome is unknown is never retried blindly; a
-  Worker's prompt is an attempt, not an Effect (operator, 2026-12-14). Plugin
-  unload with in-flight work requires a safe drain/hold/reconciliation path.
-- **Evidence over claims:** verification applies to the exact artifact.
-  Never assert tested reliability or active plugins from configuration
-  documentation alone.
-- **Stay changeable** ([Charter](docs/requirements/purpose.md#philosophy)
-  11): growth is fine, but losing the ability to change is not.
-  - Prefer deleting or simplifying to adding a layer.
-  - Record growth of the active core and the docs at each milestone in
-    [PLAN.md](PLAN.md) as a trend ([ADR-0015](docs/decisions/ADR-0015-changeability-is-measured-not-budgeted.md));
-    changeability is judged by first-Work merges, recurring failures and time to resolution.
-  - Never let docs restate what code, tests or another doc already say.
-- **Build less. Reuse more. Verify outcomes. Stay replaceable. Do not
-  build the wheel.** Build for the best tools of tomorrow, using the
-  best tools available today. Do not presume Claude, ChatGPT or other agents,
-  SDKs or existing tools cannot perform a requested outcome. First
-  compare a competent, authorized end-to-end baseline using what's
-  available now; build only for a demonstrated gap in continuity,
-  authority, reproducibility, interoperability, quality or total cost.
-  Remove old scaffolding when a better existing tool makes it obsolete
-  (Charter philosophy 15; ADR-0044).
-- **Evolve by replacement, not accumulation:** support Engineering,
-  Development and Scientific Research through replaceable Workflow
-  configurations over one Work/Artifact/Verifier control plane.
-  Provider choice belongs to the operator: qualified clients and
-  Workers must not own canonical Work or trap evidence in sessions. Before adopting a new AI model,
-  agent harness, tool, standard or method, compare reuse/no-change,
-  validate the capability contract on pinned tasks, quantify cost and
-  operator effort, test real-Host recovery, and document rollback. A
-  discovered release is not automatic authority to install or enable.
-  Follow the [reuse-first evolution contract](docs/architecture/reuse-first-architecture.md#evolution-without-lock-in-a-replaceability-contract),
-  accepted ADRs and the stable release gate.
+- **Use before expansion** (Charter 14). Fix problems seen in real use before
+  adding planners, graphs or plugins. A Work may span **Engineering** (systems,
+  workflows, automation, pipelines), **Development** (applications, tools,
+  services, features) and **Scientific Research** (traceable, tested claims).
+  Only `develop` and `research` ship. The proposed `engineering` Workflow needs
+  a measured implementation and operational verification. Do not expand the
+  [frozen release gate](docs/requirements/stability.md).
+- **Drafts are not decisions.** Neither [Vision](docs/requirements/vision.md)
+  nor [Everything Is A Plugin](docs/architecture/plugin-composition-principles.md)
+  (Charter 13) establishes implementation or overrides ADR-0012, ADR-0017,
+  ADR-0020, ADR-0025 or any accepted ADR. Behavior changes require an ADR.
+- **Work-first, whole-task first.** Task is the primitive. One eligible
+  Worker may handle a multi-step Task in one Attempt. Split only for
+  independent evidence, failure isolation or measured quality/cost. Prove
+  competence end to end; capabilities gate eligibility and permissions,
+  not competence.
+- **One core.** Put domain differences in adapters, Tasks and verification
+  policy. Workflow files are optional versioned configuration. Keep DAGs
+  and verifier selection there, never in domain-specific controller code.
+  No separate stored Work types or engines.
+- **Artifact-first.** Hand off immutable Artifact IDs, not transcripts or
+  mutable paths. Replay pinned specs and recorded observations deterministically,
+  without repeating model inference.
+- **Verification as capability.** Bind Verdicts to exact Artifact IDs, criteria
+  and versions. No universal code/model review pipeline. Configuration alone
+  cannot establish active plugins or tested reliability.
+- **Control plane on DSH.** Reuse DSH/Cordis hosting, plugin composition and
+  available Worker execution. No parallel plugin manager or general model loop.
+- **Config-first optionality.** Enforce plugin dependency, version and security
+  checks. Apply the operator's rules (2026-12-02):
+  - Delete code with no caller in src, bin or checks.
+  - Disable in-use optional features in the effective DSH config; don't delete.
+  - Delete retired features and record why in one line in PLAN.md or an ADR.
+- **Authority and effects.** Workers and community plugins cannot silently
+  expand authority. Never blindly retry an unknown Effect. A Worker's prompt
+  is an attempt, not an Effect (operator, 2026-12-14). Drain, hold or reconcile
+  in-flight work safely before unloading plugins.
+- **Stay changeable** ([Charter](docs/requirements/purpose.md#philosophy) 11).
+  Prefer deletion or simplification. Don't duplicate code, tests or other docs
+  in prose. At each milestone record active-core and docs growth in
+  [PLAN.md](PLAN.md) as a trend ([ADR-0015](docs/decisions/ADR-0015-changeability-is-measured-not-budgeted.md)).
+  Judge changeability by first-Work merges, recurring failures and resolution time.
+- **Build less. Reuse more. Verify outcomes. Stay replaceable. Do not build
+  the wheel.** Build for the best tools of tomorrow, using the best tools
+  available today. Test the best authorized end-to-end route first, including
+  current AI, tools and SDKs. Build only for demonstrated gaps in continuity,
+  authority, reproducibility, interoperability, quality or total cost. Remove
+  obsolete scaffolding (Charter 15; ADR-0044).
+- **Provider choice belongs to the operator.** Clients and Workers never own
+  canonical Work or trap evidence in sessions. Before adopting a model,
+  harness, tool, standard or method, compare reuse and no change. Validate
+  contracts on pinned tasks, measure cost and operator effort, test recovery
+  on a real Host and document rollback. Discovery does not authorize installation
+  or activation. Follow the [evolution contract](docs/architecture/reuse-first-architecture.md#evolution-without-lock-in-a-replaceability-contract),
+  accepted ADRs and stable release gate.
+
 - **Fast, testable feedback** (Charter 12):
   - Every behavior change comes with a test that failed first.
   - A new CLI command or MCP tool has a smoke test through a real Host: three
@@ -156,19 +128,15 @@ For unfamiliar or complex features, research existing open-source projects on Gi
 
 ## Sessions
 
-A session (Claude Code or another) is only how the operator talks to
-System: any session can be replaced by a new one and everything keeps
-working. Keep project state in the repository (PLAN.md, pull requests, docs) or
-in System (Artifacts), never in a session's own memory or
-chat.
+Keep project state in the repository (PLAN.md, PRs, docs) or System
+(Artifacts), never in session memory or chat. Any session must be replaceable.
 
 ## Documentation change rules
 
-Use [the portable standard](docs/governance/documentation-architecture.md).
-Update authoritative documents in the same change as the behavior they
-describe. Keep one home per fact, put typed edges in front matter, do not edit
-generated indexes manually, and never treat external audit evidence as
-System implementation truth.
+Follow [the portable standard](docs/governance/documentation-architecture.md).
+Update authoritative docs with behavior changes. Give each fact one home.
+Keep typed edges in front matter. Never edit generated indexes by hand or
+treat external audit evidence as System implementation truth.
 
 ## Required verification
 

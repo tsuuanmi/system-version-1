@@ -1,5 +1,5 @@
 ---
-description: "The only bundle of the system DSH profile: the Cordis rows System mounts and why; for operators changing or disabling a row and maintainers adding one."
+description: "Cordis rows mounted by the system DSH profile."
 kind: "package-reference"
 ---
 
@@ -7,22 +7,17 @@ kind: "package-reference"
 
 ## Summary
 
-The only bundle of the `system` DSH profile. It has no `src/`: [cordis.patch.yml](cordis.patch.yml) inserts the complete
-Cordis tree. It does **not** layer over `dsh-base`, so no agent loop, model adapter, web server or telemetry row is
-mounted. It owns the composition, not the behaviour of any row: each row's package owns that. Governing documents:
-[ADR-0001](../../docs/decisions/ADR-0001-control-plane-on-dsh.md) point 3,
+[cordis.patch.yml](cordis.patch.yml) defines the entire `system` profile. No `src/`, `dsh-base`,
+agent loop, model adapter, web server or telemetry row. Each package owns its row's behavior.
+See [ADR-0001](../../docs/decisions/ADR-0001-control-plane-on-dsh.md) point 3,
 [ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md) and the
 [control-plane architecture](../../docs/architecture/control-plane.md).
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-
------
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -90,13 +85,11 @@ named (exit 1). Toggling a row while Work is in flight is MVP-1.
 and a catch-up after downtime. They are not part of the profile and `system init` does not install them; the
 [runbook](../../docs/operations/accounts-and-workers.md#the-web-canary) says how.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 Install scripts of DSH dependencies are denied in [`pnpm-workspace.yaml`](../../pnpm-workspace.yaml) (`allowBuilds`).
 
@@ -129,8 +122,6 @@ Unit tests are listed in [tests/README.md](tests/README.md). The booted composit
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -142,14 +133,10 @@ Unit tests are listed in [tests/README.md](tests/README.md). The booted composit
 - [Patches](../../patches/README.md) — System's local patches to DSH packages (SQLite lock wait, Sandbox).
 - [Testing](../testing/README.md) — the `fakes` plugin and the smoke suite that checks `EXPECTED_ROWS`.
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a session sees.
-
------
+[@system/mcp](../mcp/README.md) owns the caller-facing interface.
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

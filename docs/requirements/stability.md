@@ -7,43 +7,33 @@ related: [requirements/purpose, requirements/vision, ADR-0002, ADR-0003, ADR-001
 
 # Stable release: definition, scope and usage gate
 
-**The gate a release of System passes before it is called a stable
-release. No release has passed it, and nothing below has been measured
-against it.** The operator settled it on 2026-12-03 (Intent
-`701b95cf11b4`, "Stable release gate v1"); on 2026-12-07 Intent
-`095ad8bd1a0c`, "Stable release gate v2", replaced it for the table of the
-two use cases and the frozen scope, and for nothing else. A change to it
-is a new Intent.
+**No release has passed this gate. No measurements against it yet.**
+Changing the gate requires a new Intent.
 
-It does not change the release and approval mechanism of
-[ADR-0019](../decisions/ADR-0019-a-release-is-cut-at-a-commit.md) or the
-[release runbook](../operations/releases.md). The test-backed MVP stays
-documented in the [Charter](purpose.md).
+- 2026-12-03: the operator settled “Stable release gate v1” (`701b95cf11b4`).
+- 2026-12-07: “Stable release gate v2” (`095ad8bd1a0c`) replaced only the
+  use-case table and frozen scope.
+
+[ADR-0019](../decisions/ADR-0019-a-release-is-cut-at-a-commit.md) and the
+[release runbook](../operations/releases.md) still govern release and
+approval. The [Charter](purpose.md) defines the test-backed MVP.
 
 ## Why a stable release
 
-The goal is not to keep updating System. The goal is to **use System
-reliably for real Software Development and Scientific Research**
-(Charter, philosophy 14). The MVP proves chosen technical contracts with
-smoke tests; a stable release adds real use, evidence that fits each use
-case, recovery in operation, and a stated boundary of what is supported.
-
-A stable release is a qualification of one pinned commit. It is not a
-promise of no bugs, of true science, of autonomous planning, or of a
-feature freeze for later versions.
+Qualify **one pinned commit** for real use. MVP smoke tests alone cannot
+show reliable operation, recovery or evidence for each supported use case
+(Charter 14). Stability promises neither zero bugs, scientific truth,
+autonomous planning nor a freeze on later versions.
 
 ## The two use cases
 
-The [Product Charter](purpose.md) now names Engineering, Development
-and Scientific Research as three product priorities. This frozen
-stable-release gate still qualifies the two implemented cases below;
-it does not assert that end-to-end Engineering operations, deployment
-or production pipeline reliability have been qualified. No new gate
-or Workflow is created by the product-direction clarification.
+The [Charter](purpose.md) adds Engineering as a priority, not a new Workflow
+or gate. This gate does not qualify deployment, production pipelines or
+end-to-end operations.
 
-A Work counts for one use case, by what is accepted
-([GLOSSARY](../../GLOSSARY.md)): a statement about the world is
-Scientific Research, the behaviour of software is Software Development.
+Count each Work once, by [what is accepted](../../GLOSSARY.md):
+software behavior (Software Development) or a statement about the world
+(Scientific Research).
 
 | Use case | What is delivered | Evidence that counts |
 |---|---|---|
@@ -51,9 +41,8 @@ Scientific Research, the behaviour of software is Software Development.
 | **Scientific Research**, from sources | A report that answers a question, with its sources (`research`) | Quotations found at their URLs, and the operator's confirmation of what the report establishes |
 | **Scientific Research**, an analysis | A change in a repository: the code, the result and the text that states the finding (`develop`) | The repository's required checks re-running the analysis from an input identified by a hash in the repository |
 
-No analysis Workflow exists and none is added: an analysis is a change
-whose checks re-run it. An analysis and a report need no link to each
-other.
+Analysis uses `develop`, not a separate Workflow. Reports and analyses
+need not link to one another.
 
 ## Frozen scope
 

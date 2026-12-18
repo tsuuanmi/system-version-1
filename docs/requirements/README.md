@@ -1,26 +1,13 @@
 # Requirements
 
-This area contains **accepted current product intent and measurable behavior**.
-It does not prescribe plugin internals, implementation languages, or deployed
-features. It holds the Product Charter, which names the tests that pin current
-requirements; the code is in [packages](../../packages/README.md).
-One page here is a **draft**, kept beside the Charter because it is the
-operator's product direction: the Vision. It is separate from the accepted
-MVP and ADRs.
+- [Product Charter](purpose.md): current product intent, MVP scope and tests.
+- [Stable release](stability.md): frozen Software Development and Scientific
+  Research gate. No release has passed it.
+- [Vision](vision.md) **(draft)**: three Workflow directions on one Work
+  Controller. `develop` and `research` ship today; `engineering` is proposed.
+  The vision does not change the MVP or accepted ADRs.
 
-- [Product Charter: purpose, mission and philosophy](purpose.md) — current
-  product identity, test-backed MVP and design philosophy.
-- [System Vision: Intent to verified outcomes](vision.md) — **draft future
-  direction** for three configurable Workflow directions
-  (`engineering`, `develop`, `research`) on one domain-agnostic Work
-  Controller. Only the latter two ship today; covers capability-agnostic
-  whole-task execution, portability, evidence and cost; future
-  design is not yet implemented.
-- [Stable release: definition, scope and usage gate](stability.md) —
-  the gate a release passes before it is called stable, for Software
-  Development and Scientific Research; no release has passed it.
-
-Architectural ownership is in [architecture](../architecture/README.md);
-the accepted decision rationale is in [decisions](../decisions/README.md).
-Reference measurements and open experiments belong in
-[research](../research/README.md).
+See [packages](../../packages/README.md) for implementation,
+[architecture](../architecture/README.md) for ownership,
+[decisions](../decisions/README.md) for rationale and
+[research](../research/README.md) for experiments.

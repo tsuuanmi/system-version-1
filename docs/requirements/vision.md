@@ -7,12 +7,11 @@ related: [requirements/purpose, architecture/plugin-composition-principles, RES-
 
 # System vision: Intent to verified outcomes
 
-**Future product direction, recorded 2026-12-03; not a claim of delivered
-capabilities or a change to accepted ADRs.** The binding current MVP is
-the [Product Charter](purpose.md). Supporting research is
-[RES-0033](../research/RES-0033-intent-to-evidence-graph-vision.md),
-[RES-0057](../research/RES-0057-verification-research.md)
-and [RES-0032](../research/RES-0032-intent-artifact-status-ownership-alternatives.md).
+**Draft · 2026-12-03.** The [Product Charter](purpose.md) and accepted
+ADRs still govern. This direction does not describe shipped features.
+Evidence: [RES-0033](../research/RES-0033-intent-to-evidence-graph-vision.md),
+[RES-0057](../research/RES-0057-verification-research.md),
+[RES-0032](../research/RES-0032-intent-artifact-status-ownership-alternatives.md).
 
 > Intent drives the work. Evidence determines completion. Humans govern exceptions.
 
@@ -22,168 +21,91 @@ and [RES-0032](../research/RES-0032-intent-artifact-status-ownership-alternative
 
 **Build less. Reuse more. Verify outcomes. Stay replaceable. Do not build the wheel.**
 
-**Purpose:** turn bounded Intents into accepted outcomes across
-**Engineering**, **Development** and **Scientific Research**. They
-are priorities, not new stored Work types or separate controllers.
-This future vision elaborates the active [Charter](purpose.md).
+One Intent can span three priorities. Choose acceptance by what must be
+proved, not which Worker wrote code.
 
-- **Engineering:** design, integrate, operate and optimize systems,
-  infrastructure, workflows, automation and data/ML pipelines.
-  Evidence: end-to-end function, data correctness, reliability,
-  performance, security and operations when applicable.
-- **Development:** build and evolve applications, services, tools,
-  APIs, libraries and features. Evidence: requested behavior,
-  integration, tests, packaging and delivery on the exact subject.
-- **Scientific Research:** investigate questions/hypotheses with
-  traceable sources/datasets, reproducible methods, uncertainty,
-  disconfirming evidence and independent scrutiny as appropriate.
+| Priority | Examples | Evidence |
+|---|---|---|
+| Engineering | Integrate and operate systems, infrastructure, automation and data/ML pipelines | End-to-end function, data correctness and applicable reliability, performance, security and operations checks |
+| Development | Build applications, services, tools, APIs, libraries and features | Requested behavior, integration, tests, packaging and delivery on the exact subject |
+| Scientific Research | Investigate a question or hypothesis | Traceable sources or datasets, reproducible methods, uncertainty, contrary evidence and appropriate independent scrutiny |
 
-A single Intent may span all three. Choose acceptance by *what must
-be proved*, not which Worker wrote code or which files were created.
-A green test, working pipeline and supported finding differ.
-
-**Vision/moat:** durable goals, Work, authority and proof while
-clients, models, methods and machines evolve. Earn reliable
-delegation, verifiable outcomes, low-friction replacement and
-equal-quality results at lower measured total cost. Neither agent
-count nor provider diversity alone is a moat.
-
-**No capability-deficit premise:** do not assume existing Claude,
-ChatGPT, tools or future AI cannot finish the work. Test the best
-authorized end-to-end path first; reuse what already works. Build
-only for evidenced gaps and remove superseded scaffolding
-([ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md)).
-See the [reuse-first architecture](../architecture/reuse-first-architecture.md).
+Try the best authorized end-to-end path first. Build only for demonstrated
+gaps and remove obsolete scaffolding ([ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md),
+[reuse-first architecture](../architecture/reuse-first-architecture.md)).
 
 ## Three configurable Workflows; one controller
 
-Target choices: `engineering`, `develop` (Development) and
-`research` (Scientific Research). Only `develop` and `research`
-ship today; `engineering` is a proposed Workflow, not a new engine.
-An Intent can use several; acceptance depends on the outcome.
+`develop` and `research` ship today. `engineering` is proposed. These
+are configurations, not stored Work types or separate engines.
 
-**Whole-task first:** one Worker may solve many steps autonomously.
-Do not force decomposition or Professor/multi-agent overhead.
-Declared capabilities gate eligibility/authority, **not competence**:
-prove competence on complete tasks with evidence. Preserve portable
-Work and checks across providers and clients.
+One Worker may solve a multi-step Task. Require neither a Professor nor
+a team. Declared capabilities determine eligibility, not competence;
+compare accepted results on whole tasks. A new model or harness should
+preserve Work, criteria and Effect history. Measure cost and recovery
+against the best existing route and retain rollback
+([ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md)).
 
-The long-term planner, structured Intent schema and multi-project graph
-are **not** blockers for the initial stable release. The
-[stable release gate](stability.md) sets a fixed,
-usage-first gate following the completed MVP: use the supported
-workflows, record actual results, repair demonstrated blockers,
-release a pinned version, then iterate based on evidence.
-Continuous architecture updates without real use are not progress.
-
-A new model or harness should replace an execution detail without
-rewriting Work, criteria or effect history. Compare against the
-best existing route; measure accepted outcomes, cost and recovery,
-and retain rollback ([ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md)).
+The [stable release gate](stability.md) comes first: use supported Workflows,
+record results, fix proven blockers and release a pinned version. Don't wait
+for a planner, structured Intent schema or cross-project graph.
 
 ## Desired experience
 
-The user delegates an **outcome**, not a list of shell commands or a
-queue of prompts. The user can name the objective, constraints, acceptable
-risks and what would demonstrate success. System makes work progress
-without requiring the person to monitor each Worker, but provides
-explanations, proof and control at milestones, material changes and
-exceptional decisions.
-
-As the number of repositories and simultaneous Intents grows, System
-should be able to answer at any moment: what objective is being served,
-which dependent parts are still needed, what can run independently, which
-outcomes are proved, what evidence is missing, why a Work is waiting and
-what decision—if any—requires the operator.
-
-**Not a black box:** every output and code change is attributable to
-Intent, approved plan revision, Item, Work, Attempt, Artifact, check and
-effect. An apparently green progress number is never a substitute for
-verifiable evidence or the remaining unknowns.
+For each Intent, show the objective, dependencies, parallel work, proof,
+gaps, blockers and any decision the operator must make. Trace every result
+through its approved plan revision, Item, Work, Attempt, Artifact, check
+and effect.
 
 ## The moat to earn: reliable delegation over days
 
-The operator should be able to give System an idea, agree on the outcome and
-boundaries where needed, and step away. When they return, they should be
-reviewing the product and its evidence, not reconstructing the project from
-chat transcripts. A round of clarification is useful only if its answer
-materially changes the objective, authority, cost or acceptance.
+**Hypothesis:** the operator can leave and return to a product and its
+evidence without reconstructing conversations. More agents, quota or
+unattended hours do not establish that advantage.
 
-The moat is not more agents, more quota or unattended time. It is the
-ability to keep an Intent moving through interruptions, then show exactly
-what was delivered, what proves it, what is still uncertain and what
-decision, if any, belongs to the operator. The Work history should make
-each subsequent decision better: avoid repeating disproved ideas, inspect
-where the evidence is weak, and spend the next Attempt where it can change
-the outcome. This is a product hypothesis, not a demonstrated advantage.
-
-A long-running project should have a reliable return path:
-
-- **Before leaving:** agree on the objective, acceptance examples,
-  permitted effects and recovery budget. System proposes the plan;
-  the operator decides only what cannot be safely delegated.
-- **While away:** Work can proceed independently, test and repair within
-  scope, or stop when a limit is reached. After a disconnect or restart,
-  re-open the same Work from its recorded state; do not treat an unknown
-  external effect as a reason to repeat it or invent missing evidence.
-- **On return:** show the deliverable first, then exact Artifact/Verdict
-  pairs, unmet criteria, why anything is waiting, and the one decision
-  needed next. A completed plan or green check list is not proof that the
-  Intent was satisfied.
+- **Before leaving:** agree on the objective, acceptance examples, risk,
+  authorized effects and recovery budget. System proposes a plan. Ask only
+  when the answer changes scope, authority, cost or acceptance.
+- **While away:** test and repair within bounds. Use prior evidence to avoid
+  disproved ideas. Stop at limits. After interruption, reopen the same Work;
+  never blindly repeat an uncertain effect or invent missing proof.
+- **On return:** show the deliverable, exact Artifact/Verdict pairs, unmet
+  criteria, who is waiting for whom and the next decision, if any.
 
 ## Future lifecycle: from Intent to evidence
 
-1. **Capture and version.** Store an Intent with a stable logical ID,
-   schema version, immutable revision, outcome, constraints, exclusions,
-   authorized scope, projects and explicit acceptance obligations.
-   Human-readable Markdown is a rendered view; machine-readable JSON is
-   a candidate format, not a migration decision.
-2. **Clarify without silently changing scope.** A planning capability can
-   detect ambiguous goals, ask for necessary decisions, propose possible
-   outcomes and acceptance oracles; it cannot itself expand authority or
-   weaken a user-approved Definition of Done.
-3. **Decompose and explain.** A proposed plan links Intent outcomes to
-   milestones and smaller Items, each with ownership, inputs, expected
-   Artifacts, required evidence, cost/risk bounds and dependencies.
-4. **Validate a graph.** The coordination boundary checks cycles, missing
-   dependencies, capability availability, resource constraints, impossible
-   joins, authority and acceptance coverage before admitting planned Work.
-5. **Coordinate autonomously.** Ready independent parts run concurrently
-   within quotas and repository-conflict policy. Dependent parts wait on
-   **verified prerequisites**, with durable reasons and deterministic
-   wakeup after a restart; model processes need not remain awake while
-   waiting.
-6. **Execute through composable capabilities.** An admitted Work uses the
-   existing generic controller and versioned Workflow, resolves Workers
-   and verifiers through contracts, records Attempts, and exchanges immutable
-   Artifact IDs, not copied chat context.
-7. **Prove and repair.** Verification checks exact subjects and pinned
-   criteria, plus whether the set of criteria adequately represents the
-   original Intent. Failures may trigger bounded authorized repair; absent,
-   inconclusive or stale evidence must never become an automatic pass.
-8. **Report milestones and deliver.** Show achieved outcomes and citations
-   to proof, open gaps, failures, changed files, cost/quality metrics and
-   the next needed human action. Close an Intent only when the agreed
-   outcome-level acceptance conditions and delivery effects are satisfied.
+1. **Version the Intent.** Record stable ID, schema version, immutable
+   revision, outcome, constraints, exclusions, scope, projects and acceptance
+   obligations. Render Markdown; JSON is a candidate, not a migration decision.
+2. **Clarify.** Propose answers and acceptance checks. A planner cannot
+   expand authority or weaken an approved Definition of Done.
+3. **Plan.** Link outcomes to milestones and Items with owners, inputs,
+   expected Artifacts, evidence, cost and risk bounds, and dependencies.
+4. **Validate before admission.** Check cycles, missing dependencies,
+   impossible joins, available capabilities, resources, authority and
+   acceptance coverage.
+5. **Coordinate.** Run independent parts within quota and repository conflict
+   rules. Record why dependent parts wait. Resume deterministically from
+   **verified prerequisites** after restart, without keeping models awake.
+6. **Execute.** Use the existing controller, versioned Workflow, Worker and
+   verifier contracts. Record Attempts and exchange immutable Artifact IDs,
+   not chat context.
+7. **Verify and repair.** Check exact subjects against pinned criteria and
+   check the criteria against the Intent. Bound authorized repairs. Missing,
+   inconclusive or stale evidence cannot pass automatically.
+8. **Deliver.** Report proof, gaps, failures, changed files, cost, quality and
+   any human action. Close only after outcome acceptance and delivery effects.
 
-A Work may finish without an Item or milestone being accepted, and every
-Work in a plan may finish without the original Intent being **proved**.
+Completed Work alone proves neither Item acceptance nor Intent satisfaction.
 
 ## Research machine direction: a Professor role with heterogeneous Workers
 
-**Product target, not a claim that it runs today.** Learn the scientific
-research loop described in Anthropic's
-[Inside Anthropic episode 2 (2026-12-11)](https://www.anthropic.com/podcast/what-could-ai-help-us-discover)
-and [episode 3 (2026-12-17)](https://www.anthropic.com/podcast/the-latest-from-our-biology-team),
-while distinguishing reported behavior from an unpublished implementation.
-The target is a reusable discovery system for both Scientific Research and
-Software Development: a human supplies a bounded mission, an agent proposes
-a strategy, specialized workers investigate in parallel, critical reviewers
-challenge claims, and the human accepts or redirects the evidence-backed
-outcome. **Unlike the reported Claude-only biology deployment, System should
-support heterogeneous, authorized Workers** whose models, runtimes, tools,
-Accounts and Machines can differ. Diversity is a capability and resilience
-option, not proof that mixing models improves research.
+**Proposed for Scientific Research and Software Development.** Learn from
+Anthropic's [episode 2 (2026-12-11)](https://www.anthropic.com/podcast/what-could-ai-help-us-discover)
+and [episode 3 (2026-12-17)](https://www.anthropic.com/podcast/the-latest-from-our-biology-team).
+Unlike the reported Claude-only deployment, allow authorized Workers to
+differ in model, runtime, tools, Account and Machine. Diversity offers
+options, not evidence of better research.
 
 ### What the sources actually support
 
@@ -193,154 +115,108 @@ option, not proof that mixing models improves research.
 | [Episode 3, transcript](https://www.anthropic.com/podcast/the-latest-from-our-biology-team) | The team broadened from directed missions to continuous exploratory search; additional agents criticize and filter leads; humans challenge claims and sometimes consult external experts before calling them conjectures. | Continuous operation, discovery yield, and independent verification are not automatically transferable to System; a conjecture is not a validated discovery. |
 | [Claude Conjectures announcement, 2026-12-17](https://www.anthropic.com/conjectures) and [earlier enzyme finding](https://www.anthropic.com/research/claude-discovers-novel-enzyme-system) | Thousands of agents analyzed public data, several hundred curated conjectures were shared from tens of thousands of candidates; the earlier enzyme search involved about 950 agents over 21 hours. | Agent count, generated reports and model-rated significance are not verified outcomes or a cost-effectiveness baseline. |
 
-The Professor is best modeled as a **logical research-strategy role**,
-not a new authority-owning meta-agent, mandatory model, package or service.
-It is distinct from the operator's Claude Projects coordinator: the client
-coordinator converses with the operator, holds the caller's selection
-responsibility, and submits authorized Work; a Professor-capable Worker
-*proposes* the question decomposition, evidence plan, tool needs,
-dependency structure, stopping conditions and disconfirming checks. A
-single Worker can fill different roles in separate Attempts, and the same
-role may use different compatible runtimes. A proposed plan or follow-up
-is evidence to review, **not** permission to select Ready Items, widen
-scope, admit Work, or publish effects.
+**Professor is an optional research-strategy role**, not a new service,
+package or authority. The Claude Projects coordinator talks with the
+operator, selects Items and submits authorized Work. A Professor proposes
+a plan. That proposal cannot select Items, widen scope, admit Work or
+publish effects. One Worker can change roles across Attempts; compatible
+runtimes can share a role.
 
 ### Proposed end-to-end research loop
 
-1. **Mission:** the operator/caller fixes the Intent revision, research
-   boundary, allowed data, permitted effects, cost/time budget and
-   evidence needed for acceptance.
-2. **Professor proposal:** from those pinned inputs, an authorized Worker
-   emits an inspectable *plan proposal Artifact* with questions,
-   hypotheses, decomposition, method, capabilities, dependencies, expected
-   evidence, negative controls and stop/escalate conditions. A plan is
-   provisional until admitted through existing caller/Host boundaries.
-3. **Heterogeneous investigation:** the caller admits bounded Work via
-   existing Workflows. The Host selects eligible, configured Workers
-   according to declared capabilities and effective permissions; Claude
-   Code, Codex, supported website Workers or future local/remote runtimes
-   can contribute without pretending their Abilities are identical.
-   Machine placement, quota awareness and remote execution must be
-   qualified separately; no fleet scheduling is claimed.
-4. **Durable exchange:** each Attempt publishes retrievable Artifact
-   evidence: source/dataset revision, query or method, tool/code version,
-   worker/runtime/account identity where permitted, result, uncertainty,
-   and failures. Workers may *suggest* discoveries and useful warnings for
-   other workers; transient chat or private reasoning is not the record.
-   Share privacy-safe, verifiable observations rather than opaque summaries.
-5. **Criticism and replication:** a separate reviewer/Verifier challenges
+1. **Scope.** Pin the Intent revision, research boundary, allowed data,
+   effects, time, cost and required evidence with the operator or caller.
+2. **Propose.** A Professor-capable Worker returns a plan Artifact: questions,
+   hypotheses, methods, capabilities, dependencies, expected evidence,
+   negative controls and stop or escalation conditions. It needs admission.
+3. **Investigate.** The caller submits bounded Work through existing Workflows.
+   The Host selects eligible Workers by capability and permission. Qualify
+   Machine placement, quota awareness and remote execution separately;
+   this does not imply fleet scheduling.
+4. **Exchange evidence.** Each Attempt records the source or dataset revision,
+   method, tool version, permitted Worker/Runtime/Account identity, result,
+   uncertainty, failures and useful warnings in retrievable, privacy-safe
+   Artifacts. Private reasoning and transient chat are not evidence.
+5. **Challenge and replicate.** A separate reviewer or Verifier checks
    novelty, confounders, contrary evidence, stale sources and reproducibility
-   against pinned input. Different providers may reduce correlated errors
-   but **do not guarantee independence**; record shared tools, data and
-   assumptions. A model's score alone never establishes a pass.
-6. **Triage and continuation:** return a small set of findings with
-   evidence strength, importance *if true*, next falsifying test, expected
-   cost and clear state (candidate, challenged, supported, inconclusive or
-   externally validated as applicable). These are descriptive research
-   stages, **not** new stored System enums or changed Verdict semantics.
-   The caller decides whether to propose another Item; human approval
-   remains required where authority or effects change.
-7. **Recovery and delivery:** after a crash, retry or client switch,
-   resume from the Work ledger and immutable Artifacts, distinguishing
-   captured evidence from lost/unknown attempts. Never promote an
-   undocumented partial to proof, re-run an ambiguous external effect
-   blindly or count a finished Work as a proved Intent. Deliver the
+   against pinned inputs. Record shared tools, data and assumptions. Different
+   providers do not ensure independence; model scores alone cannot pass.
+6. **Prioritize.** For each lead, report evidence strength, importance if true,
+   next falsifying test and cost. Candidate, challenged, supported,
+   inconclusive and externally validated describe research, not new stored
+   enums or Verdicts. The caller decides on follow-ups. Changes to authority
+   or effects require human approval.
+7. **Recover and deliver.** Resume from Work and immutable Artifacts after
+   interruption. Distinguish lost Attempts from recorded evidence. Show the
    claim, provenance, counterevidence, Verdict and remaining decision.
 
-The purpose is **high-quality verified discovery per operator minute and
-bounded cost**, not continuously burning available Accounts. A valid
-Professor conclusion is to narrow a mission, ask the human one material
-question, or recommend **no Work**.
+Measure verified discoveries per operator minute within budget. Narrowing
+scope, asking one material question or recommending **no Work** can be the
+best use of a Professor.
 
 ### Follow-up research PR, separately scoped
 
-Use **both episode 2 and episode 3 as primary sources**, supplemented by
-the two Anthropic research announcements above, in a *separate
-research-only PR*. Before implementation, that PR should:
+Before implementation, a research-only PR should use both episodes and the
+two announcements above to:
 
-- Map each observed Anthropic behavior to the exact existing System
-  package/contract and a code-backed **Implemented / Tested / Real Host /
-  Gap** assessment; do not assume podcast behavior is source-code proof.
-- Compare **client coordinator + logical Professor role** with a single
-  coordinating agent doing both, and with no Professor specialization.
-  Trace who owns the plan, Item selection, Work admission and escalation.
-- Define capability-aware heterogeneous-Worker examples (research,
-  coding, retrieval, criticism, offline/local compute) with realistic
-  limits on data locality, tool access, provider rules, cost, concurrency,
-  and failure/recovery. Check whether existing Worker/Runtime seams
-  suffice before proposing a new package.
-- Identify the minimum read-only vertical slice, frozen input/output
-  Artifacts, independent criticism, recovery fault case and matched
-  homogeneous-versus-heterogeneous comparison. Measure verified useful
-  findings, false positives, repeatability, operator minutes and cost.
-- Return evidence-gated options: reuse existing capabilities, refine an
-  existing Workflow/role, add a narrowly justified seam, or do nothing.
-  Preserve accepted ADRs unless an operator-reviewed change is necessary.
+- Map each reported behavior to a package and code-backed assessment:
+  **Implemented / Tested / Real Host / Gap**.
+- Compare a coordinator plus Professor, one agent doing both and no Professor.
+  Trace plan ownership, Item selection, Work admission and escalation.
+- Test whether current Worker/Runtime contracts fit research, coding,
+  retrieval, criticism and local compute. Account for data locality, access,
+  provider limits, cost, concurrency and recovery.
+- Define a read-only trial with frozen Artifacts, independent criticism,
+  interruption and matched homogeneous versus heterogeneous Worker runs.
+  Compare verified useful findings, false positives, repeatability,
+  operator minutes and cost.
+- Choose reuse, Workflow/role refinement, a justified narrow extension or
+  no change. Preserve ADRs unless the operator reviews a change.
 
-This research does **not** authorize background exploration, a second
-orchestrator, a new scheduler, a new ledger, provider switching outside
-Terms, automatic Item selection or unattended effects. It is complementary
-to the small CI pilot below, not an expansion of that pilot's scope.
+This neither expands the CI pilot nor authorizes background exploration,
+another orchestrator, scheduler or ledger, switching outside provider terms,
+automatic Item selection or unattended effects.
 
 ## Stand on the shoulders of giants: reuse first, earn the economics
 
-**Product thesis (not a claim of current capability or savings):** build an
-Anthropic-inspired, reusable AI research and development system, with
-heterogeneous Workers across authorized providers, tools and eventually
-qualified Machines. Reuse Claude Projects, DSH/Cordis, MCP, model
-runtimes, deterministic domain tools and already owned compute rather
-than recreating them. System uniquely holds Work continuity, authority,
-Artifact provenance, verification, effects and recovery.
+Reuse Claude Projects, MCP, DSH/Cordis, existing runtimes, deterministic
+tools and qualified compute. System owns continuity, authority, Artifact
+provenance, verification, effects and recovery.
 
-At comparable accepted quality and safety, seek a **lower total cost
-per accepted, reproducible outcome**, measured across inference, tools,
-subscriptions, hardware/power, retry, maintenance and operator time.
-A model's low token price or a spare subscription quota does not prove
-lower outcome cost. Anthropic's internal biology-system unit cost is
-not public; we cannot claim System already undercuts it.
+At equal accepted quality and safety, target **lower total cost per
+reproducible, accepted outcome**. Include inference, tools, subscriptions,
+hardware, power, retries, maintenance and operator time. Cheap tokens and
+spare quota prove nothing about savings. Anthropic's internal unit cost is
+not public.
 
 The [reuse-first architecture map](../architecture/reuse-first-architecture.md)
-is the home for the system diagram, current/proposed capability labels,
-make-versus-reuse boundaries, heterogeneous-worker qualification,
-Professor comparison, reproducibility and cost-quality decision gates.
-This draft Vision does not change the accepted ADRs, authorize a new
-scheduler/orchestrator or start the proposed benchmark.
+covers component ownership, Worker qualification, Professor comparisons
+and cost/quality gates. This draft does not authorize a benchmark.
 
 ## Proactive discovery: choose the next useful question
 
-Running ready work and deciding what work is worth doing are different
-problems. The [Scheduled session](../operations/scheduled-session.md)
-selects eligible Ready Items deterministically or runs a supplied question.
-Do not turn it into a model-driven scheduler. Keep the Host responsible
-for admitted Work and the caller responsible for selecting and submitting
-new Work, as described under [Present boundaries](#present-boundaries-and-future-decisions).
+The [Scheduled session](../operations/scheduled-session.md) deterministically
+selects eligible Ready Items or runs a supplied question. Keep it model-free.
+An authorized caller proposes and submits new Work; the Host handles admitted
+Work ([boundaries](#present-boundaries-and-future-decisions)).
 
-The [episode 2 Professor/delegation account](https://www.anthropic.com/podcast/what-could-ai-help-us-discover)
-and [episode 3 continuous discovery/criticism account](https://www.anthropic.com/podcast/the-latest-from-our-biology-team)
-inform the [research-machine direction](#research-machine-direction-a-professor-role-with-heterogeneous-workers).
-[Claude Conjectures](https://www.anthropic.com/conjectures) provides a
-discovery pattern, not a runtime to port: people set a broad research
-direction, agents surface candidate findings, and scientists refine the
-candidates worth testing. The catalog is not a set of confirmed
-discoveries. Borrow the separation between search, criticism and
-confirmation, not the scale or domain-specific tools.
+Borrow search, criticism and confirmation from
+[episode 2](https://www.anthropic.com/podcast/what-could-ai-help-us-discover),
+[episode 3](https://www.anthropic.com/podcast/the-latest-from-our-biology-team)
+and [Claude Conjectures](https://www.anthropic.com/conjectures), not their
+scale or tools. See the [research loop](#research-machine-direction-a-professor-role-with-heterogeneous-workers).
 
-A periodic review by an authorized caller starts from one active Intent,
-recent Work, Artifacts and Verdicts, and rejected or already tried leads.
-Its output is either **no worthwhile action** or one question with the
-observation, why it matters to the Intent now, an evidence gap, a
-disconfirming check and its expected cost. Count a repeated hypothesis as
-one lead unless new evidence could change the conclusion. An independent
-reviewer tries to disprove the proposed finding using the same frozen
-inputs. Record what was tested, the source IDs or revisions, contrary
-evidence and the result, including null and inconclusive outcomes.
+1. Review one active Intent, recent Work, Artifacts, Verdicts and rejected
+   leads. Count repeated hypotheses once unless new evidence matters.
+2. Return **no worthwhile action** or one question: the observation, why it
+   matters now, missing proof, disconfirming check and expected cost.
+3. Have an independent reviewer challenge it on frozen inputs. Record tests,
+   source IDs or revisions, contrary evidence and null or inconclusive results.
 
-Read-only investigation can be preauthorized for a bounded Intent. Turning
-findings into Ready Items, changing priorities or producing effects must
-follow existing caller and approval rules. Treat unknown capacity as
-unknown, never as spare. When the scope or budget is exhausted, pause;
-no work is a valid outcome. Do not add a package, scheduler, ledger or
-general-purpose meta-agent to try this.
+The operator can preauthorize bounded, read-only investigation.
+Use existing caller and approval rules for Ready Items, priority changes and
+effects. Unknown capacity is not spare. Stop at scope or budget limits.
+No new package, scheduler, ledger or meta-agent.
 
 ### First experiment: one 7-day CI pilot
 
@@ -462,38 +338,22 @@ None of it may delay the usage-based [stable release gate](stability.md).
 
 ## Any client, any Machine, any Account (direction, 2026-12-15)
 
-The operator works from whichever device is at hand, through a client
-that speaks MCP to `system mcp` or through the `system` CLI. Four things
-change independently, and none stands for another: the **client** a
-[caller](../../GLOSSARY.md) runs in (it starts and observes Work and holds
-no Work state), the **Machine** a step runs on, the **Account** (and so
-the Provider) whose quota a Worker uses, and the **repository** whose
-Items and checks a Work serves. A Work, its Artifacts and its Verdicts
-outlive a change of any of them: P1 of the Charter, extended from
-Workers to clients and Machines.
+Four choices vary independently. Preserve Work, Artifacts and Verdicts across
+changes (Charter P1); do not assume equal Runtime capabilities.
 
-**Agnostic** means the record and the acceptance stay the same when one
-of the four changes, not that every Runtime can do the same things. A
-step goes to an Account whose Runtime declares the Abilities and Role it
-needs, an Account's unknown quota stays unknown, and every Account is
-used within its Provider's terms.
+- **Client:** the [caller](../../GLOSSARY.md) submits and observes Work over
+  `system mcp` or the CLI. No new interface or second Work ledger.
+  [MCP client support](../operations/mcp-clients.md) is not System
+  implementation: form elicitation (ADR-0039) is accepted, not built.
+- **Machine:** where the step runs. One Host owns each Work
+  ([ADR-0007](../decisions/ADR-0007-one-long-lived-host.md)). A browser may run
+  remotely ([ADR-0040](../decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md));
+  remote CLI Attempts and checks are not built.
+- **Account:** whose Provider quota is used. Require the Runtime's declared
+  Abilities and Role, honor terms and keep unknown quota unknown.
+- **Repository:** which Items and checks apply. Callers select Items
+  ([ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md)).
+  Cross-repository dependencies and Intent-level acceptance are not built.
 
-**No new user interface.** The caller's client is the interface. System
-adds none, and no client or third-party workspace keeps a second Work
-ledger. What each client supports (MCP Tasks, form elicitation, the
-per-call prompt) is measured in [MCP clients](../operations/mcp-clients.md);
-that a client supports form elicitation does not mean System uses it
-(ADR-0039 is accepted, not built).
-
-**Build the core, reuse the rest.** What System owns, and what it takes
-from DSH/Cordis, Runtimes and outside tools, is in the
-[control plane](../architecture/control-plane.md#core-concepts-and-who-owns-them).
-An outside tool comes in behind those contracts only after a real use
-shows the need.
-
-Today a Host owns every Work it runs ([ADR-0007](../decisions/ADR-0007-one-long-lived-host.md))
-and may run a web Account's browser on another Machine
-([ADR-0040](../decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md)).
-CLI attempts and checks on another Machine, dependencies across
-repositories and Intent-level acceptance are not built, and a caller
-still picks every Item ([ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md)).
+Use the [control-plane contracts](../architecture/control-plane.md#core-concepts-and-who-owns-them)
+for external tools only after real use demonstrates the need.

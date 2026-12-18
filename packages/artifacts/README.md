@@ -1,5 +1,5 @@
 ---
-description: "The artifacts row: immutable, typed, content-addressed Artifacts over DSH storage and attachments; for callers of ctx.artifacts and maintainers of the store."
+description: "Artifact storage, identity, integrity and retrieval via ctx.artifacts."
 kind: "package-reference"
 ---
 
@@ -7,21 +7,16 @@ kind: "package-reference"
 
 ## Summary
 
-The `artifacts` Cordis row. It provides `ctx.artifacts`: immutable, typed, content-addressed Artifacts, stored in a DSH
-storage domain with their bytes in the DSH attachment store. It adds no database of its own, runs no Worker and
-does not decide who may read an Artifact (MVP-0 has one operator). Governing documents:
-[ADR-0003](../../docs/decisions/ADR-0003-artifact-ids-and-verification-contracts.md) and the
-[architecture](../../docs/architecture/artifact-verification.md).
+The `artifacts` Cordis row exposes `ctx.artifacts` for immutable, typed, content-addressed Artifacts.
+DSH stores records in a storage domain and bytes as attachments. No separate database, Worker or
+per-caller read policy ([ADR-0003](../../docs/decisions/ADR-0003-artifact-ids-and-verification-contracts.md),
+[architecture](../../docs/architecture/artifact-verification.md)).
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-
------
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -72,13 +67,11 @@ schemas, types and `Context.artifacts`. The row is mounted by the [System bundle
 Refusals are `ArtifactError` with a `code`: `unknown-kind`, `invalid-content`, `unknown-input`, `too-large`,
 `stricter-on-dedup`, `invalid-id`, `unavailable`.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 The store is plain code behind two seams (`RecordTable`, `BlobStore`); the Cordis row only adapts the DSH storage
 domain and the attachment store to them, so the invariants are testable with in-memory fakes.
@@ -107,8 +100,6 @@ artifact conformance suite.
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -119,14 +110,10 @@ Where the Artifact contract is decided and how it is verified:
 - [Artifact verification architecture](../../docs/architecture/artifact-verification.md) — the implemented rule
   `artifact-id/v1` and how verdicts bind to an Artifact.
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a session sees.
-
------
+[@system/mcp](../mcp/README.md) owns the caller-facing interface.
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

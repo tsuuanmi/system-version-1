@@ -1,30 +1,31 @@
 # Smoke tests
 
-Profile integration tests only: the booted-profile smoke tests, run by `corepack pnpm smoke` and `corepack pnpm smoke:full`. Each test file
-creates a throwaway `DSH_HOME`, runs `system init`, starts `system host`
-for it ([test support](../support/README.md) `start()`; the Host reads its
-profile and credentials when it starts, so a test restarts it after changing
-them), and drives the real CLI, which is a thin client of that Host. They need
-no model or GitHub credentials. The unit tests of each package are in
-`packages/*/tests` and run by `corepack pnpm test`; tests of `scripts/` that need
-no booted profile are in [`scripts/tests/`](../../../scripts/tests) and run by
-`corepack pnpm test:tools`. A test belongs here only when it needs the booted
-profile and `system`.
+Put a test here only if it needs a booted profile and the real `system` CLI.
+Run `corepack pnpm install` and `corepack pnpm build` first. No model or GitHub credentials
+are needed for the default suite.
 
-Run them after `corepack pnpm install` and `corepack pnpm build`. The files run
-in parallel (`node --test`'s default, as many as the machine has cores less one), which is safe because each file owns its
-home (so its Host lock and socket), its repositories and its ports, and shares
-nothing else.
+Each file runs `system init` in a disposable `DSH_HOME`, then starts `system host` with
+[test support](../support/README.md) `start()`. Restart after changing the profile or credentials.
+Isolated homes, repositories and ports allow parallel `node --test` runs.
+
+For package units use `packages/*/tests` (`corepack pnpm test`); for script tests without a profile
+use [scripts/tests](../../../scripts/tests) (`corepack pnpm test:tools`).
 
 ## Which file runs where
 
-Every `packages/testing/smoke/*.test.ts` is in exactly one set: the files tagged in [scripts/test-sets.json](../../../scripts/test-sets.json) (`smoke`, `web`, `install-guide`) are those sets, and every other file is in `smoke:full` by the glob of [scripts/test-sets.ts](../../../scripts/test-sets.ts), so a new file needs no list ([smoke-sets.test.ts](../tests/smoke-sets.test.ts) checks the sets). Tag it only to move it:
+Each `packages/testing/smoke/*.test.ts` belongs to one set.
+[scripts/test-sets.ts](../../../scripts/test-sets.ts) defaults new files to `smoke:full`.
+Tag exceptions in [scripts/test-sets.json](../../../scripts/test-sets.json);
+[smoke-sets.test.ts](../tests/smoke-sets.test.ts) checks membership.
 
-- `corepack pnpm smoke`, the `smoke` check on `pull_request` and `release`: the core set (init, Host start, `work submit`
-  through verify to merge, MCP front, authority): `smoke`, `work`, `verify`, `cli-host`, `intent`, `authority`, `mcp-exec`, `publish`.
-- `corepack pnpm smoke:full`, the `smoke-full` check on `merge_group` and `release`: every other offline file.
-- `chatgpt-web.test.ts` needs a headed Chrome: `corepack pnpm test:web`, the `web` check.
-- `install-guide.test.ts`: the `install-guide` check.
+| Check | Run | Scope |
+|---|---|---|
+| `smoke` | `corepack pnpm smoke` | Core paths: init, Host, submit through verification and merge, MCP front and authority |
+| `smoke-full` | `corepack pnpm smoke:full` | Remaining untagged files |
+| `web` | `corepack pnpm test:web` | Headed Chrome, including `chatgpt-web.test.ts` and `web-machine.test.ts` |
+| `install-guide` | `install-guide` check | `install-guide.test.ts` |
+
+[GitHub Build](../../../.github/workflows/build.yml) controls CI job selection, not test membership.
 
 ## Layer tests without bubblewrap
 

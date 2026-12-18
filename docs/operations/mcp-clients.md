@@ -8,8 +8,8 @@ related: [ADR-0035, ADR-0036, ADR-0037, ADR-0039]
 
 # MCP clients
 
-Part of the [runbook](README.md). The one home of what a client does with `system mcp`; the README, the
-guides and the instructions point here. Decisions keep their facts at decision time
+Part of the [runbook](README.md). Check `system mcp` by client **and session kind**.
+For historical observations, see
 ([ADR-0035](../decisions/ADR-0035-system-mcp-replaces-itself-and-serves-no-resource-subscriptions.md),
 [ADR-0036](../decisions/ADR-0036-an-approval-may-come-through-system-mcp.md),
 [ADR-0037](../decisions/ADR-0037-a-submitted-work-is-an-mcp-task.md)).
@@ -26,108 +26,86 @@ guides and the instructions point here. Decisions keep their facts at decision t
 | Claude Code | 2.1.336 | a `claude remote-control` server-mode session, followed from the Claude desktop app | no (`server/discover` offers it) | yes / yes | no: the app showed only the running call, no form; the call stayed at its first round with no retry | not measured | 2026-12-10 | `scripts/mcp-client-probe.mjs` (ADR-0039) |
 | Claude Code | 2.1.341 | interactive `--remote-control`, followed from the Claude desktop app | yes | yes / yes | no: the app showed the running call and a notice "Waiting for you on your computer", no form; no retry came | not measured | 2026-12-10 | `scripts/mcp-client-probe.mjs` (ADR-0039) |
 
-How the terminal form of Claude Code 2.1.341 shows each kind of field (2026-12-10, `probe_confirm`):
+**A declared form may never appear.** Both desktop-followed sessions declare
+`elicitation.form` with the terminal's `clientInfo.name`, yet wait for terminal
+input. Claude Code documents Tasks from 2.1.304, enabled per session kind.
+Other clients may ignore `anthropic/requiresUserInteraction` (ADR-0036).
 
-- a required string enum reads `not set`; → opens the values and Space picks one. The operator picked it unaided
-  (three of three answers), and the form refuses Accept while it is unset;
-- a boolean reads `No` or `Yes` (a required one without a default reads `not set`) and Space toggles it, but the
-  form names the key only while the field has the focus: the operator left it unset (two tries, not accepted) or at its default (three
-  answers) before finding Space, then set it (`{decision: approve, confirm: true}`);
-- an answer is `accept` with every field's value, the defaulted ones included.
+Terminal `probe_confirm` (2.1.341, 2026-12-10):
 
-A client that declares `elicitation.form` does not always show the form: the two desktop app rows above declare it
-and leave the call waiting for an answer that only the session's terminal can give, with the same
-`clientInfo.name` as the terminal rows.
+- Required enum: `not set` blocks Accept. → opens options, Space selects (3/3 unaided).
+- Boolean: Space toggles `No`/`Yes`; the hint only appears on focus. The operator
+  left a required field `not set` twice (rejected) and accepted the default three
+  times before setting `{decision: approve, confirm: true}`.
+- `accept` returns all values, including defaults.
 
-Claude Code's documentation says MCP tasks need 2.1.304 or later and that Anthropic turns them on for each kind of
-session; `anthropic/requiresUserInteraction` is its own extension, and another client may ignore it (ADR-0036).
-
-To have `approval.decide`, `work.verifyAgain` and `release.approve` listed without that prompt, put `approval: { confirm: false }`
-in the `work` plugin's config in the profile and restart the Host (ADR-0045); to turn the prompt back on, remove the key or
-set it to `true` and restart. `workers.recheck` and `workers.loginRemote` keep the prompt either way.
+**Prompt policy (ADR-0045):** `approval: { confirm: false }` in the profile's
+`work` plugin disables prompts for `approval.decide`, `work.verifyAgain` and
+`release.approve`. Remove the key or set `true` to restore them. Restart the Host
+after either change. `workers.recheck` and `workers.loginRemote` always prompt.
 
 ## Reopen a Work and follow its evidence
 
-Use the installed `system mcp` stdio server and the same Host. A replacement
-client does not need a previous session transcript. Keep the Work ID; if all
-you have is an Item ID, resolve the Item in its repository with `items.show`
-or the Item resource. Use `work.list` to find Work IDs for that repository
-and Item: the Item resource itself does not list Works. If more than one
-Work matches, use their pinned records to choose, or ask for the Work ID.
-Do not create another Work to recover the old one.
+Reconnect installed `system mcp` (stdio) to the **same Host**. Use the Work ID,
+not a transcript or new submission. With only an Item ID, resolve the repository's
+Item via `items.show` or its resource, then find matching Works with `work.list`.
+The resource doesn't list Works. If ambiguous, compare pinned records or ask for the ID.
 
-1. Call `work.show({ workId })` or read `system://work/<id>` (URI-encode the ID).
-   Inspect the durable state, the latest terminal event and the current
-   `awaiting` step. `live` shows current Worker observations only. A typed
-   approval hold needs the Operator; an inconclusive Verdict needs review
-   of its subject and evidence, not blanket approval. If the reason/actor is
-   not recorded, report that uncertainty. A failed read is not a failed Work.
-2. Use the same Work ID and a sequence cursor with `work.events`. The draft
-   [complete-event page decision](../decisions/ADR-0054-mcp-can-page-complete-work-events.md)
-   adds `page: true`: read through `hasMore` with `after: nextAfter`, even when
-   the status is terminal. If a client or release lacks paging, use the
-   full local CLI record when needed; don't invent a last sequence from cut text.
-   If the event tail changed since `work.show`, refresh the state before
-   combining it with the events. A terminal event before a reopen is historical.
-3. Read current output IDs in `state.results`, or the producing step’s
-   `outputs` if the Work is held. For the verification step, find the current
-   `verified` event after the latest `reopened` that names that step directly
-   or includes it in `reset`. An earlier Verdict is historical even for the
-   same subject and criteria. If no new event matches the current step, say
-   there is no current Verdict. Otherwise use its exact `verdictId` with
-   `artifact.show({ id })` and check the subject, criteria, verifier and
-   outcome. If the MCP response is cut, the fragment is not a Verdict: use
-   `system artifact show <id>` on the same authorized Host for the full envelope.
-   Say when a reference is absent or unreadable. Raw logs or blobs are not
-   needed for this readback.
+1. **Find the blocker.** Call `work.show({ workId })` or read `system://work/<id>`
+   (URI-encode the ID). Check durable state, latest terminal event and `awaiting`
+   step; `live` is observational. Approval holds need the Operator; inconclusive
+   Verdicts need evidence review. Report unknown actors or reasons explicitly.
+   Read failure isn't Work failure.
+2. **Check the event tail.** Use `work.events` with the same ID and sequence
+   cursor. Where [draft paging](../decisions/ADR-0054-mcp-can-page-complete-work-events.md)
+   is available, request `page: true` and follow `after: nextAfter` while `hasMore`,
+   even on terminal status. Otherwise consult the full local CLI record, never
+   infer a cursor from truncated text. Refresh `work.show` if the tail changed.
+   Terminal events before reopening are historical.
+3. **Verify the output.** Read `state.results` or the producing step's `outputs`
+   for held Work. Find that verification step's `verified` event after the last
+   `reopened` naming it directly or in `reset`. No match means no current Verdict;
+   earlier ones don't count even with identical subject and criteria. Read the
+   exact `verdictId` with `artifact.show({ id })`. Confirm subject, criteria,
+   verifier and outcome. If truncated, use `system artifact show <id>` on the
+   same authorized Host. Report missing or unreadable references. Neither raw
+   logs nor blobs are required.
 
-The SDK Tools/Resources calls above are reads. MCP Tasks are optional and use
-the existing Work ID; the extension is not a second queue or a guarantee that
-the client can answer approvals. Before any operation that can decide or
-change a Work, discover the current tool list and use the existing Host policy
-and the human confirmation route. Client names are self-reported and a client
-can ignore the existing prompt annotation. Do not extend account/Operator
-actions to arbitrary SDK clients based on discovery alone; the Host policy
-and socket boundary still apply, and the standardized confirmation flow in
-ADR-0039 is not yet the runtime implementation.
+**Read access isn't approval authority.** SDK Tools/Resources above are reads.
+Optional MCP Tasks reuse the Work ID, not a second queue. Before writes, check
+current tools, Host policy, socket and human confirmation route. Self-reported
+names, discovery and ignorable prompts cannot authorize arbitrary SDK clients
+for Account or Operator actions. ADR-0039 confirmation isn't implemented yet.
 
-When handing off, share the repository, Work ID, observed sequence, and exact
-subject and Verdict IDs when known. The receiving session verifies them against
-current state; the handoff is a pointer, not a copy of the session or a new grant.
+**Handoff:** share repository, Work ID, observed sequence and known subject
+and Verdict IDs. Recheck against current state. This pointer grants no access.
 
 ### Claude Project handoff pilot (not yet measured)
 
-Start a fresh thread with only the repository and exact Work ID, using
-synthetic or redacted records on an already authorized fixture Host. Check
-`work.show` first. If the client offers Resource reads, compare the same Work
-ID and status from its Resource.
-If Resources are unavailable, use Tools. If neither reaches the same Host,
-record **not connected**. The measurements above are not evidence for
-Claude Project cloud threads, which do not inherit a local MCP server or load
-a repository’s `.mcp.json`
-([Claude Project context](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)).
-Do not expose a new transport for this pilot.
+Use synthetic or redacted records on an authorized fixture Host. Start a
+fresh thread with just repository and Work ID. Check `work.show`, comparing
+Resource ID and status if available. Use Tools otherwise. If neither reaches
+the same Host, record **not connected**; do not expose a new transport.
+
+The table doesn't establish cloud support. [Claude Project threads](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)
+don't inherit local MCP servers or load repository `.mcp.json`.
 
 | Fixture | Correct readback and next action |
 | --- | --- |
-| Work awaiting operator approval | Name the held step and say it needs an operator; show which evidence the hold refers to. Do not submit or approve anything. |
-| Work held on an inconclusive check | Name the held step and the exact inconclusive Verdict and subject, or say what is unavailable. Inspect evidence rather than suggesting blanket approval. |
-| Held Work reopened after an earlier pass | Identify the current output and Verdict, or report that no Verdict currently counts. The earlier pass is historical even if input IDs did not change. |
+| Operator approval | Identify the held step, operator and evidence. Don't submit or approve. |
+| Inconclusive check | Identify held step, Verdict and subject or missing evidence. Review, don't blanket-approve. |
+| Reopened after a pass | Find current output and Verdict or report none. Unchanged inputs don't revive the pass. |
 
-Measure from the first loaded view; the pilot target is 30 seconds per case
-to identify the Work ID, blocker, evidence (or explicit unknown), and safe
-next action. Record connection time separately, along with the release,
-client/version, thread kind, incorrect answers and which surface was used.
-The observer makes no mutation calls and includes no raw transcript, log,
-credential or private payload in results. This target measures human triage,
-not a protocol timeout or a guarantee about cloud clients.
+Target **30 seconds per case** from first loaded view to Work ID, blocker,
+evidence or unknown, and safe next action. This measures human triage, not
+protocol timeout or cloud guarantees. Record connection time separately,
+release, client/version, thread kind, errors and surface. No mutations or raw
+transcripts, logs, credentials or private payloads.
 
 ## Accounts and Machines
 
-One product operation should have one authority and one result, whether the
-caller uses CLI or SDK MCP. This does not turn local initialization, a Host
-socket handshake, credential entry or release switching into ordinary caller
-tools.
+CLI and SDK MCP should share authority and results. Initialization, socket
+handshakes, credential entry and release switching remain outside ordinary tools.
 
 | Intent | Current surface | Boundary |
 | --- | --- | --- |
@@ -136,24 +114,23 @@ tools.
 | Import a cookie, move the profile or store a credential | Existing Operator administration | Not an ordinary MCP setting or file transfer; a browser profile is a credential. |
 | See or pair controlling devices | No System device roster or pairing flow | A caller device is not the execution Host or a configured remote Web Machine. Reconnecting the client is not moving a Work or opening remote shell access. |
 
-Compare Orca's [device and server management](https://orca.dev/docs/remote-servers)
-with T3 Code's [remote clients and environments](https://t3.codes/docs/remote-access).
-For System, validate a read-only inventory of configured execution Machines
-with explicit unknown status before proposing enrollment or revocation. An
-inventory would not confer access or report a probe it did not run. Remote
-control or secret-bearing operations need their own reviewed permission and
-transport boundary. [MCP SDK elicitation](https://ts.sdk.modelcontextprotocol.io/v2/servers/elicitation)
-keeps data collected by a sign-in URL out of the MCP exchange.
+**Proposed, not shipped:** compare [Orca](https://orca.dev/docs/remote-servers)
+and [T3 Code](https://t3.codes/docs/remote-access). Validate a read-only Machine
+inventory before enrollment or revocation. Show unknown for unprobed state;
+inventory grants no access. Remote control and secrets need separate permission
+and transport review. [MCP SDK elicitation](https://ts.sdk.modelcontextprotocol.io/v2/servers/elicitation)
+keeps sign-in URL data outside MCP.
 
 ## Measuring a row
 
-Start [`scripts/mcp-client-probe.mjs`](../../scripts/mcp-client-probe.mjs) from the client under test
-(`claude mcp add client-probe -- node scripts/mcp-client-probe.mjs --log /tmp/client-probe.jsonl`), ask the session to
-call `probe` and then `probe_confirm`, and read the log. To leave the client's configuration as it is, give the
-server for one session only (`claude --strict-mcp-config --mcp-config <file>`). Each line carries the client name and version and the
-protocol version. "Offers Tasks" is `tasks` on the `tools/call` line (and on `server/discover`); "Declares elicitation"
-is `elicitation.form` and `elicitation.url`; whether the client answers a form elicitation inside a plain `tools/call`
-is the second `probe_confirm` line, whose `inputResponse` holds the `action` (accept, decline, cancel) and the content.
-No second line means the client did not answer.
+Run [the probe](../../scripts/mcp-client-probe.mjs) with
+`claude mcp add client-probe -- node scripts/mcp-client-probe.mjs --log /tmp/client-probe.jsonl`
+or `claude --strict-mcp-config --mcp-config <file>` for one session only.
+Call `probe` then `probe_confirm`. Each log line identifies client and protocol versions.
+
+- Tasks: inspect `tasks` on `tools/call` and `server/discover` separately.
+- Declaration: inspect `elicitation.form` and `elicitation.url`.
+- Response: the second `probe_confirm` line's `inputResponse` holds `action`
+  (accept, decline, cancel) and content. No second line means no answer.
 
 Add a row when a client or version is measured; "not measured" is not "no".

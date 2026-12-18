@@ -1,54 +1,38 @@
 # Packages
 
-System's source packages, one pnpm workspace member each. Packages are split
-only when lifecycle or configuration demands it (package guidance of the [MVP-0 plan](https://github.com/tsuuanmi/System/blob/709942819e56c57452bf72c2db019c845fca1d74/PLAN.md), historical).
-A package depends only on packages of a lower layer ([ADR-0025](../docs/decisions/ADR-0025-packages-sit-in-layers.md); the `layers` check).
+Each directory is one pnpm workspace package named `@system/<directory>`.
+Split only for a separate lifecycle or configuration
+([MVP-0 plan](https://github.com/tsuuanmi/System/blob/709942819e56c57452bf72c2db019c845fca1d74/PLAN.md), historical).
+The `layers` check permits dependencies only on lower layers
+([ADR-0025](../docs/decisions/ADR-0025-packages-sit-in-layers.md)).
 
-- [bundle](bundle/README.md) — `@system/bundle`, the only bundle of the
-  `system` DSH profile: the explicit Cordis tree.
-- [artifacts](artifacts/README.md) — `@system/artifacts`, the `artifacts` row:
-  immutable content-addressed Artifacts.
-- [work](work/README.md) — `@system/work`, the `work` row: Work records, the
-  Workflow compiler and the Work Controller.
-- [git](git/README.md) — `@system/git`, a library: the safe `git` call, detached
-  worktrees and exact capture of a worktree; no Cordis entry.
-- [attempt](attempt/README.md) — `@system/attempt`, a library: what runs one attempt of an external
-  process (lifecycle, workspace, Sandbox policy, spawner, process questions, redaction, Node
-  discovery); no Cordis entry. runtime-cli, runtime-web and verifiers import it.
-- [host-protocol](host-protocol/README.md) — `@system/host-protocol`, the Host's transport: JSON-RPC
-  over a Unix socket, the version handshake and the caller.
-- [testing](testing/README.md) — `@system/testing`, the System work mechanism tests: the
-  smoke suite (`smoke/`), a scripted Worker and verifier (`src/`, the `fakes` row, not
-  enabled in the shipped bundle) and the stand-ins shared by the tests (`support/`).
-- [runtime-cli](runtime-cli/README.md) — `@system/runtime-cli`, the `runtime-cli` row: Claude Code,
-  Codex and Antigravity accounts as Workers.
-- [runtime-web](runtime-web/README.md) — `@system/runtime-web`, the optional,
-  off-by-default `runtime-web` row: the `web` Runtime (browser, sign-in and
-  remote viewer) and the browser dependencies, depended on by nothing in the core.
-- [verifiers](verifiers/README.md) — `@system/verifiers`, the `verifiers` row:
-  `code.required-checks`, `release.install-check`, `research.citation-check`, opt-in `research.citation-check-v10` and `plan.items-check`.
-- [effects](effects/README.md) — `@system/effects`, the `effects` row:
-  `git.publish` (a pull request on GitHub, git alone elsewhere); merge targets must be in `mergeInto`.
-- [bootstrap](bootstrap/README.md) — `@system/bootstrap`, a library: `system bootstrap check|plan`.
-- [cli](cli/README.md) — `@system/cli`, a library: the thin client of the Host, the `system` commands over its socket (no DSH boot).
-- [schedule](schedule/README.md) — `@system/schedule`, a library: carrying Items and Schedule files, the deterministic caller of ADR-0020 (the `system items carry` command line is the CLI's).
-- [mcp](mcp/README.md) — `@system/mcp`, a library: `system mcp`, the stdio MCP server (a client of the Host) and its front.
-- [install](install/README.md) — `@system/install`, a library plus scripts: `bin/service.mjs` and
-  `bin/update.mjs` of the `system` wrapper (the unit text, the Node choice, `system update`), the
-  `system release prepare` report and the pending install check; no Cordis entry.
-- [workflows](workflows/README.md) — `@system/workflows`, the bundled Workflows
-  (data) and the reader that names and finds them (`bundledWorkflowPath`, `isWorkflowName`).
-- [doctor](doctor/README.md) — `@system/doctor`, the `system-doctor` row: the rows of the composition (from the Loader), the storage probe, the store walk and the profile check behind `system doctor`.
-- [host](host/README.md) — `@system/host`, the `system-host` row: the Host process behind `system host` (the lock, the operation table on its sockets, signals, the upgrade exit); its `credentials.*` operations are served only while `credentials` is mounted.
+| Package | Owns |
+|---|---|
+| [cli](cli/README.md) | `system` commands and thin Host client |
+| [mcp](mcp/README.md) | `system mcp` stdio server and front |
+| [bootstrap](bootstrap/README.md) | Repository readiness: `system bootstrap check`, `system bootstrap plan` |
+| [schedule](schedule/README.md) | Schedule files and deterministic Item carry (ADR-0020); CLI owns `system items carry` |
+| [host-protocol](host-protocol/README.md) | Unix-socket JSON-RPC, version handshake and caller |
+| [host](host/README.md) | `system host`: lock, sockets, signals and upgrade exit; `credentials.*` requires the credentials row |
+| [work](work/README.md) | Work records, Workflow compiler and Work Controller |
+| [workflows](workflows/README.md) | Bundled definitions and lookup (`bundledWorkflowPath`, `isWorkflowName`) |
+| [artifacts](artifacts/README.md) | Immutable, content-addressed Artifacts |
+| [git](git/README.md) | Safe Git calls, detached worktrees and exact capture |
+| [attempt](attempt/README.md) | Process lifecycle, workspace, Sandbox, spawner, redaction and Node discovery for Runtimes and verifiers |
+| [runtime-cli](runtime-cli/README.md) | Claude Code, Codex and Antigravity Workers |
+| [runtime-web](runtime-web/README.md) | Website Workers, browser, sign-in and remote viewer; optional, off by default |
+| [verifiers](verifiers/README.md) | Required checks, install checks, citations and plan Items |
+| [effects](effects/README.md) | `git.publish`: GitHub PR or Git alone elsewhere; merge targets must be in `mergeInto` |
+| [bundle](bundle/README.md) | Explicit Cordis tree for the `system` DSH profile |
+| [install](install/README.md) | Service units, Node selection, `system update`, `system release prepare` and pending install check |
+| [doctor](doctor/README.md) | `system doctor`: mounted rows, storage probe, store walk and profile check |
+| [testing](testing/README.md) | Smoke suite, shared stand-ins and scripted Worker/verifier (`fakes`, not enabled in the shipped bundle) |
 
 ## Build
 
-`corepack pnpm build` is one `tsc -b packages/*/tsconfig.build.json`
-(TypeScript build mode): each package compiles `src/` to `lib/` after the
-packages its `tsconfig.build.json` lists in `references`, the `@system/*`
-packages its `src` imports. Every package is `composite` (it emits `.d.ts`; a referenced package must be).
-A package that imports a new `@system/*` package adds it to `references`;
-without it a build from a clean tree may compile the importer first and fail.
-`tsc -b` keeps its incremental state in the git-ignored
-`packages/*/tsconfig.build.tsbuildinfo`, so a rebuild compiles only what
-changed.
+Run `corepack pnpm build` (`tsc -b packages/*/tsconfig.build.json`).
+Each composite project emits JavaScript and `.d.ts` from `src/` into `lib/`.
+Build state lives in ignored `packages/*/tsconfig.build.tsbuildinfo` files.
+
+**Adding an import?** Add the imported `@system/*` package to the importer's
+`tsconfig.build.json` `references` so clean builds compile dependencies first.

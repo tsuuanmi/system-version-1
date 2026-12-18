@@ -8,17 +8,18 @@ related: [operations/accounts-and-workers, decisions/ADR-0040-a-step-may-run-on-
 
 # Adding a Machine
 
-Part of the [runbook](README.md). A **Machine** is another computer a web Account's Chrome and its display run on, reached
-only over `ssh` ([ADR-0040](../decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md)). The Host stays where it is:
-it drives that Chrome over a pipe carried by one `ssh` command, so nothing on the Machine listens on a port and no System
-code runs there. Only a web Account can use a Machine; checks and CLI attempts cannot yet.
+Part of the [runbook](README.md). A **Machine** runs a web Account's Chrome
+and display, not checks or CLI attempts. The Host controls Chrome through one
+`ssh` pipe: no System code or extra listening port on the Machine
+([ADR-0040](../decisions/ADR-0040-a-step-may-run-on-another-machine-over-ssh.md)).
 
-What the Machine needs: a user of its own (its home holds the profiles and the lock's Chrome and nothing else), `sshd`,
-`Xvfb`, `x11vnc`, `flock` (util-linux), `dpkg-deb` and, for a sign-in, `perl`, and `curl` (or `wget`) with `sha256sum` when Chrome is not there yet. The
-Machine's own Chrome is never used: the lock's Chrome ([chrome.lock.json](../../packages/runtime-web/chrome.lock.json)) is
-unpacked under the Machine's home, because a newer Chrome upgrades a profile for good.
+- **Required:** dedicated user, `sshd`, `Xvfb`, `x11vnc`, `flock` (util-linux)
+  and `dpkg-deb`. Sign-in also needs `perl`.
+- **First download:** `curl` or `wget` and `sha256sum`. Only
+  [pinned Chrome](../../packages/runtime-web/chrome.lock.json) runs under the
+  user's home. A newer system Chrome can permanently upgrade profiles.
 
-Every name below in `<angle brackets>` is yours: no address, user or company is part of the repository.
+Replace all `<angle brackets>` locally. Keep addresses, users and company names out of git.
 
 ## 1. A key and the host key, on the Host
 
@@ -27,8 +28,8 @@ mkdir -p "$DSH_HOME/system/machines" && chmod 700 "$DSH_HOME/system/machines"
 ssh-keygen -t ed25519 -N '' -f "$DSH_HOME/system/machines/<name>.key"
 ```
 
-The Host connects only to a host key you pinned, with strict checking; an unknown or changed key refuses the Machine. Pin it
-from a source you trust (the Machine's console, or the fingerprint you compare with `ssh-keygen -lf`), not from the network alone:
+The Host rejects unknown or changed keys. **Verify `ssh-keygen -lf` against
+the Machine's console or another trusted source**, never the network scan alone:
 
 ```sh
 ssh-keyscan -p <port> <host> > "$DSH_HOME/system/machines/<name>.known_hosts"
@@ -44,8 +45,8 @@ sudo apt install xvfb x11vnc util-linux dpkg curl coreutils openssh-server
 sudo adduser --disabled-password --gecos '' <user>
 ```
 
-`<user>` is the user the profiles and Chrome belong to; give it nothing else (no `sudo`, no other credentials). Its home is
-the `home` of the config below, an absolute directory such as `/home/<user>/system`; System creates it.
+Reserve `<user>` for Chrome and profiles: no `sudo` or other credentials.
+System creates the configured absolute `home` (e.g. `/home/<user>/system`).
 
 ## 3. Let the Host in
 
@@ -53,7 +54,7 @@ the `home` of the config below, an absolute directory such as `/home/<user>/syst
 ssh-copy-id -i "$DSH_HOME/system/machines/<name>.key.pub" -p <port> <user>@<host>
 ```
 
-Then check that the call the Host makes works (`BatchMode` never asks a question, so it fails instead of prompting):
+Test the Host connection (`BatchMode` fails instead of prompting):
 
 ```sh
 ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$DSH_HOME/system/machines/<name>.known_hosts" \
@@ -62,8 +63,8 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$DSH_HO
 
 ## 4. The config row
 
-In the profile's patch (`$DSH_HOME/profiles/system/cordis.patch.yml`), on the `runtime-web` row
-([the web account](accounts-and-workers.md#the-web-account)): list the Machine, and give an Account its `machine`:
+In `$DSH_HOME/profiles/system/cordis.patch.yml`, add the Machine and set
+`machine` on the [web Account](accounts-and-workers.md#the-web-account) in `runtime-web`:
 
 ```yaml
 - id: runtime-web
@@ -85,9 +86,9 @@ In the profile's patch (`$DSH_HOME/profiles/system/cordis.patch.yml`), on the `r
         machine: <name>                                       # absent: the browser runs on this computer
 ```
 
-The Account's profile is `<home>/web/<site>/<account>` on the Machine, with its lock file `<home>/web/<site>/<account>.lock` beside
-it; `profileDir` and `chromePath` name places on this computer and are refused with a `machine`. The `ssh` program is found on
-`PATH`; the host, user and key come only from this config. Restart the Host.
+Restart the Host. It finds `ssh` on `PATH` but takes host, user and key only
+from config. Remote profiles use `<home>/web/<site>/<account>` and
+`<home>/web/<site>/<account>.lock`. Local `profileDir` and `chromePath` conflict with `machine`.
 
 ## 5. Check it: `system workers`
 
@@ -95,48 +96,47 @@ it; `profileDir` and `chromePath` name places on this computer and are refused w
 system workers
 ```
 
-The Account shows `registering` while the Host probes its Machine over one `ssh` call (the probe prints JSON, and nothing is read
-from English text), then `available`, or `unavailable` with a reason that names each gap and the command that fixes it:
+Expect `registering` during the single `ssh` JSON probe, then `available`
+or `unavailable` with each missing prerequisite and fix:
 
 ```
 web/chatgpt/<account>   unavailable   machine <name> (<user>@<host>) is not ready: x11vnc is not installed (fix: sudo apt install x11vnc)
 ```
 
-The probe checks `Xvfb`, `x11vnc`, `flock`, `dpkg-deb`, that `home` can be written, and the lock's Chrome under
-`<home>/browsers/google-chrome/<version>`. A Chrome that is missing is fetched by the probe, held to the lock's sha256 and unpacked
-there; a package that does not match the lock is not unpacked. Fix each gap it names, restart the Host, and run `system workers` again
-until the Account is `available`. An agent follows these steps in order and stops at the first refusal it cannot fix without `sudo`.
+The probe checks `Xvfb`, `x11vnc`, `flock`, `dpkg-deb`, writable `home` and
+`<home>/browsers/google-chrome/<version>`. It downloads missing Chrome and
+unpacks only on a matching SHA-256. Fix gaps, restart the Host and repeat
+`system workers` until `available`. Agents must stop if a fix requires `sudo`.
 
 ## What happens at run time
 
-- A session of the Account starts its Xvfb and Chrome with one `ssh` command that holds a `flock` on the lock file for as long as anything it
-  started lives. A lock that is held (a Chrome of this Account is already running there) refuses the launch, as a held profile does on
-  the Host; Chrome's `SingletonLock` is removed only while that flock is held.
-- When the `ssh` ends, the Chrome is dead and the open attempts fail as an Outside failure, kind `adapter`, cause `machine-link`; the step
-  may run again. The Account's slot stays taken until the Machine's flock can be taken (the Host asks over `ssh`).
-- A link that drops without closing leaves the Machine's Chrome running until its `sshd` notices (`ClientAliveInterval` on the Machine);
-  the flock probe, not the drop, frees the slot.
-- Checks and CLI attempts on a Machine are not available yet; a web Account's profile moves with `system workers move` (below).
+- One `ssh` command launches Xvfb and Chrome. Its `flock` lasts until all
+  children exit. A busy lock blocks launch. The launcher removes Chrome's
+  `SingletonLock` only under that flock.
+- When `ssh` exits, Chrome dies. Open attempts report Outside failure
+  (`adapter`, `machine-link`); the step may retry.
+- A silent link drop can leave Chrome running until `sshd` detects it
+  (`ClientAliveInterval`). Only a successful remote flock probe frees the slot.
 
 ## Signing in an Account on a Machine
 
-The same commands as for a local Account ([the web account](accounts-and-workers.md#the-web-account)); they take the whole browser and are
-refused while an attempt of the Account runs, and the Account's profile is the Machine's.
+[Login](accounts-and-workers.md#the-web-account) requires exclusive browser
+access and refuses active attempts. Window login without flags is local only.
 
-- `system workers login <ref> --remote`: Xvfb, the lock's Chrome and `x11vnc -inetd` run on the Machine under the profile's flock; the
-  VNC stream is carried on the stdin and stdout of an `ssh` command, and noVNC is served on the Host, so the tunnel and the address
-  are the ones the command prints for a local Account. Save, Cancel, expiry and the browser closing end everything on the Machine
-  and the flock is free again; an `ssh` that drops ends the sign-in as not signed in, and the Account stays as it was. `x11vnc -inetd`
-  needs a socket and `sshd` gives pipes, so the Machine also needs `perl` (perl-base, installed on Debian and Ubuntu).
-- `system workers login <ref> --cookies <file>`: the file is read on the Host and never copied to the Machine; only the cookies reach the
-  Machine's Chrome, over the CDP pipe of its `ssh` command. A sign-in by hand in a window (neither flag) needs a display on this
-  computer and is refused for a Machine's Account.
+- `system workers login <ref> --remote` runs Xvfb, pinned Chrome and
+  `x11vnc -inetd` under the Machine's flock. VNC travels over `ssh` to noVNC
+  on the Host. Use the printed tunnel and address. `perl` (Debian/Ubuntu
+  perl-base) bridges SSH pipes to the required socket. Save, Cancel, expiry
+  or browser close end the session and release the lock. A dropped connection
+  means no sign-in; Account state stays unchanged.
+- `system workers login <ref> --cookies <file>` reads the file on the Host.
+  Only cookies reach remote Chrome via the SSH CDP pipe, never the file.
 
 ## Moving an Account's profile
 
-`machine:` says where an Account runs. Change it (to a Machine, to another, or remove it for the Host) and the Account is `unavailable`
-until its profile is there: it is never started on an empty profile when another place of the row holds a signed-in one, and its reason
-names that place and the command. A profile is moved, never copied, so it is never in use in two places.
+Set `machine:` to the destination or remove it for the Host. If a signed-in
+profile exists elsewhere in the row, the Account stays `unavailable` with
+the location and move command. It never starts empty or runs in two places.
 
 1. Change `machine:` of the Account in the row's config.
 2. Restart the row with nothing in flight (`system workers` shows the Account `unavailable` and the place the profile is on).
@@ -145,9 +145,12 @@ names that place and the command. A profile is moved, never copied, so it is nev
 4. Run one research Work on the Account and check it is signed in.
 5. Delete the `<name>.moved-<time>` copy the move left beside the old profile (`kept` in the report).
 
-The move refuses while an attempt or a sign-in of the Account runs, while the source's or the destination's lock is held (Chrome's
-profile lock on the Host, the flock on a Machine), and when the destination's Chrome is not the lock's version, because a newer Chrome
-upgrades a profile for good. It packs the profile (`tar`) under the source's lock, sends it through the Host over `ssh` (BatchMode, the
-pinned key), compares the `sha256` of the archive at both ends, renames the source to `<name>.moved-<ISO time>` (never deletes it), and
-unpacks under the destination's flock without Chrome's `SingletonLock` files; a failed unpack puts the source back. The profile goes
-through no git, Artifact or log. CLI Accounts are not moved.
+Moves reject CLI Accounts, active attempts or sign-ins, a locked endpoint
+(Chrome lock locally, flock remotely) or a mismatched destination Chrome
+version. Newer Chrome permanently upgrades profiles.
+
+Under the source lock, the move packs with `tar`, streams through the Host
+over `ssh` (BatchMode, pinned key), compares `sha256` at both ends and renames
+the source to `<name>.moved-<ISO time>`. It unpacks under the destination
+flock without `SingletonLock` files and restores the source on unpack failure.
+Profiles never enter git, Artifacts or logs.

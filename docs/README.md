@@ -1,18 +1,15 @@
 # System knowledge router
 
-Use the Charter for product requirements, accepted ADRs for rationale, and
-source and tests for implemented behaviour. Drafts and research do not change
-an accepted decision. A measured result is scoped to the revision and setup
-recorded with it.
+The Charter sets requirements, accepted ADRs explain decisions, and source
+and tests show what ships. Drafts and research cannot override an ADR.
+Measurements apply only to the recorded revision and setup.
 
-| What do I need? | Start here |
+| Question | Start here |
 |---|---|
-| Purpose, scope, vision and stable-release criteria | [Requirements](requirements/README.md) |
-| Boundaries, Workflow, Artifacts and Host recovery | [Architecture](architecture/README.md) |
-| Whole-System diagram, reuse versus build, cost and heterogeneous Workers | [Reuse-first architecture map](architecture/reuse-first-architecture.md) (draft) |
-| Decisions, amendments and alternatives | [ADRs](decisions/README.md) |
-| Evidence, measurements and candidate designs | [Research](research/README.md) |
-| Installation, rollback, Accounts and daily use | [Operations](operations/README.md) |
-| Documentation conventions and retirement | [Governance](governance/README.md) |
-| Work history and what is ready | [PLAN.md](../PLAN.md) and Host commands `system status`, `items_show` |
-| Vocabulary or implementation | [GLOSSARY.md](../GLOSSARY.md), [packages](../packages/README.md) and [test support](../packages/testing/support/README.md) |
+| What is in scope or stable? | [Requirements](requirements/README.md) |
+| How does System work? | [Architecture](architecture/README.md) · [Reuse-first map (draft)](architecture/reuse-first-architecture.md) |
+| Why this design? | [Decisions](decisions/README.md) · [Research and measurements](research/README.md) |
+| How do I install, use or roll back? | [Operations](operations/README.md) |
+| How do I change or retire docs? | [Governance](governance/README.md) |
+| What shipped? What's ready? | [PLAN.md](../PLAN.md) · Host: `system status`, `items_show` |
+| Where is a term or implementation defined? | [Glossary](../GLOSSARY.md) · [Packages](../packages/README.md) · [Test support](../packages/testing/support/README.md) |

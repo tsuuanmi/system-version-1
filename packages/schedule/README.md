@@ -1,5 +1,5 @@
 ---
-description: "Carrying Items (`system items carry`) and Schedule files: the deterministic caller of ADR-0020; read it to change a Pass or a Schedule."
+description: "Schedule files and deterministic Item carry."
 kind: "package-reference"
 ---
 
@@ -7,23 +7,17 @@ kind: "package-reference"
 
 ## Summary
 
-Carrying Items (`system items carry`) and Schedule files
-([ADR-0020](../../docs/decisions/ADR-0020-the-scheduled-session-is-a-deterministic-caller.md),
-[ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md)): the deterministic caller
-that carries Items of the Host's store through the [Host](../host-protocol/README.md). A library with no Cordis entry and
-no DSH boot. The command line is `system items carry` in the
-[command table of the cli README](../cli/README.md#commands); its commander wiring is `items-command.ts` of
-[`@system/cli`](../cli/README.md), which depends on this package; this one does not depend on the CLI.
+[`system items carry`](../cli/README.md#commands) runs a deterministic caller against the
+[Host](../host-protocol/README.md). [CLI](../cli/README.md) imports this library, not vice versa.
+No Cordis entry or DSH boot. See
+[ADR-0020](../../docs/decisions/ADR-0020-the-scheduled-session-is-a-deterministic-caller.md) and
+[ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md).
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-
------
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -63,13 +57,11 @@ The rules of a Pass, `--check`, the report and the notifier (`SYSTEM_SCHEDULE_NO
 plain `system items carry --repo` does not wait) and turns every failure on that path into stderr, one notifier line and
 exit 1. `carryItem` prints one JSON record and exits 0 only when the Item ended merged or held.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### Source map
 
@@ -98,8 +90,6 @@ hosts, in the tests of [`@system/cli`](../cli/tests/README.md); a Pass through a
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -110,14 +100,10 @@ hosts, in the tests of [`@system/cli`](../cli/tests/README.md); a Pass through a
 - [`@system/cli`](../cli/README.md#commands) — `system items carry` and `system init`, which writes the Schedule units.
 - [`@system/work`](../work/README.md#scheduling-and-slots) — slots and Account room.
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirect consumer: nothing directly; a Pass asks the Host to store the Task from the chosen Item, which the Workflows and Workers read, and the report and notifier line are for the operator.
-
------
+Workflows and Workers read the Task the Host stores for the selected Item. The report and notification are for the operator.
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

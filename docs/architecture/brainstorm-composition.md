@@ -25,75 +25,52 @@ and [ADR-0003](../decisions/ADR-0003-artifact-ids-and-verification-contracts.md)
                     summary Artifact ID
 ```
 
-This diagram denotes **data dependencies**. The Host runs the two ideas at
-once ([Host](host.md#attempts-and-slots)). Independent
-`idea-a` and `idea-b` receive **only the same brief Artifact ID**,
-not each other's output; `synthesis` depends on both and receives
-both exact proposal IDs and the brief. The current
-[Workflow YAML](../../packages/workflows/brainstorm.yaml)
-is the executable source of its step graph and prompts. Do **not** copy
-the Workflow graph into TypeScript or create a standalone Brainstorm engine.
+The [Workflow YAML](../../packages/workflows/brainstorm.yaml) owns the graph
+and prompts. The [Host](host.md#attempts-and-slots) runs both proposals
+concurrently on the same brief, without sharing their answers. Synthesis
+gets the brief and both exact proposal IDs. No separate engine or
+TypeScript graph.
 
-Three *Worker attempts* do not mean three provider implementations or
-independently running agent sessions. The DSH
-[bundle account configuration](../../packages/bundle/cordis.patch.yml)
-gives `brainstorm.idea` to Claude Code and to Codex, and `brainstorm.synthesis`
-to Claude Code; a profile may give `brainstorm.idea` to any number of Accounts
-(operator, 2026-12-07: one Role for both proposals, not one per Account). Each
-proposal's `preferOtherProvider` names the other, so the
-[registry](../../packages/work/src/registry.ts) takes for the second one an
-Account of another Provider than the first one's when one can take it
-([rule 0](../../packages/runtime-cli/README.md#routing-by-headroom)), and
-preflight fails when no Account has the Role. Configurable role labels are an **initial routing
-policy**, not a new class of Worker.
+Three Attempts do not imply three providers or sessions.
+The [bundle](../../packages/bundle/cordis.patch.yml) assigns
+`brainstorm.idea` to Claude Code and Codex, `brainstorm.synthesis` to
+Claude Code. Profiles can assign the shared proposal Role to any number
+of Accounts (operator, 2026-12-07). Missing Roles fail preflight.
+Each proposal names its peer in `preferOtherProvider`; the
+[registry](../../packages/work/src/registry.ts) applies
+[rule 0](../../packages/runtime-cli/README.md#routing-by-headroom) when
+dispatching the second.
 
 ## Handoff, status and model provenance
 
-1. Admission pins the resolved Workflow spec by Artifact ID. Later edits to
-   the YAML do not affect already admitted Work.
-2. Each proposal is an immutable, separately attributable Artifact,
-   with Work ID, attempt ID and executor details. The synthesis receives
-   exact input IDs, not copied model conversations.
-3. Completed proposal steps are retained on cancellation/retry. Replay
-   compares persisted events/state; **it never calls the LLM again**.
-4. A Workflow with no verifier/accept step can finish as `succeeded`
-   after all its required Worker steps succeed. In **Brainstorm**, this
-   denotes **successful artifact delivery**. It does **not** mean ideas
-   were fact-checked, endorsed, adopted or experimentally validated.
-5. Record **requested model** and **reported served model** separately.
-   The real B2 demonstration observed Claude Haiku and a Codex account
-   with the requested `gpt-6-luna`; Codex did **not** disclose its
-   actual served model. Do not infer it from the requested tier.
-6. A second Provider is preferred, not required (operator, 2026-12-07; it was
-   an admission refusal before): when no Account of another Provider can take
-   a proposal, one of the same Provider does, and the `dispatched` event says
-   so in the chosen candidate's reason, so the fallback is never unnoticed.
-
-The live run was evaluated in RES-0008 ([retired](../governance/retired.md); the findings are below).
+- Admission pins the Workflow Artifact ID. YAML edits are not retroactive.
+  Immutable proposals identify Work, Attempt and executor. Pass IDs, not chat.
+- Cancellation and retry retain completed proposals. Replay compares
+  persisted state and events; it never calls the LLM.
+- With no verifier/accept step, `succeeded` means all required steps
+  delivered Artifacts, not that the ideas are true, endorsed or adopted.
+- Since 2026-12-07, a second Provider is preferred, not required.
+  Same-Provider fallback appears in the chosen candidate's `dispatched`
+  reason rather than refusing admission.
+- Separate requested from reported model. B2 observed Claude Haiku;
+  Codex requested `gpt-6-luna` but did not report the model served.
+  See the findings below from [retired](../governance/retired.md) RES-0008.
 
 ## B3 product experiment: quality is not a verifier gate
 
-The question is whether the **three-attempt** configuration helps an operator
-more than **one Worker**: at least five distinct briefs (architecture,
-trade-off, feature proposal, failure diagnosis, open-ended ideation), a
-one-Worker baseline, and human judgments of usefulness, diversity,
-disagreement quality, actionability, time, known usage and interventions
-(results below).
+**Use one Worker for narrow questions.** RES-0008 (2026-11-06) found
+Brainstorm won on all five briefs (architecture, trade-off, feature,
+diagnosis, open ideation) at roughly **4× time and tokens**. Quality:
+4.65 shared prompt, 4.45 with stances, 3.60 one Worker. The blind judge
+was Claude Sonnet, not a human, and may favor its own model. Compare
+usefulness, diversity, disagreement, actionability, time, known usage and
+interventions with human reviewers.
 
-**Result (RES-0008, 2026-11-06, five briefs, scored blind by a Claude Sonnet judge, which may favour its own
-model).** Brainstorm beat one Worker on every brief (quality 4.65 shared prompt and 4.45 with stances, against 3.60)
-for about four times the time and tokens; use one Worker for narrow questions. Stances helped only with a Claude
-synthesis, and the synthesis provider is confounded with them. Do not move the synthesis to Codex before one clean
-comparison judged by someone other than Sonnet, and add no debate or voting.
-
-The config-only **distinct cognitive roles** variant was tested and adopted
-as the default: `idea-a` optimizes simplicity and practical feasibility,
-`idea-b` looks for missing assumptions and disconfirming cases.
-Both still receive only the original brief, and prompts should not script
-fake disagreements. Keep both proposals visible beside the synthesis so the
-operator can disagree with the synthesizer, and test a Codex synthesis on a
-subset as a sensitivity check; do **not** require another Worker provider or
-a mandatory model verifier.
+The default stances test feasibility and simplicity (`idea-a`) against
+missing assumptions and counterexamples (`idea-b`). Avoid scripted
+disagreement. Keep both proposals visible. Stances helped only with Claude
+synthesis, confounded with provider. Test Codex synthesis on a subset with
+a non-Sonnet judge before switching. No mandatory model verifier.
 
 ## What stays outside this boundary
 

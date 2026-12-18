@@ -1,6 +1,5 @@
 ---
-description: "Install and update: the scripts and library behind `system init`, `system update` and
-`system release prepare`, for maintainers of the update path."
+description: "Service setup, release preparation and updates."
 kind: "package-reference"
 ---
 
@@ -8,22 +7,16 @@ kind: "package-reference"
 
 ## Summary
 
-`@system/install` is install and update, a library plus scripts with no Cordis entry
-([ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md)). It decides what needs no
-DSH (the unit text, the Node choice, the release entry), holds the bodies of `system init`, `system update` and
-`system release prepare`, the two records `system update` leaves in the install directory, and the Host's followers of
-them. It does not parse arguments or find the code root (`bin.ts` of [`@system/cli`](../cli/README.md) does), and it
-does not run the Host ([`@system/host`](../host/README.md) does).
+This library and its scripts implement `system init`, `system update` and `system release prepare`.
+They handle unit text, Node selection, release entry, both update records and their Host readers
+without a Cordis entry ([ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md)).
+[CLI](../cli/README.md) parses arguments and finds the code root; [Host](../host/README.md) runs the process.
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-
------
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -79,13 +72,11 @@ configuration.
 - `upgradeHoldFollower` ([src/upgrade-hold.ts](src/upgrade-hold.ts)): how the Host follows the hold `system update`
   asks while it builds and checks a release (Item inst-2): no new Worker attempt.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### Source map
 
@@ -156,8 +147,6 @@ and the pnpm store; one that finds another process building it waits while that 
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -170,14 +159,10 @@ and the pnpm store; one that finds another process building it waits while that 
 - [`@system/host`](../host/README.md) - starts the pending install check and follows the hold.
 - [script notes](bin/README.md) and [source notes](src/README.md).
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a session sees.
-
------
+[@system/mcp](../mcp/README.md) owns the caller-facing interface.
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

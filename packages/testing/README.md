@@ -1,5 +1,5 @@
 ---
-description: "The System work mechanism tests in one package: the smoke suite, the shared test stand-ins and the fakes row; for anyone writing or running System tests."
+description: "Smoke tests, shared test doubles and the offline fakes row."
 kind: "package-reference"
 ---
 
@@ -7,21 +7,16 @@ kind: "package-reference"
 
 ## Summary
 
-The System work mechanism tests, in one package (ADR-0024 decision 3): the booted-profile smoke suite, the stand-ins
-shared by the tests of every package, unit tests of the package itself, and the `fakes` Cordis row (a scripted Worker
-and verifier for offline tests). The `fakes` row is the one part that is built (`lib/`); it is **not enabled in the
-[System bundle](../bundle/README.md)**. It does not run real Workers or verifiers: `runtime-cli`, `runtime-web` and
-`verifiers` own those.
+This package groups booted-profile smoke tests, shared stand-ins, unit tests and the scripted
+Worker and verifier (`fakes`, ADR-0024 decision 3). Only `fakes` builds into `lib/`; it is
+**disabled in the [System bundle](../bundle/README.md)**. Real Workers and verifiers belong to
+`runtime-cli`, `runtime-web` and `verifiers`.
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-
------
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -79,13 +74,11 @@ Read from the environment:
 
 Source: [src/index.ts](src/index.ts).
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 One package holds every test of the System work mechanism so that the smoke suite, the shared stand-ins and the fakes
 share one dependency set ([ADR-0024](../../docs/decisions/ADR-0024-no-system-app.md) decision 3). Its tests load other
@@ -106,8 +99,6 @@ Unit tests of `@system/testing` itself (run by `corepack pnpm test`) are listed 
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -115,14 +106,10 @@ Unit tests of `@system/testing` itself (run by `corepack pnpm test`) are listed 
 - [Shared stand-ins](support/README.md) — what the tests of every package import.
 - [ADR-0024](../../docs/decisions/ADR-0024-no-system-app.md) decision 3 — why the work mechanism tests live in one package.
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a session sees.
-
------
+[@system/mcp](../mcp/README.md) owns the caller-facing interface.
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

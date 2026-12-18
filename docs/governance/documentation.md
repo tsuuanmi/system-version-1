@@ -14,71 +14,53 @@ related: [governance/documentation-architecture]
 
 # System documentation profile
 
-System adopts its own [Portable Documentation Architecture Standard](documentation-architecture.md).
-That is the product-agnostic specification for future repositories. **This
-file is only the local System configuration**; do not copy its areas or product
-assumptions into another project. For reuse, see [bootstrap](bootstrap.md).
+These settings apply only to System. For another repository, use the
+[portable standard](documentation-architecture.md) and [bootstrap guide](bootstrap.md).
 
 ## Active areas and authority
 
-- [Governance](README.md) — documentation standard, tooling and lifecycle.
-- [Requirements](../requirements/README.md) — accepted product purpose,
-  philosophy and MVP behavior; no shipped implementation is implied.
-- [Architecture](../architecture/README.md) — accepted control-plane/DSH
-  direction and separate draft interface mechanics.
-- [Decisions](../decisions/README.md) — durable architectural rationale.
-- [Research](../research/README.md) — external evidence, risks and proposed
-  experiments; non-normative.
-- [Operations](../operations/README.md) — the runbook for starting, stopping
-  and diagnosing the Host.
+Use the [docs router](../README.md) to find the authoritative document.
+Add an area only when it has content. Accepted requirements describe intent,
+not shipped behavior. Drafts, research and proposals are not normative.
 
-Other standard areas will be added when source, specific design, validation
-or engineering knowledge actually exists.
-
-A repository's System configuration (the required checks, the Gate paths, the
-branch names and the remote) is its `repo-config@1` in the Host's store, not a
-directory of the repository (ADR-0052, which supersedes the operator's
-2026-12-02 decision that `.system/` stays at the root).
-
-Code formatting is Biome's, configured in `biome.json` at the root (formatter only);
-the `format` check of the repository's config enforces it.
+The Host stores required checks, Gate paths, branches and remote in
+`repo-config@1`. [ADR-0052](../decisions/ADR-0052-a-repository-needs-no-system-directory.md)
+supersedes the operator's 2026-12-02 decision to keep `.system/` at the root.
+The `format` check enforces Biome formatting only (root `biome.json`).
 
 ## Local identity and graph policy
 
-Typed IDs: `PROP-NNNN` for proposals, `RES-NNNN` for research and
-`ADR-NNNN` for decisions. Never reuse IDs. The local `source-roots` are
-`packages`: every directory
-under them that holds files git does not ignore needs an ownership README, and relevant documents declare
-`covers` edges to the source they describe. Use wikilinks for typed
-document references and normal Markdown links in routers and for source files.
+- Never reuse IDs: `PROP-NNNN` (proposal), `RES-NNNN` (research), `ADR-NNNN` (decision).
+- Each directory under `packages/` with non-ignored files needs an ownership
+  README. Declare `covers` edges from relevant docs to source.
+- Use wikilinks for typed references and Markdown links in routers and for source.
 
 ## Available commands
 
-From the root, using Python 3.8+ and no third-party packages:
+Run from the root with Python 3.8+ (standard library only).
 
 | Command | Purpose |
 |---|---|
-| `python3 scripts/docs.py check` | Structure, identity, local paths and supported graph checks |
-| `python3 scripts/docs.py sync` | Generate supported index blocks |
-| `python3 scripts/docs.py sync --check` | Verify indexes have no drift |
-| `python3 scripts/docs.py trace <path-or-ID>` | Trace declared document edges and inverses; for a source path, the docs whose `covers:` includes it; exit code 3 when no document knows the path or ID (other failures exit 1) |
-| `python3 scripts/docs.py impact <base-ref>` | Check changed, covered paths and explicit PR waivers |
-| `python3 scripts/bootstrap_docs.py --out <target> --name <name>` | Create a different project's governance skeleton without overwriting files |
+| `python3 scripts/docs.py check` | Validate structure, IDs, paths and supported graph rules |
+| `python3 scripts/docs.py sync` | Regenerate indexes |
+| `python3 scripts/docs.py sync --check` | Detect index drift |
+| `python3 scripts/docs.py trace <path-or-ID>` | Follow edges both ways or find docs covering a source path. Exit 3 for unknown paths or IDs, 1 for other errors. |
+| `python3 scripts/docs.py impact <base-ref>` | Check covered changes and waivers |
+| `python3 scripts/bootstrap_docs.py --out <target> --name <name>` | Scaffold another repository without overwriting files |
 
-CI runs check, sync --check and impact (PR only), plus a bootstrap smoke test.
-System's `docs` check also runs impact against the change's base (`SYSTEM_CHECK_BASE`), so a stale
-doc fails at the Work that made it stale. A waiver is a line like
-`docs-unchanged: docs/architecture/control-plane.md — formatting-only change`, in the PR body, or as a
-`Docs-Unchanged: <path> — <reason>` trailer of a commit in `<base>..HEAD` (`git interpret-trailers`).
+CI runs `check`, `sync --check`, the bootstrap smoke test and, on PRs, `impact`.
+System's `docs` check runs `impact` against `SYSTEM_CHECK_BASE` during Work.
 
-**Conformance disclosure:** this is a **Level 1** bootstrap checker with
-additional limited graph support; not every Level 2/3 check, complete impact
-closure, or automated retirement is implemented.
+**Waivers:** use a `Docs-Unchanged: <path> — <reason>` commit trailer in
+`<base>..HEAD`. A PR body line such as
+`docs-unchanged: docs/architecture/control-plane.md — formatting-only change`
+reaches PR CI only, not the Work check.
+
+**Level 1** with limited graph support. No full Level 2/3 validation,
+complete impact closure or automated retirement.
 
 ## Change and retirement
 
-One fact, one home. Update the authoritative document with its behavior.
-Research and proposals never silently become requirements. Accepted knowledge
-is promoted before obsolete documents are retired. For retirement, fold
-surviving facts forward, rewrite links, append an [ledger](retired.md) entry
-with last live commit/path, and never reuse the ID.
+Update the one authoritative source with the behavior it describes. Before
+retiring a document, promote accepted facts, rewrite links and append its last
+live commit and path to the [ledger](retired.md). Never reuse its ID.

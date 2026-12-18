@@ -7,23 +7,18 @@ related: [requirements/vision, ADR-0001, ADR-0002, ADR-0003, ADR-0017, ADR-0025,
 
 # Everything Is A Plugin: composable capabilities, tested seams
 
-**Future-facing design guidance for research and proposals.** This is
-not a new runtime plugin standard, accepted ADR, permission to add
-packages, or claim that every existing feature is already interchangeable.
-Current binding seams are [ADR-0017](../decisions/ADR-0017-plugin-boundaries-follow-dsh-seams.md),
+**Draft guidance, not a runtime standard or approval to add packages.**
+Existing capabilities need not be interchangeable. Binding rules:
+
+[ADR-0017](../decisions/ADR-0017-plugin-boundaries-follow-dsh-seams.md),
 [ADR-0025](../decisions/ADR-0025-packages-sit-in-layers.md),
 [control-plane ownership](control-plane.md) and the code.
 
 ## Definition
 
-**Everything Is A Plugin** means every meaningful capability is designed
-as a bounded, replaceable, independently verifiable component, with
-explicit input/output contracts, versions, declared dependencies, failure
-semantics and a way to test the complete composition.
-
-It **does not mean** every function gets its own package, process or
-DSH/Cordis row. A plugin is a *logical capability boundary*.
-Choose the smallest implementation mechanism that satisfies the contract:
+A plugin is a replaceable **capability boundary** with explicit contracts
+and composition tests, not necessarily a package, process or DSH row.
+Use the smallest mechanism that fits:
 
 | Candidate mechanism | Best fit |
 |---|---|
@@ -33,10 +28,8 @@ Choose the smallest implementation mechanism that satisfies the contract:
 | DSH/Cordis row | Service with independent lifecycle, configuration, injection or resource ownership |
 | External sidecar/connector | Remote services/UI requiring a separate operational or trust boundary |
 
-The existing seven package layers constrain dependency direction.
-The current Host, Work ledger, Artifacts, authorization and recovery
-contracts are **shared system semantics**, not independently competing
-sources of authority.
+Respect the seven layers. The Host, Work ledger, Artifacts, authorization
+and recovery remain shared, not competing sources of truth.
 
 ## A capability boundary must answer
 
@@ -57,9 +50,6 @@ sources of authority.
 8. **Tests:** contract conformance, negative cases, reference backend,
    cross-plugin integration, one real-Host path and fault-injection recovery.
 
-A capability is not composable merely because two code files export an
-interface: the dependency and authority semantics must be demonstrated.
-
 ## Contracts for the intended system
 
 | Capability seam | Candidate input/output | What it must never do |
@@ -74,9 +64,8 @@ interface: the dependency and authority semantics must be demonstrated.
 | Effect adapter | Authorized intent → applied/failed/unknown, reconciled | Retry an unknown external action blindly |
 | Read-only progress view | Authoritative records → milestone, reasons, proof links | Keep a mutable second status source or expose private sockets |
 
-These seams are **candidates**, not a proposal to implement nine packages.
-Some are already implemented through existing System ports; others are
-new ideas and must be evaluated in the smallest possible vertical slice.
+These are candidate responsibilities, not nine packages. Test any new
+seam in the smallest end-to-end example.
 
 ## Composition topology (illustrative)
 
@@ -102,67 +91,37 @@ new ideas and must be evaluated in the smallest possible vertical slice.
       proof gaps    milestones
 ~~~
 
-Not every link needs a process. The contract graph is explicitly
-different from a user-request graph or an execution DAG.
-Plugins communicate through narrow services and typed Artifacts,
-not by reaching into each other's internal databases or conversation
-histories.
+This is a contract map, not a deployment or execution DAG. Exchange
+typed Artifacts through narrow services, never private databases or chats.
 
 ## Levels of test isolation
 
-1. **Unit and schema:** pure contracts reject invalid, overbudget or
-   unauthorized inputs and produce deterministic diagnostics.
-2. **Contract conformance:** every implementation passes common
-   behavioral tests for the declared port, including failure, unknown,
-   timeout and compatibility semantics.
-3. **Composition:** plug two implementations together, verify schemas,
-   provenance, required dependencies, Artifact lineage and test doubles.
-4. **Real Host integration:** test DSH injection, actual Sandbox behavior,
-   effective config, real CLI/MCP path, persisted state, disable/re-enable,
-   crash, restart and replay. A mocked service test is not sufficient.
-5. **Adversarial and outcome tests:** wrong subject, fake success, lost
-   receipt, injection from untrusted issue/plan text, unauthorized Effect,
-   stale proof and double execution.
-6. **Benchmark:** compare new capability with native implementation and
-   no change; use verified outcomes/operator act, escaped defects,
-   operator minutes, maintenance cost and performance. Do not score by
-   "number of plugins".
-
-A plugin should be testable with its dependencies replaced by strict
-fakes, but the final integrated system must still be tested with real
-dependencies and deliberate failure paths.
+| Level | What to prove |
+| --- | --- |
+| Unit/schema | Deterministic rejection of malformed, overbudget or unauthorized inputs. |
+| Port | Every implementation handles failure, unknown, timeout and compatibility consistently. |
+| Composition | Test strict fakes and paired implementations for schemas, dependencies, provenance and Artifact lineage. |
+| Real Host | Exercise DSH injection, Sandbox, effective config, CLI/MCP, persistence, disable/re-enable, crash, restart and replay. Mocks cannot qualify this. |
+| Adversarial | Reject wrong subjects, fake success, lost receipts as proof, untrusted instructions, unauthorized effects, stale evidence and double execution. |
+| Benchmark | Compare against native and no change: verified outcomes per operator action, escapes, operator minutes, maintenance and performance. |
 
 ## Trust is not automatically modular
 
-An in-process DSH plugin can execute with the Host's permissions; a
-plugin API is not a sandbox. Third-party code must be version-pinned,
-reviewed and granted only the capabilities actually required. Untrusted
-model output must remain data, not plugin configuration, source code or
-approval. A process spawned by an executor must be confined itself;
-the confinement of its launcher may be insufficient.
+**A plugin API is not a sandbox.** In-process code can use Host permissions.
+Pin and review dependencies, grant least privilege and confine spawned
+processes independently. Model output is data, never config, code or approval.
 
-No plugin can override global acceptance semantics, operator-only
-authority, Work identity, Artifact content addressing or effect
-idempotency. A verifier outcome must always bind to the exact pinned
-criteria and subject and be backed by accessible evidence. Unknown
-effects must be reconciled or held, not automatically repeated.
+Keep Work identity, content addressing, operator authority, acceptance
+and effect idempotency intact. Require accessible evidence for the exact
+subject and criteria. Reconcile or hold unknown effects.
 
 ## Capability granularity rule
 
-**Split by independent contract, lifecycle and verified change—not by
-the desire to increase package count.**
-
-A new package/row is justified only when it provides at least one
-observed benefit that cannot be obtained cleanly from the existing
-seam: independent lifecycle/configuration, distinct trust boundary,
-separable dependency, versioned external contract, independent
-deployment or materially better testing/maintenance.
-
-Keep a pure utility in the nearest owning package if splitting it
-adds indirection, repeats the same schema or makes testing harder.
-Avoid "manager of managers", multiple plugin registries, circular
-dependencies, duplicate caches and an orchestration engine inside
-every feature plugin.
+Add a package or row only for an observed benefit unavailable at an
+existing boundary: independent lifecycle, configuration, deployment,
+trust or dependency isolation, a versioned external contract or materially
+better testing and maintenance. Keep utilities with their owner. Avoid
+duplicate schemas, registries, caches, cycles or nested orchestrators.
 
 ## Learning from other projects
 
@@ -195,48 +154,32 @@ appropriate operator-reviewed ADR/test changes.
 
 ## Capability evolution and replacement readiness (draft)
 
-**Build for the best tools of tomorrow, using the best tools available
-today.** Before authoring an adapter, role, verifier or package, test
-whether an existing AI product/tool can deliver the intended application,
-tool, workflow, pipeline or scientific result. An asserted limitation
-of today's model is not a lasting architectural requirement; compare
-an end-to-end baseline, retain only the durable evidence/authority gap,
-and plan to remove workarounds when better capabilities arrive.
+Test a single qualified Worker against the whole task first. Abilities,
+Roles and tiers show eligibility, not competence. Compare cost, quality,
+operator time and failures under the same authorization for each relevant
+direction (Engineering, Development, Scientific Research).
 
-**Capabilities gate eligibility, not task competence.** Do not
-turn a Worker's declared Ability/Role/Tier into a claim it can
-successfully solve an end-to-end problem, or force a multi-agent
-decomposition just because several capabilities exist. Validate
-whole-task outcomes under the same authorized scope, and retain
-a single qualified Worker when it is sufficient. Provider-agnostic
-Work/Artifact/evidence must remain portable across supported clients
-and adapters; the operator owns provider choice.
-
-A capability is not replaceable because it implements a TypeScript
-interface. Demonstrate a frozen input/output contract, pinned
-dependency/model/tool version, qualified abilities, safe admission and
-drain, readable pre-upgrade Artifacts, exact-subject verification,
-provider/credential isolation and a tested rollback after failure.
-Do not silently replace a running Attempt or repeat an unknown Effect.
-Qualify new clients, Workers, verification methods and machines against
-the same evidence and authority contract as the incumbent, with
-outcome-specific tasks for Engineering, Development and Scientific Research.
-Record comparative cost, quality, operator time and negative cases;
-keep the existing path if no measured benefit is shown.
-
-The [reuse-first evolution lifecycle](reuse-first-architecture.md#evolution-without-lock-in-a-replaceability-contract)
-is the *proposed* decision procedure, not an implemented discovery,
-automatic upgrade service or new acceptance rule. Accepted ADRs and
-the [review gate](#review-gate-for-proposed-implementation) still apply.
+Use the proposed [reuse-first evolution lifecycle](reuse-first-architecture.md#evolution-without-lock-in-a-replaceability-contract):
+pin contracts and versions, isolate credentials, drain Attempts, read old
+Artifacts and verify exact subjects after a switch. Prove rollback and
+client portability. Never swap a running Attempt or replay unknown Effects.
+Keep the incumbent absent measured benefit. This does not automate upgrades
+or override the [review gate](#review-gate-for-proposed-implementation).
 
 ## Standards-first interoperability (proposed clarification, 2026-12-15)
 
-**Reuse an established protocol at its actual interoperability boundary; retain System domain semantics where no external protocol provides the same guarantees.** This guidance does not change ADR-0017/0025 or authorize an adapter migration.
+Use standards at their boundaries. System keeps domain guarantees.
+This does not change ADR-0017/0025 or authorize migration.
 
-- **MCP**: caller-to-System tools, resources and Tasks through the existing `@system/mcp`. Reuse the pinned SDK's capabilities and negotiation; check the [measured client matrix](../operations/mcp-clients.md) before relying on an optional feature. Do not invent a second caller-facing protocol.
-- **ACP**: candidate interface for controlling ACP-compatible coding agents from an agent client. ACP is not the caller-to-System protocol and must not redefine Work, Attempt, Artifact or Verdict. Prefer an optional adapter after compatibility and failure-mode tests, not a blanket replacement for CLI adapters.
-- **DSH/Cordis**: selected plugin lifecycle, injection, configuration and composition mechanism. No new plugin framework or per-capability process is implied.
-- **Vendor APIs/CLIs and external workspaces**: retain provider-specific semantics behind narrow adapters. Reuse Git worktrees, terminals and remote session tools when they solve a measured gap; do not grant them authority over System's Work ledger or approvals.
+- **MCP:** caller tools, resources and Tasks through `@system/mcp`.
+  Use the pinned SDK's negotiation and [client matrix](../operations/mcp-clients.md).
+- **ACP:** candidate adapter for compatible coding agents after failure
+  and compatibility tests, not a caller protocol or replacement for
+  Work/Attempt/Artifact/Verdict semantics.
+- **DSH/Cordis:** plugin lifecycle, injection, config and composition.
+- **Vendor APIs, CLIs and workspaces:** keep provider behavior in adapters.
+  Reuse worktrees, terminals and remote sessions without delegating approvals
+  or ledger ownership.
 
 A plugin proposal must include a **standard/SDK version matrix**, supported/unsupported capabilities, session/attempt ID mapping, auth boundary, cancellation/reconnect/unknown-outcome behavior, exact-subject evidence mapping, conformance tests and rollback path. See the [MCP/ACP conformance audit](../research/RES-0060-package-and-protocol-conformance.md).
 

@@ -1,5 +1,5 @@
 ---
-description: "The `system` entry and the thin client of the Host: every `system` command but `doctor`, `host` and `mcp`; read it to run or change a command."
+description: "The system command line, Host client and system-app row."
 kind: "package-reference"
 ---
 
@@ -7,42 +7,36 @@ kind: "package-reference"
 
 ## Summary
 
-`@system/cli` is the `system` entry and the thin client of the [Host](../host-protocol/README.md): every `system`
-command but `init`, `update`, `doctor` and `host` enters the thin client (`lib/client.js`, which delegates `mcp` to
-[`@system/mcp`](../mcp/README.md) and `bootstrap` to [`@system/bootstrap`](../bootstrap/README.md); the
-[command table](#commands)). Its main (`lib/index.js`, `lib/client.js`) is
-a library that does not boot DSH. It also holds the `bin` that starts it and the `system-app` Cordis row, a second
-entry, `@system/cli/row`, which runs `doctor` and `host`. It does not run Work (the Host does, in
-[`@system/host`](../host/README.md)), does not own the `system doctor` checks ([`@system/doctor`](../doctor/README.md))
-and does not serve MCP ([`@system/mcp`](../mcp/README.md)). Governing decisions:
-[ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md) and
+The [command table](#commands) covers three entry paths:
+
+- `init` and `update` call `@system/install`.
+- `doctor` and `host` use the `system-app` Cordis row (`@system/cli/row`).
+  [Doctor](../doctor/README.md) owns checks; [Host](../host/README.md) runs Work.
+- Other commands use the thin [Host client](../host-protocol/README.md) (`lib/index.js`, `lib/client.js`)
+  without booting DSH. It delegates `mcp` to [mcp](../mcp/README.md) and `bootstrap` to [bootstrap](../bootstrap/README.md).
+
+See [ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md) and
 [ADR-0024](../../docs/decisions/ADR-0024-no-system-app.md).
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
------
+[Commands](#commands) · [Failures](#observable-outcomes-and-failures)
 
 <a id="use-this-package"></a>
 ## Use this package
 
-An operator or a session runs `system <command>`. Outside callers do not name a path of the repository: they submit a
-Workflow by name and run the install's own entry `~/.system/bin/system`. The operator ID is `SYSTEM_OPERATOR_ID`, or
-the OS user name when unset. `@system/cli` is built with `corepack pnpm build` into `lib/`, which the profile loads.
+External callers use `~/.system/bin/system` and submit Workflows by name, not by repository path.
+`SYSTEM_OPERATOR_ID` defaults to the OS user name. Build `lib/` with `corepack pnpm build`.
 
 ### Composition
 
-The `system-app` row is the `./row` entry of this package, mounted by
-[`cordis.patch.yml`](../bundle/cordis.patch.yml); its main is the thin client. The row ([`src/row.ts`](src/row.ts)) does
-the argv parsing for `doctor` and `system host`, the only commands of its program; the Host itself is the `hostProcess`
-service of the [`@system/host`](../host/README.md) row, and the checks of `system doctor` are the `doctor` service of the
-[`@system/doctor`](../doctor/README.md) row. It runs no Work itself. [`src/host-program.ts`](src/host-program.ts) is the
-commander program of `doctor` and `host`; `system mcp` is [`@system/mcp`](../mcp/README.md).
+[`cordis.patch.yml`](../bundle/cordis.patch.yml) mounts [`src/row.ts`](src/row.ts) as `./row`.
+[`src/host-program.ts`](src/host-program.ts) parses `doctor` and `host`; the row delegates to
+the `doctor` and `hostProcess` services.
 
 ### What `system` does
 
@@ -147,13 +141,11 @@ terminal to `agent`, nothing raises a pipe to `human`
 ([ADR-0011](../../docs/decisions/ADR-0011-human-caller-needs-a-terminal.md)). `system work wait` has its own codes
 (see its row).
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### Design concept
 
@@ -196,8 +188,6 @@ lines are [`@system/host-protocol/client`](../host-protocol/README.md).
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -219,14 +209,10 @@ lines are [`@system/host-protocol/client`](../host-protocol/README.md).
   [ADR-0019](../../docs/decisions/ADR-0019-a-release-is-cut-at-a-commit.md),
   [ADR-0020](../../docs/decisions/ADR-0020-the-scheduled-session-is-a-deterministic-caller.md) — decisions.
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirect consumer: nothing directly; [`@system/mcp`](../mcp/README.md) owns what a session sees.
-
------
+[`@system/mcp`](../mcp/README.md) owns the caller-facing interface.
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

@@ -12,11 +12,10 @@ Part of the [runbook](README.md).
 
 ## Install and start
 
-**On a new machine**, this page is the whole guide. You need `git`, `corepack`
-and Node >=24.9 (`nvm install 24`; add the `xvfb` package only for the web
-Worker, with `INSTALL_WEB=1`); [scripts/install.sh](../../scripts/install.sh) checks
-each and says what is missing. Clone, then run the script (the `install-guide`
-check runs this block as it is):
+**Prerequisites:** `git`, `corepack` and Node >=24.9 (`nvm install 24`).
+Only web Workers need `xvfb` and `INSTALL_WEB=1`.
+[scripts/install.sh](../../scripts/install.sh) reports missing prerequisites.
+Clone and install (`install-guide` runs the install block verbatim):
 
 ```sh
 git clone git@github.com:tsuuanmi/System.git && cd System
@@ -26,12 +25,9 @@ git clone git@github.com:tsuuanmi/System.git && cd System
 scripts/install.sh
 ```
 
-It builds the install below for the commit you cloned and runs `system init`.
-Then link `~/.system/bin/system` as `system` on `PATH` and enable the
-unit (the next paragraphs); `system update` takes it from there.
-
-System runs from an install under `~/.system` (`SYSTEM_INSTALL` for another
-place), apart from any checkout you develop in:
+The script builds the cloned commit and runs `system init`. Link
+`~/.system/bin/system` as `system` on `PATH`. Keep the install (`~/.system`,
+override with `SYSTEM_INSTALL`) separate from development checkouts:
 
 ```
 ~/.system/
@@ -47,39 +43,35 @@ place), apart from any checkout you develop in:
   profile.yml                    this machine's Accounts and Effects: the Host's --patch
 ```
 
-The store and the secrets stay in `$DSH_HOME/system` (`~/.dsh`, DSH's).
-`system update` installs the newest commit of `main` ([Upgrading](releases.md#upgrading));
-`system update --to <release>` switches back to a kept earlier release ([Rollback](releases.md#rollback)).
-`system init --help` and `system update --help` (or `-h`) print usage and run nothing.
-`system update` rejects unknown options (including `--dry-run`) before changing the install. Use `--finish-pending` alone.
-`system --version` (or `-V`) prints the installed release: the version and, for a release of the install, its commit.
-The entry of a release is the `bin` field of its `packages/cli/package.json` (`lib/bin.js`, built from
-`packages/cli/src/bin.ts`), which `node` runs: the launcher, the unit, `system update`, the Host's pending install
-check and `system mcp`, when it replaces itself, all read that field and run `node <entry>`, so the file needs no executable bit.
-A release from before that field (ADR-0024) is installed through the release that has it.
-The commands that need no DSH run in `packages/cli/lib/client.js`; `system mcp`
-runs from `packages/mcp` and `system items` from `packages/schedule`
-(its command line is the CLI's `items-command.ts`); `bin.ts` imports both by name.
-`system init`, run from the install, links the profile to `current` and writes
-the launcher `~/.system/bin/system` and the user unit (which runs the launcher; a checkout
-that is not an install keeps its own entry, the file its `bin` field names); it never enables
-or starts the unit
-([what `system` does](../../packages/cli/README.md#what-system-does)):
+Store and secrets stay in `$DSH_HOME/system` (`DSH_HOME` defaults to `~/.dsh`).
+
+- [Upgrade](releases.md#upgrading): `system update` installs the latest `main`.
+  [Rollback](releases.md#rollback): `system update --to <release>` selects a kept release.
+  Unknown flags (including `--dry-run`) fail before changes. Use `--finish-pending` alone.
+- `system --version` (`-V`) prints version and installed commit.
+  `system init --help` and `system update --help` (`-h`) print usage only.
+- The launcher, unit, updater, pending install check and replacement `system mcp`
+  all run `node <entry>` from the CLI's `bin` field (`lib/bin.js`, built from
+  `packages/cli/src/bin.ts`). No executable bit needed. Install pre-ADR-0024 releases
+  through a release with that field.
+
+From the install, [`system init`](../../packages/cli/README.md#what-system-does)
+links the profile to `current` and writes the launcher and user unit. A checkout
+keeps its own entry. **Enable and start the unit yourself:**
 
 ```
 systemctl --user enable --now system
 ```
 
-Run `system init` again after changing Node or `PATH` (the unit holds those of
-the last init) or adding `profile.yml`. `system init` also writes (and rewrites
-when the file or unit template changed), for each file in `~/.system/schedules/`,
-a timer and service unit (plus a `-check` pair when the file sets `checkAt`) it
-never enables ([scheduled session](scheduled-session.md)). A development checkout runs as itself:
-`system host --supervise` (from `packages/cli/lib/bin.js`) with a `DSH_HOME` of its own, never the default
-home while the installed Host runs.
+Rerun `system init` after changing Node or `PATH` (captured in the unit) or
+adding `profile.yml`. It writes, but never enables, [schedule units](scheduled-session.md)
+for `~/.system/schedules/`: timer and service per file, plus a `-check` pair for
+`checkAt`. File or template changes trigger rewrites.
 
-To use System from a Claude Code session in any repository, register its MCP
-server once for your user ([agents](using-system.md#using-system-from-an-agent)):
+For development, run `system host --supervise` from `packages/cli/lib/bin.js`
+with a separate `DSH_HOME`. Never share the installed Host's home while it runs.
+
+Register once for [Claude Code](using-system.md#using-system-from-an-agent) in any repository:
 
 ```
 claude mcp add --scope user system -- ~/.system/bin/system mcp
@@ -87,14 +79,11 @@ claude mcp add --scope user system -- ~/.system/bin/system mcp
 
 ## Install gitleaks
 
-The `secrets` check of the stored config
-([scripts/secrets-check.sh](../../scripts/secrets-check.sh), Item rb-5) runs
-[gitleaks](https://github.com/gitleaks/gitleaks) on what a change adds to its base, with values redacted. The operator
-installs the binary (8.30.1 on 2026-11-17); a machine without it fails the check with "install gitleaks", never
-passes it.
-The check finds it in `$GITLEAKS_BIN`, on `PATH`, or at `~/.local/bin/gitleaks` of the user who runs the Host (the check
-itself has a throwaway `HOME`). It is not part of the `sh install` block above: that block is the commands a new machine
-runs for System itself, and the check needs gitleaks only to verify a change.
+The [`secrets` check](../../scripts/secrets-check.sh) (rb-5) scans additions
+against the base with values redacted. Missing [gitleaks](https://github.com/gitleaks/gitleaks)
+**fails** verification with "install gitleaks"; System's `sh install` doesn't install it.
+Install separately (8.30.1 on 2026-11-17). Lookup: `$GITLEAKS_BIN`, `PATH`,
+then the Host user's `~/.local/bin/gitleaks`, not the check's temporary `HOME`.
 
 ```sh
 v=8.30.1
@@ -115,28 +104,25 @@ systemctl --user restart system
 systemctl --user status system
 ```
 
-Whatever was running when the Host stopped is lost at the next start. A Worker
-attempt cut short is dispatched again by the Host once its process is confirmed
-gone (it keeps its Account's slot, and its agy sign-in's shared slot, until then); a lost attempt not
-confirmed gone, a verifier run or a publish or merge
-effect waits for `system work run` or `retry` (verifying again, a verify step's retry, is the
-Operator's at a terminal: `system work retry <work> --step <step>`). (A
-Host that stopped itself for new code waits for its attempts first and leaves
-`$DSH_HOME/system/upgrade.json` (mode 0600, written atomically); see
-[Upgrading](releases.md#upgrading).) If startup logs `ignoring malformed upgrade.json`,
-the Host discarded the whole list without resuming any Work from it. If it logs
-`could not read upgrade.json`, it left the path intact and resumed no Work from
-that handoff. In either case normal recovery still runs; check `system status`
-before asking to run a Work again.
+On restart, interrupted operations count as lost:
 
-The Host serves the operations of the rows mounted in its profile: with the
-`credentials` row disabled, `credentials.*` answers as an unknown method.
+- The Host redispatches a Worker attempt **only after** confirming process exit.
+  Until then it retains its Account slot and shared agy sign-in slot.
+- Unconfirmed exits, verifier runs and publish or merge effects wait for
+  `system work run` or `retry`. Only an Operator at a terminal can repeat
+  verification: `system work retry <work> --step <step>`.
+
+For [upgrades](releases.md#upgrading), the Host first drains attempts and writes
+`$DSH_HOME/system/upgrade.json` atomically (0600). `ignoring malformed upgrade.json`
+means the list was discarded; `could not read upgrade.json` leaves the path intact.
+Neither resumes Work from the handoff. Normal recovery still runs; check
+`system status` before resubmitting.
+
+Only mounted rows serve operations. Disabling `credentials` makes `credentials.*` unknown.
 
 ## Another home
 
-Only `~/.dsh` gets the unit. For another `DSH_HOME`, run
-`DSH_HOME=<home> system host` in a terminal (Ctrl-C stops it); keep the path
-short, a socket path is limited to about 100 bytes (the longer one is
-`operator/host.sock`, the operator's second socket,
-[ADR-0016](../decisions/ADR-0016-the-gate-is-enforced-by-reachability.md); the
-Host makes its directory at start, so an update needs nothing).
+Only `~/.dsh` gets a unit. Otherwise run `DSH_HOME=<home> system host`
+(Ctrl-C to stop). Allow ~100 bytes total for the longest socket path,
+`operator/host.sock` ([ADR-0016](../decisions/ADR-0016-the-gate-is-enforced-by-reachability.md)).
+The Host creates its directory on startup.
