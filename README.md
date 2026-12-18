@@ -6,6 +6,8 @@
 
 > **Build for the best tools of tomorrow, using the best tools available today.**
 
+**Build less. Reuse more. Verify outcomes. Stay replaceable. Do not build the wheel.**
+
 System manages work continuity, authorization and verifiable outcomes across
 different Worker runtimes. It runs on a **DSH/Cordis host and plugin foundation**:
 the active service composition is deliberately small, while optional
@@ -69,13 +71,13 @@ qualification of new Workers. The [draft Vision](docs/requirements/vision.md#sta
 records the product ambition. No additional UI, scheduler, orchestration
 engine, background research mission or package is authorized by this principle.
 
-**Two priority directions, one domain-agnostic control plane:**
-**Software Development / Engineering** includes applications, tools,
-services, workflows, pipelines, automations and reusable components;
-**Scientific Research** delivers traceable, appropriately validated
-findings. Both use Work, Attempt, Artifact and Verifier, but each result
-has its own evidence and acceptance. Neither is a sub-mode of the other.
-The common engine should not contain a separate controller for either.
+**Three priorities, one domain-agnostic control plane:**
+**Engineering** designs, integrates and improves systems, infrastructure,
+automation, workflows and pipelines; **Development** builds applications,
+services, tools, APIs, libraries and features; **Scientific Research**
+produces traceable, appropriately validated findings. They overlap:
+one Intent can require all three acceptance lenses. None becomes a
+separate Work engine or a hard-coded Work type.
 
 **Always ready to evolve:** new models, tools, methods and runtimes
 should be easy to evaluate, opt into, replace or retire through stable
@@ -115,21 +117,22 @@ change; see the [replaceability contract](docs/architecture/reuse-first-architec
 
 **What work is supported today?**
 
-- **Software Development / Engineering:** the current `develop`
-  Workflow produces and verifies scoped repository changes used to
-  build applications, tools, services, workflows, pipelines and
-  automations. A successful code check does **not** establish a
-  deployed application or working production pipeline; integration,
-  execution and operational acceptance require separately proven
-  capabilities. Publication follows repository policy and authority.
+- **Engineering (priority, not a new shipped workflow):** designing,
+  integrating, operating or improving workflows, infrastructure,
+  data pipelines and automations requires end-to-end correctness,
+  reliability and operational evidence beyond code checks.
+- **Development:** the current `develop` Workflow produces and
+  verifies scoped repository changes for applications, tools, services
+  and features. A checked commit does **not** prove a deployed system.
+  Publication follows repository policy and operator authority.
 - **Scientific Research:** the `research` Workflows turn a scoped question
   into a cited, inspectable result. Use them for literature and tool
   comparisons, method review, bioinformatics tooling or workflow
   optimization. A research result is not automatically a validated
   scientific finding; the required evidence depends on the question.
 
-**The proposed moat is reliable delegation over days**, not running more
-agents. A Work can outlive a client session, and the operator should be
+**The proposed moat is reliable delegation and replaceable, verified
+outcomes over days**, not running more agents. A Work can outlive a client session, and the operator should be
 able to return to the deliverable and the exact evidence for it. The
 [Charter](docs/requirements/purpose.md) defines today's scope; the
 [draft Vision](docs/requirements/vision.md) covers the longer-term
