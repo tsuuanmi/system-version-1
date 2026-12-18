@@ -245,6 +245,161 @@ orchestrator, a new scheduler, a new ledger, provider switching outside
 Terms, automatic Item selection or unattended effects. It is complementary
 to the small CI pilot below, not an expansion of that pilot's scope.
 
+## Stand on the shoulders of giants: reuse first, earn the economics
+
+**Product thesis, not a demonstrated cost advantage (2026-12-18).**
+Build toward an Anthropic-style AI research machine **without rebuilding
+Claude, Claude Projects, agent harnesses, MCP, generic task orchestration,
+or scientific analysis tools**. System should compose proven external
+capabilities with its own narrowly held authority: Intent/Item selection
+by the caller, one durable Work/Attempt ledger, immutable Artifact
+provenance, Verifiers/Verdicts, authorization, effects and recovery.
+The differentiation to *test* is **comparable verified outcomes for less
+total resource cost and operator effort**, using heterogeneous, qualified
+Workers and computing/data resources the operator already owns. Provider
+diversity, hardware ownership or an unused subscription is not by itself
+a saving; provider terms, measured quality and actual costs govern use.
+
+### Prior art and what to borrow
+
+| Primary source | Reusable idea | System decision / caution |
+| --- | --- | --- |
+| [Inside Anthropic ep. 2 (Dec 11, 2026)](https://www.anthropic.com/podcast/what-could-ai-help-us-discover) | A coordinator dispatches a Professor strategy role and many research subagents, with shared warnings and scientist review. | Model Professor as a proposal-making role under the current MCP caller, not a second owning coordinator. Implementation details are not published. |
+| [Inside Anthropic ep. 3 (Dec 17, 2026)](https://www.anthropic.com/podcast/the-latest-from-our-biology-team) and [Claude Conjectures (Dec 17)](https://www.anthropic.com/conjectures) | Wide search, agent criticism, replication and human curation. | Preserve negative/null leads and distinguish candidates from experimentally confirmed claims; candidate volume is not quality. |
+| [How we built our multi-agent research system (Jun 13, 2025)](https://www.anthropic.com/research/multi-agent-research-system) | Scoped subagent assignments, parallel search, checkpoints, persistent output references, citation attribution, effort scaled to complexity. | Reuse ideas via Workflows, bounded role prompts and Artifacts. Their internal evaluation found multi-agent used ~15x the tokens of chat; broad fan-out is expensive, not a default. |
+| [Scaling Managed Agents: decoupling the brain from the hands (Apr 8, 2026)](https://www.anthropic.com/research/managed-agents) | Stable interfaces between session/event log, harness and sandbox; execution environments replaceable after faults; session is not the model context window. | System already separates Work evidence from the client session. Reuse this principle, **not** the hosted service's session model wholesale; inspect lost-attempt recovery before claiming end-to-end session resume. |
+| [Paving the way for agents in biology (Jun 8, 2026)](https://www.anthropic.com/research/agents-in-biology) | A deterministic `gget virus` retrieval interface raised all evaluated agents above 90% task accuracy and narrowed model differences. | Prefer proven domain-specific deterministic tools over spending frontier-model inference to repeatedly rediscover retrieval logic. These benchmark figures are domain-specific. |
+| [Building effective agents (Dec 19, 2024)](https://www.anthropic.com/research/building-effective-agents) | Start simple; only add orchestration complexity after simpler workflows hit measured limits. | Reuse the existing controller, MCP surface, DSH/Cordis plugins and Worker/Verifier ports; no speculative new orchestration package. |
+
+**Buy/borrow/build boundary:**
+
+- **Borrow:** Claude Projects as the user's conversation/coordinator,
+  provider CLIs or permitted website runtimes as intelligent workers,
+  MCP and existing integration standards, existing domain tools,
+  Git/GitHub CI and local compute where qualified. Do not clone their
+  UI, memory, model serving or generic agent SDK.
+- **Own:** authorized admission and provenance of Work/Attempt/Artifact,
+  exact-subject verification, constrained effect execution, crash
+  reconciliation and recovery reporting across changing Workers.
+- **Adapt selectively:** role prompts, research Workflows, source adapters,
+  retrieval and reviewer rubrics only when a matched task demonstrates
+  need. Prefer existing `packages/work`, `runtime-cli`, `runtime-web`,
+  `verifiers` and documentation contracts over adding packages.
+
+### Three design questions, with current evidence and a test
+
+**Q1. Separate Professor from the Claude Projects coordinator?**
+
+- **Default:** no separately running Professor service. The client
+  coordinator can perform strategy/decomposition on small tasks; for
+  complex, parallelizable research it can request a scoped
+  *Professor-role Worker Attempt* whose output is a plan proposal Artifact.
+  The role never gets its own ledger, scheduler or Item-admission rights.
+- **Promote only if measured:** compare same coordinator doing planning,
+  versus coordinator plus separately prompted Professor on paired questions.
+  Evaluate decomposition coverage, duplicated work, accepted findings,
+  planning latency/tokens and operator interventions. If specialization
+  adds no accepted value, retain one coordinator.
+- **Authority:** caller selects/submits Item and approves scope; Host
+  resumes admitted Work; the logical Professor never picks Ready Items.
+  [ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md)
+  and [ADR-0020](../decisions/ADR-0020-the-scheduled-session-is-a-deterministic-caller.md)
+  remain binding.
+
+**Q2. Does heterogeneous routing beat a homogeneous research team?**
+
+- **Present:** `packages/work/src/registry.ts` and
+  [`headroom.ts`](../../packages/work/src/headroom.ts) already match
+  declared capabilities and rank eligible Accounts by quota/headroom.
+  [`runtime-cli`](../../packages/runtime-cli/README.md#abilities-and-grants)
+  distinguishes `repo.read`, `repo.write`, `web.search`, Roles and
+  `tier.economy/standard/frontier`; `research-lanes` supports
+  `preferOtherProvider` with a recorded fallback. This is **not** a
+  measured cost/quality-optimal router or proof of interchangeable
+  runtimes. The [web runtime](../../packages/runtime-web/README.md)
+  is bounded research/browser execution, not general code execution.
+- **Proposed policy:** choose the lowest-cost *eligible and qualified*
+  capability that meets evidence and privacy requirements. Prefer a
+  deterministic local tool for a deterministic task; reserve frontier
+  reasoning for novel plans, hard synthesis and genuine ambiguity;
+  independent verification remains mandatory regardless of worker cost.
+  Model/provider diversity may mitigate some correlated mistakes but
+  does not guarantee independent evidence.
+- **Experiment:** on pinned research questions compare (A) current
+  coordinator/single Worker, (B) a homogeneous specialist team, and
+  (C) a heterogeneous team using available capabilities; optionally
+  separate Professor specialization as a factorial variable, **not**
+  silently bundle it into C. Hold research question, source snapshot,
+  correctness criteria, output budget, review protocol and risk bounds
+  constant; report unequal quota or tool access honestly. Do not claim
+  savings from API price lists or synthetic leaderboards alone.
+
+**Q3. Can System maintain a research mission over days across failures?**
+
+- **Present:** [`packages/work`](../../packages/work/README.md#under-the-host)
+  keeps the admitted Work record/events and reconciles lost attempts and
+  uncertain external effects; failure recovery is not the same as
+  resuming a model's internal context. Explicit retry can pass captured
+  partial output, but a restart-lost attempt may have no recovered useful
+  partial. Verify the exact attempt/Artifact recovery boundaries against
+  source and a real Host before expanding the claim. The
+  [scheduled session](../operations/scheduled-session.md) is a
+  deterministic caller, not an LLM choosing a research mission.
+- **Machine limitation:** [remote Machines](../operations/machines.md)
+  presently host qualified *web browser* Accounts; remote CLI Attempts,
+  verifier checks, data-local compute routing and cross-Machine placement
+  are not proved by having SSH access. Local GPU/CPU use requires a
+  measured qualified runtime and authorized data locality, not a label
+  in the vision.
+- **Rehearsal:** run a bounded read-only mission on a disposable fixture;
+  record accepted outputs and intermediate Artifacts, kill the Host in a
+  Worker Attempt, restart it, switch to a fresh client, and verify exactly
+  what survived. Distinguish **verified**, **unverified captured partial**,
+  **lost/unknown** and **re-executed**; check no duplicate external effects,
+  stale verdict reuse, unauthorized new Item or fabricated memory.
+  Long-running autonomous discovery remains future work, not authorized.
+
+### Real economics: total cost per accepted outcome
+
+Compare like-for-like outcomes, not agent count, total tokens or total
+reports. For each eligible Work and benchmark arm, record:
+
+`TotalCost = provider/API usage + subscription allocation if applicable
++ amortized device/compute + power/hosting/network + engineering and
+maintenance + operator review + retry/failure/verification overhead.`
+
+Report **incremental cash cost** and **fully allocated cost** separately,
+alongside result quality, latency, operator minutes, provider terms,
+unknown usage and environmental constraints. Existing hardware is not
+free: measure power, contention and opportunity cost; available quotas
+are not transferable or unlimited, and browser or subscription use must
+remain within the relevant provider terms. Account credentials must not
+be exposed across workers or trust boundaries.
+
+Primary result: **accepted, reproducible findings or completed verified
+software outcomes per unit total cost and operator hour**. Secondary:
+false positives, useful negative results, number of repeated hypotheses,
+source fidelity, cross-worker disagreement, recovery fidelity and time
+to accepted outcome. Separate strong suggestions from independently
+reproduced evidence and from real-world experimental confirmation.
+Count a *no-work* decision in the denominator and avoid spending a
+budget simply because it exists.
+
+**Falsifiers/stop conditions:** if heterogeneous execution costs more
+at equal accepted quality, if Professor specialization merely increases
+coordination, if recovery loses indispensable evidence, if a cheaper
+model fails pinned acceptance, or if provider rights/data permissions
+are unclear, fall back to the simpler qualified route. Suspend
+experiments on a false pass, unauthorized effect or data disclosure.
+This is a testable cost/quality hypothesis, **not** a claim that System
+currently costs less than Anthropic's internal biology deployment (whose
+unit costs are not public).
+
+**Research-first next action:** use this section as the rubric for the
+separately proposed research-only PR. Map exact source seams and
+acceptance/recovery evidence before asking for any package, scheduler,
+routing engine, new standing agent or always-on workload.
+
 ## Proactive discovery: choose the next useful question
 
 Running ready work and deciding what work is worth doing are different
