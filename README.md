@@ -55,9 +55,11 @@ Subscription access and existing hardware are neither free nor
 unbounded; provider terms, data permissions, recovery, independent
 evidence and the full operator/compute cost remain binding.
 
-See the [evidence, alternatives and cost-aware research-machine tests](docs/requirements/vision.md#stand-on-the-shoulders-of-giants-reuse-first-earn-the-economics)
-in the draft Vision. No additional UI, scheduler, orchestration engine,
-background research mission or package is authorized by this principle.
+See the [whole-System architecture and reuse-first cost/quality gates](docs/architecture/reuse-first-architecture.md)
+for the component diagram, implemented versus proposed capabilities, and
+qualification of new Workers. The [draft Vision](docs/requirements/vision.md#stand-on-the-shoulders-of-giants-reuse-first-earn-the-economics)
+records the product ambition. No additional UI, scheduler, orchestration
+engine, background research mission or package is authorized by this principle.
 
 ## Four product goals
 
