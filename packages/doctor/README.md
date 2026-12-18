@@ -8,7 +8,7 @@ kind: "package-reference"
 ## Summary
 
 The `system-doctor` row provides `doctor` to [the CLI](../cli/README.md)
-([ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md)).
+([Host architecture](../../docs/architecture/host.md#commands)).
 It injects nothing. At report time it reads `loader`, `storage`, `storageDomain`, `work`, `artifacts`
 and `profileContext`, naming any missing services.
 
@@ -89,7 +89,7 @@ and a shared key let another process's write land between the write and the read
 
 - [`@system/cli`](../cli/README.md#commands) — the `system doctor [--json] [--store]` row of the command table.
 - [`@system/host`](../host/README.md) — the Host process that shares the composition.
-- [ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md) — why the row exists.
+- [ADR-0025](../../docs/decisions/ADR-0025-packages-sit-in-layers.md) — why the row exists.
 
 <a id="model-experience"></a>
 ## Model Experience

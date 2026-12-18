@@ -4,12 +4,12 @@ type: decision
 status: accepted
 date: 2026-12-02
 summary: "`@system/app` is deleted: `system` is the built entry `lib/bin.js` of `@system/cli`, declared in its package.json `bin` field and found only through it, and the `system-app` row lives in cli; `@system/test` holds the smoke suite, fake-workers and test-support; `@system/install` stays its own package; the root `bin` and `workflows` links go; compatibility is kept with the previous release only."
-related: [ADR-0022, ADR-0017, ADR-0015, ADR-0019]
+related: [ADR-0017, ADR-0015, ADR-0019]
 ---
 
 # No `@system/app`
 
-Amends [ADR-0022](ADR-0022-system-app-splits-into-purpose-named-packages.md) decisions 1 and 2 (what `@system/app`
+Amends [archived ADR-0022](https://github.com/tsuuanmi/System/blob/c6276472250943b02559ebc272e10f0f01c4a3fd/docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md) decisions 1 and 2 (what `@system/app`
 keeps) and the smoke suite's place. Settled by the operator on 2026-12-02 (Intent `207bc2d27ebf`).
 
 ## Context

@@ -9,7 +9,7 @@ kind: "package-reference"
 
 This library and its scripts implement `system init`, `system update` and `system release prepare`.
 They handle unit text, Node selection, release entry, both update records and their Host readers
-without a Cordis entry ([ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md)).
+without a Cordis entry ([ADR-0024, decision 2](../../docs/decisions/ADR-0024-no-system-app.md#decision)).
 [CLI](../cli/README.md) parses arguments and finds the code root; [Host](../host/README.md) runs the process.
 
 ## Table of Contents
@@ -150,8 +150,7 @@ and the pnpm store; one that finds another process building it waits while that 
 <a id="further-exploration"></a>
 ## Further Exploration
 
-- [ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md) - why install and update
-  are their own package.
+- [ADR-0024, decision 2](../../docs/decisions/ADR-0024-no-system-app.md#decision) — the install package boundary.
 - [Install and update](../../docs/operations/install-and-update.md) - the operator's view of `system init` and
   `system update`.
 - [Releases](../../docs/operations/releases.md) - `system release prepare`, the branch and the report.

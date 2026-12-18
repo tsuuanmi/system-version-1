@@ -15,8 +15,8 @@ The [command table](#commands) covers three entry paths:
 - Other commands use the thin [Host client](../host-protocol/README.md) (`lib/index.js`, `lib/client.js`)
   without booting DSH. It delegates `mcp` to [mcp](../mcp/README.md) and `bootstrap` to [bootstrap](../bootstrap/README.md).
 
-See [ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md) and
-[ADR-0024](../../docs/decisions/ADR-0024-no-system-app.md).
+See [ADR-0024](../../docs/decisions/ADR-0024-no-system-app.md) for the entrypoint and [ADR-0025](../../docs/decisions/ADR-0025-packages-sit-in-layers.md) for layers.
+The CLI composes its commands directly; there is no package contribution registry.
 
 ## Table of Contents
 
@@ -202,7 +202,7 @@ lines are [`@system/host-protocol/client`](../host-protocol/README.md).
   [releases](../../docs/operations/releases.md), [runbook](../../docs/operations/README.md),
   [using System from an agent](../../docs/operations/using-system.md#using-system-from-an-agent),
   [scheduled session](../../docs/operations/scheduled-session.md#schedules) — operations.
-- [ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md),
+- [ADR-0025](../../docs/decisions/ADR-0025-packages-sit-in-layers.md),
   [ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md),
   [ADR-0011](../../docs/decisions/ADR-0011-human-caller-needs-a-terminal.md),
   [ADR-0016](../../docs/decisions/ADR-0016-the-gate-is-enforced-by-reachability.md),

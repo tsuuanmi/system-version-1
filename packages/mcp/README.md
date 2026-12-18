@@ -10,7 +10,7 @@ kind: "package-reference"
 [`system mcp`](../cli/README.md#commands) exposes [Host](../host-protocol/README.md) operations over stdio.
 The Host authorizes each call: `agent` by default, `human` with channel `mcp` for approval tools.
 After `system update`, the server uses `execve` to follow the install's `current` link
-([ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md)).
+([ADR-0035](../../docs/decisions/ADR-0035-system-mcp-replaces-itself-and-serves-no-resource-subscriptions.md)).
 
 ## Table of Contents
 
@@ -264,7 +264,7 @@ approval tools and their switches in `authority.test.ts`, and the replacement in
 - [Host architecture, Clients](../../docs/architecture/host.md) — how a client reaches the Host.
 - [Using System from an agent](../../docs/operations/using-system.md#using-system-from-an-agent) — the runbook.
 - [Workflows](../workflows/README.md) — the context pack a develop Task's instructions are written as.
-- [ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md) — why the package exists.
+- [ADR-0025](../../docs/decisions/ADR-0025-packages-sit-in-layers.md) — why the package exists.
 
 <a id="model-experience"></a>
 ## Model Experience

@@ -4,7 +4,7 @@ type: decision
 status: accepted
 date: 2026-12-02
 summary: "The packages sit in seven layers and a package depends only on a lower one (the bundle on testing is the one same-layer edge); `@system/attempt` holds what runs one attempt of a process for runtime-cli, runtime-web and verifiers; the Host client lives in `@system/host-protocol` and the bundled-Workflow reader in `@system/workflows`; `scripts/tests/package-layers.test.ts`, the `layers` check, enforces the table and is a Gate path."
-related: [ADR-0017, ADR-0022, ADR-0024, ADR-0015]
+related: [ADR-0017, ADR-0024, ADR-0015]
 ---
 
 # Packages sit in layers

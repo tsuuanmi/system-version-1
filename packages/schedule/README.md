@@ -10,8 +10,7 @@ kind: "package-reference"
 [`system items carry`](../cli/README.md#commands) runs a deterministic caller against the
 [Host](../host-protocol/README.md). [CLI](../cli/README.md) imports this library, not vice versa.
 No Cordis entry or DSH boot. See
-[ADR-0020](../../docs/decisions/ADR-0020-the-scheduled-session-is-a-deterministic-caller.md) and
-[ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md).
+[ADR-0020](../../docs/decisions/ADR-0020-the-scheduled-session-is-a-deterministic-caller.md).
 
 ## Table of Contents
 

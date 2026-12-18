@@ -136,7 +136,7 @@ and operator attention queues, and
 [Paseo](https://github.com/getpaseo/paseo) for provider session adapters.
 The goals are *understanding and testing*, not replacing these parts
 by default. See [RES-0033](../research/RES-0033-intent-to-evidence-graph-vision.md)
-and [RES-0030](../research/RES-0030-active-orchestrator-maintenance-screen.md)
+and [maintenance and evidence discipline](../research/RES-0025-agent-orchestration-landscape-20261203.md#evidence-discipline)
 for the source-aware research process.
 
 ## Review gate for proposed implementation

@@ -4,7 +4,7 @@ type: research
 status: active
 date: 2026-12-03
 summary: Explore an Intent-led, graph-coordinated, evidence-gated System across projects, with milestone-level human oversight.
-related: [RES-0025, RES-0028, RES-0029, RES-0030, RES-0057, RES-0032, ADR-0002, ADR-0003, ADR-0012, ADR-0020, ADR-0025]
+related: [RES-0025, RES-0028, RES-0029, RES-0057, RES-0032, ADR-0002, ADR-0003, ADR-0012, ADR-0020, ADR-0025]
 ---
 
 # Intent to evidence: the long-term System product vision
@@ -369,10 +369,8 @@ with missing-data and uncertainty indicators.
 | [LoopForge](https://github.com/Tencent/LoopForge) | Conditional delivery workflow and human decision gates | External workflow cannot widen trusted approval scope |
 | [Agent Substrate](https://github.com/agent-substrate/substrate) | Resource/isolation and agent lifecycle ideas for large fleets | Infrastructure scale alone is not a current System requirement |
 
-Refer to [maintenance screen](RES-0030-active-orchestrator-maintenance-screen.md)
-for activity, release cadence and maintainer concentration, and the
-[full catalog](RES-0025-agent-orchestration-landscape-20261203.md)
-for linked upstream evidence. Do not turn an architecture aspiration
+See the [maintenance screen and upstream catalog](RES-0025-agent-orchestration-landscape-20261203.md#evidence-discipline)
+for activity, release cadence, maintainer concentration and linked evidence. Do not turn an architecture aspiration
 into a GitHub star ranking.
 
 ## 9. The smallest evidence-led discovery path

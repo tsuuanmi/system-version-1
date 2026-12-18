@@ -8,7 +8,7 @@ kind: "package-reference"
 ## Summary
 
 [`system host`](../cli/README.md) starts the `system-host` Cordis row's `hostProcess` service
-([ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md)).
+([Host architecture](../../docs/architecture/host.md#parts)).
 `run()` starts the `work` core for this home and serves [host-protocol](../host-protocol/README.md)
 operations over sockets. SIGTERM or SIGINT exits with status 0; new code on disk triggers `UPGRADE_EXIT`.
 
@@ -90,7 +90,7 @@ In `src/index.ts` (`runHost`) and `src/serve.ts` (`serveHost`); the architecture
 <a id="further-exploration"></a>
 ## Further Exploration
 
-- [ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md) - why the Host is its own
+- [ADR-0025](../../docs/decisions/ADR-0025-packages-sit-in-layers.md) - why the Host is its own
   package.
 - [Host architecture](../../docs/architecture/host.md) - the lock, the commit lane, upgrading on new code.
 - [`@system/host-protocol`](../host-protocol/README.md) - the table and the transport this row serves.
