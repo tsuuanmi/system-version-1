@@ -81,14 +81,14 @@ See [machines](docs/operations/machines.md).
 
 **Engineering**, **Development** and **Scientific Research**: three
 nonexclusive product priorities, distinguished by *what must be proved*.
-Engineering designs, integrates and operates systems, workflows and
-pipelines under constraints; Development builds applications, tools,
-services and features; Research investigates claims using traceable
-methods and evidence. One Intent can involve all three, and none is a
-new stored Work type or a separate controller. The current stable-release
-gate still qualifies two implemented use cases (Software Development
-and Scientific Research); it is not evidence that a standalone
-Engineering outcome is already supported. See [release criteria](docs/requirements/stability.md#the-two-use-cases)
+Engineering designs, integrates and operates systems and pipelines;
+Development builds applications, tools, services and features;
+Research investigates claims using traceable methods. These are
+directions for `engineering`, `develop` and `research` Workflow
+configurations under **one** Work Controller, never distinct
+stored Work types. `engineering` is proposed, not bundled today.
+One Intent can combine the three. The existing stable-release
+gate still qualifies only Development and Scientific Research. See [release criteria](docs/requirements/stability.md#the-two-use-cases)
 and [three-track architecture](docs/architecture/reuse-first-architecture.md#three-priority-outcomes-one-execution-fabric).
 
 **Intent**: The operator's goal and rationale, agreed with a caller and
