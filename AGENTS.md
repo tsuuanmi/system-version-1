@@ -15,9 +15,10 @@ in the Host's store (`system repo config show <path>`; ADR-0052).
    [local governance profile](docs/governance/documentation.md) and the
    [decisions index](docs/decisions/README.md), which is the list of ADRs
    (start with the founding ADR-0001 to ADR-0003).
-3. Read relevant [control-plane architecture](docs/architecture/control-plane.md),
-   research and proposals. Research is evidence, not a
-   production promise.
+3. Read relevant [control-plane architecture](docs/architecture/control-plane.md)
+   and the [reuse-first whole-System map](docs/architecture/reuse-first-architecture.md),
+   then research and proposals. The reuse-first map is a draft; research is
+   evidence, not a production promise.
 4. Run `python3 scripts/docs.py trace <path-or-ID>` on existing affected
    documents/IDs. Read the nearest README, implementation and tests of the
    source you change.
