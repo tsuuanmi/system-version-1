@@ -28,11 +28,13 @@ For unfamiliar or complex features, research existing open-source projects on Gi
 
 ## Product invariants
 
-- **Use before expansion** (Charter 14): the priority outcomes are
-  **Software Development / Engineering** (applications, tools, services,
-  workflows, pipelines and automations) and **Scientific Research**.
-  The Work engine remains domain-agnostic; verification is based on the
-  actual deliverable, not only code, tests or citations. Prefer using
+- **Use before expansion** (Charter 14): the three priority outcome
+  lenses are **Engineering** (systems, workflows, automation and
+  pipelines), **Development** (apps, services, tools and features)
+  and **Scientific Research** (tested, traceable claims). A Work may
+  require more than one lens. They are not new Work types, controllers,
+  bundled Workflows or changes to the frozen stable-release gate.
+  Verification depends on the actual outcome, not just code or citations. Prefer using
   System on real tasks and fixing what they reveal to adding a planner,
   a graph or a plugin nobody has needed yet. The gate a release passes to
   be called a stable release, and the scope frozen for it, are in
@@ -78,16 +80,17 @@ For unfamiliar or complex features, research existing open-source projects on Gi
     [PLAN.md](PLAN.md) as a trend ([ADR-0015](docs/decisions/ADR-0015-changeability-is-measured-not-budgeted.md));
     changeability is judged by first-Work merges, recurring failures and time to resolution.
   - Never let docs restate what code, tests or another doc already say.
-- **Build for the best tools of tomorrow, using the best tools available
-  today.** Do not presume current Claude, ChatGPT, other agent systems,
+- **Build less. Reuse more. Verify outcomes. Stay replaceable. Do not
+  build the wheel.** Build for the best tools of tomorrow, using the
+  best tools available today. Do not presume Claude, ChatGPT or other agents,
   SDKs or existing tools cannot perform a requested outcome. First
   compare a competent, authorized end-to-end baseline using what's
   available now; build only for a demonstrated gap in continuity,
   authority, reproducibility, interoperability, quality or total cost.
   Remove old scaffolding when a better existing tool makes it obsolete
   (Charter philosophy 15; ADR-0044).
-- **Evolve by replacement, not accumulation:** keep broad Development
-  and Scientific Research as independent priorities of one
+- **Evolve by replacement, not accumulation:** support Engineering,
+  Development and Scientific Research with one
   Work/Artifact/Verifier control plane. Before adopting a new AI model,
   agent harness, tool, standard or method, compare reuse/no-change,
   validate the capability contract on pinned tasks, quantify cost and
