@@ -231,16 +231,17 @@ function heldHost(hours: number, status = 'held') {
   })
 }
 
-test('pass-4: a Work held for 13 hours exits 1 and names the Work, since when and system approve', async () => {
+test('pass-4: a Work held for 13 hours exits 1 and reports the hold and directs the operator to inspect', async () => {
   const r = await check(heldHost(13))
   assert.equal(r.code, 1)
-  assert.match(r.err, /a-4.*work:held1.*held since \d{4}-.*system approve work:held1/)
-  assert.match(r.notified, /system approve work:held1/)
+  assert.match(r.err, /a-4.*work:held1.*held since \d{4}-.*system work show work:held1/)
+  assert.match(r.notified, /system work show work:held1/)
+  assert.doesNotMatch(r.err + r.notified, /system (?:approve|deny)/)
 })
 
 test('pass-4: a Work held for 1 hour is listed on stderr but does not fail the check', async () => {
   const r = await check(heldHost(1))
   assert.equal(r.code, 0)
-  assert.match(r.err, /work:held1.*system approve work:held1/)
+  assert.match(r.err, /work:held1.*system work show work:held1/)
   assert.equal(r.notified, '')
 })

@@ -478,7 +478,7 @@ test('work trace prints the trace in order and --json prints the same as data; a
         attemptId: 'v1',
         at: '2026-11-28T00:00:03.000Z',
         verdict: 'fail',
-        reason: 'unit failed',
+        reason: 'required checks did not pass',
         subject: 'sha256:sub1',
         failedChecks: [
           {
@@ -492,9 +492,21 @@ test('work trace prints the trace in order and --json prints the same as data; a
             stdoutTail: 'fail out',
             stderrTail: 'fail err',
           },
+          {
+            id: 'sha256:cr2',
+            name: 'web',
+            run: 'pnpm test:web',
+            commit: 'abc',
+            exitCode: 0,
+            signal: null,
+            timedOut: false,
+            leftovers: ['chrome pid 23', 'Xvfb pid 24'],
+            stdoutTail: '',
+            stderrTail: '',
+          },
         ],
       },
-      { kind: 'terminal', at: '2026-11-28T00:00:04.000Z', outcome: 'failed', reason: 'unit failed', results: {} },
+      { kind: 'terminal', at: '2026-11-28T00:00:04.000Z', outcome: 'failed', reason: 'required checks did not pass', results: {} },
     ],
   }
   const host = fakeHost({ 'work.trace': () => sampleTrace })
@@ -504,6 +516,8 @@ test('work trace prints the trace in order and --json prints the same as data; a
   assert.doesNotMatch(text.out, /commands:|files read:|files written:|final:/)
   assert.match(text.out, /failed check: unit \(sha256:cr1\)/)
   assert.match(text.out, /fail err/)
+  assert.match(text.out, /failed check: web \(sha256:cr2\)  exit 0  cmd: pnpm test:web\n    left running: 2 processes\n/)
+  assert.equal(text.out.match(/left running:/g)?.length, 1)
   assert.match(text.out, /outcome: failed/)
   const json = await system(['work', 'trace', 'work:t1', '--json'], host)
   assert.deepEqual(JSON.parse(json.out), sampleTrace)

@@ -152,8 +152,9 @@ It checks Ready Items and Claims the Pass would resume (only its own `scheduled/
 - a Work of the Schedule's repositories that has been held (awaiting approval or a decision) for more than 12 hours.
 
 A hold younger than 12 hours is not a finding, but `--check` still lists it on stderr. Every held Work is named with
-its Item, the Work ID, since when, and the command `system approve <work>`, in `--check` and in a Pass report's
-`## Held Works` section (a Pass with a held Work stores a report even when it took no Item).
+its Item, the Work ID, since when, and the read-only command `system work show <work>`, in `--check` and in a Pass
+report's `## Held Works` section (a Pass with a held Work stores a report even when it took no Item).
+Inspect the current record for the options, if any, before acting. The notice does not recommend approval.
 
 When all is well it prints nothing and exits 0 (no Ready Item is not a finding). Otherwise it writes each finding to
 stderr, sends one line to the notifier (below), and exits 1. With `checkAt`, `system init` also writes

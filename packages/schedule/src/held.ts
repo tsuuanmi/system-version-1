@@ -28,4 +28,4 @@ export async function heldWorks(host: HostClient, repositories: string[]): Promi
 }
 
 export const heldLine = (w: HeldWork): string =>
-  `${w.item} (${basename(w.repository) || w.repository}): Work ${w.id} held since ${w.since || 'unknown'}; run \`system approve ${w.id}\``
+  `${w.item} (${basename(w.repository) || w.repository}): Work ${w.id} held since ${w.since || 'unknown'}; inspect with \`system work show ${w.id}\``
