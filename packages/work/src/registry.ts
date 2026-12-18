@@ -320,7 +320,10 @@ export interface Route<P> {
 
 const add = <P>(list: P[], port: P): (() => void) => {
   list.push(port)
+  let registered = true
   return () => {
+    if (!registered) return
+    registered = false
     list.splice(list.indexOf(port), 1)
   }
 }

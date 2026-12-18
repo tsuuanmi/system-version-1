@@ -40,16 +40,20 @@ test('runtime-cli removes provisional listings on startup failure and logs a rej
   assert.match(warnings[0]!, /system_agents.*disk full/)
 })
 
-test('disposing a Cordis row waits for storage and never registers an Account after a suspended startup', async (t) => {
+test('disposing a Cordis row blocks a suspended registration without touching its replacement', async (t) => {
   const claudeHome = tempDir()
   t.after(() => rmSync(claudeHome, { recursive: true, force: true }))
-  for (const stop of ['open', 'executable', 'adapter', 'mounted']) {
+  for (const scenario of ['open', 'executable', 'adapter', 'adapter replaced', 'mounted']) {
+    const replaced = scenario === 'adapter replaced'
+    const stop = replaced ? 'adapter' : scenario
     const root = new Context()
     const paused = Promise.withResolvers<void>()
     const resume = Promise.withResolvers<void>()
     const events: string[] = []
+    let alreadyPaused = false
     const pause = async (at: string) => {
-      if (stop !== at) return
+      if (stop !== at || alreadyPaused) return
+      alreadyPaused = true
       paused.resolve()
       await resume.promise
     }
@@ -89,11 +93,22 @@ test('disposing a Cordis row waits for storage and never registers an Account af
         assert.equal((await capabilities.statuses()).length, 1)
       }
       const disposed = row.dispose()
+      // Complete a new activation for the same Account ref before the disposed one resumes.
+      if (replaced) {
+        await root.plugin({ inject, apply }, { accounts: [{ ...account, claudeHome, label: 'replacement' }] })
+        assert.deepEqual(events, ['registered'])
+      }
       resume.resolve()
       await disposed
-      assert.deepEqual(events, stop === 'mounted' ? ['registered', 'closing', 'closed'] : ['closing', 'closed'], stop)
-      assert.equal(capabilities.available().workers.size, 0, stop)
-      assert.deepEqual(await capabilities.statuses(), [], stop)
+      const registered = stop === 'mounted' || replaced
+      assert.deepEqual(events, registered ? ['registered', 'closing', 'closed'] : ['closing', 'closed'], scenario)
+      assert.deepEqual(capabilities.workerRefs(), replaced ? [account.ref] : [], scenario)
+      const statuses = await capabilities.statuses()
+      assert.deepEqual(
+        statuses.map(({ ref, label }) => [ref, label]),
+        replaced ? [[account.ref, 'replacement']] : [],
+        scenario,
+      )
     } finally {
       resume.resolve()
       await root.fiber.dispose()

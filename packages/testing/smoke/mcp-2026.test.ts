@@ -450,7 +450,7 @@ test("mcpspec-1: through a real Host, an unknown resource and a request naming n
   )
 })
 
-test('i-124: a large Work trims the retry result and cuts an oversized events read without breaking the client', async () => {
+test('i-124: a large Work trims the retry result and recovers complete events through opt-in pages', async () => {
   const connected = await connectMcp({ args: [entryOf(repo), 'mcp'], env: cli.env as Record<string, string>, name: 'mcp-write-trim' })
   try {
     const sdk = connected.client
@@ -475,7 +475,48 @@ test('i-124: a large Work trims the retry result and cuts an oversized events re
     const marker = cut.content[0]!.text.split('\n').at(-1)!
     assert.match(marker, /^\[cut: /)
     assert.match(marker, /work\.events/)
-    assert.match(marker, /after/)
+    assert.match(marker, /page: true/)
+
+    // Retry returned once running. Compare against a settled ledger snapshot, not a moving tail.
+    const finished = await cli.runAsync(['work', 'wait', workId]).done
+    assert.equal(finished.status, 0, finished.stderr)
+    const shown = cli.run(['work', 'show', workId, '--ndjson'])
+    assert.equal(shown.status, 0, shown.stderr)
+    type Event = { seq: number }
+    const full = JSON.parse(shown.stdout) as { events: Event[]; state: { status: string } }
+    type Page = { events: Event[]; status: string; hasMore: boolean; nextAfter?: number }
+    const readPage = async (after?: number): Promise<Page> => {
+      const result = (await sdk.callTool({
+        name: 'work.events',
+        arguments: { workId, page: true, ...(after === undefined ? {} : { after }) },
+      })) as { isError?: boolean; structuredContent?: Page; content: { text: string }[] }
+      const text = result.content[0]!.text
+      assert.notEqual(result.isError, true, text.slice(0, 200))
+      assert.ok(result.structuredContent)
+      assert.equal(result.structuredContent.status, full.state.status)
+      assert.ok(Buffer.byteLength(text) <= 32 * 1024)
+      assert.deepEqual(JSON.parse(text), result.structuredContent)
+      return result.structuredContent
+    }
+    const events: Event[] = []
+    let page = await readPage()
+    assert.equal(page.hasMore, true)
+    for (let after = -1; ; ) {
+      assert.ok(page.events.length > 0)
+      events.push(...page.events)
+      if (!page.hasMore) {
+        assert.equal(page.nextAfter, undefined)
+        break
+      }
+      assert.ok(events.length < full.events.length)
+      const next = page.events.at(-1)!.seq
+      assert.equal(page.nextAfter, next)
+      assert.ok(next > after)
+      after = next
+      page = await readPage(after)
+    }
+    assert.deepEqual(events, full.events)
+
     const status = (await sdk.callTool({ name: 'status', arguments: { repository: project } })) as {
       isError?: boolean
       structuredContent?: unknown

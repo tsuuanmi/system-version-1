@@ -116,6 +116,10 @@ test('work.events pages complete UTF-8 events, including concurrent appends, unt
     if (page === 0) {
       events.push(event(4))
       status = 'succeeded'
+      // A stale/repeated read replays the same prefix and cursor; only the current Work status changes.
+      const replay = await read({ page: true })
+      assert.equal(replay.isError, undefined)
+      assert.deepEqual(replay.structuredContent, { ...value, status })
     }
   }
   assert.deepEqual(all, events)
@@ -128,22 +132,31 @@ test('work.events pages complete UTF-8 events, including concurrent appends, unt
   assert.match((invalid.content as { text: string }[])[0]!.text, /page must be a boolean/)
 })
 
-test('work.events reports an oversized first event without advancing the cursor or leaking a partial event', async (t) => {
+test('work.events stops at an oversized next event without advancing beyond it', async (t) => {
   const workId = 'work:example'
-  const reply = await request(t, 'tools/call', { name: 'work.events', arguments: { workId, after: 0, page: true } }, async () => ({
+  const first = { seq: 0 }
+  const events = [first, { seq: 1, detail: 'event detail '.repeat(3000) }, { seq: 2 }]
+  const status = 'running'
+  const open: Parameters<typeof createMcpServer>[1] = async () => ({
     async call(method, params) {
       assert.equal(method, 'work.events')
-      assert.deepEqual(params, { workId, after: 0 })
-      return { events: [{ seq: 1, detail: 'private detail '.repeat(3000) }, { seq: 2 }], status: 'running' }
+      const { after = -1 } = params as { after?: number }
+      assert.deepEqual(params, { workId, ...(after === -1 ? {} : { after }) })
+      return { events: events.filter((event) => event.seq > after), status }
     },
     close() {},
-  }))
+  })
+  const initial = await request(t, 'tools/call', { name: 'work.events', arguments: { workId, page: true } }, open)
+  assert.ok('result' in initial)
+  assert.equal(initial.result.isError, undefined)
+  assert.deepEqual(initial.result.structuredContent, { events: [first], status, hasMore: true, nextAfter: first.seq })
+  const reply = await request(t, 'tools/call', { name: 'work.events', arguments: { workId, after: first.seq, page: true } }, open)
   assert.ok('result' in reply)
   assert.equal(reply.result.isError, true)
   assert.equal(reply.result.structuredContent, undefined)
   const message = (reply.result.content as { text: string }[])[0]!.text
   assert.match(message, /event 1.*system work show/)
-  assert.ok(!message.includes('private detail'))
+  assert.ok(!message.includes('event detail'))
 })
 
 async function verifyAgain(t: TestContext, record: { id: string; state: object; events: object[] }) {

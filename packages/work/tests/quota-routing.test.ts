@@ -784,6 +784,25 @@ test('route-1: with no other Runtime, an Account that did not fail comes before 
   )
 })
 
+test('late repeat disposal of an old Worker leaves its replacement registered and routable', () => {
+  const capabilities = new Capabilities()
+  const worker: WorkerPort = {
+    ref: 'codex/1',
+    capabilities: ['research'],
+    run: async () => ({ status: 'succeeded', outputs: {} }),
+  }
+  const disposeOld = capabilities.registerWorker(worker)
+  disposeOld()
+  assert.equal(capabilities.workerFor(worker.ref), undefined)
+
+  const replacement = { ...worker }
+  const disposeReplacement = capabilities.registerWorker(replacement)
+  disposeOld()
+  assert.equal(capabilities.routeWorker(['research'], worker.ref).selected, replacement)
+  disposeReplacement()
+  assert.equal(capabilities.workerFor(worker.ref), undefined)
+})
+
 test('a quota reading that waits leaves the commit lane free', async (t) => {
   const lane = commitLane()
   let release!: () => void

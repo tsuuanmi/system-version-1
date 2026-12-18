@@ -536,6 +536,43 @@ test('a synchronous spawn failure leaves no budget timer to abort the settled at
   assert.equal(signal?.aborted, false)
 })
 
+test('a CLI killed mid-stream fails, keeping partial output and releasing its timers', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const { artifacts } = memory()
+  const attempts = join(root, 'attempts-midstream-exit')
+  let signal: AbortSignal | undefined
+  let reads = 0
+  const worker = agentWorker(
+    account('claude-code', { attemptBudget: { minutes: 1 } }),
+    artifacts,
+    {
+      spawn(spec) {
+        signal = spec.signal
+        writeFileSync(join(dirname(spec.cwd), 'out', 'report'), 'unfinished\n')
+        return {
+          done: Promise.resolve({ exitCode: null, signal: 'SIGKILL' }),
+          stdout: () => {
+            reads++
+            return '{"type":"system","subtype":"init"}\n{"type":"assistant"'
+          },
+          stderr: () => '',
+        }
+      },
+    },
+    attempts,
+  )
+  const result = await worker.run(request({ task: await task(artifacts, 'unused') }, ['report']))
+  assert.equal(result.status, 'failed')
+  assert.match(result.reason!, /signal SIGKILL/)
+  assert.deepEqual(result.outputs, {})
+  assert.ok(result.partial?.report)
+  assert.deepEqual(readdirSync(attempts), [])
+  const afterExit = reads
+  t.mock.timers.tick(60_000)
+  assert.equal(reads, afterExit, 'progress polling stopped')
+  assert.equal(signal?.aborted, false, 'the retired budget timer did not abort the settled attempt')
+})
+
 test('a CLI finishing between polls still fails over budget and keeps its reported usage', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   const { artifacts } = memory()
