@@ -68,13 +68,16 @@ export function formatNotifyLine(
   let held = 0
   let failed = 0
   let skipped = 0
+  let interrupted = 0
   for (const r of results) {
     if (r.outcome === 'merged') merged += 1
     else if (r.outcome === 'held') held += 1
     else if (r.outcome === 'skipped') skipped += 1
+    else if (r.outcome === 'detached' || r.outcome === 'stopped') interrupted += 1
     else failed += 1
   }
   const repoNames = repositories.map((r) => basename(r) || r).join(',')
-  const base = `${date} ${repoNames}: merged ${merged}, held ${held}, failed ${failed}, skipped ${skipped}, report ${reportId ?? 'none'}`
+  const follow = interrupted ? `, interrupted ${interrupted}` : ''
+  const base = `${date} ${repoNames}: merged ${merged}, held ${held}, failed ${failed}, skipped ${skipped}${follow}, report ${reportId ?? 'none'}`
   return cause ? `${base}, cause: ${singleLine(cause)}` : base
 }

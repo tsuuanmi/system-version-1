@@ -61,18 +61,35 @@ import { isWorkflowName } from '@system/workflows'
 /** A code's operation table, for its shapes only (no handler runs here). */
 const tableOfCode = ({ operations, tableOf }: Code): Methods => tableOf(operations({} as Services))
 
+const EVENTS = 'work.events'
+const PAGE_EVENTS = 'Set `page: true` to get complete events in pages. While `hasMore` is true, call again with `after: nextAfter`, regardless of `status`.'
+
 /** The MCP tools of a code's table: one per row with `authority: 'caller'`. */
 export const toolsOf = (code: Code) =>
   Object.entries(tableOfCode(code))
     .filter(([name, row]) => row.authority === 'caller' && !HOST_ONLY.has(name))
-    .map(([name, row]) => ({
-      name,
-      description: row.summary,
-      inputSchema: paramsSchemaOf(row),
-      outputSchema: outputSchemaOf(row),
-      title: annotationsOf(name, row).title,
-      annotations: annotationsOf(name, row),
-    }))
+    .map(([name, row]) => {
+      const inputSchema = paramsSchemaOf(row)
+      const outputSchema = outputSchemaOf(row)
+      if (name === EVENTS) {
+        // An MCP presentation option, not a new Host parameter. Keep both the Host row and legacy result unchanged.
+        inputSchema.properties = { ...(inputSchema.properties as object), page: { type: 'boolean', description: PAGE_EVENTS } }
+        if (outputSchema)
+          outputSchema.properties = {
+            ...(outputSchema.properties as object),
+            hasMore: { type: 'boolean', description: 'Present in paged mode. If true, more events from this read remain.' },
+            nextAfter: { type: 'integer', description: 'Present only when hasMore is true; the seq of the last complete event.' },
+          }
+      }
+      return {
+        name,
+        description: name === EVENTS ? `${row.summary} ${PAGE_EVENTS}` : row.summary,
+        inputSchema,
+        outputSchema,
+        title: annotationsOf(name, row).title,
+        annotations: annotationsOf(name, row),
+      }
+    })
 
 /** Rows of the table that are the Host's answers to this server itself, not tools. */
 const HOST_ONLY = new Set(['approval.policy'])
@@ -263,11 +280,28 @@ function boundShow(record: unknown): unknown {
   return trimmed(low)
 }
 
+/** A contiguous prefix of complete events, bounded by its actual UTF-8 JSON size, including the continuation. */
+function eventPage(result: unknown) {
+  const { events, status } = result as { events: { seq: number }[]; status: string }
+  const empty = { events: [], status, hasMore: false }
+  let bytes = sizeOf(empty)
+  let count = 0
+  for (const [i, event] of events.entries()) {
+    bytes += sizeOf(event) + (i === 0 ? 0 : 1) // JSON array separator.
+    if (bytes > RESULT_BOUND) break
+    const cursorBytes = i === events.length - 1 ? 0 : sizeOf({ hasMore: true, nextAfter: event.seq }) - sizeOf({ hasMore: false })
+    if (bytes + cursorBytes <= RESULT_BOUND) count = i + 1
+  }
+  if (count === events.length) return { ...empty, events }
+  if (count === 0) throw new Error(`work.events: event ${events[0]!.seq} does not fit in an MCP page; use \`system work show <id>\` for the full record`)
+  return { events: events.slice(0, count), status, hasMore: true, nextAfter: events[count - 1]!.seq }
+}
+
 /** Only reads can be recommended again: a new write can get a fresh commandId. */
 function cutHint(tool: string, result: unknown, read: boolean): string {
   if (tool === 'artifact.cat') return 'call `artifact.cat` with `offset` and a smaller `maxBytes` to read the rest'
   if (tool === 'work.show') return 'call `work.events` for the events or run `system work show <id>` for the full record'
-  if (tool === 'work.events') return 'call `work.events` again with `after` set to the last `seq` you read'
+  if (tool === EVENTS) return 'call `work.events` with `page: true` for complete events, or run `system work show <id>` for the full record'
   if (tool === 'work.trace') return 'call `artifact.cat` on the log or check-run IDs, or run `system work trace` in the CLI'
   if (tool === 'item.new' || tool === 'item.update') return 'the Item was stored; run `system items show <id>` for its current YAML'
   if (tool === 'milestone.merge') {
@@ -777,6 +811,12 @@ export function createMcpServer(
         const result = await forwardApproval(name, given, meta)
         if (name === VERIFY_AGAIN) return shownResult(name, result)
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: (result ?? {}) as Record<string, unknown> }
+      }
+      if (name === EVENTS && Object.hasOwn(given, 'page')) {
+        const { page, ...args } = given
+        if (typeof page !== 'boolean') throw new Error('work.events: page must be a boolean')
+        const result = await callerTool(name, args, cancelled)
+        return shownResult(name, page ? eventPage(result) : result)
       }
       return shownResult(name, await callerTool(name, given, cancelled))
     } catch (error) {

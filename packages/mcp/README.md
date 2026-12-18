@@ -230,12 +230,20 @@ to follow up; the Host and the CLI keep everything. A cut result is an error res
 and no `structuredContent`, which is whole or absent (the SDK client does not check an error result against the `outputSchema`);
 a result within the bound has `structuredContent` and no `isError`. `artifact.cat` through MCP reads 24,000 bytes unless
 `maxBytes` says otherwise, and its `offset` and `maxBytes` read the rest. Any Work record (`work.show`, also as a resource, and the Work writes: `work.submit`, `work.run`, `work.retry`, `work.cancel`, `work.verifyAgain`)
-(`shownResult`) drops its oldest events first and reports `omittedEvents` and a note, and only a record that still does not fit is cut; `work.events` returns them.
+(`shownResult`) drops its oldest events first and reports `omittedEvents` and a note, and only a record that still does not fit is cut; `work.events` reads the full history.
 Only a read can be suggested again: a new write may get a fresh `commandId`. A cut Work write points to
 `system work show <id>`; for `milestone.merge` the marker includes the integration Work ID even if the list of
-Items fills the result. A cut `item.new` or `item.update` points to `system items show <id>` for the current YAML. The marker for
-`work.events` says to call it again with `after` set to the last `seq` read; for `work.trace`, to read the log or
-check-run IDs with `artifact.cat` or run `system work trace`.
+Items fills the result. A cut `item.new` or `item.update` points to `system items show <id>` for the current YAML. For `work.trace`,
+read the log or check-run IDs with `artifact.cat` or run `system work trace`.
+
+With `work.events` and `page: true`, MCP returns the longest prefix of complete events that fits in 32 KiB
+of UTF-8 JSON, including page fields. While `hasMore` is true, repeat the read for the same Work with
+`after: nextAfter` even if `status` is terminal: status is the current Host state, not a claim that the page
+includes every event. If the first unread event cannot fit, the call errors without advancing the cursor;
+use `system work show <id>` for the full record. Without this option `work.events` still returns `{ events, status }`
+or a marked cut error pointing to the page option. The Host operation and `system schema` have no `page`
+parameter; only MCP applies it at presentation time. This bounds the serialized result, not the entire MCP
+envelope (which also carries a text copy), and does not change how many events the Host reads or sends to MCP.
 
 ### Tests
 

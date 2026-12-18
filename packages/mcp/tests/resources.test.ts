@@ -75,6 +75,77 @@ test('resources/read never labels an oversized Item list fragment as JSON', asyn
   assert.match(response.error.message, /items\.query/)
 })
 
+test('work.events pages complete UTF-8 events, including concurrent appends, until no more remain', async (t) => {
+  const workId = 'work:example'
+  const event = (seq: number) => ({ seq, type: 'attempt-progress', detail: '🧪'.repeat(3000) })
+  const events = [0, 1, 2, 3].map(event)
+  let status = 'running'
+  const open: Parameters<typeof createMcpServer>[1] = async () => ({
+    async call(method, params) {
+      assert.equal(method, 'work.events')
+      const { after = -1 } = params as { after?: number }
+      assert.deepEqual(params, { workId, ...(after === -1 ? {} : { after }) })
+      return { events: events.filter((event) => event.seq > after), status }
+    },
+    close() {},
+  })
+  const read = async (args: object) => {
+    const reply = await request(t, 'tools/call', { name: 'work.events', arguments: { workId, ...args } }, open)
+    assert.ok('result' in reply)
+    return reply.result
+  }
+  const legacy = await read({})
+  assert.equal(legacy.isError, true)
+  assert.equal(legacy.structuredContent, undefined)
+  assert.match((legacy.content as { text: string }[])[0]!.text, /page: true/)
+  const all: ReturnType<typeof event>[] = []
+  let after: number | undefined
+  for (let page = 0; page < 3; page++) {
+    const result = await read({ page: true, ...(after === undefined ? {} : { after }) })
+    assert.equal(result.isError, undefined, 'paged calls return complete structured content')
+    const text = (result.content as { text: string }[])[0]!.text
+    assert.ok(Buffer.byteLength(text) <= 32 * 1024)
+    assert.deepEqual(JSON.parse(text), result.structuredContent)
+    const value = result.structuredContent as { events: typeof events; status: string; hasMore: boolean; nextAfter?: number }
+    assert.equal(value.status, status)
+    assert.ok(value.events.length > 0)
+    all.push(...value.events)
+    assert.equal(value.hasMore, page < 2)
+    assert.equal(value.nextAfter, value.hasMore ? value.events.at(-1)!.seq : undefined)
+    after = value.nextAfter
+    if (page === 0) {
+      events.push(event(4))
+      status = 'succeeded'
+    }
+  }
+  assert.deepEqual(all, events)
+  const tail = await read({ after: 4, page: false })
+  assert.deepEqual(tail.structuredContent, { events: [], status })
+  const empty = await read({ after: 4, page: true })
+  assert.deepEqual(empty.structuredContent, { events: [], status, hasMore: false })
+  const invalid = await read({ page: 'true' })
+  assert.equal(invalid.isError, true)
+  assert.match((invalid.content as { text: string }[])[0]!.text, /page must be a boolean/)
+})
+
+test('work.events reports an oversized first event without advancing the cursor or leaking a partial event', async (t) => {
+  const workId = 'work:example'
+  const reply = await request(t, 'tools/call', { name: 'work.events', arguments: { workId, after: 0, page: true } }, async () => ({
+    async call(method, params) {
+      assert.equal(method, 'work.events')
+      assert.deepEqual(params, { workId, after: 0 })
+      return { events: [{ seq: 1, detail: 'private detail '.repeat(3000) }, { seq: 2 }], status: 'running' }
+    },
+    close() {},
+  }))
+  assert.ok('result' in reply)
+  assert.equal(reply.result.isError, true)
+  assert.equal(reply.result.structuredContent, undefined)
+  const message = (reply.result.content as { text: string }[])[0]!.text
+  assert.match(message, /event 1.*system work show/)
+  assert.ok(!message.includes('private detail'))
+})
+
 async function verifyAgain(t: TestContext, record: { id: string; state: object; events: object[] }) {
   const params = { name: 'work.verifyAgain', arguments: { workId: record.id, step: 'verify' } }
   const response = await request(t, 'tools/call', params, async (_who, _onCode, operator) => ({
