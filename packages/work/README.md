@@ -1,5 +1,5 @@
 ---
-description: "What the work row provides (durable Work, the Workflow compiler, the Work Controller and the Host core), its observable contract and its source map, for callers and maintainers."
+description: "Work records, Workflow compiler, controller and Host core."
 kind: "package-reference"
 ---
 
@@ -7,26 +7,23 @@ kind: "package-reference"
 
 ## Summary
 
-The `work` Cordis row: durable Work, the Workflow file compiler and the generic Work Controller. It injects
-`storageDomain` and `artifacts`, and provides `ctx.capabilities` (the Worker and verifier registry) and `ctx.work`
-(a `WorkService`: new Tasks and the Host core over the row's tables). It keeps no domain-specific branch: step order, Worker capabilities and verifier
-selection come from the Workflow file. It does not run Workers (the Runtime packages register them), does not judge
-a change (the [verifiers](../verifiers/README.md) do) and does not store Artifacts
-([artifacts](../artifacts/README.md)); git calls go through [@system/git](../git/README.md). Governing documents:
-[ADR-0002](../../docs/decisions/ADR-0002-work-primitive-configured-workflows.md),
-[ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md) decision 9,
-[architecture](../../docs/architecture/workflow-composition.md) and
-[record](../../docs/architecture/work-record.md).
+The `work` row compiles Workflows and controls durable Work. Workflow files select step order,
+Worker capabilities and [verifiers](../verifiers/README.md). Runtimes register Workers.
+
+The row injects `storageDomain` and [artifacts](../artifacts/README.md), uses [git](../git/README.md),
+and provides `ctx.capabilities` (Worker and verifier registry) and `ctx.work` (`WorkService` for Tasks
+and the Host core). See [composition](../../docs/architecture/workflow-composition.md),
+[record](../../docs/architecture/work-record.md),
+[ADR-0002](../../docs/decisions/ADR-0002-work-primitive-configured-workflows.md) and
+[ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md) decision 9.
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
------
+[Retry](#cancel-and-retry) · [Effects](#effects-and-decisions) · [Recovery](#crash-boundaries)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -34,6 +31,20 @@ a change (the [verifiers](../verifiers/README.md) do) and does not store Artifac
 Other packages import `@system/work` (an explicit export list in [src/index.ts](src/index.ts)),
 `@system/work/contract` and `@system/work/workflow-files`; the Host and the CLI reach Works through
 the `Host` class and `WorkService`.
+
+### Inspect an existing Work
+
+1. Read the record using the original Work ID: `system work show <id>`, MCP `work.show`, or the
+   [Work resource](../mcp/README.md#resources). [Following and detaching](../../docs/operations/using-system.md#following-a-work-and-detaching)
+   explains why disconnecting does not cancel it.
+2. If held, read the reason and awaiting step when recorded. An approval needs the operator;
+   inconclusive verification needs review, not automatic approval. The CLI prints available
+   actions. See [holds and decisions](#effects-and-decisions) and
+   [operator approval](../../docs/operations/recovery.md#a-gate-path-change-is-held).
+3. Read the relevant step's output IDs and the `verified` event's `verdictId`, if recorded.
+   Open them with `artifact.show` or `system artifact show <id>`. A [Verdict binds to an exact subject
+   and criteria](../../docs/architecture/artifact-verification.md#verification-capability-contract),
+   not just a Work ID or branch name.
 
 ### Composition
 
@@ -166,13 +177,11 @@ web row's `timeouts` and a verifier's criteria are left out).
   failures in a row on one step (cm-2); `work show` prints what it awaits (`holdDecision`). The run limit is `OUTSIDE_HOLD` = 3 in
   [src/outside.ts](src/outside.ts).
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### Design concept
 
@@ -292,8 +301,6 @@ used.
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -308,14 +315,11 @@ used.
 - [runtime-cli](../runtime-cli/README.md#routing-by-headroom) — the routing rule; [workflows](../workflows/README.md) — the Workflow files.
 - [GLOSSARY](../../GLOSSARY.md) — the vocabulary, including Outside failure.
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a session sees, and [runtime-cli](../runtime-cli/README.md) and [runtime-web](../runtime-web/README.md) build the Worker's text from the Task, `itemNote` and the Workflow's step instructions.
-
------
+[@system/mcp](../mcp/README.md) presents the caller view. [CLI](../runtime-cli/README.md) and
+[web](../runtime-web/README.md) Runtimes build Worker prompts from the Task, `itemNote` and step instructions.
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

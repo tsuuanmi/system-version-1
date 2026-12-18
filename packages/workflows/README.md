@@ -1,5 +1,5 @@
 ---
-description: "The bundled Workflow files of System, the context-pack template for a Task that names no Item, and the small reader that finds the files; for callers and Workflow authors."
+description: "Bundled Workflow definitions, lookup and context packs."
 kind: "package-reference"
 ---
 
@@ -7,24 +7,21 @@ kind: "package-reference"
 
 ## Summary
 
-Data plus a small reader, with no Cordis row. Workflow definitions are **data** (ADR-0002): `system.workflow/v1` YAML
-files read at admission and pinned as a `workflow-spec@1` Artifact. Editing a file changes future admissions only.
-`src/index.ts` is the one reader of them: `bundledWorkflowPath(name)`, `isWorkflowName` and the names an old Workflow
-had; it finds the files beside itself, or under `SYSTEM_CODE` (an install's `current` link). It does not parse or
-compile a Workflow: `readWorkflowFile` (a file or bundled name, with the Sub-workflow and instructions files it uses) is
-`@system/work/workflow-files`, and the compiler and the controller are [work](../work/README.md). Governing documents:
-[ADR-0002](../../docs/decisions/ADR-0002-work-primitive-configured-workflows.md) and
-[workflow composition](../../docs/architecture/workflow-composition.md).
+Admission pins `system.workflow/v1` YAML as a `workflow-spec@1` Artifact. **Edits affect future admissions only.**
+This package ships data and a lookup library, not a Cordis row.
+
+- `src/index.ts` resolves current and old names (`bundledWorkflowPath(name)`, `isWorkflowName`)
+  beside the reader or under `SYSTEM_CODE` (the install's `current` link).
+- [Work](../work/README.md) reads the Workflow, Sub-workflows and instructions via
+  `readWorkflowFile` in `@system/work/workflow-files`, then compiles and runs it.
+  See [ADR-0002](../../docs/decisions/ADR-0002-work-primitive-configured-workflows.md) and
+  [composition](../../docs/architecture/workflow-composition.md).
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-
------
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -34,6 +31,11 @@ A caller submits a Workflow by its bare name (`research`, the file `research.yam
 ```sh
 system work submit --workflow research --input <artifactId>
 ```
+
+Choose a [bundled Workflow](#the-bundled-workflows) first. For a custom one, see the
+[authoring convention](#authoring-convention) and
+[admission rules](../../docs/architecture/workflow-composition.md). After submission,
+keep the Work ID for [status and evidence](../work/README.md#inspect-an-existing-work).
 
 [`packages/runtime-web/bin/web-canary`](../runtime-web/bin/web-canary) runs `canary` on a fixed question for the `web`
 Accounts ([accounts and workers](../../docs/operations/accounts-and-workers.md#the-web-canary)).
@@ -178,13 +180,11 @@ for separating worker dispatch from decision gates.
   A leftover `research-source.yaml` does not restore the retired bare name.
 - A bare old name (`hygiene`, `ship`, `land`, `plan-items`, `code-checks`, `checks`, `critique`) is refused, naming its new name (wf-4); `integrate` is a live Workflow.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### Design concept
 
@@ -219,8 +219,6 @@ the refusal of an unknown one. Workflow resolution and preflight refusals are te
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -231,14 +229,10 @@ the refusal of an unknown one. Workflow resolution and preflight refusals are te
 - [Recovery](../../docs/operations/recovery.md#a-check-the-base-fails-too) — a check the base fails too.
 - [GLOSSARY](../../GLOSSARY.md) — Ability, Role, Tier and Land.
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
 Direct consumer: a Worker reads its step's instructions from the pinned Workflow (for example `implement` in `develop.yaml`), and a caller session sees the context-pack headings through the MCP `instructions` of [mcp](../mcp/README.md); the template is above.
-
------
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

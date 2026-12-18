@@ -30,6 +30,10 @@ and [evaluation protocol](RES-0027-orchestration-adoption-experiments.md).
   before distributing or incorporating code. An unknown license blocks copying.
 - The baseline for System is the **dev** branch at 123741c094c1, not the historical
   pre-split app/agents packages. Validate against a newer commit before coding.
+- Use activity as a discovery signal: confirm default-branch commits, release
+  cadence, contributor concentration, issue response and the actual license/API.
+  Absence or low churn does not prove a project is inactive. The
+  [dated screening results](https://github.com/tsuuanmi/System/blob/c6276472250943b02559ebc272e10f0f01c4a3fd/docs/research/RES-0030-active-orchestrator-maintenance-screen.md) are historical, not a security or reliability benchmark.
 - This inventory is not a star-count ranking. No controlled workload, crash, quota,
   permission or security comparison has been run. "No evidence found" is not "absent".
 - System's product boundary is the [Charter](../requirements/purpose.md):

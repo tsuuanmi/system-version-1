@@ -3,7 +3,7 @@ type: operations
 status: active
 reviewed: 2026-11-29
 summary: Backing up, reading logs, and what to do when the Host or a check fails.
-covers: [packages/cli/src/host-program.ts, packages/cli/src/io.ts]
+covers: [packages/cli/src/host-program.ts, packages/cli/src/io.ts, packages/doctor/src/store-check.ts]
 related: [architecture/host]
 ---
 
@@ -13,10 +13,8 @@ Part of the [runbook](README.md).
 
 ## Back up and restore
 
-The store is the only place that knows an Item is done. Stop the Host first
-(`systemctl --user stop system`, see
-[Stop, restart, status](install-and-update.md#stop-restart-status)), then copy,
-as one set, so that all of it is from one moment:
+Only the store records Item completion. [Stop the Host](install-and-update.md#stop-restart-status)
+(`systemctl --user stop system`), then snapshot together:
 
 - `$DSH_HOME/system/state.sqlite` with its `-wal` and `-shm` files;
 - the attachment store the profile configures (`$DSH_HOME/attachments`);
@@ -26,22 +24,19 @@ as one set, so that all of it is from one moment:
 - the repositories, at the same absolute paths: a git-tree Artifact names its
   repository by absolute path, and the pinned refs live in them.
 
-Start the Host again afterwards (`systemctl --user start system`).
-A [code rollback](releases.md#rollback) is a separate operation; it does not
-restore this snapshot.
+Restart with `systemctl --user start system`. [Code rollback](releases.md#rollback)
+doesn't restore data.
 
-To restore, stop the Host, put those back (same paths), start the Host, and end
-with the check:
+**Restore:** stop the Host, replace the entire set at the same paths, restart, then run:
 
 ```
 system doctor --store
 ```
 
-It walks every Work and Artifact read-only (beside a running Host too): each
-record folds, every Artifact named by a Work or in another Artifact's `inputs`
-or `lineage.supersedes` is stored, and each blob reads in full and matches its
-digest. It prints the counts and one line per problem, and exits 0 only when
-there is none. It repairs nothing.
+This read-only check can run alongside the Host. It folds all Work and Artifact
+records, checks references (including `inputs` and `lineage.supersedes`) and
+verifies each full blob against its digest. It prints counts and one line per
+problem, exits 0 only if clean and makes no repairs.
 
 ## Logs
 
@@ -49,7 +44,7 @@ there is none. It repairs nothing.
 
 ## Host not running
 
-The CLI prints one line and exits 1 when nothing answers at
+The CLI exits 69 for waiting commands, 1 otherwise, if nothing answers at
 `$DSH_HOME/system/host.sock` (or `operator/host.sock` for an operator command):
 
 ```
@@ -67,30 +62,25 @@ system: the System Host is not running for <home>: systemctl --user start system
 
 ## The Host is not answering
 
-The message `system: the System Host for <home> is not answering (...)` points to a
-section of the runbook; it is this one, on this page.
+`system: the System Host for <home> is not answering (...)` means the socket
+connected but neither the call nor `host.alive` pings got a reply for 10 minutes.
+A slow, responsive call continues.
 
-The socket accepts connections but the Host gave no sign of life (no answer, and no
-reply to the client's `host.alive` pings) for 10 minutes; a call that is merely long
-is not cut. A call
-that changes something (every write: `submit`, `run`, `retry`, `cancel`,
-`approve`, `task new`, `milestone merge`, ...) carries a fresh
-`commandId` and is sent once more with the same one, so the Host does it once:
-look at `system work list` before sending it again yourself.
+**Check `system work list` before resubmitting.** Each write gets a fresh `commandId`
+and retries once with the same ID to avoid duplicate effects.
 
-Any command (and the `system mcp` session's connection) outlasts a unit restart: while the unit is starting or restarting it keeps trying past the connect retry. Every command but `system work wait` (and `system items carry --schedule <file>`,
-which waits up to 5 minutes for the Host at the start of a pass before notifying
-and exiting 1; see [scheduled session](scheduled-session.md)) fails at once with
-this. `system work wait` keeps waiting with a backoff for as long as the Host takes to
-come back. A follower that acts (`submit`, `run`, `retry`, `approve`, `deny`,
-`milestone merge`) waits the same way while the Host's systemd unit is starting,
-restarting or active, and exits **6** (the Work was not lost) when the unit is
-`failed` or `inactive` on two looks in a row: start it, then
-`system work wait <id>`. With no unit for this home (a Host run by hand) it fails at
-once, as above. `system work wait`, at its `--timeout` (the only bound it has) while the Host is
-unreachable it exits **6**, never a success, and the Works
-may still be running: run it again or `system work list`. Its exits are in the
-[cli README](../../packages/cli/README.md#commands).
+All commands and `system mcp` reconnect through unit startup or restart. Otherwise
+an unresponsive Host fails commands immediately, with these exceptions:
+
+- `system work wait` backs off until reconnection. Its only limit is `--timeout`;
+  expiry while unreachable exits **69**, not success. Work may still run. Wait again
+  or check `system work list` ([exit codes](../../packages/cli/README.md#commands)).
+- `system items carry --schedule <file>` waits up to 5 minutes at pass start,
+  then notifies and exits 1 ([scheduled session](scheduled-session.md)).
+- Followers of `submit`, `run`, `retry`, `approve`, `deny` `milestone merge` or `cancel --wait` wait
+  while the unit starts, restarts or stays active. Two consecutive `failed` or
+  `inactive` readings exit **69** without losing Work. Start the unit, then run
+  `system work wait <id>`. Without a unit, followers fail immediately.
 
 1. `systemctl --user status system` and `journalctl --user -u system -e`: is
    the Host alive, and busy or stuck?
@@ -101,39 +91,40 @@ may still be running: run it again or `system work list`. Its exits are in the
 
 ## A check the base fails too
 
-A required check that fails on a change is run again on its base commit. When
-the base passes every failed check, the change runs them once more (i-43): a pass
-is `pass` with `flaky` (the first run stays in the evidence), a second failure
-is `fail`; never a third run. When
-the base fails it too, the failing checks are run once more on the change and on
-the base (sc-13), because a loaded machine fails checks the change did not
-break: a pass on the change's re-run gives `pass`, a pass on the base's gives
-`fail`. Only when they still fail on both is the `checks` verdict `inconclusive`
-(`<check>: the base fails it too`, evidence of all the runs) and the Work
-**held** before `publish`. `system work report` names the class `base-broken` when all four runs failed the same way
-(same exit code, signal and output signature: a fault of the base, such as a missing module or a read-only cache), else `load` when a pressure reading (`some avg10`, `/proc/pressure`) at the start of the checks or at decision time is over the Host's `loadPressureMax`, else `unstable`; neither counts toward an Item's two failed Works. `system work show <id>` shows the base runs
-(`--ndjson <id>...` reads many Works in one call);
-`system approve <work> --reason ...` lets it publish and merge, `system deny
-<work> --reason ...` fails it.
+After a required check fails, compare it with the base:
+
+- **Base passes all failed checks (i-43):** retry the change once. Success is
+  `pass` with `flaky` and the original evidence; another failure is `fail`.
+- **Base also fails (sc-13):** retry both once. If the change passes, return
+  `pass`; if only the base passes, return `fail`. If both still fail, `checks`
+  returns `inconclusive` (`<check>: the base fails it too`) with all evidence.
+  Work is **held** before `publish`.
+
+`system work report` classifies the hold in order: `base-broken` (all four exits,
+signals and output signatures match), `load` (`some avg10` in `/proc/pressure`
+exceeds `loadPressureMax` at check start or decision), otherwise `unstable`.
+The hold doesn't count toward an Item's two failed Works.
+
+Inspect base runs with `system work show <id>` (`--ndjson <id>...` for several).
+`system approve <work> --reason ...` permits publish and merge;
+`system deny <work> --reason ...` fails the Work.
 
 ## A check that fails again on the same change
 
-When a failing check reopens `implement` and `implement` changes nothing, the
-check runs once more on that same change (`retry.rerunUnchanged`, sc-9;
-[the vocabulary](../architecture/workflow-composition.md#the-implemented-vocabulary-systemworkflowv1)).
-If the second run passes, the Work goes on and `system work show <id>` notes
-the check as flaky. If it fails again, the verdict is `inconclusive` with both
-runs as evidence and the Work is **held**: `system approve <work>` lets it
-go on, `system deny <work> --reason ...` fails it, and `system work retry <id> --step <verify
-step>` asks the check again (a human at a terminal types the Work's short code; an agent or
-script cannot, even over `host.sock`). This re-run (sc-9) is separate from the verifier's own one re-run of an
-inconclusive verdict (sc-13, [above](#a-check-the-base-fails-too)).
+If a check reopens `implement` and nothing changes, [`retry.rerunUnchanged`](../architecture/workflow-composition.md#the-implemented-vocabulary-systemworkflowv1)
+(sc-9) retries once, separately from [sc-13](#a-check-the-base-fails-too).
+A pass continues Work and appears as flaky in `system work show <id>`.
+Another failure is `inconclusive`: both runs remain as evidence and Work is **held**.
+
+- Continue: `system approve <work>`.
+- Fail: `system deny <work> --reason ...`.
+- Recheck: `system work retry <id> --step <verify step>`. A human must type the
+  Work's short code at a terminal; agents and scripts cannot, even over `host.sock`.
 
 ## A Gate path change is held
 
-A change that touches a Gate path waits for `system approve <work>`. What the Approval covers (a re-merge of the
-same commit is not held again) and what `approve` and `deny` print are in
-[using System](using-system.md#using-system-from-an-agent).
+Gate paths require `system approve <work>` once per commit, not per re-merge.
+See [Approval scope and `approve`/`deny` output](using-system.md#using-system-from-an-agent).
 
 ## Errors
 

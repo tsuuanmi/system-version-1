@@ -1,14 +1,12 @@
 # System
 
-System is a durable control plane for delegated work. It records the
-request, the execution, the outputs and the evidence used to accept them.
+System records delegated work, outputs and acceptance evidence.
 
 ## Language
 
-Use ordinary engineering terms in prose. Keep the exact System name when
-referring to a command, field, stored record or policy. For example, write
-“retry the run (`Work`)” once, then “retry the run” if the context
-is clear. Do not rename identifiers in examples, logs or APIs.
+Use plain engineering terms in prose: “retry the run (`Work`)”, then
+“retry the run”. Preserve exact identifiers in commands, fields, stored
+records, policies, examples, logs and APIs.
 
 | When you mean… | System name | Distinction |
 |---|---|---|
@@ -22,18 +20,17 @@ is clear. Do not rename identifiers in examples, logs or APIs.
 
 ### Workers
 
-**Runtime**: The execution environment for a step, such as Claude Code,
-Codex or the `web` adapter that drives a signed-in browser.
+**Runtime**: Executes a step, e.g. Claude Code, Codex or the `web` adapter
+for a signed-in browser.
 
-**Provider**: The service provider responsible for the sign-in and quota.
-It need not be the company that trained the model.
+**Provider**: Manages sign-in and quota. May differ from the model developer.
 
-**Account**: One quota allocation for a signed-in identity, with its
-credentials and configured capabilities. A sign-in with separately metered
-model groups can have separate Accounts. Do not count one quota twice.
+**Account**: One quota allocation, credentials and capabilities for a
+signed-in identity. Separately metered model groups can have separate
+Accounts; never count one quota twice.
 
-**Worker**: An Account registered to execute steps through a Runtime.
-The worker runs the step; the model is one of the resources it uses.
+**Worker**: An Account registered to run steps through a Runtime.
+The model is a resource it uses.
 
 **Capability**: A routing requirement, not authorization to call a Host
 operation. The [registry](packages/work/src/registry.ts) distinguishes:
@@ -56,40 +53,31 @@ provider's quota limit.
 
 ### Running and directing work
 
-**Operator**: The person who owns the installation, profile and repositories.
-The operator can use System on multiple machines.
+**Operator**: Owns the installation, profile and repositories across machines.
 
-**Caller**: The program or session that requests Host operations on the
-operator's behalf. Examples include the CLI, a session using `system mcp`
-and a scheduled session. Callers select Items; the Host does not.
+**Caller**: Requests Host operations for the operator (CLI, `system mcp`
+client or scheduled session). Callers select Items, never the Host.
 
 **Authorization** (Authority): who may invoke an operation. A caller can
-submit work; a Worker returns outputs and cannot call Host operations.
-Operator-only actions have separate rules for terminal confirmation and
-MCP delegation. See the [operation table](packages/host-protocol/src/operations.ts)
-and [approval policy](docs/decisions/ADR-0045-approvals-through-mcp-may-skip-the-prompt.md).
+submit work. Workers return outputs but cannot call Host operations.
+See the [operation table](packages/host-protocol/src/operations.ts) and
+[approval policy](docs/decisions/ADR-0045-approvals-through-mcp-may-skip-the-prompt.md)
+for terminal confirmation and MCP delegation.
 
-**Sandbox**: The isolation boundary that limits a worker process or check
-to the resources and writable directories made available to it.
+**Sandbox**: Limits a worker process or check to permitted resources and
+writable directories.
 
-**Host**: The long-running System service on a machine. It owns the Work
-records and handles requests from clients. It is not the machine itself.
+**Host**: Long-running service that owns Work records and handles client requests.
 
-**Machine**: A computer used to run a step. A browser can run on another
-machine over SSH; that does not imply remote CLI attempts or remote checks.
-See [machines](docs/operations/machines.md).
+**Machine**: Computer running a step. [Remote browsers](docs/operations/machines.md)
+over SSH do not imply remote CLI Attempts or checks.
 
-**Engineering**, **Development** and **Scientific Research**: three
-nonexclusive product priorities, distinguished by *what must be proved*.
-Engineering designs, integrates and operates systems and pipelines;
-Development builds applications, tools, services and features;
-Research investigates claims using traceable methods. These are
-directions for `engineering`, `develop` and `research` Workflow
-configurations under **one** Work Controller, never distinct
-stored Work types. `engineering` is proposed, not bundled today.
-One Intent can combine the three. The existing stable-release
-gate still qualifies only Development and Scientific Research. See [release criteria](docs/requirements/stability.md#the-two-use-cases)
-and [three-track architecture](docs/architecture/reuse-first-architecture.md#three-priority-outcomes-one-execution-fabric).
+**Engineering**, **Development** and **Scientific Research**: one Intent
+can span systems and pipelines, software products and traceable claims.
+The [three directions](docs/architecture/reuse-first-architecture.md#three-priority-outcomes-one-execution-fabric)
+use one Work Controller, not separate stored Work types. `engineering` is
+proposed; only `develop` and `research` ship and fall under the
+[stable-release gate](docs/requirements/stability.md#the-two-use-cases).
 
 **Intent**: The operator's goal and rationale, agreed with a caller and
 stored as an `intent@1` Artifact. A change to that goal creates a new Intent.
@@ -107,16 +95,14 @@ can complete it. See [ADR-0049](docs/decisions/ADR-0049-items-are-kept-as-artifa
 **Source reference** (Anchor): a path and verbatim excerpt in an Item.
 The excerpt must still match at the Task's base commit.
 
-**Reservation** (Claim): a caller's claim on an Item before a Work takes
-over. It has no automatic expiry. A caller can release it or explicitly
-take it over; it is not a time-limited lease.
+**Reservation** (Claim): a caller holds an Item until Work takes over,
+a caller releases it or another explicitly takes it over. No automatic expiry.
 
-**Declared write set** (Write set): the files and tests an Item expects to
-modify. A directory ending in `/` covers its descendants. This is a plan,
-not an observed Git diff.
+**Declared write set** (Write set): files and tests an Item expects to
+modify, not a Git diff. A trailing `/` includes descendants.
 
-**Independent**: two Items with non-overlapping write sets and no dependency
-between them. This does not guarantee the changes will integrate cleanly.
+**Independent**: two Items with disjoint write sets and no dependency
+between them. Integration can still fail.
 
 **Item status**: dependency status, activity and freshness answer different questions.
 
@@ -129,27 +115,24 @@ between them. This does not guarantee the changes will integrate cleanly.
 - **Stale**: a pending Item would fail the source-reference or file check
   at the integration tip. Its author must update or drop it.
 
-**Task**: An immutable request containing instructions, optional context
-Artifacts and, when applicable, a base commit. An Item's Task carries its
-`item@1` reference and instructions. Several runs can use the same Task.
+**Task**: Immutable request with instructions, optional context Artifacts
+and any base commit. For an Item it includes the `item@1` reference and
+instructions. Multiple runs can share a Task.
 
-**Acceptance requirement** (Obligation): a testable statement in a Task,
-such as one “Done when” condition. It does not automatically become a
-verifier criterion.
+**Acceptance requirement** (Obligation): a testable Task condition,
+e.g. “Done when”. Not automatically a verifier criterion.
 
-**Workflow**: A versioned definition of steps, dependencies, inputs,
-outputs and retry rules. At admission, System pins the resolved definition
-for the run. See [workflow composition](docs/architecture/workflow-composition.md).
+**Workflow**: Versioned steps, dependencies, inputs, outputs and retry
+rules. Admission pins the [resolved definition](docs/architecture/workflow-composition.md).
 
-**Work**: One durable execution of a Task under a pinned Workflow.
-Cancel, retry and approval act on the run, independently of the session
-that submitted it.
+**Work**: Durable run of a Task under a pinned Workflow. Cancel, retry
+and approve the run independently of the submitting session.
 
-**Step**: One unit in a Workflow. A step can run a worker, verify an
-Artifact, apply an effect, accept a result or include a sub-workflow.
+**Step**: Runs a worker, verifies an Artifact, applies an effect, accepts a
+result or includes a sub-workflow.
 
-**Sub-workflow**: A reusable workflow included through `uses` and expanded
-at admission. It can take parameters through `with`; it is not a second Work.
+**Sub-workflow**: A reusable Workflow included via `uses` with optional
+`with` parameters. Expanded at admission, not a second Work.
 
 **Attempt**: One execution of a worker or verification step. A retried
 worker step can use a different Account. Earlier attempts remain in the [run history](docs/architecture/work-record.md).
@@ -196,20 +179,19 @@ to a revised report or Item.
 operator approval for the checked commit. A change cannot exempt itself
 from its own approval rule.
 
-**Quota wait**: A run waiting for quota to reset. It can continue without
-an operator decision.
+**Quota wait**: Waiting for quota reset; no operator decision required.
 
-**Stall**: A warning that an attempt has not reported progress within the
-configured interval. It is not a timeout or a failure verdict.
+**Stall**: No reported Attempt progress within the configured interval.
+A warning, not a timeout or failure verdict.
 
-**Integrate an existing change** (Land): verify and publish a change as
-its own Work without a worker step, using [integrate](packages/workflows/integrate.yaml).
+**Integrate an existing change** (Land): [verify and publish](packages/workflows/integrate.yaml)
+a change as its own Work without a worker step.
 
-**Release**: Merging an approved or reviewed revision of `dev` into `main`
-and installing it. System prepares the release; the operator decides.
+**Release**: Merge an approved or reviewed `dev` revision into `main` and
+install it. System prepares; the operator decides.
 
-**Installation** (Install): Putting a release on one machine, resuming
-from the first incomplete step if the same commit is installed again.
+**Installation** (Install): Apply a release to one machine. Reinstalling
+the same commit resumes at the first incomplete step.
 
 **Batch**: Work items grouped under one Intent for a single release.
 The operator reviews the group and compares the product measure before
@@ -262,18 +244,16 @@ scientific conclusion.
 already held at the base commit. The Item counts as done without a merge.
 Skipping a check is not evidence of this.
 
-**Smoke test**: A focused test of critical behaviour used to decide whether
-to proceed. **End-to-end test** (E2E): a test of a complete user journey
-across the components in scope. The first describes purpose, the second
-scope. A CLI-to-Host test can be both. State which services are simulated;
-a fake Worker is not evidence about a live provider.
-See ISTQB's [smoke testing](https://glossary.istqb.org/en_US/term/smoke-testing)
+**Smoke test**: Checks critical behavior to decide whether to proceed.
+**End-to-end test** (E2E): covers a complete user journey. Purpose and
+scope differ: a CLI-to-Host test can be both. Name simulated services;
+a fake Worker proves nothing about a live provider.
+See ISTQB [smoke testing](https://glossary.istqb.org/en_US/term/smoke-testing)
 and [end-to-end testing](https://glossary.istqb.org/en_US/term/end-to-end-testing).
 
-**Test suites**: `pnpm smoke` runs the core set. `pnpm smoke:full` runs
-the **additional** `smoke-full` cases, not the union. Neither name means
-all tests use live providers. The [suite selector](scripts/test-sets.ts)
-and [tags](scripts/test-sets.json) define membership.
+**Test suites**: `pnpm smoke` runs core cases. `pnpm smoke:full` runs
+**additional** `smoke-full` cases only. Neither implies live providers.
+See [selector](scripts/test-sets.ts) and [tags](scripts/test-sets.json).
 
 **Failure classification**: Use [structured fields](packages/work/src/failures.ts),
 not a message's wording. A failure can be attributable to the change or to
@@ -316,24 +296,22 @@ a result but could not grant a pass. Both are specified in
 
 ### Outside material
 
-**Imported conversation** (Conversation): a chat supplied by the operator.
-System records its bytes, not proof of its origin or accuracy.
+**Imported conversation** (Conversation): operator-supplied chat bytes,
+not proof of origin or accuracy.
 
-**Browser-based worker** (Website Worker): a Worker that interacts with
-a signed-in web application. This is not a conversation import.
+**Browser-based worker** (Website Worker): uses a signed-in web app,
+rather than importing a conversation.
 
-**Site**: The web application a Worker uses, distinct from its Provider.
+**Site**: Web app a Worker uses, distinct from its Provider.
 
-**UI map**: A Site's configuration for locating elements, recognizing
-page states and performing operations.
+**UI map**: Site configuration for finding elements, identifying page
+states and performing operations.
 
-**Browser operation** (Procedure): an action such as opening a chat,
-sending a prompt or reading an answer. It is not a Workflow step.
+**Browser operation** (Procedure): opens a chat, sends a prompt or reads
+an answer, for example. Not a Workflow step.
 
-**Browser session**: A running Chrome instance for one web Account.
-Attempts use individual tabs. A browser on a virtual display is not
-necessarily running in headless mode.
+**Browser session**: Chrome instance for one web Account. Attempts use
+individual tabs. A virtual display does not imply headless mode.
 
-**Chrome profile**: The browser's data directory for one signed-in
-identity on one Site. Web Accounts do not share it. It is distinct from
-the operator's System configuration profile.
+**Chrome profile**: Data directory for one signed-in identity on one
+Site. Web Accounts never share it. It differs from the System profile.

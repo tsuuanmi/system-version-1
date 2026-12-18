@@ -2,8 +2,9 @@
 type: operations
 status: active
 reviewed: 2026-11-27
-summary: Following a Work, the Item files of a project, and using System from an agent.
+summary: Following a Work, viewing a project's stored Items, and using System from an agent.
 covers: [packages/cli/src/row.ts, packages/cli/src/client.ts]
+decided-by: [ADR-0016, ADR-0021, ADR-0027, ADR-0035, ADR-0036, ADR-0049, ADR-0052]
 ---
 
 # Using System
@@ -12,70 +13,74 @@ Part of the [runbook](README.md).
 
 ## Following a Work, and detaching
 
-Commands that wait follow the Work; Ctrl-C detaches without touching it (exit 130,
-was 0), a Host that does not answer is exit 69 (was 6), and
-only `system work cancel` cancels ([cli README](../../packages/cli/README.md#commands)
-has the exit codes). While attempts run, `work show` prints `live`; one quiet
-for `stallMinutes` (10 by default, the `work` row's config) is `stalled: true`,
-an observation, not a verdict.
+**Ctrl-C normally detaches** (exit 130); Work continues. Use `system work cancel`
+to cancel, or opt into `--cancel-on-interrupt` where supported. An unreachable
+Host exits 69 for waiting commands ([exit codes](../../packages/cli/README.md#commands)).
+`work show` reports `live`; `stalled: true` means silence for `stallMinutes`
+(default 10 on the `work` row), not a Verdict.
 
-`system doctor` also prints the CPU pressure the Host limits attempts by
-(`cpu pressure: <n>%`, or `not available`). The `system-doctor` row (what `system doctor` reads), the `system-host` row
-(the Host process) and the `system-app` row take no configuration; each `Config` is a Cordis schema,
-so a config that is not an object is refused at activation.
+`system doctor` reports the Host's attempt limiter (`cpu pressure: <n>%` or
+`not available`). The `system-doctor`, `system-host` and `system-app` rows take
+no settings; their Cordis `Config` schemas reject non-objects. `system items`
+and Schedule commands require the `@system/schedule` extension in `main`.
 
-Tests shorten the client's waits with `SYSTEM_WAIT_RECONNECT_MS` (a bound on one outage of `work wait`, which has none
-otherwise), `SYSTEM_WAIT_RETRY_MS`,
-`SYSTEM_CALL_TIMEOUT_MS` and `SYSTEM_CONNECT_RETRY_MS` (which bounds how long a command waits when no Host answers; while the Host answers `UPGRADING` a `system` command prints once on stderr and keeps waiting: [the Host](../architecture/host.md#the-protocol)), and the Host's upgrade
-poll with `SYSTEM_UPGRADE_POLL_MS`, and a Scheduled pass's wait for the Host with
-`SYSTEM_SCHEDULE_HOST_WAIT_MS` and `SYSTEM_SCHEDULE_HOST_WAIT_INTERVAL_MS`; unset, the defaults apply (the table of
-the defaults is [`clocks.ts`](../../packages/work/src/clocks.ts)).
+Tests can shorten [default waits](../../packages/work/src/clocks.ts):
 
-The client loads `system items` and the Schedule commands as an extension from the
-`@system/schedule` package, so they exist wherever `system` hands that package to `main`.
+- Client: `SYSTEM_WAIT_RECONNECT_MS` (otherwise unbounded per `work wait` outage),
+  `SYSTEM_WAIT_RETRY_MS`, `SYSTEM_CALL_TIMEOUT_MS`, `SYSTEM_CONNECT_RETRY_MS`
+  (no Host response). On [`UPGRADING`](../architecture/host.md#commands),
+  `system` warns once on stderr and keeps waiting.
+- Host: `SYSTEM_UPGRADE_POLL_MS`.
+- Pass: `SYSTEM_SCHEDULE_HOST_WAIT_MS` and `SYSTEM_SCHEDULE_HOST_WAIT_INTERVAL_MS`.
 
 ## The status of a project
 
-A repository lists its planned work as one Item each, with an id such
-as `df-3`, stored in the Host (`item_new`, read with `items_show`; an `item@1` Artifact per version, ADR-0049; a repository with `.system/items/<id>.yaml` files is imported by `system items migrate`, and a new one is migrated by its first `item_new`) (Item and Blocked: [GLOSSARY](../../GLOSSARY.md)); `STATUS.md` is never read to decide
-a live Item, whatever it holds. Live reads (`status`, `status.items`, `workers.list`, `task new`, `item.claim`, work
-admission, Pass and `bootstrap check`) take the Items from the Host's store only; a repository that is not migrated has none, and when its tip still has
-`.system/items/`, `status` says in one note that they are not read until `system items migrate` (`force` goes past a gate
-refusal, never past a broken Anchor). `item.new` on a repository with no `.system/items/` migrates it (0 Items) and stores the
-first Item, and is refused naming `system items migrate` when the directory is there. A stored Task or Work keeps working from its own record and Artifacts, never from
-today's Item file or `STATUS.md`. Item YAML has `after`, `released`, `intent`, `workflow` and `branch` fields; `status` renders them as
-markers. `after` makes the Item Blocked until each named Item is done;
-`status` then reads `todo (blocked by <ids>)`, and a cycle or an ID with no line
-is a problem (`cycle: a -> b -> a`, `unknown id`). `(released: id, id)` beside
-it makes the Item Blocked (`todo (blocked until released: <ids>)`, refused by
-`task.new` and `work.submit` without `force`, skipped by a Pass) until each
-named Item is done and its merge commit is in the running release (an Item ticked
-by hand with no merged Work has no merge commit, so it never counts as released;
-one Satisfied with no change does, and so does one finished by a succeeded Work on a Workflow with no effect step, such as `investigate`, which `status` shows done with that Work and its result Artifacts), with the same unknown-ID and cycle checks. `(intent: <12 hex>)` beside it
-(either order, each once) names the `intent@1` Artifact the Item carries out, by
-the first 12 hex characters of its ID: `status` shows it, and `task new --item`
-adds that Intent to the Task's `context` (refused when the prefix is not exactly
-one stored `intent@1`). For an Item that comes after Items done by a Work that merges nothing (an `investigate` Item), `task new --item` also adds the Artifacts of those Works' results to `context` and names them in the instructions (`Item <id> (<title>) results: <step>.<output>: <Artifact ID>`), in `after` order, so one Item can merge their reports. `(branch: m/<name>)` beside them (ADR-0021 decision 4) makes
-the Item's Work take its base from and merge into that Batch branch instead of `dev`:
-`task new --item` creates the branch from `origin/dev` when the origin has none, and
-records it in the Task; `status` shows it; any other branch name is refused. The Host checks every Item write (`item_new`, `item.update`) against `item@1`; no check reads `STATUS.md` or `.system/items/`.
+**The Host store is authoritative.** [Items](../../GLOSSARY.md) (e.g. `df-3`)
+are versioned `item@1` Artifacts (ADR-0049). The Host validates `item_new` and
+`item.update`; read with `items_show`. Live status, dispatch, claims, admission,
+Pass and `bootstrap check` never select Items from `STATUS.md` or checkout files.
+Tasks and Works keep their pinned records and Artifacts.
 
-**A milestone** (ADR-0021 decision 4) is opened by the first Item whose line ends `(branch: m/<name>)`: its `task
-new` cuts `m/<name>` from `origin/dev`, and each Work of such an Item runs its `pull_request` checks and merges
-into the branch with no full re-check. When the milestone is done, `system milestone merge m/<name> [--repo
-<path>]` (or the MCP tool `milestone.merge`) submits one integration Work (the bundled `merge` Workflow): its
-Task's base is the tip of `origin/dev`, a Worker merges the branch into that tree and resolves conflicts, the
-checks of the `merge_group` event run on the result (every unit check, `smoke-full`, not the `pull_request`-only
-ones such as `lint`) and System merges that exact commit into `dev` only when they pass. When the Work does not
-succeed, `dev` is unchanged and, when it ends failed or cancelled (a held Work or a detached follow prints no list), the command prints the Items merged into `m/<name>` since it was cut (read from the
-`Item:` trailers of its commits; `milestone.merge` returns them as `items`), so the Item that broke the checks is
-among them. The merge lands on `dev` as one commit of the merged tree; `m/<name>` is not deleted by it.
+- Existing `.system/items/<id>.yaml`: run `system items migrate`. Until then
+  `status` reports no live Items and notes the directory; `item.new` refuses.
+  `force` can override a gate refusal, never a broken Anchor.
+- No `.system/items/`: first `item.new` migrates the empty repository automatically.
 
-**Landing a change** that already exists (a change Artifact whose Work ended without merging it: its publish was
-refused, or it was repaired by hand): `system work submit --workflow integrate --input <change Artifact>` (or `work.submit`
-with `workflow: integrate`). The bundled `integrate` Workflow, run on its own, runs no Worker: the checks run on that exact commit, with the
-criteria read from its parent commit, and System merges it into the base only when they pass and the Gate allows it.
-Do not push such a change by hand.
+`status` renders the YAML fields `after`, `released`, `intent`, `workflow` and
+`branch` as markers. Each marker appears once, in either order where combined.
+
+- `after`: `todo (blocked by <ids>)` until all dependencies finish. For
+  non-merging predecessors such as `investigate`, `task new --item` adds their
+  results to `context` in dependency order and lists
+  `Item <id> (<title>) results: <step>.<output>: <Artifact ID>` in instructions.
+- `(released: id, id)`: `todo (blocked until released: <ids>)` until done and
+  merged into the running release. A hand-ticked Item without a merged Work
+  never qualifies. Satisfied without a change and successful effect-free
+  Workflows count; `status` shows the latter's Work and results. Both dependency
+  types reject cycles (`cycle: a -> b -> a`) and missing Items (`unknown id`).
+- `(intent: <12 hex>)`: `task new --item` adds the uniquely matching `intent@1`
+  Artifact to `context`. Missing or ambiguous prefixes fail.
+
+**Milestones** (ADR-0021 decision 4):
+
+1. `(branch: m/<name>)` targets a Batch branch instead of `dev`. Other names
+   fail. `task new --item` records it and creates it from `origin/dev` if missing
+   on the remote. Each Work runs `pull_request` checks and merges there without
+   a full recheck.
+2. `system milestone merge m/<name> [--repo <path>]` or MCP `milestone.merge`
+   submits one `merge` Work. A Worker resolves conflicts against `origin/dev`.
+   `merge_group` checks run on the result (all unit checks and `smoke-full`,
+   not `pull_request`-only `lint`). Only a pass can land the exact merge commit
+   on `dev`. The Batch branch stays.
+3. Otherwise `dev` stays unchanged. Failure or cancellation lists candidate
+   Items from `Item:` trailers since the cut (MCP `items`). Holds and detached
+   follows print no list.
+
+**Existing change Artifact:** after refused publication or manual repair, use
+`system work submit --workflow integrate --input <change Artifact>` or
+`work.submit` with `workflow: integrate`. Don't push by hand. No Worker runs.
+The parent provides the comparison base, not policy. Approved checks verify
+the merge with the current tip; publication requires passing checks and Gate clearance.
 
 ```
 system milestone merge m/<name> [--repo .] [--worker <ref>] [--no-run]
@@ -83,96 +88,85 @@ system task new --text "..." --repo . --ref dev --item df-3   # prints the Task 
 system status [--repo <path>] [--state todo|doing|done] [--item <id>] [--json]
 ```
 
-`status` derives each Item's state from git and the Work records ([cli
-README](../../packages/cli/README.md#commands)). A program reads `status --json` (and `workers --json`,
-`doctor --json`), never the lines: each Item is `{ id, state, blocked?, claimedBy?, workId?, since?, line }`.
-While a Work for an Item runs or is held,
-`work submit` for it is refused, naming that Work; `--force` allows parallel
-work on purpose. `status` fetches `origin dev` first when the last fetch of the
-repository is more than 3 minutes old (bounded to 20 s; a failed fetch is no
-refusal: the `note:` line says it failed and how old the ref is). `task new --ref
-<branch>` for a local branch with an `origin/<branch>` fetches it too and is
-refused, naming both commits, when the branch lacks commits of the origin (use
-`--ref origin/<branch>`); a failed fetch is reported on stderr as a `note:`. An
-`origin/...` ref or a commit is not checked. `work report --since` with a date
-that has no zone reads it as UTC and prints that instant (`sinceUtc`, and on
-stderr). `task new --item` is refused when the repository has no such Item; it and `work submit` are refused for a Blocked Item unless
-`--force`. Works do not edit Item files: done is derived.
+`status` derives progress from git and Work records, never by editing Item
+files. Parse [CLI](../../packages/cli/README.md#commands) `status --json`,
+`workers --json` or `doctor --json`, not display text. Each Item:
+`{ id, state, blocked?, claimedBy?, workId?, since?, line }`.
+
+- `task new --item` rejects missing Items. Both it and `work submit` reject
+  Blocked Items; Pass skips them. Submission also names and rejects running or
+  held duplicates. Use `--force` only for intentional overrides.
+- `status` fetches `origin dev` after 3 minutes (20 s limit). Failure adds a
+  `note:` with ref age, not a refusal.
+- `task new --ref <branch>` fetches existing `origin/<branch>` and rejects
+  local branches missing remote commits, naming both tips. Fetch errors
+  print a `note:` on stderr. `--ref origin/<branch>` and commit IDs skip this check.
+- `work report --since` treats unzoned dates as UTC (`sinceUtc` and stderr).
 
 ## Preflight
 
-`system checks preflight [--base <ref>]` runs, in the current directory, the checks
-marked `preflight: true` that their `paths` select for the files changed against the base, and exits 1 if one
-fails. The checks are the file `SYSTEM_CHECKS` names (an Attempt's Task pins
-them), else the repository's approved config in the Host's store when a Host
-runs (with no Host or no row it says so and names `system repo add`). It is not a Verdict and nothing is recorded; the checks step still runs
-every check ([ADR-0027](../decisions/ADR-0027-a-work-checks-its-merge-with-the-integration-tip.md)
-decision 4).
+`system checks preflight [--base <ref>]` runs local `preflight: true` checks
+whose `paths` match the diff. Failure exits 1. It uses `SYSTEM_CHECKS` (pinned
+for an Attempt), else asks the Host for approved config. Missing Host or row
+points to `system repo add`. No record or Verdict; the full checks step still
+runs ([ADR-0027](../decisions/ADR-0027-a-work-checks-its-merge-with-the-integration-tip.md), decision 4).
 
 ## Repository configuration
 
-The Host uses the approved `repo-config@1` when a repository has a stored
-configuration. It records the effective checks and their config source in
-the Task's pinned criteria. A pending change to checks, gates or
-`afterInstall` does not replace the approved version. Inspect the approved
-version without changing it:
+Tasks pin effective checks and source from approved `repo-config@1`. Pending
+checks, gates or `afterInstall` changes don't override it. Inspect without mutation:
 
 ```sh
 system repo config show <path> --approved
 ```
 
-Use `system repo add <path>` to store a repository's config. Review the
-draft from its CI and confirm it at a terminal. For an existing repository
-with valid tracked checks, `system repo import <path>` stores the first
-approved version from the fetched integration tip. That does not import old
-Item files; use `system items migrate --repo <path>` separately when needed.
-
-The stored settings name the integration branch, release branch, Batch
-prefix and remote (defaults: `dev`, `main`, `m/` and `origin`). A repository with no row is refused at admission with `RepoConfigRequired`, naming
-`system repo add`; no `.system/` file is read ([ADR-0052](../decisions/ADR-0052-a-repository-needs-no-system-directory.md#the-order)).
+- `system repo add <path>`: review the CI-derived draft and confirm at a terminal.
+- `system repo import <path>`: seed the first approval from valid tracked checks
+  at the fetched integration tip. Import Items separately with `system items migrate --repo <path>`.
+- Defaults: integration `dev`, release `main`, Batch prefix `m/`, remote `origin`.
+  Without a row, admission returns `RepoConfigRequired` and names `system repo add`;
+  no `.system/` file is read ([ADR-0052](../decisions/ADR-0052-a-repository-needs-no-system-directory.md#the-order)).
 
 ## Using System from an agent
 
-`system mcp` lets an agent session such as Claude Code use System's agent
-operations as MCP tools. It runs without DSH and talks to the running Host, so
-start the Host first, then register the server once with the `claude mcp add`
-command in [Install and update](install-and-update.md#install-and-start).
+Start the [Host](../architecture/host.md), then register `system mcp` once
+with [`claude mcp add`](install-and-update.md#install-and-start). The server
+runs without DSH and follows `current` across `system update`. See its
+`instructions` for when to use System.
 
-A session keeps `system mcp` for days: it follows the release `current` points to, so
-`system update` reaches it without a restart ([Host](../architecture/host.md)).
+- Use `develop` for changes, `maintain` for behavior-preserving cleanup and
+  `integrate` for existing changes. `work.submit` and `system work submit --workflow`
+  accept a bare bundled name, path or contents. Don't hardcode install paths.
+  Former names are refused with replacements (`hygiene` → `maintain`,
+  `plan-items` → `plan`, `code-checks`/`checks` → `verify`).
+- The Host resolves Sub-workflows from `workflows/` at the input Task's base
+  before bundled `packages/workflows`. An Item's `(workflow: <name>)` likewise
+  prefers its repository file.
 
-The server's `instructions` tell a session in any repository when to use System
-and the steps. A change uses the Workflow `develop`; a cleanup that keeps behaviour uses
-`maintain`. `work.submit` and `system work submit --workflow` take a bundled Workflow by
-its bare name (`develop`, the file `develop.yaml` of `packages/workflows` in the
-installed release), a path or the contents; callers never name the install's layout. A name the bundled
-Workflows had before wf-1 (`hygiene`, `integrate`, `plan-items`, `code-checks`, `checks`) is refused, naming the new one
-(`maintain`, `merge`, `plan`, `verify`), wherever a Workflow is named: `--workflow`, `work.submit` and an Item's
-`(workflow: <name>)` when the repository's `workflows/` has no file of that name.
+**Approvals.** After typed confirmation and recording, `system approve` and
+`system deny` print the decision (`approved ship of work:… (commit 1c2e7cda5f3b)`)
+and follow events. Ctrl-C detaches. Gate approval follows the same commit
+through re-merge onto newer `dev` (checks still run). A different commit or
+wider `gates:` list needs new approval.
 
-A Workflow submitted through `work.submit` may use Sub-workflows without
-sending them: the Host reads each from `workflows/` at the input Task's base
-commit, else from its own bundled Workflows (`packages/workflows`).
+Agents may operate on Works, store Tasks and files, and list Workers. Only
+outside all Sandboxes can clients in `approval.clients` (default Claude Code)
+reach configured approval tools: `approval.decide`, `work.verifyAgain`,
+`release.approve`, `workers.recheck` and `workers.loginRemote`. See
+[ADR-0036](../decisions/ADR-0036-an-approval-may-come-through-system-mcp.md),
+[tool switches](../../packages/mcp/README.md#approval-tools) and
+[client prompts](mcp-clients.md). Otherwise the [operator socket](../decisions/ADR-0016-the-gate-is-enforced-by-reachability.md)
+requires human action:
 
-`system approve` and `system deny` print, once the typed confirmation is accepted and the Host has recorded it, what was
-decided (`approved ship of work:… (commit 1c2e7cda5f3b)`), then follow the Work with one line per event; Ctrl-C only
-detaches. An Approval of a Gate path change is of that change's commit: a re-merge of it onto a newer `dev`
-needs no new one (the merge checks still run), another commit or a `gates:` list widened since does.
+- Decide: `system approve`, `system deny` or `system release approve <commit>`.
+- Retry an external check failure: `system work retry <work> --step integrate.checks`
+  or `system work retry --held --repo <path> --step integrate.checks` for all
+  Works held there, after typing one count confirmation.
 
-The session is an agent: it may use every agent operation on every Work, store
-Tasks and files, and list the Workers. A session outside every Sandbox whose client is named in the profile's `approval.clients`
-(Claude Code by default) also sees the five approval tools (`approval.decide`, `work.verifyAgain`, `release.approve`, `workers.recheck`, `workers.loginRemote`), each
-used after the client's own per-call prompt and each with its switch in the `work` row's config
-([ADR-0036](../decisions/ADR-0036-an-approval-may-come-through-system-mcp.md); the table is in the
-[`@system/mcp` README](../../packages/mcp/README.md#approval-tools); which clients show the prompt: [MCP clients](mcp-clients.md)).
-Otherwise it cannot approve or deny, ask a verify step again, or approve a release commit (only the operator socket
-serves them, and the session does not reach it:
-[ADR-0016](../decisions/ADR-0016-the-gate-is-enforced-by-reachability.md)): a human runs `system approve`,
-`system deny`, `system work retry <work> --step integrate.checks` for a check that failed outside the change
-(`system work retry --held --repo <path> --step integrate.checks` does it for every Work of that repository held on that
-step, after one typed confirmation of how many there are) or `system release approve <commit>`. In no case can it set
-credentials, sign an account in, or merge into `main`. `system workers` shows an account whose quota read failed with an authentication error as
-`unavailable` with the reason `signed out`; it takes no step until a later read succeeds (log in again, see
-[accounts and workers](accounts-and-workers.md)). Each Work is also an MCP resource, `system://work/<id>`: read it, but
-`system mcp` serves no subscriptions; to be woken when it ends, is held, waits for approval or stalls, run
-`system work wait <id>` as a background command, then read `work.events` from your last `seq`.
+Agents can't set credentials, complete sign-in or merge to `main`.
+A quota authentication error marks `system workers` `unavailable` (`signed out`)
+until a later read succeeds. [Sign in again](accounts-and-workers.md).
+
+Read `system://work/<id>` directly. No subscriptions: run `system work wait <id>`
+in the background for completion, hold or approval, then read `work.events`
+from the last `seq`. Check `live` separately for stalls.

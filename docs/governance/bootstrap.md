@@ -4,49 +4,49 @@ related: [governance/documentation-architecture]
 
 # Bootstrap another repository from System
 
-The [portable standard](documentation-architecture.md) is self-contained and
-product-agnostic. This guide is a bootstrap workflow, not a System runtime
-requirement. System's product requirements and proposals are **never** copied
-into the target project.
+Adopt the [portable standard](documentation-architecture.md), not System's
+product requirements, decisions or proposals.
 
 ## Create-only scaffold
 
-With Python 3.8+ and a checkout of System available:
+From a System checkout with Python 3.8+:
 
-    python3 <system-checkout>/scripts/bootstrap_docs.py \
-      --out <target-repository> --name "My Project"
+    python3 scripts/bootstrap_docs.py --out <target-repository> --name "My Project"
 
-Existing files are not overwritten. Review printed skipped files and add the
-docs router link to an existing root README. The bootstrap copies the portable
-standard and checker, writes a **target-local** governance profile, a docs
-router, AGENTS.md, a retirement ledger and an initial docs CI workflow. That workflow runs only
-`scripts/docs.py` (check, sync, impact); System's own bootstrap smoke test and
-waiver clearance check are not copied or run in the target.
+Add `--plan` to preview `create`, `unchanged` and `conflict`. Review skipped files:
+nothing is overwritten. Link the docs router from any existing root README.
+
+The scaffold includes the standard, checker, local profile, router, AGENTS.md,
+retirement ledger and docs CI. CI runs `check`, `sync --check` and PR `impact`,
+not System's bootstrap smoke test or waiver clearance check.
 
 ## Make it ready for System
 
-Run `system bootstrap plan --repo <path>` (it lists each file as `create`, `unchanged` or `conflict`) and do the human
-steps it prints. Ask the operator before creating `dev`. The first config is stored with `system repo add <path>` (it drafts the
-checks, shows them and stores them on the operator's confirmation, then `system approve --config`), since admission refuses a Work without one. Write STATUS.md (an `Aim:` line and Items
-`- [ ] <id> <title>`) and commit it on `dev` before the push. Run `system bootstrap check` until it passes. Only a
-human approves, denies or verifies again: a session never acts as the human and prints the command instead.
+Only if using System to run Work:
+
+1. Review `system bootstrap plan --repo <path>` for draft checks and commands.
+   Ask the operator before creating the integration branch (default `dev`).
+   Push the branch before creating Items.
+2. Review existing config with `system repo config show <path>`. For a new
+   repository, the operator confirms `system repo add <path>`, then runs
+   `system approve --config <path>`. Admission requires a config.
+3. Create Items via MCP `item_new`. The Host stores them and checks Anchors
+   against the pushed tip. No Item commit is needed.
+4. Run `system bootstrap check --repo <path>` until it passes.
+
+Only humans approve, deny or request re-verification. Sessions print the command.
 
 ## Adaptation rules
 
-1. Update the title, existing source roots, owners and project-specific agent
-   invariants. Do not copy System's product decisions or proposals.
-2. When there is source, give every configured source package a README and
-   declare docs-to-source covers relations.
-3. Only accepted requirements and architecture are canonical; put unsettled
-   findings under research/ and proposals/.
-4. Put the checker in CI and verify its actual conformance level. The bundled
-   checker is a **level 1** bootstrap implementation with some extra graph
-   checks; it is not a full level 2/3 graph/retirement engine.
-5. To upgrade conformance, implement the missing rule catalogue and rerun
-   review of all live documentation before increasing level.
-6. Once a decision or requirement is accepted, assign stable identifiers;
-   never reuse them, including after retirement.
+- Set the project title, source roots, owners and agent rules. Give each
+  configured source package a README and declare `covers` edges from its docs.
+- Keep accepted requirements and architecture separate from research and
+  proposals. Assign stable IDs to accepted decisions and requirements;
+  never reuse IDs, even after retirement.
+- Verify CI conformance. The checker supports Level 1 and limited graph checks.
+  Implement missing rules and review all live docs before raising the level.
 
 ## Standalone adoption
 
-Copying one file: [documentation-architecture.md](documentation-architecture.md) (sections 9 and 10).
+Copy only [documentation-architecture.md](documentation-architecture.md)
+and follow sections 9 and 10.

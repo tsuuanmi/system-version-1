@@ -1,6 +1,5 @@
 ---
-description: "The only place System runs git: a safe git call, detached worktrees and exact capture, for anyone who
-touches a repository from System code."
+description: "Safe Git calls, detached worktrees and exact capture."
 kind: "package-reference"
 ---
 
@@ -8,20 +7,16 @@ kind: "package-reference"
 
 ## Summary
 
-`@system/git` is a library (ADR-0017 decision 2), not a Cordis plugin: it has no `apply`, no `Config` and no row in the
-bundle. [work](../work/README.md), [agents](../runtime-cli/README.md), [cli](../cli/README.md),
-[effects](../effects/README.md) and [verifiers](../verifiers/README.md) import it. Snapshotting a ref, pinning a commit
-and the fetch checks stay in [work](../work/src/git.ts): they use its kinds and errors.
+Shared Git library for [work](../work/README.md), [CLI Workers](../runtime-cli/README.md),
+[cli](../cli/README.md), [effects](../effects/README.md) and [verifiers](../verifiers/README.md).
+No Cordis row, `apply` or `Config` (ADR-0017 decision 2).
+[Work](../work/src/git.ts) owns ref snapshots, commit pins and fetch checks.
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-
------
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -80,13 +75,11 @@ Reads that tell "absent" from a failure by git's own exit status, never by messa
   so all merged branches remain ancestors of it.
   A branch or tag named `MERGE_HEAD` does not itself put a worktree into a merge.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### Source map
 
@@ -98,8 +91,6 @@ The whole library is [`src/index.ts`](src/index.ts).
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -109,14 +100,10 @@ The whole library is [`src/index.ts`](src/index.ts).
 - [`@system/attempt`](../attempt/README.md) - uses the worktree and capture for an attempt's workspace.
 - [source notes](src/README.md).
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a session sees.
-
------
+[@system/mcp](../mcp/README.md) owns the caller-facing interface.
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

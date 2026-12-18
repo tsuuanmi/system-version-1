@@ -1,23 +1,16 @@
 # scripts
 
-Scripts that the checks (the repository's config in the Host's store, `system repo config show`), the git
-hooks, the install or a systemd unit run by path. This README does not list them:
-the header of each file says what it does.
+Script headers describe their jobs. Paths are interfaces: the Host's stored
+checks, [bootstrap](../packages/bootstrap/src/bootstrap-plan.ts),
+[Docs CI](../.github/workflows/docs.yml), `packages/bundle` and installed units
+can call them. Change callers with any rename.
 
-- **A path here is an interface.** [bootstrap-plan.ts](../packages/bootstrap/src/bootstrap-plan.ts),
-  the stored checks, [.github/workflows/docs.yml](../.github/workflows/docs.yml)
-  and `packages/bundle` name files in this directory, and an installed release or a
-  unit file may too. Moving or renaming one changes those; a new script is added
-  with the caller that runs it.
-- **The pre-push hook** is `scripts/hooks/pre-push`. Enable it once per clone with
-  `git config core.hooksPath scripts/hooks`; skip it once with `git push --no-verify`.
-  It runs, in order, `docs.py check`, `pnpm build` (the typecheck reads built declarations), `pnpm typecheck`, `scripts/unit-affected.ts`, which runs the tests of the
-  packages affected since `origin/dev` (all when it is missing), `scripts/lint-affected.ts` on the same selection and `pnpm format:check`; there is no STATUS check.
-- **`scripts/unit-affected.ts`** is the `unit` check of the stored config: it selects the packages changed
-  since `$SYSTEM_CHECK_BASE` and those that depend on them (every package for a root file), prints them and runs
-  their tests in one `node --test` as the `test` script does (both read the exclusions from `scripts/test-sets.json` through `scripts/test-sets.ts`, which also gives the `smoke`, `smoke:full` and `test:web` scripts their files). **`scripts/lint-affected.ts`**, the `lint` check, runs
-  eslint on the same selection; both select with `scripts/affected.ts`.
-- **`scripts/mcp-client-probe.mjs`** is a hand-run probe, not a check: a client under test starts it (`claude mcp add`) and the log it writes shows whether the client sends the MCP Tasks extension, declares elicitation (form, url) and answers a form elicitation inside a plain `tools/call` (`probe_confirm`).
-- **`scripts/*.ts` run by Node's type stripping** (`node scripts/<file>.ts`): no build
-  step, so they use erasable TypeScript syntax only (no enums, no parameter
-  properties) and import with explicit extensions.
+| Entry | What it does |
+| --- | --- |
+| `scripts/hooks/pre-push` | Enable per clone: `git config core.hooksPath scripts/hooks`. Runs docs, build, typecheck, affected unit and lint, then format. Uses `origin/dev` for selection (all packages if absent); no STATUS check. |
+| `unit-affected.ts`, `lint-affected.ts` | Select changed packages and dependents since `$SYSTEM_CHECK_BASE` via `affected.ts`; root changes select all. Unit runs one `node --test`; lint runs ESLint on the same selection. |
+| `test-sets.ts` | Reads `test-sets.json` for unit exclusions and `smoke`, `smoke:full`, `test:web` file lists. |
+| `mcp-client-probe.mjs` | Manual probe, not CI: register via `claude mcp add` to observe Tasks and form/URL elicitation, including `probe_confirm` in a plain `tools/call`. |
+
+Run TypeScript scripts with `node scripts/<file>.ts`. Use erasable syntax (no
+enums or parameter properties) and explicit import extensions.

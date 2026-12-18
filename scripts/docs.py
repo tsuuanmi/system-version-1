@@ -21,7 +21,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
@@ -32,8 +32,11 @@ RELATIONS = ("implements", "decided-by", "covers", "verified-by",
 FIELDS = {"id", "type", "status", "date", "created", "summary", "owners",
           "reviewed", "implementation", "family", "family-labels", "unverified",
           *RELATIONS}
+DATE_FIELDS = {"date", "created", "reviewed"}
+SCALAR_FIELDS = {"type", "status", "id", "summary", "archive-url", *DATE_FIELDS}
+TARGET_KINDS = {"implements": "requirement", "decided-by": "decision", "evidence": "research"}
 PROFILE_FIELDS = {"level", "areas", "id-prefixes", "source-roots",
-                  "forbidden-names", "ledger", "reachability-depth",
+                  "forbidden-names", "ledger", "archive-url", "reachability-depth",
                   "review-days", "max-lines", "reviewed", *RELATIONS}
 STATUSES = {
     "proposal": {"draft", "proposed", "accepted", "rejected", "implementing",
@@ -261,9 +264,17 @@ class Graph:
         for doc in self.docs:
             path = f"docs/{doc.rel}"
             allowed = PROFILE_FIELDS if doc.rel == PROFILE else FIELDS
-            for key in doc.meta:
+            for key, values in doc.meta.items():
                 if key not in allowed:
                     self.errors.append(f"DOC-ID-001 {path}: unknown field {key}")
+                elif key in SCALAR_FIELDS and (len(values) != 1 or not values[0]):
+                    self.errors.append(f"DOC-ID-003 {path}: {key} must be one nonempty value")
+                elif key in DATE_FIELDS:
+                    try:
+                        if date.fromisoformat(values[0]).isoformat() != values[0]:
+                            raise ValueError
+                    except ValueError:
+                        self.errors.append(f"DOC-ID-003 {path}: {key} must be a date in YYYY-MM-DD")
             if doc.kind == "":
                 if doc.rel != "README.md":
                     self.errors.append(f"DOC-ID-001 {path}: no document type")
@@ -294,8 +305,12 @@ class Graph:
                         fnmatch.fnmatch(name, target) for name in self.repository_files()
                     ):
                         continue
-                    if self.resolve(target) is None:
+                    dest = None if relation == "covers" else self.resolve(target)
+                    if dest is None:
                         self.errors.append(f"DOC-LNK-005 {path}: unresolved {relation}: {target}")
+                    elif relation in TARGET_KINDS and dest.kind != TARGET_KINDS[relation]:
+                        self.errors.append(
+                            f"DOC-LNK-005 {path}: {relation} must target {TARGET_KINDS[relation]}: {target}")
 
     def check_typed_edges(self) -> None:
         """Every document under docs/ declares at least one typed edge; routers and the ledger are excepted."""
@@ -307,18 +322,24 @@ class Graph:
                 self.errors.append(
                     f"DOC-GRF-001 docs/{doc.rel}: no typed edge in front matter ({', '.join(RELATIONS)})")
 
+    def ledger_rows(self) -> list[list[str]]:
+        ledger = first(self.profile, "ledger")
+        path = DOCS / ledger
+        if not path.is_file():
+            return []
+        rows = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.lstrip().startswith("|"):
+                continue
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if cells[0] not in ("id", "") and not set(cells[0]) <= {"-", ":"}:
+                rows.append(cells)
+        return rows
+
     def check_ledger_ids(self) -> None:
         """An ID in the first column of a ledger row is retired: no live document may still carry it."""
         ledger = first(self.profile, "ledger")
-        if not ledger:
-            return
-        path = ROOT / "docs" / ledger
-        if not path.is_file():
-            return
-        for line in path.read_text(encoding="utf-8").splitlines():
-            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-            if not line.lstrip().startswith("|") or not cells or cells[0] in ("id", "") or set(cells[0]) <= {"-", ":"}:
-                continue
+        for cells in self.ledger_rows():
             live = self.by_id.get(cells[0])
             if live and live.rel != ledger:
                 self.errors.append(f"DOC-RET-002 docs/{ledger}: {cells[0]} is also a live document docs/{live.rel}")
@@ -343,7 +364,31 @@ class Graph:
             if doc.rel not in visited:
                 self.errors.append(f"DOC-GRF-002 docs/{doc.rel}: unreachable from docs/README.md")
 
+    def generate_archive(self, kind: str) -> str:
+        prefix = self.prefixes.get(kind)
+        if not prefix:
+            raise ValueError(f"unknown archive type: {kind}")
+        base = first(self.profile, "archive-url")
+        if base and not re.fullmatch(r"https://[^\s()]+", base):
+            raise ValueError("archive-url must be an HTTPS blob URL prefix")
+        rows = []
+        for cells in sorted(self.ledger_rows(), key=lambda row: row[0]):
+            if len(cells) != 6 or not re.fullmatch(re.escape(prefix) + r"-\d{4}", cells[0]):
+                continue
+            doc_id, title, _, _, _, original = cells
+            link = MARKDOWN_LINK.fullmatch(original)
+            locator = re.fullmatch(r"`([0-9a-f]{7,40}):([^`]+)`", original)
+            if link:
+                original = f"[Git file]({link.group(1)})"
+            elif base and locator:
+                commit, path = locator.groups()
+                original = f"[Git file]({base.rstrip('/')}/{commit}/{quote(path, safe='/')})"
+            rows.append(f"- **{doc_id}** — {title} · {original}\n")
+        return "".join(rows)
+
     def generate(self, doc: Document, name: str) -> str:
+        if name.startswith("archive:"):
+            return self.generate_archive(name[len("archive:"):])
         if not name.startswith("index:"):
             raise ValueError(f"unsupported generated block: {name}")
         kind = name[len("index:"):]
@@ -384,7 +429,7 @@ class Graph:
             print("\n".join(self.errors), file=sys.stderr)
         return int(bool(self.errors or (check and changed)))
 
-    def trace(self, target: str) -> int:
+    def trace(self, target: str, direct: bool = False) -> int:
         name = target[len("docs/"):] if target.startswith("docs/") else target
         name = name[: -len(".md")] if name.endswith(".md") else name
         source = self.resolve(name)
@@ -400,13 +445,25 @@ class Graph:
             print(f"Unknown document or ID: {target}", file=sys.stderr)
             return EXIT_UNKNOWN
         adjacency: dict[str, set[str]] = defaultdict(set)
+        edges: set[str] = set()
         for doc in self.docs:
             for field in RELATIONS:
                 for name in doc.meta.get(field, []):
-                    dest = self.resolve(name)
-                    if dest:
+                    dest = None if field == "covers" else self.resolve(name)
+                    if direct:
+                        if doc.rel == source.rel:
+                            target_label = f"docs/{dest.rel}" if dest else name
+                            edges.add(f"{field} -> {target_label}")
+                        if dest and dest.rel == source.rel:
+                            edges.add(f"{field} <- docs/{doc.rel}")
+                    elif dest:
                         adjacency[doc.rel].add(dest.rel)
                         adjacency[dest.rel].add(doc.rel)
+        if direct:
+            print(f"docs/{source.rel}" + (f" [{source.doc_id}]" if source.doc_id else ""))
+            for edge in sorted(edges):
+                print(f"  {edge}")
+            return 0
         seen = {source.rel}
         queue = deque([source.rel])
         while queue:
@@ -491,6 +548,7 @@ def main() -> int:
     sync.add_argument("--check", action="store_true")
     trace = sub.add_parser("trace")
     trace.add_argument("target")
+    trace.add_argument("--direct", action="store_true", help="show only immediate typed relationships")
     impact = sub.add_parser("impact")
     impact.add_argument("base")
     impact.add_argument("--waivers", help="file with docs-unchanged: <path> — <reason> lines")
@@ -502,7 +560,7 @@ def main() -> int:
         if opts.command == "sync":
             return graph.sync(opts.check)
         if opts.command == "trace":
-            return graph.trace(opts.target)
+            return graph.trace(opts.target, direct=opts.direct)
         if opts.command == "impact":
             return graph.impact(opts.base, opts.waivers)
     except (OSError, ValueError) as exc:

@@ -3,7 +3,7 @@ id: ADR-0034
 type: decision
 status: superseded-in-part
 date: 2026-12-09
-summary: "`system mcp` serves only the MCP 2026-07-28 protocol era, on the official TypeScript SDK v2; the 2025 era (initialize handshake, resources/subscribe, the front's initialize replay, the v1 SDK) is deleted with no fallback, an operator exception to the N-1 rule for the protocol era only."
+summary: "Adopts MCP 2026-07-28 and the official TypeScript SDK v2, without a 2025 fallback. ADR-0035 replaces the front process and resource listens."
 related: [ADR-0033]
 ---
 

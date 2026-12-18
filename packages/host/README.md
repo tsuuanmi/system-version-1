@@ -1,6 +1,5 @@
 ---
-description: "The system-host row: the Host process behind `system host`, for operators and maintainers of the
-composition and the update path."
+description: "Host process, sockets, signals and upgrade exit."
 kind: "package-reference"
 ---
 
@@ -8,23 +7,16 @@ kind: "package-reference"
 
 ## Summary
 
-`@system/host` is the `system-host` Cordis row
-([ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md)). It provides the
-`hostProcess` service that `system host` runs. `run()` starts the Host core of the `work` row on the home, serves the
-operation table of [`@system/host-protocol`](../host-protocol/README.md) on its sockets, and ends on SIGTERM or SIGINT
-(status 0) or on new code on disk (`UPGRADE_EXIT`). It does not parse `system host` arguments (that stays in
-[`@system/cli`](../cli/README.md)), define the table or the transport (`@system/host-protocol`), or run Work itself
-(`work` does).
+[`system host`](../cli/README.md) starts the `system-host` Cordis row's `hostProcess` service
+([Host architecture](../../docs/architecture/host.md#parts)).
+`run()` starts the `work` core for this home and serves [host-protocol](../host-protocol/README.md)
+operations over sockets. SIGTERM or SIGINT exits with status 0; new code on disk triggers `UPGRADE_EXIT`.
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-
------
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -75,13 +67,11 @@ In `src/index.ts` (`runHost`) and `src/serve.ts` (`serveHost`); the architecture
   prerequisites, `releaseHolds` pins the running checkout and its first successfully resolved commit. If Git
   cannot read its HEAD, a later query retries that checkout rather than following a switched `current` link.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### Source map
 
@@ -97,12 +87,10 @@ In `src/index.ts` (`runHost`) and `src/serve.ts` (`serveHost`); the architecture
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
-- [ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md) - why the Host is its own
+- [ADR-0025](../../docs/decisions/ADR-0025-packages-sit-in-layers.md) - why the Host is its own
   package.
 - [Host architecture](../../docs/architecture/host.md) - the lock, the commit lane, upgrading on new code.
 - [`@system/host-protocol`](../host-protocol/README.md) - the table and the transport this row serves.
@@ -110,14 +98,10 @@ In `src/index.ts` (`runHost`) and `src/serve.ts` (`serveHost`); the architecture
 - [`@system/cli`](../cli/README.md) - parses `system host`.
 - [source notes](src/README.md) and [test notes](tests/README.md).
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a session sees.
-
------
+[@system/mcp](../mcp/README.md) owns the caller-facing interface.
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

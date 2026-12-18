@@ -4,7 +4,7 @@ type: research
 status: active
 date: 2026-12-03
 summary: Structured Intent, Item, Work and Artifact views beyond PLAN.md and STATUS.md.
-related: [RES-0028, RES-0030, RES-0057, ADR-0003, ADR-0012, ADR-0020, ADR-0025]
+related: [RES-0028, RES-0025, RES-0057, ADR-0003, ADR-0012, ADR-0020, ADR-0025]
 ---
 
 # Intent, Artifacts and Status: should System still manage Items in Markdown?

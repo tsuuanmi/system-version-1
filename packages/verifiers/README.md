@@ -1,5 +1,5 @@
 ---
-description: "Reference for the verifiers row: the code.required-checks, release.install-check, research.citation-check, research.citation-check-v10 and plan.items-check verifier capabilities, for operators, repository authors and maintainers."
+description: "Verifier capabilities, criteria, sandboxed checks and evidence."
 kind: "package-reference"
 ---
 
@@ -7,43 +7,24 @@ kind: "package-reference"
 
 ## Summary
 
-The `verifiers` Cordis row. It registers verifier capabilities with `capabilities`
-(`code.required-checks`, `release.install-check`, `research.citation-check`, `research.citation-check-v10`, `plan.items-check`) and the Artifact kinds of their criteria
-and evidence (`checks@1`, `checks@2`, `check-run@1`, `check-run@2`, `check-output@1`, `check-load@1`, `citation-criteria@1`, `citation-check@1`, `plan-items-criteria@1`, `plan-items-check@1`), on the contract of
-[ADR-0003](../../docs/decisions/ADR-0003-artifact-ids-and-verification-contracts.md) decisions 6-8 and
-[ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md) decisions 12-13. **Injects:** `capabilities`,
-`artifacts`, `subprocess` (DSH); it reads `ctx.sandbox` (the `sandbox-local` row) when a check runs. It does not own the
-verifier contract, the verdict record or the checks-file format: `@system/work` does (the controller stores
-the `verdict@1`; the format is its [checks-file.ts](../work/src/checks-file.ts)). It does not publish or merge: the
-[effects](../effects/README.md) merge queue calls it.
-
-The `attemptSetup` service uses Work's `code.required-checks` criteria IDs, even after another config is approved
-or an Attempt reopens on a newer tip. The pins can name different criteria but must agree on repository, admission
-base, source and check list. Missing, invalid or conflicting pins fail before any command runs. Only a Workflow
-without these pins reads the current approval; without a store row, it runs no setup checks.
-
-A successful setup returns `{ ran, config? }`. For a pinned Work, `config` names the `repo-config@1` Artifact
-(or the first stored `checks@1` for an old Work pinned before migration) that [Attempt](../attempt/README.md) writes for `SYSTEM_CHECKS`. Linked
-workspaces resolve the same ID without running commands. Otherwise setup runs each `isSetup` check in order
-through `runCheck` regardless of `paths` or `on`, with the row's environment, writable binds and Sandbox.
-A failure or stop returns `{ failed: { check, reason, fields } }`; no new Artifact is stored.
+The `verifiers` row judges an exact Artifact against criteria pinned at admission.
+[`@system/work`](../work/src/checks-file.ts) owns the verifier contract, checks format and `verdict@1`
+record. The [effects](../effects/README.md) merge queue calls verifiers; they never publish or merge.
+See [ADR-0003](../../docs/decisions/ADR-0003-artifact-ids-and-verification-contracts.md) decisions 6–8
+and [ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md) decisions 12–13.
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
------
+[Capabilities](#when-to-choose-it) · [Setup](#attempt-setup) · [Paths](#paths) · [Reuse](#reuse)
 
 <a id="use-this-package"></a>
 ## Use this package
 
-A Workflow step or the merge queue names a verifier capability; the verifier pins its criteria at admission and judges
-the exact subject Artifact later. Operators configure the row in the composition; repository authors write
-the stored config; `system update` runs `release.install-check` itself.
+Operators configure the row. Repository authors supply the stored config.
 
 ### When to choose it
 
@@ -57,8 +38,11 @@ the stored config; `system update` runs `release.install-check` itself.
 
 ### Composition
 
-The row in [`packages/bundle/cordis.patch.yml`](../bundle/cordis.patch.yml); the Sandbox row it reads is
-`sandbox-local`:
+The [bundled row](../bundle/cordis.patch.yml) injects `capabilities`, `artifacts` and DSH `subprocess`.
+Checks read `ctx.sandbox` from `sandbox-local`. The row registers the capabilities above and
+their criteria and evidence kinds: `checks@1`, `checks@2`, `check-run@1`, `check-run@2`,
+`check-output@1`, `check-load@1`, `citation-criteria@1`, `citation-check@1`,
+`plan-items-criteria@1`, `plan-items-check@1`.
 
 ```yaml
 - id: verifiers
@@ -87,6 +71,19 @@ The row in [`packages/bundle/cordis.patch.yml`](../bundle/cordis.patch.yml); the
 - `namedTestTimeoutSeconds` (default 1800): the bound of each test of `satisfied-tests-v1`, a backstop for a hang.
 - `citationInternalHosts` (host names or addresses, empty by default, never set in the Operator's profile): hosts
   either citation verifier may fetch although internal (see Internal addresses below).
+
+### Attempt setup
+
+The `attemptSetup` service uses Work's `code.required-checks` criteria IDs, even after another config is approved
+or an Attempt reopens on a newer tip. The pins can name different criteria but must agree on repository, admission
+base, source and check list. Missing, invalid or conflicting pins fail before any command runs. Only a Workflow
+without these pins reads the current approval; without a store row, it runs no setup checks.
+
+A successful setup returns `{ ran, config? }`. For a pinned Work, `config` names the `repo-config@1` Artifact
+(or the first stored `checks@1` for an old Work pinned before migration) that [Attempt](../attempt/README.md) writes for `SYSTEM_CHECKS`. Linked
+workspaces resolve the same ID without running commands. Otherwise setup runs each `isSetup` check in order
+through `runCheck` regardless of `paths` or `on`, with the row's environment, writable binds and Sandbox.
+A failure or stop returns `{ failed: { check, reason, fields } }`; no new Artifact is stored.
 
 ### The contract (in `@system/work`)
 
@@ -436,13 +433,11 @@ package-manager noise is parsed or filtered, and no reporter is injected into th
 reporter would reach every node child of the check, such as nested `node --test` runs and the Hosts the smoke tests
 start). A check that wrote a JUnit report to `$SYSTEM_CHECK_REPORT` has a `test` (`<file> "<test>"`, the first failing test) and the class `change:<check>:<test>`; any other check has no `test`, and its class is `change:<check>:`.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### Source map
 
@@ -474,8 +469,6 @@ guards the pinned criteria names (Escaped defect 7). The booted profile is cover
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -488,8 +481,6 @@ guards the pinned criteria names (Escaped defect 7). The booted profile is cover
 - [work checks-file.ts](../work/src/checks-file.ts) — the checks format, schema and parser.
 - [Accounts and Workers runbook](../../docs/operations/accounts-and-workers.md) — `checkEnv` paths and check slots.
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
@@ -498,8 +489,6 @@ guards the pinned criteria names (Escaped defect 7). The booted profile is cover
 Nothing directly: the verifiers never prompt a model. A verdict reason, such as `<check> (exit <n>)` or a failing test
 line, reaches a Worker only when a step lists the verify step in `retry.onFail` and the controller reopens it with the
 reason as input; `@system/work` and [workflows](../workflows/README.md) own that text.
-
------
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

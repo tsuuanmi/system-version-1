@@ -10,50 +10,32 @@ related: [architecture/control-plane]
 ## Identity
 
 **System is the gate and the ledger for the work one operator delegates to AI Workers.**
-A result (a change merged into a repository, or a stored report) is accepted
-only by the Verifier pinned for it, and everything a new session or Worker
-needs to carry on is a record. It is not an agent loop: Workers do the work,
-each in the Role it fits.
+The pinned Verifier determines acceptance of a stored report or merged
+change. Workers execute; System retains the authorization, evidence and
+records needed to continue. It is a DSH-hosted control plane, not an
+agent loop ([ADR-0001](../decisions/ADR-0001-control-plane-on-dsh.md)).
 
 **Tagline:** Work persists. Workers change. Humans govern.
 
-**What sets System apart:** the evidence and authority for a result belong to
-the Work, not to the agent session that produced it. Changing a caller,
-Worker, model or execution machine should not change what was authorized,
-which Artifact was checked or what remains unresolved. The test is whether a
-replacement can continue or read back the same Work under the same evidence
-and policy. This is the product promise, not a claim that every combination
-has been qualified.
+**Product promise:** replace a caller, Worker, model or machine and still
+resume or inspect the same Work, checked Artifact, policy and open questions.
+Not every combination is qualified.
 
-System works for one **operator** (GLOSSARY Operator) across several
-repositories and possibly several machines. Other people or a team are a
-non-goal until a second operator exists. Installing System on a new machine
-(clone, then follow one guide or run one script) is a requirement, not a
-nicety.
-
-This is **the current product intent**; the criteria under "Success means" are pinned
-by passing tests. System is a control plane hosted on DSH: the control-plane decision and selected DSH
-host are recorded in [ADR-0001](../decisions/ADR-0001-control-plane-on-dsh.md).
+One operator can use several repositories and machines. A new machine
+must be installable from a clone with one guide or script. Team support
+waits for a second operator. The tests under “Success means” pin today's MVP.
 
 ## Mission
 
-System turns the operator's Intents (what they want done, in plain prose)
-into evidence-backed outcomes in three priority directions:
-**Engineering, Development and Scientific Research**. Engineering
-concerns operating systems, workflows, pipelines and integrations;
-Development builds applications, tools and software products; Research
-investigates questions and claims. They overlap in a single Work
-control plane, with as little operator attention as possible. Durable Work, Artifacts
-and Verdicts are how; P1 to P3 below are the constraints that hold while it
-does so. The supply of Items is part of that attention: turning a product's
-evidence into a Batch the operator accepts in one act is done by a caller's
-Workflows and the product repository's checks, outside the Host (ADR-0012: the
-Host never picks).
+Turn plain-language Intents into evidenced outcomes with minimal operator
+attention. One Work may span **Engineering** (systems, pipelines, workflows
+and integrations), **Development** (applications, tools and software
+products) and **Scientific Research** (questions and claims).
 
-After the MVP the next aim is use, not more features (philosophy 14): the
-[stable release gate](stability.md) says how a release earns the word
-stable. Where the product goes after that is the
-[draft Vision](vision.md), which describes no shipped capability.
+Caller Workflows and product repository checks turn evidence into a Batch
+the operator can accept in one act. The Host never picks Items (ADR-0012).
+Prioritize use and the [stable release gate](stability.md) over features
+(philosophy 14). The [Vision](vision.md) is a draft.
 
 ## Headline measure
 
@@ -84,16 +66,10 @@ not an act. Say it was the operator's only when it was.
 
 ## Vision
 
-A person delegates an **outcome**, not a sequence of tool commands. A change
-of Provider or Worker does not lose a Work, its artifacts, history or
-acceptance criteria, and each Role is held by the Provider that fits it.
-The person retains control of material risks and decisions, instead of
-becoming a bottleneck for routine operations.
-
 **Intent drives the work. Evidence determines completion. Humans govern
-exceptions.** The long-term form of this (versioned Intents, graphs of
-Items and Works across projects, outcome-level evidence, review at
-milestones) is the [draft Vision](vision.md), and is not implemented.
+exceptions.** Delegate outcomes, not tool commands. The operator controls
+material risks. Versioned Intent planning, cross-project graphs, milestone
+review and outcome-level evidence remain [future work](vision.md).
 
 **Current boundary:** A Work pins its Workflow and verification criteria;
 Attempts exchange immutable Artifact IDs. The [plan Workflow](../../packages/workflows/plan.yaml)
@@ -109,28 +85,22 @@ Cross-project planning and Intent-level acceptance are not implemented.
 session, process restart and provider change. A failed Worker must not erase
 the identity of the task or force unsafe effect replay.
 
-**P2 — Workflow generality.** The core stays the same; what differs with the
-nature of the work is the Workflow, the Role and the Verifier. A kind of work
-enters System when its result has a Verifier and a durable Artifact
-or authorized delivery effect. **Engineering, Development and Scientific Research** are three
-configurable Workflow directions, not separate controllers, stored
-Work kinds or mandatory multi-agent teams
-([GLOSSARY](../../GLOSSARY.md)). The currently implemented
-configurations remain `develop` and `research`; `engineering`
-is a **proposed third Workflow**, awaiting a real use case and
-outcome-specific operational verification. The frozen stable-release
-gate qualifies only existing Development/Research behaviors.
-The `research` Workflows answer a question from cited sources: their
-verifier checks that quotations are at their URLs, not that a claim
-follows from them. An analysis is a `develop` Work in a repository whose
-required checks re-run it.
+**P2 — Workflow generality.** Each kind of work needs a Verifier and a
+durable Artifact or authorized delivery effect. Vary the Workflow, Role and
+Verifier, not the controller, stored Work type or team structure
+([GLOSSARY](../../GLOSSARY.md)).
 
-**P3 — Bounded autonomy.** Authorized routine work advances without an
-approval for every command; privileged or uncertain effects are subject to
-explicit policy and operator authority. Autonomy is never permission to
-evade policy. A single eligible Worker may perform a multi-step Task
-without mandatory decomposition; whether it *can* deliver that outcome
-is established by evidence, not declared capability labels.
+- `develop` and `research` ship and define the frozen release scope.
+- `engineering` needs a real use case and operational verification before
+  it can ship as a third Workflow.
+- A `research` citation check verifies quotations at their URLs, not the
+  conclusions. An analysis runs as `develop` with repository checks that
+  re-run it.
+
+**P3 — Bounded autonomy.** Routine authorized work need not pause for
+every command. Privileged or uncertain effects remain subject to explicit
+policy and operator authority. One eligible Worker may handle a multi-step
+Task; evidence, not capability labels, establishes competence.
 
 ## Philosophy
 
@@ -164,35 +134,22 @@ is established by evidence, not declared capability labels.
    deleting code merely to reduce its directory size.
 10. **Humans govern exceptions and high-stakes decisions:** automatic
    execution is bounded and explainable, not unconditionally autonomous.
-11. **Stay changeable as it grows:** growth is expected; losing the ability
-   to change is not. Over time, systems, docs and research swell, drift from
-   their first intent and become hard to change (System 1 still runs, but
-   its code and docs grew too large to change safely). System manages growth
-   with measures it tests: the size of the active core and of the docs is
-   recorded at every milestone, growth beyond the agreed budget is justified
-   or paid for by removal (a trend, not a gate: ADR-0015), and every milestone ends with a pass that proposes
-   deletions and simplifications.
-12. **Fast, accurate, testable feedback loops:** a change is checked quickly
-   and exactly enough to iterate many times. The required checks stay within
-   their time budget, every behavior has a test that can fail, and a flaky
-   test is a defect fixed before new features.
-13. **Everything Is A Plugin (logical capabilities):** each independently
-   meaningful capability has a contract that can be tested on its own
-   and composes with the rest. A plugin need not be a package, a
-   Cordis row or a process: splitting without a measured benefit makes
-   the system less maintainable, and no capability gets a second
-   registry, controller, store or authority. ADR-0017 and ADR-0025
-   govern the concrete boundaries; the
-   [draft principles](../architecture/plugin-composition-principles.md)
-   elaborate.
-14. **Use before expansion; stable is a measured product state:**
-   real outcomes in the prioritized directions, and their revealed
-   defects, come before new features. The existing stable-release
-   qualification remains scoped to its declared Development and
-   Research cases; Engineering is not silently added to that gate. A
-   release scope is frozen, used and released when its declared gate
-   passes; a feature without a real blocking use case belongs to a
-   later version. The gate is the [stable release page](stability.md).
+11. **Stay changeable as it grows:** System 1 became hard to change as
+    code and docs grew. At each milestone record active-core and docs size,
+    justify or offset excess growth, and propose deletions and simplifications.
+    Track the trend, not a gate (ADR-0015).
+12. **Fast, accurate, testable feedback loops:** keep required checks within
+    budget. Give every behavior a test that can fail. Fix flaky tests before
+    adding features.
+13. **Everything Is A Plugin (logical capabilities):** give each capability
+    an independently testable, composable contract. Require measurable benefit
+    before splitting a package, Cordis row or process. No second registry,
+    controller, store or authority. ADR-0017 and ADR-0025 govern boundaries;
+    the [principles](../architecture/plugin-composition-principles.md) are drafts.
+14. **Use before expansion; stable is a measured product state:** freeze
+    scope, use System and fix real blockers. Defer nonblocking features.
+    Release when the [stable release gate](stability.md) passes for its
+    declared Development and Research cases. Do not silently add Engineering.
 15. **Build for the best tools of tomorrow, using the best tools
    available today** (operator, 2026-12-18): **Build less. Reuse more.
    Verify outcomes. Stay replaceable. Do not build the wheel.** Never
@@ -282,13 +239,10 @@ System results or automatically adopted release thresholds.
 
 ## Stable release beyond MVP
 
-The test-backed criteria above describe the **implemented MVP core**;
-they do not by themselves establish a stable product for the two
-currently qualified use cases (Development and Research), nor prove
-the distinct Engineering direction. The [stable release gate](stability.md) is that
-separate qualification. No structured-Intent planner or
-graph expansion is required for the first stable release unless real
-use shows it is a blocker.
+MVP tests do not establish stability. The [stable release gate](stability.md)
+qualifies Development and Research separately from the MVP, not Engineering.
+A structured-Intent planner or graph is unnecessary unless real use reveals
+a blocker.
 
 ## Explicit non-goals
 

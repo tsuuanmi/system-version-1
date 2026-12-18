@@ -2,57 +2,37 @@
 type: architecture
 status: active
 reviewed: 2026-12-15
-decided-by: [ADR-0001, ADR-0004]
+implements: [requirements/purpose]
+decided-by: [ADR-0001, ADR-0002, ADR-0003, ADR-0004, ADR-0012, ADR-0017, ADR-0018, ADR-0025, ADR-0044, ADR-0049]
 covers: [packages/bundle/cordis.patch.yml]
 ---
 
 # System control-plane architecture
 
-**Status: selected architecture; MVP-0, three-attempt Brainstorm and the B4
-concurrency fixes are implemented** (see [packages](../../packages/README.md),
-the evidence in the [MVP-0
-plan](https://github.com/tsuuanmi/System/blob/709942819e56c57452bf72c2db019c845fca1d74/PLAN.md)
-and [PLAN.md](../../PLAN.md)). Source and tests are the authority for exact
-implementation behavior.
-System is a durable AI work **control plane** hosted on **DSH/Cordis**.
-Its execution plane is existing agent/model/tool/Worker capabilities mounted
-as DSH plugins or reached through adapters. See
-[ADR-0001](../decisions/ADR-0001-control-plane-on-dsh.md) for the
-decision rationale and [Product Charter](../requirements/purpose.md) for
-purpose and philosophy.
+System owns durable Work on DSH/Cordis. Existing agents and tools
+execute it through plugins or adapters. See
+[ADR-0001](../decisions/ADR-0001-control-plane-on-dsh.md) and the
+[Product Charter](../requirements/purpose.md).
+
+**Implemented:** MVP-0, three-attempt Brainstorm and B4 concurrency fixes.
+See [packages](../../packages/README.md), [MVP-0 evidence](https://github.com/tsuuanmi/System/blob/709942819e56c57452bf72c2db019c845fca1d74/PLAN.md)
+and [PLAN.md](../../PLAN.md). Source and tests settle exact behavior.
 
 ## Logical topology
 
 ```text
-Operator / CLI / MCP (the entry points; see the Host)
-                    |
-              System control plane
-                    |
-       +------------+------------+
-       |            |            |
-    Work state   Policy/effects   Evidence/verification
-       |            |            |
-       +------------+------------+
-                    |
-         capability + run admission
-                    |
-             DSH/Cordis host
-           profiles / bundles / services
-                    |
-         active Worker/plugin adapters
-           /                \
-    Software Engineering    Research
-         |                    |
-      tools/models         tools/models
-         \                    /
-          artifact and event results
-                    |
-          System durable work state
+Operator → CLI/MCP → System control plane
+  Work state · policy/effects · evidence/verification
+                        ↓ capability and run admission
+                DSH/Cordis profiles and services
+                        ↓ Worker/plugin adapters
+          Software Engineering or Research tools/models
+                        ↓ Artifacts and events
+                System durable Work state
 ```
 
-This is a **responsibility diagram**. A single DSH host process with multiple
-plugins is sufficient in principle; the diagram does not require a network
-separation, additional daemon or independent scheduler.
+One DSH process can host these responsibilities. No separate scheduler,
+daemon or network boundary is required.
 
 ## Ownership contract
 
@@ -70,96 +50,61 @@ separation, additional daemon or independent scheduler.
 A human gives an Approval at a terminal (`system approve`, `deny`) or through `system mcp` under the conditions of
 [ADR-0036](../decisions/ADR-0036-an-approval-may-come-through-system-mcp.md); the Host records the channel.
 
-DSH can supply persistence, approvals, credentials or sandbox plugins.
-System SHOULD reuse them **where proven**; reuse does not transfer the
-responsibility for correct work semantics, permission enforcement or safe
-recovery. Do not build a duplicate store or approval gate without an identified
-contract gap; identify the authoritative record before implementing one.
+Reuse proven DSH persistence, approval, credential and sandbox services.
+System retains permission and recovery duties. Require a named authority
+and demonstrated contract gap before adding a store or gate.
 
 ## Change the execution plane without changing authority
 
-DSH/Cordis owns composition; MCP is a caller protocol. The caller, including
-the scheduled caller, selects an Item and submits a Task. A Worker adapter
-translates execution and observations; its thread, workspace and completion
-status do not replace Work, Artifact or Verdict identities. A scheduler
-trigger does not extend the caller's authority. See
+DSH/Cordis composes services. MCP connects callers. A caller selects an
+Item and submits a Task; scheduling adds no authority. A Worker's thread,
+workspace or completion cannot replace Work, Artifact or Verdict IDs. See
 [ADR-0012](../decisions/ADR-0012-host-carries-works-on-never-picks-items.md) and
 [ADR-0044](../decisions/ADR-0044-build-for-a-smarter-model.md).
 
-Qualify an adapter by pinning the subject, criteria and authorized effect:
-compare the result and recovery with the existing route, including a lost
-response after a submitted operation. A stopped or replaced client should
-read back the same Work; resubmitting is not a recovery test. An unknown
-effect requires reconciliation before retry. A feature match with another
-harness is not evidence of these guarantees.
+To qualify an adapter, pin subject, criteria and allowed effect. Compare
+results and recovery with the current route, including a lost response
+after submission. Reconnect to the same Work, do not resubmit. Reconcile
+unknown effects before retry.
 
 ## Work vs Workflow and deterministic Artifact-ID handoff
 
-**Work is primitive (its input is a Task); Workflow is an optional external configuration file**
-that composes steps and dependencies. The admitted resolved config is pinned
-as a content-addressed artifact; changing files affects future work only.
-
-Workers exchange immutable, typed Artifact IDs, not copied conversations;
-replay uses persisted observations, not a rerun of model generation; and
-verification is a registered capability bound to the exact result ID and
-criteria, with no universal review sequence. See
-[Workflow composition](workflow-composition.md) and
-[Artifact/verification boundary](artifact-verification.md).
+A Task is the input to Work. An optional [Workflow](workflow-composition.md)
+configures steps and dependencies. Admission pins the resolved config
+by Artifact ID; edits affect future Work only. Pass immutable typed IDs,
+not conversations. Replay persisted observations, not generation.
+[Verification](artifact-verification.md) binds exact result and criteria;
+there is no universal review sequence.
 
 ## Kernel / active-composition rule
 
-An MVP profile mounts only what is required to run the two
-[MVP workflows](../requirements/purpose.md#success-means):
-the System work services and the DSH hosting/execution capabilities needed
-to satisfy their contracts. Every additional plugin has an explicit reason and
-dependency. The complete list is determined by an actual profile dependency
-audit, **not** by copying a reference bundle. The current tree is
-[`@system/bundle`](../../packages/bundle/README.md): the rows of `cordis.patch.yml`
-(`runtime-web` disabled by default), no `dsh-base`;
-it mounts DSH's Sandbox (`sandbox-local`, locally patched),
-checked by `system doctor` (the `system-doctor` row, which reads the mounted
-rows from the Loader; the Host process is the `system-host` row; the `system` command's own row,
-`system-app`, is `@system/cli/row`, [ADR-0024](../decisions/ADR-0024-no-system-app.md)) and the offline smoke test.
+Audit effective dependencies for the two
+[MVP workflows](../requirements/purpose.md#success-means). Justify every
+extra plugin. In [`@system/bundle`](../../packages/bundle/README.md),
+`cordis.patch.yml` omits `dsh-base`, disables `runtime-web` by default
+and mounts patched `sandbox-local`. `system-host` runs the Host;
+`system-app` is `@system/cli/row` ([ADR-0024](../decisions/ADR-0024-no-system-app.md)).
+`system doctor` (`system-doctor`) reads mounted rows from the Loader;
+offline smoke also checks composition.
 
-**Configuration-first plugin lifecycle:**
-
-1. A plugin's package may be installed but excluded from active composition.
-2. A profile/bundle or row config enables a capability; the authoritative
-   effective configuration is inspected, not inferred from a UI toggle alone.
-3. Disabling a capability blocks **new assignments first**.
-4. Existing assignments must drain, migrate under a compatible adapter, or
-   be safely stopped and reconciled before unloading invalidates their work.
-5. Work state, effects and evidence survive plugin disable/reload; re-enable
-   is checked for contract/version compatibility.
-
-   *Steps 3 to 5 are not implemented:* the Host drains for an upgrade or an
-   update hold ([Host](host.md#start-stop-and-recovery)), but a plugin unload
-   with Work in flight is deferred ([`@system/work`](../../packages/work/README.md#known-limitations-and-deferred-work)).
-6. A required capability that fails to load makes dependent work unavailable
-   and explicitly reported, never silently degraded into unsafe success.
-
-DSH supplies layered profile/bundle composition; per-row disabled configuration
-and optional hot reload exist. Their exact effective behavior, precedence and
-compatibility must be tested against the **pinned DSH version**. A disabled
-plugin is not a security sandbox, and source packages are retained even when
-the plugin is inactive.
+- Installed does not mean enabled. Check effective profile/bundle and
+  row config, precedence and optional hot reload against pinned DSH,
+  not UI state. Disabled code remains installed, not sandboxed.
+- A missing required capability must block and identify dependent Work.
+- **Not implemented for plugin unload:** block new assignments, drain,
+  migrate compatibly or safely stop and reconcile in-flight work, preserve
+  state/effects/evidence, and check version compatibility on re-enable.
+  The [Host](host.md#start-stop-and-recovery) drains for upgrades and
+  update holds, not [in-flight unload](../../packages/work/README.md#known-limitations-and-deferred-work).
 
 ## Trust and safety boundary
 
-A community plugin may execute code inside the DSH host process, so
-installing one is an operator-trusted administrative operation (source and
-version allowlists, dependency review before activation; see
-[ADR-0001](../decisions/ADR-0001-control-plane-on-dsh.md)).
-
-- Provider/Worker results are **untrusted evidence**, never self-granted
-  authority; System policy gates admission and side effects.
-- Credentials and data egress are constrained with actual host/tool controls
-  and tests, not trust in the plugin label.
-- A plugin that can bypass the policy/effect boundary cannot be admitted as
-  an untrusted capability in the MVP; in-process composition does not enforce
-  isolation.
-- Disable and update are lifecycle events with possible effects on in-flight
-  work and persisted outcomes.
+Installing in-process code requires operator trust, source/version
+allowlists and dependency review ([ADR-0001](../decisions/ADR-0001-control-plane-on-dsh.md)).
+Do not admit untrusted code that can bypass effect or policy gates.
+Constrain credentials and egress with tested Host/tool controls, not
+plugin labels. Treat Worker output as untrusted evidence and account for
+in-flight Work during updates or disablement.
 
 **Limitation:** Workers run as the operator in per-attempt worktrees with a
 throwaway `HOME` and no push credentials. An attempt and a check run are
@@ -171,10 +116,9 @@ and an allowlisting proxy are not built
 
 ## Domain independence
 
-Both domains use the **same core semantics**: work identity, attempt/result,
-artifact references, policy/effect decisions, verification provenance and
-terminal outcome. Workflow-specific behavior lives in data, Worker adapters,
-tool choices and validation rules.
+The two MVP domains share identity, Attempts, Artifact references,
+effects, policy, verification and terminal states. Only Workflow data,
+adapters, tools and validation differ.
 
 | Boundary | Software Engineering | Research |
 |---|---|---|
@@ -184,38 +128,28 @@ tool choices and validation rules.
 | Verification | test results, review/landing policy | provenance and citation/claim checks |
 | Accepted result | approved result, optionally landing | accepted report |
 
-Do not create a second engine just because the research workflow uses
-different tools and result formats. This is a release-blocking MVP proof.
+One controller across domains is a release-blocking MVP proof.
 
 ## Invariants
 
-Beyond the ownership contract above (the crash and recovery invariants are in
-[Host](host.md#crash-and-recovery-invariants), the artifact ones in
-[Artifact/verification boundary](artifact-verification.md)):
+See also [Host recovery](host.md#crash-and-recovery-invariants) and
+[Artifact contracts](artifact-verification.md).
 
-1. A decision is attributable to an operator or to the applicable policy
-   version.
-2. A usage claim records its origin and outcome (`known`, `partial`,
-   `unavailable`), and unknown usage is never counted as zero
-   (`packages/work/src/usage.ts`). A deduplication rule for cumulative
-   reports of a resumed session is not implemented.
-3. A disabled optional plugin cannot invalidate core state or bypass the
-   admission gate; admission observes the **effective** configuration, so a
-   higher-priority patch that overrides the intended enablement is seen.
-4. An unavailable required plugin blocks the dependent work explicitly, even
-   while unrelated plugins stay healthy.
-5. A Worker adapter that reports false success is not believed: its result is
-   evidence, and acceptance is decided by System (verifier and policy), never by
-   the Worker.
-6. Software Engineering and Research (and Brainstorm) share one controller state
-   machine.
+1. Attribute decisions to an operator or policy version.
+2. Record usage source and `known`, `partial` or `unavailable` outcome.
+   Unknown is not zero (`packages/work/src/usage.ts`). Cumulative resumed
+   reports lack deduplication.
+3. Admission sees effective overrides. Disabling optional plugins cannot
+   invalidate core state or bypass admission. Missing required plugins
+   block dependent Work, not unrelated healthy plugins.
+4. System policy and verifiers decide acceptance, not Workers.
+5. Brainstorm uses the same controller as both MVP domains.
 
 ## Third domain and where the open details were settled
 
-The [Brainstorm Workflow](brainstorm-composition.md) uses Claude and Codex for
-two proposal Artifacts and a synthesis through the same Work Controller, with
-no domain engine, new Worker type, Team plugin or mandatory verifier. The
-Host that replaced the PID locks is described in [Host](host.md).
+[Brainstorm](brainstorm-composition.md) runs two proposals and a synthesis
+without a Team plugin, new Worker type or mandatory verifier. Provider
+diversity is preferred, not required. The [Host](host.md) replaces PID locks.
 
 MVP-0 storage, Worker adapter and effect executor are chosen in
 [ADR-0004](../decisions/ADR-0004-mvp-0-operating-decisions.md). The DSH bundle
@@ -230,19 +164,13 @@ restart protocol in [Host](host.md#start-stop-and-recovery) and upgrading in
 
 ## Core concepts and who owns them
 
-The terms are defined once in the [GLOSSARY](../../GLOSSARY.md). This is
-how they usually connect, as an illustration and not a state machine every
-Work goes through: an **Intent** is carried out by **Items**; an Item gets
-**Tasks**; a Task is carried out by **Works**; a Work runs its Workflow's
-steps as **Attempts**, which produce **Artifacts**; a **Verifier** gives a
-**Verdict** on one exact Artifact; an **Effect**, where the Workflow has
-one, applies a result only after its Verdicts pass. The links are
-one-to-many and some are optional: an Intent is stored before any Work, a
-Task need not come from an Item, a Workflow may have no verify or effect
-step ([ADR-0042](../decisions/ADR-0042-an-item-is-done-by-a-work-that-merges-nothing.md)),
-and a step may run several Attempts. An Item is done by its Work. Whether
-an Intent's **Outcome** holds is not decided by System: done Items are
-evidence for it, not proof.
+Typical path ([GLOSSARY](../../GLOSSARY.md)), not mandatory:
+**Intent → Items → Tasks → Works → Attempts → Artifacts**.
+An Intent can precede any Work. Tasks can bypass Items. Steps may need
+several Attempts. Where configured, Verdicts bind exact Artifacts and
+required passes gate effects; [some Workflows](../decisions/ADR-0042-an-item-is-done-by-a-work-that-merges-nothing.md)
+need neither. Work can finish an Item. **Done Items are evidence, not
+proof of an Intent's Outcome.**
 
 | Concept | Recorded as | Made by | Built |
 |---|---|---|---|
@@ -265,18 +193,11 @@ evidence for it, not proof.
 | Caller entry points | asking the Host for an operation | the `system` CLI, `system mcp` | MCP ([ADR-0034](../decisions/ADR-0034-mcp-is-the-2026-07-28-era-on-sdk-v2.md), [ADR-0037](../decisions/ADR-0037-a-submitted-work-is-an-mcp-task.md); form elicitation, [ADR-0039](../decisions/ADR-0039-an-approval-through-system-mcp-is-confirmed-by-a-form-elicitation.md), accepted, not built) |
 | Outside tools | whatever they do outside System | none adopted as a Work authority | |
 
-- An adapter turns what an outside program reports into System's records
-  and never decides acceptance: a Runtime's "done" or an MCP task's
-  completion is neither a Verdict nor an Outcome.
-- ACP is a candidate standard for the next Runtime adapter, not for the
-  caller boundary, and no ACP code exists:
-  [RES-0052](../research/RES-0052-protocols-telemetry-and-sandbox.md)
-  found it cannot replace the existing Runtime parsers.
-- An outside tool or plugin integrates through an existing authorized
-  capability boundary (a Runtime, Verifier, Effect, client, or a DSH/Cordis
-  service such as storage, the Sandbox, credentials, notification or
-  diagnostics, which DSH/Cordis owns). It never holds a competing Work
-  ledger, approval or verification authority. Its evaluation is research,
-  and the review gate of the [plugin principles](plugin-composition-principles.md#review-gate-for-proposed-implementation) applies.
-- [ADR-0025](../decisions/ADR-0025-packages-sit-in-layers.md) (layers) and
-  ADR-0017 (seams) still bind.
+- Runtime “done” and MCP completion are neither Verdicts nor Outcomes.
+- ACP is a candidate Runtime interface, not a caller protocol. No ACP code
+  exists; [RES-0052](../research/RES-0052-protocols-telemetry-and-sandbox.md)
+  found it cannot replace current parsers.
+- Use authorized Runtime, Verifier, Effect, client or DSH/Cordis service
+  boundaries. No second ledger, approval or verification authority.
+  Apply the [plugin review gate](plugin-composition-principles.md#review-gate-for-proposed-implementation),
+  [ADR-0025](../decisions/ADR-0025-packages-sit-in-layers.md) and ADR-0017.

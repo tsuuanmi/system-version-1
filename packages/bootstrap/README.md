@@ -1,5 +1,5 @@
 ---
-description: "`system bootstrap check|plan`: whether a repository is ready for System, read from git, and from the Host's store for a repository that has a config there; read it to run or change those two commands."
+description: "Read-only repository readiness checks and configuration drafts."
 kind: "package-reference"
 ---
 
@@ -7,19 +7,14 @@ kind: "package-reference"
 
 ## Summary
 
-`system bootstrap check|plan` (commands in the [cli README](../cli/README.md#commands)): whether a repository is ready
-for System. The CLI reads git and asks the Host for the stored config when checking a repository. These commands
-write nothing to the repository; the operator reviews the draft and stores the config with `system repo add`.
+[`system bootstrap check|plan`](../cli/README.md#commands) reads Git and, for checks, the Host's stored
+config. Neither command writes to the repository. Review the draft before storing it with `system repo add`.
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-
------
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -55,13 +50,11 @@ that only installs or sets up a tool (`cargo install`, `npm ci`, `rustup target 
 secrets, a `${{ }}` expression, or `if`, `env`, `working-directory` or `shell`. The draft cannot preserve a workflow's
 or job's `env` or its `defaults.run` settings (`working-directory`, `shell`), so steps inheriting them are listed too.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### Source map
 
@@ -78,8 +71,6 @@ Tests: [tests](tests) ([tests README](tests/README.md)). The commands through a 
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -87,14 +78,10 @@ Tests: [tests](tests) ([tests README](tests/README.md)). The commands through a 
 - [`@system/mcp`](../mcp/README.md) — its instructions tell a session how to bootstrap a new repository.
 - [PLAN.md](../../PLAN.md) — the BS milestone: bootstrap is read-only first, the operator reviews the draft checks before storing them.
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirect consumer: nothing directly; [`@system/mcp`](../mcp/README.md)'s instructions tell a session to run `system bootstrap plan` and `check`.
-
------
+[`@system/mcp`](../mcp/README.md) tells sessions to run `system bootstrap plan` and `check`.
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

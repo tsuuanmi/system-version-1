@@ -3,8 +3,9 @@ id: ADR-0036
 type: decision
 status: superseded-in-part
 date: 2026-12-10
-summary: "An Approval (a held Work's decision, a verify step asked again, a release approved) may come through `system mcp` from an interactive Claude Code session, each call confirmed by the client's own per-call prompt (`anthropic/requiresUserInteraction`); the tools exist only where the Operator socket is reachable, each kind has a profile switch (on by default), a profile list names the clients that see them (`claude-code` by default), and every Approval records its channel."
-related: [ADR-0011, ADR-0016, ADR-0035]
+summary: "Introduces MCP Approval through the Operator socket and records the channel. ADR-0039 and ADR-0045 amend confirmation and tool visibility."
+supersedes: [ADR-0011]
+related: [ADR-0016, ADR-0035]
 ---
 
 # An Approval may come through `system mcp`

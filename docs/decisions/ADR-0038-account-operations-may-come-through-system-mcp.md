@@ -3,7 +3,7 @@ id: ADR-0038
 type: decision
 status: superseded-in-part
 date: 2026-12-10
-summary: "A browser Account's recheck and remote sign-in may come through `system mcp` as tools the client confirms at every call, in the shape of ADR-0036; `workers.loginWait` and `credentials.status` become caller operations with no confirmation; storing a secret and signing in with cookies stay at a terminal because their values would pass through the model."
+summary: "Allows website Account recheck and remote sign-in via the Operator socket without sending credentials through MCP. ADR-0039 amends confirmation."
 related: [ADR-0036, ADR-0016, ADR-0011]
 ---
 

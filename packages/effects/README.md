@@ -1,5 +1,5 @@
 ---
-description: "Reference for the effects row: System's external effect providers (git.publish for GitHub and its merge queue), for operators and maintainers."
+description: "git.publish, GitHub pull requests and the merge queue."
 kind: "package-reference"
 ---
 
@@ -7,28 +7,23 @@ kind: "package-reference"
 
 ## Summary
 
-The `effects` Cordis row: System's external effect providers
-([ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md) decisions 10-11, MVP-03). Today one,
-`git.publish` for GitHub, registered with `capabilities`. **Injects:** `capabilities`, `artifacts`, `credentials` (DSH).
-Workers never hold these credentials: the token comes from the DSH credential store. The package does not own the
-`EffectPort` contract, the effect records or the verdicts (`@system/work` does), and it does not run checks itself: the
-merge queue calls the [verifiers](../verifiers/README.md) pinned at admission. Merge policy is
-[ADR-0008](../../docs/decisions/ADR-0008-dev-integration-branch.md).
+The `effects` Cordis row registers `git.publish` and injects `capabilities`, `artifacts` and DSH
+`credentials`. Workers never receive the stored token. `@system/work` owns `EffectPort`, effect records
+and verdicts. The merge queue calls [verifiers](../verifiers/README.md) pinned at admission
+([ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md) decisions 10–11, MVP-03;
+[merge policy](../../docs/decisions/ADR-0008-dev-integration-branch.md)).
 
-Effects and [`@system/git`](../git/README.md) are apart because git is a layer-0 library every package may call to read and
-capture, while effects is the layer-3 row that changes the world under the controller's effect records and the release
-hold ([ADR-0017](../../docs/decisions/ADR-0017-plugin-boundaries-follow-dsh-seams.md) decision 2,
-[ADR-0019](../../docs/decisions/ADR-0019-a-release-is-cut-at-a-commit.md), [ADR-0025](../../docs/decisions/ADR-0025-packages-sit-in-layers.md)).
+[`@system/git`](../git/README.md) handles reads and capture at layer 0. Effects at layer 3 publish under
+the controller's records and release hold
+([ADR-0017](../../docs/decisions/ADR-0017-plugin-boundaries-follow-dsh-seams.md) decision 2,
+[ADR-0019](../../docs/decisions/ADR-0019-a-release-is-cut-at-a-commit.md),
+[ADR-0025](../../docs/decisions/ADR-0025-packages-sit-in-layers.md)).
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-
------
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -156,13 +151,11 @@ as `rejected: 'build-output'`, naming the files, with no `detail.base`; nothing 
 the publish step in `retry.onFail` is reopened with its previous change and the reason, as for a failing check. This
 holds whatever the change's `.gitignore` says.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### Source map
 
@@ -179,8 +172,6 @@ booted profile, with crashes on both sides of the remote effect, is covered by
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -191,8 +182,6 @@ booted profile, with crashes on both sides of the remote effect, is covered by
 - [Releases](../../docs/operations/releases.md) — how `dev` reaches `main`.
 - [verifiers](../verifiers/README.md) — the checks the merge queue runs, `on:`, `paths` and the `gates:` globs.
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
@@ -201,8 +190,6 @@ booted profile, with crashes on both sides of the remote effect, is covered by
 Nothing directly: the effects put no text in front of a model. A `rejected` reason (`conflict`, `merge-check`,
 `build-output`) reaches a Worker only when a step lists the publish step in `retry.onFail` and the controller reopens it
 with the reason as input; `@system/work` and [workflows](../workflows/README.md) own that text.
-
------
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

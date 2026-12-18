@@ -1,5 +1,5 @@
 ---
-description: "The `system-doctor` row: the mounted rows, the storage probe, the store walk and the profile check behind `system doctor`."
+description: "Composition, storage, store and profile checks for system doctor."
 kind: "package-reference"
 ---
 
@@ -7,20 +7,16 @@ kind: "package-reference"
 
 ## Summary
 
-The `system-doctor` row ([ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md)):
-provides the `doctor` service that `system doctor` reads. The argv parsing stays in [`@system/cli`](../cli/README.md).
-**Injects:** nothing; it reads `loader`, `storage`, `storageDomain`, `work`, `artifacts` and `profileContext` when
-asked, so a composition without one still answers and the report names what is missing.
+The `system-doctor` row provides `doctor` to [the CLI](../cli/README.md)
+([Host architecture](../../docs/architecture/host.md#commands)).
+It injects nothing. At report time it reads `loader`, `storage`, `storageDomain`, `work`, `artifacts`
+and `profileContext`, naming any missing services.
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-
------
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -60,13 +56,11 @@ when the `work` or `artifacts` service is not available. The store walk distingu
 from a missing Artifact and includes the read error with the Work and Artifact IDs. Whether a Host answers on the socket is reported, never a
 failure of the doctor.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### Source map
 
@@ -90,23 +84,17 @@ and a shared key let another process's write land between the write and the read
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
 - [`@system/cli`](../cli/README.md#commands) — the `system doctor [--json] [--store]` row of the command table.
 - [`@system/host`](../host/README.md) — the Host process that shares the composition.
-- [ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md) — why the row exists.
-
------
+- [ADR-0025](../../docs/decisions/ADR-0025-packages-sit-in-layers.md) — why the row exists.
 
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirect consumer: nothing directly; the report is for the operator.
-
------
+The report is for the operator, not a model.
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

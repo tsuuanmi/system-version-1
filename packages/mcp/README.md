@@ -1,5 +1,5 @@
 ---
-description: "`system mcp`: the stdio MCP server through which a caller session reaches the Host: tools, approval tools, Works as MCP tasks, resources, and how it survives `system update`; read it to know what a session sees and how the server behaves."
+description: "Host tools, approvals, tasks and resources over stdio MCP."
 kind: "package-reference"
 ---
 
@@ -7,36 +7,28 @@ kind: "package-reference"
 
 ## Summary
 
-`system mcp` ([ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md)) is the way a
-caller session reaches System: a stdio MCP server that is a client of the [Host](../host-protocol/README.md). It serves
-the Host's caller operations as tools, the five approval tools where a person can confirm them, a submitted Work as an
-MCP task, and Works and Items as resources. It replaces itself (`execve`) with the release the install's `current` link
-points to after a `system update`.
-
-It decides nothing: who may do what is the Host's, from the caller the server declares (an `agent`, or a `human` with
-channel `mcp` for an approval tool). A library with no Cordis entry and no DSH boot; the command line (`system mcp`) is
-in the [command table of the cli README](../cli/README.md#commands), `bin.ts` of [`@system/cli`](../cli/README.md)
-imports `runMcp`, and this package does not depend on the CLI.
+[`system mcp`](../cli/README.md#commands) exposes [Host](../host-protocol/README.md) operations over stdio.
+The Host authorizes each call: `agent` by default, `human` with channel `mcp` for approval tools.
+After `system update`, the server uses `execve` to follow the install's `current` link
+([ADR-0035](../../docs/decisions/ADR-0035-system-mcp-replaces-itself-and-serves-no-resource-subscriptions.md)).
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-  - [Protocol version](#protocol) · [Tools](#tools) · [Approval tools](#approval-tools) ·
-    [A submitted Work as an MCP task](#tasks) · [Resources](#resources) · [Across `system update`](#recovery)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
------
+[Protocol](#protocol) · [Tools](#tools) · [Approvals](#approval-tools) · [Tasks](#tasks) · [Resources](#resources) · [Updates](#recovery)
 
 <a id="use-this-package"></a>
 ## Use this package
 
-An agent client such as Claude Code runs `system mcp` and speaks MCP over stdio; it needs a Host on the home's socket.
-The importer is `@system/cli` (`runMcp`). The package has no row in [`cordis.patch.yml`](../bundle/cordis.patch.yml).
+Start `system mcp` with a Host listening on the home's socket. The [CLI](../cli/README.md) entry
+`bin.ts` imports `runMcp`; this library does not import the CLI. No DSH boot or [Cordis row](../bundle/cordis.patch.yml).
 
-What a session gets, by MCP feature:
+For client setup, follow [Using System from an agent](../../docs/operations/using-system.md#using-system-from-an-agent).
+Coming back to a session? [Inspect the existing Work](../work/README.md#inspect-an-existing-work)
+by ID rather than submitting another one.
 
 | Feature | What `system mcp` serves | Section |
 |---|---|---|
@@ -196,13 +188,11 @@ A session outlives `system update`:
 - `system mcp` takes no argument; one is refused with `usage: system mcp` and exit code 2.
 - The session ends when the client closes stdin; the exit code is 0.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 <a id="design-concept"></a>
 ### Design concept
@@ -266,8 +256,6 @@ approval tools and their switches in `authority.test.ts`, and the replacement in
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -276,9 +264,7 @@ approval tools and their switches in `authority.test.ts`, and the replacement in
 - [Host architecture, Clients](../../docs/architecture/host.md) — how a client reaches the Host.
 - [Using System from an agent](../../docs/operations/using-system.md#using-system-from-an-agent) — the runbook.
 - [Workflows](../workflows/README.md) — the context pack a develop Task's instructions are written as.
-- [ADR-0022](../../docs/decisions/ADR-0022-system-app-splits-into-purpose-named-packages.md) — why the package exists.
-
------
+- [ADR-0025](../../docs/decisions/ADR-0025-packages-sit-in-layers.md) — why the package exists.
 
 <a id="model-experience"></a>
 ## Model Experience
@@ -298,8 +284,6 @@ approval tools and their switches in `authority.test.ts`, and the replacement in
   and cookie logins stay at a terminal.
 - **Resources.** `system://work/<id>`, one per Work, read as the JSON of `work.show` (`application/json`); `system://items/<repo>` and `system://item/<repo>/<id>` as above, listed as resource templates.
 - **Bounded results.** A tool result over 32 KiB ends in a `[cut: ...]` marker with [follow-up guidance](#result-bounds).
-
------
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

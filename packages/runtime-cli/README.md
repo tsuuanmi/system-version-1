@@ -1,5 +1,5 @@
 ---
-description: "The runtime-cli row: configured Claude Code, Codex and Antigravity accounts as System Workers, with their quota, routing, budget and attempt rules; read by operators and by authors of a CLI Runtime adapter."
+description: "CLI Worker Accounts, quota, routing and attempt limits."
 kind: "package-reference"
 ---
 
@@ -7,24 +7,21 @@ kind: "package-reference"
 
 ## Summary
 
-The `runtime-cli` Cordis row: each configured agent CLI account (Claude Code, Codex, Antigravity) becomes a System
-Worker ([ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md) decisions 4-6,
-[ADR-0005](../../docs/decisions/ADR-0005-subscription-tokens-for-workers.md)). It injects `capabilities`, `artifacts`,
-`subprocess` (DSH), `credentials` (DSH) and `storageDomain` (DSH), and provides nothing: each Account is listed and
-registered through `capabilities` (`system workers`). It does not own the attempt lifecycle, the workspace, the Sandbox
-policy, the spawner, redaction or Node discovery (that is [@system/attempt](../attempt/README.md)), the `web` Runtime
-(the [`runtime-web` row](../runtime-web/README.md) owns its Accounts), or the routing rule itself (`rankByHeadroom` in
-[headroom.ts](../work/src/headroom.ts) of `@system/work`).
+The `runtime-cli` row registers each configured Claude Code, Codex or Antigravity Account as a Worker
+(`system workers`; [ADR-0004](../../docs/decisions/ADR-0004-mvp-0-operating-decisions.md) decisions 4–6,
+[ADR-0005](../../docs/decisions/ADR-0005-subscription-tokens-for-workers.md)).
+It injects `capabilities`, `artifacts` and DSH `subprocess`, `credentials`, `storageDomain`; it provides no service.
+
+[Attempt](../attempt/README.md) manages process execution, [runtime-web](../runtime-web/README.md)
+owns web Accounts, and [Work](../work/src/headroom.ts) routes via `rankByHeadroom`.
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
------
+[Account identity](#account-identity) · [Quota](#quota) · [Routing](#routing-by-headroom)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -266,13 +263,11 @@ terminated. [agent.test.ts](tests/agent.test.ts) tests it with a fake agent that
 Host is killed, the file is what `gone(attemptId)` reads: no file, or a pid that no longer exists, means the process is
 gone and the attempt's slot may be freed (`Host.settle`); a live pid keeps it held.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### Design concept
 
@@ -364,8 +359,6 @@ the credential-gated `packages/testing/smoke/real-agents.test.ts`. The synthetic
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -379,8 +372,6 @@ the credential-gated `packages/testing/smoke/real-agents.test.ts`. The synthetic
 - [runtime-web](../runtime-web/README.md) — the `web` Runtime and its Accounts.
 - [work](../work/README.md) — `rankByHeadroom` and the controller that routes.
 - [workflows](../workflows/README.md) — the Workflows whose steps ask for the roles and tiers.
-
------
 
 <a id="model-experience"></a>
 ## Model Experience
@@ -413,8 +404,6 @@ This row starts Claude Code, Codex and Antigravity for each attempt and passes t
   `GIT_SSH_COMMAND` that refuses to push.
 - **A final result:** each Runtime is given the `{status: done|blocked, reason}` schema; `blocked` fails the attempt
   with the Worker's own reason.
-
------
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

@@ -1,6 +1,5 @@
 ---
-description: "The library that runs one attempt of an external process for every Runtime, for maintainers of Runtimes
-and verifiers."
+description: "Shared lifecycle for an external process attempt."
 kind: "package-reference"
 ---
 
@@ -8,24 +7,19 @@ kind: "package-reference"
 
 ## Summary
 
-`@system/attempt` is a library (ADR-0017 decision 2), not a Cordis plugin: it has no `apply`, no `Config` and no row in
-the bundle. It holds what runs one attempt of an external process, whichever Runtime runs it.
-[runtime-cli](../runtime-cli/README.md)
-(the agent CLIs), [runtime-web](../runtime-web/README.md) (the ChatGPT website) and [verifiers](../verifiers/README.md)
-(confined check runs) import it; it imports only [artifacts](../artifacts/README.md), [git](../git/README.md),
-[work](../work/README.md) and the DSH subprocess types, never a row. What stays in runtime-cli: the Accounts, the
-adapters of each CLI, `agentWorker` (which uses all of the above) and the Runtimes' abilities. The web Runtime's
-ability `web.search` is declared by Claude Code in runtime-cli and by runtime-web, not by an attempt.
+[CLI](../runtime-cli/README.md) and [web](../runtime-web/README.md) Workers and
+[verifiers](../verifiers/README.md) share this process library. No Cordis row, `apply` or `Config`
+(ADR-0017 decision 2). It imports only [artifacts](../artifacts/README.md), [git](../git/README.md),
+[work](../work/README.md) and DSH subprocess types.
+
+Runtimes own Accounts, adapters, `agentWorker` (CLI) and abilities. Claude Code and runtime-web
+declare `web.search`, not this library.
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-
------
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -109,21 +103,17 @@ prompt, reason and summary carry them.
 the PATH of a
 check and of a Worker alike; `scripts/node-bin.ts` prints it.
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals — click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### Tests
 
 [tests](tests/README.md) says what each test file covers.
 
 </details>
-
------
 
 <a id="further-exploration"></a>
 ## Further Exploration
@@ -135,14 +125,10 @@ check and of a Worker alike; `scripts/node-bin.ts` prints it.
 - [`@system/git`](../git/README.md) - the worktree and capture the workspace uses.
 - [source notes](src/README.md).
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirect consumer: nothing directly; [@system/mcp](../mcp/README.md) owns what a session sees. The prompt of an attempt is written by [runtime-cli](../runtime-cli/README.md) or [runtime-web](../runtime-web/README.md); this package stores it as an Artifact, redacted.
-
------
+[@system/mcp](../mcp/README.md) owns the caller-facing interface. The prompt of an attempt is written by [runtime-cli](../runtime-cli/README.md) or [runtime-web](../runtime-web/README.md); this package stores it as an Artifact, redacted.
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

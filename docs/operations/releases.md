@@ -3,141 +3,109 @@ type: operations
 status: active
 reviewed: 2026-11-27
 summary: Updating the installed release, rolling it back, and the dev branch.
-covers: [packages/install/bin/update.mjs]
+covers: [packages/install/bin/update.mjs, packages/install/src/release.ts]
+decided-by: [ADR-0008, ADR-0014, ADR-0019]
 ---
 
 # Releases
 
-Part of the [runbook](README.md).
-
-This page is the mechanism of a release. Whether a release may be called
-a *stable release* is a product question, answered by the
+Part of the [runbook](README.md). For *stable* qualification, see the
 [stable release gate](../requirements/stability.md).
 
 ## Upgrading
 
-`system update [--wait <minutes>] [--to <release>]` runs one at a time on an install (the file
-`~/.system/update.lock`: the pid and commit of the update that runs): another one that finds it alive
-exits 1 naming the holder and changes nothing. A malformed lock is reported and left in place,
-not taken over as stale. The update moves the install to the newest commit of
-`main`, and only to code that passed its own checks on this machine:
+`system update [--wait <minutes>] [--to <release>]` installs checked code
+from `main`. One updater per install: `~/.system/update.lock` records PID and
+commit. A live holder blocks another update (exit 1, no changes). A malformed
+lock is reported and left intact.
 
-- it fetches `main` (the commit already current is nothing to do); for a new
-  commit it first asks the Host to start no new Worker attempt until the update
-  ends, by the file `~/.system/upgrade-hold.json` (the commit, the update's pid,
-  since when), and logs when the hold began. Verify and effect attempts still
-  start, since the release check is a verify attempt of that Host; Worker
-  attempts already running go on. So the drain at the switch overlaps the build
-  and the release check, and waits only for the Worker attempts that were running
-  when the update began. The update removes the file however it ends (a failed
-  build, profile trial or check lifts the hold, and Worker attempts start
-  again); the Host ignores a file whose update is gone or that names the commit
-  it runs, and logs the hold's start and how long it lasted;
-- it finds the new release's `system` by the `bin` field of its `packages/cli/package.json`, and runs it as `node
-  <entry>`. Before switching `current`, even on a first install or without a Host unit, it refuses a release
-  without that field or the built file, naming the release. A change of where the entry is follows the N-1 rule: the
-  running release's updater looks in the places it knows, so a release keeps the old place (a forwarder) for one release
-  before it is deleted;
-- it adds `releases/<commit>`, a worktree of its own, and runs
-  `corepack pnpm install --frozen-lockfile` and `corepack pnpm build` there.
-  The last build is kept as `~/.system/build-cache/<commit>-<lockfile hash>`
-  (its `node_modules` hardlinked, a copy where links fail across devices, and
-  its `packages` with their `lib/` and `*.tsbuildinfo` copied); only the last
-  build is kept, written whole before it is renamed into place. A new release of
-  a commit whose entry is there is filled from it instead (`node_modules`
-  hardlinked, as pnpm already links them from its store, and `packages` copied,
-  so no file a build writes is shared) and confirmed
-  by `corepack pnpm install --frozen-lockfile --offline`, with no `pnpm build`;
-  a failed copy builds as before. A release is a directory of its own, never a
-  link to another, and nothing changes it after its checks;
-- when the Host's systemd user unit exists, it runs the new release's own
-  composition with the overlays read from the unit `system init` wrote (`node <entry> --patch <overlay> --dump-config`,
-  where `<entry>` is the `bin` field of the release's `packages/cli/package.json`) and then `--check-config`, which
-  resolves every plugin's `config` through that plugin's own `Config` Schema as the Host does at start (DSH's dump does
-  not validate; it skips a plugin that is disabled, whose `config` holds an expression (`!!js`), or whose module cannot
-  be loaded); when either exits non-zero, it prints
-  its output, leaves `current` where it was and exits 1;
-- it checks that commit by a Work, `packages/workflows/verify.yaml` on a task whose
-  base is the commit, and prints the Work ID: the evidence, bound to the exact
-  commit. Both the release check and the `afterInstall` check below are judged
-  by the Work's recorded terminal state (`succeeded` passes; `failed`,
-  `cancelled`, `held`, a missing Work ID or an unreadable Work fails closed; a
-  still-running Work is followed while its record keeps changing, and given up on
-  after `--wait` without a new event), not by the `work submit`
-  client's exit status. For either check, a failed, cancelled or held Work is
-  reported with its terminal status and the reason recorded on that state, if any.
-  A failed build or release check leaves `current` where it was. With a
-  `current`, the commit is checked as a change from the release that runs now,
-  so `paths` selects the checks by the files that differ between the two
-  releases; the first install checks the whole commit. When the release that runs now knows the
-  criteria `repo-checks-release-v1`, the check is of the event `release` (a check's `on:`), by a
-  workflow `update` writes; otherwise `verify.yaml` (event `pull_request`).
-  This repository's release check runs `upgrade` and `install-guide`, both
-  `on: [merge_group, release]` with `paths`: a Work's checks step runs them when their `paths` select its files (a
-  change to be merged is also checked on `merge_group`), and the release check reuses a pass for the same tree (inst-4,
-  [ADR-0014](../decisions/ADR-0014-checks-in-tiers-by-event.md)); a
-  failure there leaves `current` where it was, and `system work report` counts it as a
-  late-caught defect;
-- it writes the install's launcher `~/.system/bin/system` and links the skill `item-line` into `~/.claude/skills` (see [Install and start](install-and-update.md)),
-  switches `current` (a new link renamed over it), then asks the Host as a
-  client of the new code, which makes the Host drain and restart on it (below);
-- once the Host runs the new code it logs how long the drain waited after the
-  switch, and when the hold began;
-- if no Host answers for `--wait` (default 75 minutes, more than one attempt's
-  time limit; each look at which the old Host answers `UPGRADING`, draining, starts
-  the count again, so `--wait` bounds the time from the old Host's exit to the
-  new Host's first answer; `system update` says so once, at the first such look; a refusal that does not drain,
-  `REFUSED` or `NOT_ALLOWED`, does not restart it), it switches `current` back, and the
-  unit's next start runs the code before. If the target release's Host probe
-  cannot load, both an upgrade and a revert switch back immediately and report
-  the probe error. While it waits it reads the unit
-  (`systemctl --user is-failed system`): once the unit has failed it does not
-  wait on, but switches `current` back at once, runs `reset-failed` and `start`
-  on the unit, and prints the last lines of the unit's journal as the reason;
-- once the Host runs it, the approved config of the repository in the running
-  Host's store (a first install reads none) may list `afterInstall` checks (the schema of `checks`): `system update` runs them as a
-  Work of the verifier `release.install-check`, with the installed `system` on
-  PATH, and prints the Work ID (a Verdict bound to the commit). When one fails
-  it switches `current` back to the release before, asks the Host to run it, and
-  names the failed check. Before the switch, if `system repo config show <repository> --approved`
-  fails or its output lacks a `checks` list, both `update` and `update --to` stop with status 1 and
-  `current` unchanged. Releases other than the current one and the one
-  before are removed. If the updater cannot read a release's `.git` file, it reports
-  the error, keeps that release and continues cleaning up the others;
-- `~/.system/pending-install-check.json` is the Install record
-  ([GLOSSARY](../../GLOSSARY.md)): from the first step it names the commit and
-  each step it passed (`built`; `profile`, a hash of the unit and its overlays;
-  `task` and `releaseCheck`, the Work, its verdict and its criteria: the event
-  and the release it was compared with). `system update` for the same commit
-  skips each step already passed: the build while `releases/<commit>` is there,
-  the profile trial while the unit and overlays are unchanged, and the release
-  check by its stored verdict only when it succeeded with the same criteria (the
-  same running release and event), so an update killed after its release check
-  passed starts no second release check Work. Another commit's record is
-  replaced, and an Install that finishes removes it;
-- the switch first adds to the record the release before, the workflow and
-  `installCheck: pending`; a passed check removes the record; a failed check
-  switches `current` back and keeps the record with `installCheck: { work, verdict: 'failed' }` and without
-  `previous` and `workflow`; a Host that does not come up switches `current` back and clears `previous`, `workflow`
-  and `installCheck` (the record keeps the steps that passed). When `system update` is killed after the switch (the Host may
-  wait a long time for a running attempt), the Host that starts on that release
-  finds the pending check for its own commit and runs
-  `system update --finish-pending` itself: the same check and the same switch
-  back, with no session. A live `system update` completes its own check, and
-  one run again on the commit already current leaves the check to a live
-  updater, and finishes it itself when that updater is gone, naming its own pid in the record
-  while it does, so a Host that starts then leaves the check to it.
+**Before switching `current`**
 
-While it upgrades the Host starts no new attempt and lets the running ones
-finish; Works can still be submitted and wait. The log lines, exit status,
-retries and exit grace are in [the Host](../architecture/host.md#upgrading-on-new-code-d).
-A `system` command run meanwhile waits for the Host (every `UPGRADING` answer
-starts its 3 s clock again) and says so once on stderr; the update's own probe
-gets the refusal at once and `system mcp` after 3 s, reads still work, and a change over
-a read-only connection says to retry once the Host has restarted.
-`systemctl --user restart system` stops the Host at once and interrupts the
-attempts. A Host run from a development checkout restarts itself on a build
-there, not while the `.building` file `corepack pnpm build` keeps exists.
+1. **Fetch and drain.** Skip an already-current commit unless an install check
+   is pending. For new code, `~/.system/upgrade-hold.json` records commit, PID
+   and start time. New Worker attempts pause while running ones finish during
+   build and checks. Verify and effect attempts can start. The updater removes
+   the hold even on failure. The Host logs timing and ignores holds for a dead
+   updater or its own commit.
+2. **Build.** In a separate `releases/<commit>` worktree, run
+   `corepack pnpm install --frozen-lockfile` and `corepack pnpm build`.
+   Only the latest `~/.system/build-cache/<commit>-<lockfile hash>` survives,
+   replaced atomically. On a hit, hardlink `node_modules` (copy across devices),
+   copy `packages` including `lib/` and `*.tsbuildinfo`, then confirm with
+   `corepack pnpm install --frozen-lockfile --offline` instead of `pnpm build`.
+   A failed copy triggers a normal build. Checked releases stay independent
+   and immutable.
+3. **Validate the entry.** Even without a Host unit or on first install,
+   require `packages/cli/package.json`'s `bin` and its built file. Run
+   `node <entry>`. If moving it, keep a forwarder at the old path for one
+   release so the previous updater works (N-1).
+4. **Test the profile.** With a Host user unit, use its `system init` overlays:
+   `node <entry> --patch <overlay> --dump-config` then `--check-config`.
+   Dumping alone doesn't validate. The check resolves plugin `config` against
+   `Config` schemas, skipping disabled plugins, expressions (`!!js`) and
+   unloadable modules. Either command failing prints output and exits 1.
+5. **Check the release.** Pin the Task base to the target commit. First install
+   checks everything; otherwise `paths` selects changes from the running release.
+   With `repo-checks-release-v1` the updater writes a Workflow for `release`;
+   otherwise `packages/workflows/verify.yaml` uses `pull_request`.
+   `upgrade` and `install-guide` use `on: [merge_group, release]` with path
+   filters and can reuse a pass for the same tree ([ADR-0014](../decisions/ADR-0014-checks-in-tiers-by-event.md),
+   inst-4). `system work report` counts release failures as late-caught defects.
+6. **Read approved policy.** Except on first install, both `update` and
+   `update --to` require `system repo config show <repository> --approved`
+   to return a `checks` list. Failure exits 1.
+
+Failures here leave `current` unchanged. Both release and `afterInstall` checks
+print their Work IDs. Trust the recorded state, **not** the `work submit` exit
+code. Only `succeeded` passes. `failed`, `cancelled` or `held` include any
+recorded reason. Missing IDs, unreadable Works and `--wait` without a new
+event fail closed.
+
+**Switch and verify**
+
+1. Write `~/.system/bin/system` and link `item-line` into `~/.claude/skills`
+   ([Install and start](install-and-update.md)). Atomically replace `current`
+   and contact the Host from the new client. The [Host](../architecture/host.md#upgrading-on-new-code-d)
+   drains remaining attempts, starts no new ones and restarts. Submitted Works
+   can wait. Logs show hold start and post-switch drain time.
+2. Wait up to `--wait` (default 75 minutes) for the new Host. A draining
+   `UPGRADING` response resets the timer and prints one notice; `REFUSED` and
+   `NOT_ALLOWED` don't. Timeout restores `current` for the unit's next start.
+   On upgrade or rollback, an unloadable probe restores it immediately and
+   reports the error. If `systemctl --user is-failed system` detects failure,
+   restore immediately, run `reset-failed` and `start` and print the journal tail.
+3. Run any approved `afterInstall` checks as a `release.install-check` Work
+   with installed `system` on PATH. Failure names the check, restores `current`
+   and requests the previous Host. Keep only current and previous releases.
+   An unreadable `.git` file preserves that release with a warning; cleanup continues.
+
+During restart, `system` reports once on stderr and resets its 3 s timer on
+each `UPGRADING`. The updater's probe receives refusal immediately, `system mcp`
+after 3 s. Reads still work. Retry writes rejected on a read-only connection
+after restart. **`systemctl --user restart system` interrupts attempts.**
+A development Host restarts after a build, never while `corepack pnpm build`
+holds `.building`.
+
+**Interrupted updates** ([Install record](../../GLOSSARY.md))
+
+`~/.system/pending-install-check.json` tracks the target commit. A new target
+replaces the record; success removes it. Resume the same target without
+repeating valid steps:
+
+- `built`: `releases/<commit>` still exists.
+- `profile`: unit and overlay hashes match.
+- `task` and `releaseCheck`: stored Work Verdict passed with the same criteria,
+  event and running release.
+
+Before switching, record `previous`, `workflow` and `installCheck: pending`.
+A live updater owns the check. If killed, the Host starting on that commit
+runs `system update --finish-pending` with the same rollback behavior.
+Rerunning `system update` also finishes an abandoned check and records its
+PID to prevent duplication.
+
+If startup fails, roll back and clear those three fields, retaining earlier
+steps. If the check fails, roll back, clear `previous` and `workflow` and
+retain `installCheck: { work, verdict: 'failed' }`.
 
 A release is cut at one commit of `dev` ([ADR-0019](../decisions/ADR-0019-a-release-is-cut-at-a-commit.md)):
 
@@ -146,85 +114,79 @@ system release prepare <commit> > report.md
 gh pr create --base main --head release/<commit> --body-file report.md
 ```
 
-`system release prepare` creates and pushes the branch `release/<first 7 hex of the commit>` at that commit of
-`dev` (refused for a commit not on `dev`'s first-parent history, or while another `release/*` branch on the remote is
-not yet an ancestor of `main` unless `--allow-pending` is passed after looking), so the pull request's head does not move while `dev`
-takes more Works, and writes the release report to stdout as Markdown, from records: the Items and Works merged in
-`main..<commit>` with each Work's Account and cost (as `work report` gives them), the Escaped defects recorded for
-those Items, the docs waivers of the range (the `Docs-Unchanged:` trailers of its commits), the paths of the
-range under `packages/verifiers/src`, `packages/effects/src` and
-`packages/workflows/*.yaml`, and "How to revert" with the
-commit `~/.system/current` runs. It never merges and never opens the pull request: the caller does, then the
-operator merges it, then `system update`. `system release approve <commit>` is the Operator's approval of a commit.
-A release that touches `packages/verifiers/src`, `packages/effects/src` or `packages/workflows/*.yaml` is the
-Operator's own, not delegated ([PLAN.md](../../PLAN.md), "Release delegated"), unless the Operator approved its commit;
-`system work report` lists a caller's release that did (`releaseViolations`).
-The docs CI's `impact` check fails when the release changes a path a doc `covers:` without changing
-that doc ([the tool](../../scripts/docs.py), [governance](../governance/documentation.md)). When the doc
-is still true, a `Docs-Unchanged: <path> — <reason>` trailer of a commit of the range (or a line
-`docs-unchanged: <path> — <reason>` in the pull request body) waives it. System's `docs` check runs the same
-impact check on every Work, reading the trailers of `<base>..HEAD`, so most are found earlier; nothing is
-cleared at a release. Editing the body does not rerun CI: close and reopen the pull request.
+1. `system release prepare` pushes `release/<first 7 hex of the commit>`
+   at a first-parent `dev` commit. Use that short suffix for the PR head.
+   If any remote `release/*` isn't an ancestor of `main`, inspect it before
+   overriding with `--allow-pending`. Later `dev` changes won't move the PR.
+2. Review the Markdown report on stdout: `main..<commit>` Items and Works,
+   Account and cost (`work report`), Escaped defects, `Docs-Unchanged:`
+   waivers and sensitive paths. "How to revert" gives `system update --to <commit>`
+   for the release `~/.system/current` runs, **not** a schema rollback.
+3. The caller opens the PR; the Operator merges; then run `system update`.
+   Preparation does neither. Changes under `packages/verifiers/src`,
+   `packages/effects/src` or `packages/workflows/*.yaml` require the Operator
+   or explicit `system release approve <commit>` ([delegation](../../PLAN.md)).
+   `system work report` lists violations in `releaseViolations`.
 
-The release report, the pull request body, ends with a "How to revert" part: the command
-`system update --to <commit>` with the commit of the release before (the `main` commit the install runs now), and
-what a revert does not undo (a record schema change, above).
+**Docs impact:** [CI](../../scripts/docs.py) fails when a changed `covers:`
+path lacks a matching doc update. If the doc remains true, use a
+`Docs-Unchanged: <path> — <reason>` commit trailer or
+`docs-unchanged: <path> — <reason>` in the PR body
+([governance](../governance/documentation.md)). Work `docs` checks already
+read `<base>..HEAD` trailers; release doesn't reset them. Body edits alone
+don't rerun CI: close and reopen the PR.
 
 ## Rollback
 
-`system update --to <release>` (a commit in `~/.system/releases`, or a unique prefix of at least seven characters; normally the
-release before, which `ls ~/.system/releases` shows next to `current`) switches `current` to that kept release
-through the same switch, drain and `afterInstall` check as an update (the pending record, the Host asked until
-it runs it, a failed check or a Host that does not come up switches back to the release it left). It does not fetch, build or run the release check again. The target's
-readability check and `afterInstall` still apply. A release not in `releases/` is
-refused and nothing changes; the release already current is nothing to do. `packages/install/bin/upgrade-rehearsal.mjs`
-rehearses a revert to the previous release and, through that release's CLI, reads back a Work the new release wrote, and fails
-naming the Work when it cannot. A revert switches code, not the schema or prior records; `afterInstall` may record a new check Work.
+**Rollback switches code, not records or schema.** List targets with
+`ls ~/.system/releases`. `system update --to <release>` accepts a kept commit
+or unique prefix of at least seven characters. Missing releases fail without
+changes; the current release is a no-op. No fetch, build or release check.
+A built CLI is required. The same pending record, drain, Host wait and
+`afterInstall` apply. Failure switches back; verification may add a check Work.
 
-A revert also requires a built CLI entry. Before switching, the updater runs the target release's own
-`doctor --store --json` (read-only, safe beside the running Host). If its `unreadable` array names a Work
-or Artifact a newer release wrote, the updater refuses the revert: it logs the
-IDs and "needs a newer release", leaves `current` and the Host as they were, and exits 1. Update forward, or wait
-for that Work to end on the newer release. Only `unreadable` decides store compatibility; a damaged blob never blocks a revert.
-If `doctor` prints no `unreadable` field or cannot run, the updater logs "the release cannot say whether it reads the store; going
-on" and the revert proceeds, so this protects only a revert to a release after the one that shipped the check:
-reverting to that release, or earlier, is unprotected. The rehearsal injects a future key and expects the refusal
-when the last release can answer, and skips the step when it has no `packages/work/src/tolerant.ts`.
+Before switching, the target's `doctor --store --json` reads alongside the Host:
+
+- Nonempty `unreadable`: report Work or Artifact IDs and "needs a newer release",
+  exit 1 without changing the Host or `current`. Update forward or wait for
+  the Work to finish on newer code. Damaged blobs alone don't block rollback.
+- Missing field or failed probe: "the release cannot say whether it reads the
+  store; going on". **Rollback proceeds unprotected**, including targets at
+  or before the original check's release.
+
+`packages/install/bin/upgrade-rehearsal.mjs` reverts and reads a newer Work
+with the previous CLI, naming it on failure. It injects a future key to test
+refusal unless the last release lacks `packages/work/src/tolerant.ts`.
 
 ```
 system update --to <commit>
 ```
 
-Like an update it makes the Host drain: running attempts finish first (`--wait`). `systemctl --user restart
-system` stops the Host at once and interrupts them. What the Host then runs again by itself, and what waits
-for `system work run`, is in [Stop, restart, status](install-and-update.md#stop-restart-status). A release
-refuses a store whose records it does not know only if a later release changed the record schema (`git diff
-<commit>..<later> -- packages/work/src/record.ts packages/artifacts/src` shows it).
+Wait for attempts to drain (`--wait`). Forced restart interrupts them.
+See [recovery](install-and-update.md#stop-restart-status) for automatic retries
+versus `system work run`. Inspect schema changes with
+`git diff <commit>..<later> -- packages/work/src/record.ts packages/artifacts/src`.
 
 ### A revert past `check-run@2` (Item i-133; RES-0055)
 
-From the release of Item i-133, `code.required-checks` stores each check run as a `check-run@2` naming two
-`check-output@1` blobs. The release before knows only `check-run@1`: its reuse index and `failedBefore` read every
-`check-run` Artifact and throw `unknown-kind` on a `@2`, so after a revert `code.required-checks` throws until
-the `@2` records are gone. This is a one-way step, settled as one release for a new Artifact kind; the `doctor --store`
-check above does not name these records. Revert past this release only for a store whose `check-run@2` records are removed.
+**Do not roll back across i-133 while `check-run@2` records exist.**
+`doctor --store` misses this incompatibility. Each new `code.required-checks`
+record references two `check-output@1` blobs. The older reuse index and
+`failedBefore` read every `check-run` but know only `check-run@1`, so `@2`
+raises `unknown-kind` and blocks checks.
 
 ## The dev branch
 
-System merges a Work's change into `dev` only through its merge queue
-([effects README](../../packages/effects/README.md), [ADR-0008](../decisions/ADR-0008-dev-integration-branch.md)).
-A conflict fails the publish step naming the files; a check that fails on the
-merge names it in the reason. Do not require pull requests in `dev`'s branch
-protection: the push would be refused.
+System's [merge queue](../../packages/effects/README.md) integrates one change
+at a time ([ADR-0008](../decisions/ADR-0008-dev-integration-branch.md)).
+Publish failures identify conflicts or failed merge checks. Requiring PRs in
+`dev` protection would block the push. Removed `mergeBatchSize` prevents Host
+startup if still configured (ct-4).
 
-The queue merges one change at a time; a profile that still sets `mergeBatchSize`
-stops the Host at start (the option was removed, ct-4).
-
-A hand push to `dev` can run the fast checks first: in your checkout run
-`git config core.hooksPath scripts/hooks` (`scripts/hooks/pre-push`; bypass once with `git push --no-verify`).
-System's own publish pushes from attempt worktrees with `core.hooksPath=/dev/null`, so the hook never runs for it.
-The hook acts only on a push to the remote named `origin` whose URL is not a local path or a `file:` URL,
-and it clears every inherited `GIT_*` repository variable before a check runs,
-so it cannot change the operator's repository.
-The sandbox Account option (iso-1) is the second guard: inside its layer, a linked worktree cannot write
-the main repository's `config` or `hooks/`; `packages/runtime-cli/tests/sandbox.test.ts` shows it.
+For manual pushes, enable fast checks with `git config core.hooksPath scripts/hooks`
+(`scripts/hooks/pre-push`; one-time bypass: `git push --no-verify`). The hook
+only checks nonlocal, non-`file:` `origin` URLs and clears inherited repository
+`GIT_*` variables. System publishes from attempt worktrees with
+`core.hooksPath=/dev/null`. Sandbox isolation separately blocks linked worktree
+writes to the main repository's `config` and `hooks/`
+(iso-1, `packages/runtime-cli/tests/sandbox.test.ts`).

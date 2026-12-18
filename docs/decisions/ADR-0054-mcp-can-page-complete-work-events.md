@@ -4,7 +4,8 @@ type: decision
 status: proposed
 date: 2026-12-18
 summary: "Add opt-in complete-event pages to the existing MCP work.events presentation, while leaving the Host query and unpaged callers unchanged."
-related: [ADR-0034, ADR-0035, RES-0067]
+evidence: [RES-0067]
+related: [ADR-0034, ADR-0035]
 ---
 
 # MCP can page complete Work events

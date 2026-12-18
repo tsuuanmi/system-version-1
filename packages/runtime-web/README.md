@@ -1,5 +1,5 @@
 ---
-description: "The optional runtime-web row: Website Workers on any Site that has a UI map (the shipped Sites are in ui/), one Chrome per Account and a tab per attempt; read it to enable, sign in, recover or change the web Runtime, and for its error codes."
+description: "Optional Website Workers: UI maps, sign-in, recovery and errors."
 kind: "package-reference"
 ---
 
@@ -7,30 +7,25 @@ kind: "package-reference"
 
 ## Summary
 
-`runtime-web` is the `runtime-web` Cordis row: the `web` Runtime, where an Account is the operator's own signed-in
-session on a website, driven as a Worker through a genuine headed Chrome on a private display nobody sees
-(PROP-0005 ([retired](../../docs/governance/retired.md)),
-[ADR-0026](../../docs/decisions/ADR-0026-website-workers-are-a-ui-map-and-a-tab.md)). It is its own package and an
-**optional, off** row (config-first optionality): System's core and the CLI Runtimes of
-[@system/runtime-cli](../runtime-cli/README.md) do not depend on it and work when it is off. It injects
-`capabilities`, `artifacts` and `subprocess` (DSH), provides no service and reads no other Runtime's service or config
-([ADR-0018](../../docs/decisions/ADR-0018-runtimes-plug-into-the-worker-registry.md) decision 3). Its browser
-dependencies (`patchright-core`, `@novnc/novnc`, `ws`, `ajv`, `yaml`) are this package's alone.
+**Off by default.** The `runtime-web` row runs each Account in headed Chrome on a private display.
+The signed-in Chrome profile is the Account's credential. Each Site is a [shipped UI map](ui/README.md)
+or an entry in `sites`; [driver procedures](src/driver/README.md) contain no Site names.
+Work routes Workers. This Runtime never solves challenges
+([ADR-0026](../../docs/decisions/ADR-0026-website-workers-are-a-ui-map-and-a-tab.md),
+[retired PROP-0005](../../docs/governance/retired.md)).
 
-No Site is named in the code. A **Site** is a UI map file: the shipped ones are listed in [ui/README.md](ui/README.md), and the row's
-`sites` lists more. The code runs fixed control flow (the Procedures of [src/driver](src/driver/README.md)) over the
-map. The package does not run the CLI Workers, solve a challenge or choose a Worker (routing is the Work controller's);
-the Chrome profile is the Account's credential.
+The row injects `capabilities`, `artifacts` and DSH `subprocess`, provides no service and reads no
+other Runtime's config or service ([ADR-0018](../../docs/decisions/ADR-0018-runtimes-plug-into-the-worker-registry.md)
+decision 3). Core and [CLI Runtimes](../runtime-cli/README.md) need none of its browser dependencies
+(`patchright-core`, `@novnc/novnc`, `ws`, `ajv`, `yaml`).
 
 ## Table of Contents
 
-- [Use this package](#use-this-package)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+[Usage](#use-this-package) · [Implementation](#understand-the-implementation) ·
+[References](#further-exploration) · [Model experience](#model-experience) ·
+[Limits](#known-limitations-and-deferred-work)
 
------
+[Sign-in and recovery](#sign-in-and-recovery) · [Health](#account-health) · [Errors](#error-codes)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -253,13 +248,11 @@ It runs without the Host and needs the profile unused, so no attempt may run on 
 Chrome may be up (`keepChromeSeconds`)
 ([site-check.ts](src/site-check.ts)).
 
------
-
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 <details>
-<summary>Implementation internals: click to expand</summary>
+<summary>Design, source and tests</summary>
 
 ### The request and the response
 
@@ -352,8 +345,6 @@ tests through a real Host. The real-site test is `SYSTEM_REAL_WEB=1 node --test 
 
 </details>
 
------
-
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -367,8 +358,6 @@ tests through a real Host. The real-site test is `SYSTEM_REAL_WEB=1 node --test 
   (the web driver inspection).
 - [@system/runtime-cli](../runtime-cli/README.md): the CLI Runtimes, which work with this row off.
 
------
-
 <a id="model-experience"></a>
 ## Model Experience
 
@@ -377,8 +366,6 @@ model through a website, in Chat mode and a temporary chat when `temporaryChat` 
 instructions; the prompt is the whole input: a header (role line, step, instructions, the output-format request) and a
 body (the inputs and context, fenced and named), pasted separately and perhaps turned into an attachment chip. Usage is
 unknown: the website reports none.
-
------
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

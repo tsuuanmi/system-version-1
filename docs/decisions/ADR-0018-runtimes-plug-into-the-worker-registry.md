@@ -1,7 +1,7 @@
 ---
 id: ADR-0018
 type: decision
-status: accepted
+status: superseded-in-part
 date: 2026-11-28
 summary: Every Runtime, CLI or web, plugs into the one Worker registry (`Capabilities` in `@system/work/contract`) and owns its Accounts in its own row; a Worker registration carries its Account's status, quota and version, and optionally sign-in and recheck, so `agents` knows no specific Runtime and `app` reads no Runtime's service; packages are renamed to GLOSSARY terms (`runtime-cli`, `runtime-web`), row ids in the one profile migration.
 related: [ADR-0017, ADR-0001, RES-0021]

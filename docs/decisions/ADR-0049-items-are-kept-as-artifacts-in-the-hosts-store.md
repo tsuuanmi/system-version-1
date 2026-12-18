@@ -4,7 +4,9 @@ type: decision
 status: accepted
 date: 2026-12-16
 summary: "Items move out of each repository's `.system/items/` into the Host's existing store (`$DSH_HOME/system`, `~/.dsh` by default) the way Artifacts are kept: each version of an Item is an immutable `item@1` Artifact and one row per Item names its current version; `item.new` and `item.update` take effect at once with no project commit; the schema, the IDs, computed state and the Anchor rule at the integration tip stay; the store stays where it is; the move takes two releases."
-related: [RES-0061, RES-0062, ADR-0003, ADR-0012, ADR-0016, ADR-0029, ADR-0033, ADR-0041, ADR-0042, RES-0015]
+supersedes: [ADR-0012, ADR-0033]
+evidence: [RES-0061, RES-0062]
+related: [ADR-0003, ADR-0016, ADR-0029, ADR-0041, ADR-0042, RES-0015]
 ---
 
 # Items are kept as Artifacts in the Host's store
