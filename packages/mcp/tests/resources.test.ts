@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { InMemoryTransport, type JSONRPCMessage, UriTemplate } from '@modelcontextprotocol/server'
 import { NotRunning } from '@system/host-protocol'
+import { VERDICT_KIND, verdictSchema } from '@system/work'
+import { operations, type Services } from '../../host-protocol/src/operations.ts'
+import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { createMcpServer } from '../src/mcp.ts'
 
 async function sessionRequest(t: TestContext, open: Parameters<typeof createMcpServer>[1]) {
@@ -204,6 +207,49 @@ test('work.events stops at an oversized next event without advancing beyond it',
   const message = (reply.result.content as { text: string }[])[0]!.text
   assert.match(message, /event 1.*system work show/)
   assert.ok(!message.includes('event detail'))
+})
+
+test('an oversized Artifact read points to the full envelope by exact ID, not an impossible narrower query', async (t) => {
+  const { artifacts } = memoryArtifacts({ ...VERDICT_KIND, content: verdictSchema })
+  const { id } = await artifacts.put({
+    ...VERDICT_KIND,
+    producer: { type: 'verifier', ref: 'pilot/check' },
+    classification: 'local-private',
+    content: {
+      subject: `sha256:${'a'.repeat(64)}`,
+      criteria: `sha256:${'b'.repeat(64)}`,
+      capability: 'report.check',
+      verifier: { ref: 'pilot/check', version: '1' },
+      verdict: 'inconclusive',
+      reason: 'evidence '.repeat(4000),
+      evidence: [],
+    },
+  })
+  const ids: string[] = []
+  const open: Parameters<typeof createMcpServer>[1] = async () => ({
+    async call(method, params) {
+      assert.equal(method, 'artifact.show')
+      const parsed = operations({} as Services)['artifact.show'].params!.parse(params) as { id: string }
+      ids.push(parsed.id)
+      return artifacts.get(parsed.id)
+    },
+    close() {},
+  })
+  const ask = (id: string) => request(t, 'tools/call', { name: 'artifact.show', arguments: { id } }, open)
+  const reply = await ask(id)
+  assert.ok('result' in reply)
+  assert.equal(reply.result.isError, true)
+  assert.equal(reply.result.structuredContent, undefined)
+  const marker = (reply.result.content as { text: string }[])[0]!.text.split('\n').at(-1)!
+  assert.ok(marker.includes(`system artifact show ${id}`), marker)
+  assert.ok(!marker.includes('narrower arguments'), marker)
+
+  const invalid = await ask('not-an-artifact-id')
+  assert.ok('result' in invalid)
+  assert.equal(invalid.result.isError, true)
+  assert.equal(invalid.result.structuredContent, undefined)
+  assert.ok(!(invalid.result.content as { text: string }[])[0]!.text.includes('system artifact show'))
+  assert.deepEqual(ids, [id], 'the malformed ID did not reach the Artifact lookup')
 })
 
 test('a late failure on an old Work read reuses the replacement MCP Host connection', async (t) => {

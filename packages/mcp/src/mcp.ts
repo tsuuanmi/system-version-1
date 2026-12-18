@@ -39,7 +39,7 @@ import {
 } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import type { Caller } from '@system/work'
-import { CLOCKS, TERMINAL } from '@system/work/contract'
+import { CLOCKS, TERMINAL, contentIdSchema } from '@system/work/contract'
 import {
   NotRunning,
   REFUSED,
@@ -298,8 +298,13 @@ function eventPage(result: unknown) {
 }
 
 /** Only reads can be recommended again: a new write can get a fresh commandId. */
-function cutHint(tool: string, result: unknown, read: boolean): string {
+function cutHint(tool: string, result: unknown, read: boolean, requestedId?: unknown): string {
   if (tool === 'artifact.cat') return 'call `artifact.cat` with `offset` and a smaller `maxBytes` to read the rest'
+  if (tool === 'artifact.show') {
+    // The only argument is the exact ID; there is no narrower query for an inline envelope.
+    const id = contentIdSchema.safeParse(requestedId)
+    return `run \`system artifact show ${id.success ? id.data : '<id>'}\` in the CLI for the full envelope and occurrences`
+  }
   if (tool === 'work.show') return 'call `work.events` for the events or run `system work show <id>` for the full record'
   if (tool === EVENTS) return 'call `work.events` with `page: true` for complete events, or run `system work show <id>` for the full record'
   if (tool === 'work.trace') return 'call `artifact.cat` on the log or check-run IDs, or run `system work trace` in the CLI'
@@ -313,13 +318,13 @@ function cutHint(tool: string, result: unknown, read: boolean): string {
 }
 
 /** The text of a tool result: itself when within the bound, else its first bytes and a marker line with the full size and how to follow up. */
-function cutText(result: unknown, tool: string, read: boolean): { text: string; cut: boolean } {
+function cutText(result: unknown, tool: string, read: boolean, requestedId?: unknown): { text: string; cut: boolean } {
   const text = JSON.stringify(result) ?? 'null'
   const size = Buffer.byteLength(text)
   if (size <= RESULT_BOUND) return { text, cut: false }
   // Leave only an incomplete final code point buffered. A literal U+FFFD belongs to the result.
   const kept = new TextDecoder('utf-8', { ignoreBOM: true }).decode(Buffer.from(text).subarray(0, RESULT_BOUND), { stream: true })
-  const rest = cutHint(tool, result, read)
+  const rest = cutHint(tool, result, read, requestedId)
   return { text: `${kept}\n[cut: the result is ${size} bytes, the first ${Buffer.byteLength(kept)} are shown; ${rest}]`, cut: true }
 }
 
@@ -828,7 +833,7 @@ export function createMcpServer(
         const result = await callerTool(name, args, cancelled)
         return shownResult(name, page ? eventPage(result) : result)
       }
-      return shownResult(name, await callerTool(name, given, cancelled))
+      return shownResult(name, await callerTool(name, given, cancelled), given.id)
     } catch (error) {
       return toolError(error)
     }
@@ -841,12 +846,13 @@ export function createMcpServer(
   const shownResult = (
     name: string,
     result: unknown,
+    requestedId?: unknown,
   ): { content: { type: 'text'; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean } => {
     // A Work record (the result of any Work write or of work.show) is trimmed to the bound; any other result over it is cut (i-146).
     const work = name === 'work.show' || isWorkRecord(result)
     const shown = work ? boundShow(result) : result
     const method = methods.get(name)
-    const { text, cut } = cutText(shown, work ? 'work.show' : name, method?.read === true)
+    const { text, cut } = cutText(shown, work ? 'work.show' : name, method?.read === true, requestedId)
     if (cut) return { isError: true, content: [{ type: 'text' as const, text }] }
     return {
       content: [{ type: 'text' as const, text }],

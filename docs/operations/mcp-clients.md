@@ -50,10 +50,11 @@ set it to `true` and restart. `workers.recheck` and `workers.loginRemote` keep t
 
 Use the installed `system mcp` stdio server and the same Host. A replacement
 client does not need a previous session transcript. Keep the Work ID; if all
-you have is an Item ID, resolve its version in its repository with `items.show`.
-Find matching repository and Item entries in `work.list` (or the Item resource)
-and choose the intended Work; the current Item may have more than one Work. Don't create another Work
-to recover the old one.
+you have is an Item ID, resolve the Item in its repository with `items.show`
+or the Item resource. Use `work.list` to find Work IDs for that repository
+and Item: the Item resource itself does not list Works. If more than one
+Work matches, use their pinned records to choose, or ask for the Work ID.
+Do not create another Work to recover the old one.
 
 1. Call `work.show({ workId })` or read `system://work/<id>` (URI-encode the ID).
    Inspect the durable state, the latest terminal event and the current
@@ -75,8 +76,10 @@ to recover the old one.
    same subject and criteria. If no new event matches the current step, say
    there is no current Verdict. Otherwise use its exact `verdictId` with
    `artifact.show({ id })` and check the subject, criteria, verifier and
-   outcome. Say when a reference is absent or unreadable. Raw logs or blobs
-   are not needed for this readback.
+   outcome. If the MCP response is cut, the fragment is not a Verdict: use
+   `system artifact show <id>` on the same authorized Host for the full envelope.
+   Say when a reference is absent or unreadable. Raw logs or blobs are not
+   needed for this readback.
 
 The SDK Tools/Resources calls above are reads. MCP Tasks are optional and use
 the existing Work ID; the extension is not a second queue or a guarantee that
@@ -87,6 +90,10 @@ can ignore the existing prompt annotation. Do not extend account/Operator
 actions to arbitrary SDK clients based on discovery alone; the Host policy
 and socket boundary still apply, and the standardized confirmation flow in
 ADR-0039 is not yet the runtime implementation.
+
+When handing off, share the repository, Work ID, observed sequence, and exact
+subject and Verdict IDs when known. The receiving session verifies them against
+current state; the handoff is a pointer, not a copy of the session or a new grant.
 
 ### Claude Project handoff pilot (not yet measured)
 

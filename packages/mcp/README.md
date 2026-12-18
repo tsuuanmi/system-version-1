@@ -243,7 +243,8 @@ a result within the bound has `structuredContent` and no `isError`. `artifact.ca
 (`shownResult`) drops its oldest events first and reports `omittedEvents` and a note, and only a record that still does not fit is cut; `work.events` reads the full history.
 Only a read can be suggested again: a new write may get a fresh `commandId`. A cut Work write points to
 `system work show <id>`; for `milestone.merge` the marker includes the integration Work ID even if the list of
-Items fills the result. A cut `item.new` or `item.update` points to `system items show <id>` for the current YAML. For `work.trace`,
+Items fills the result. A cut `item.new` or `item.update` points to `system items show <id>` for the current YAML.
+A cut `artifact.show` points to `system artifact show <id>` for the full envelope and occurrences. For `work.trace`,
 read the log or check-run IDs with `artifact.cat` or run `system work trace`.
 
 With `work.events` and `page: true`, MCP returns the longest prefix of complete events that fits in 32 KiB
