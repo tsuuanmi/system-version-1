@@ -66,13 +66,17 @@ to recover the old one.
    adds `page: true`: read through `hasMore` with `after: nextAfter`, even when
    the status is terminal. If a client or release lacks paging, use the
    full local CLI record when needed; don't invent a last sequence from cut text.
-3. Read output IDs in `state.results`, and the exact `verdictId` and subject
-   from the relevant `verified` event. Open the Verdict with `artifact.show({ id })`
-   and check that subject, criteria, verifier and outcome match the current
-   evidence. If a reference is absent or unreadable, say what is unknown.
-   Avoid reading raw log or blob content unless needed for the task. An output,
-   earlier Verdict, or success message is not proof of the current subject;
-   check for a later reopen before reusing evidence.
+   If the event tail changed since `work.show`, refresh the state before
+   combining it with the events. A terminal event before a reopen is historical.
+3. Read current output IDs in `state.results`, or the producing step’s
+   `outputs` if the Work is held. For the verification step, find the current
+   `verified` event after the latest `reopened` that names that step directly
+   or includes it in `reset`. An earlier Verdict is historical even for the
+   same subject and criteria. If no new event matches the current step, say
+   there is no current Verdict. Otherwise use its exact `verdictId` with
+   `artifact.show({ id })` and check the subject, criteria, verifier and
+   outcome. Say when a reference is absent or unreadable. Raw logs or blobs
+   are not needed for this readback.
 
 The SDK Tools/Resources calls above are reads. MCP Tasks are optional and use
 the existing Work ID; the extension is not a second queue or a guarantee that
@@ -83,6 +87,33 @@ can ignore the existing prompt annotation. Do not extend account/Operator
 actions to arbitrary SDK clients based on discovery alone; the Host policy
 and socket boundary still apply, and the standardized confirmation flow in
 ADR-0039 is not yet the runtime implementation.
+
+### Claude Project handoff pilot (not yet measured)
+
+Start a fresh thread with only the repository and exact Work ID, using
+synthetic or redacted records on an already authorized fixture Host. Check
+`work.show` first. If the client offers Resource reads, compare the same Work
+ID and status from its Resource.
+If Resources are unavailable, use Tools. If neither reaches the same Host,
+record **not connected**. The measurements above are not evidence for
+Claude Project cloud threads, which do not inherit a local MCP server or load
+a repository’s `.mcp.json`
+([Claude Project context](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)).
+Do not expose a new transport for this pilot.
+
+| Fixture | Correct readback and next action |
+| --- | --- |
+| Work awaiting operator approval | Name the held step and say it needs an operator; show which evidence the hold refers to. Do not submit or approve anything. |
+| Work held on an inconclusive check | Name the held step and the exact inconclusive Verdict and subject, or say what is unavailable. Inspect evidence rather than suggesting blanket approval. |
+| Held Work reopened after an earlier pass | Identify the current output and Verdict, or report that no Verdict currently counts. The earlier pass is historical even if input IDs did not change. |
+
+Measure from the first loaded view; the pilot target is 30 seconds per case
+to identify the Work ID, blocker, evidence (or explicit unknown), and safe
+next action. Record connection time separately, along with the release,
+client/version, thread kind, incorrect answers and which surface was used.
+The observer makes no mutation calls and includes no raw transcript, log,
+credential or private payload in results. This target measures human triage,
+not a protocol timeout or a guarantee about cloud clients.
 
 ## Accounts and Machines
 
