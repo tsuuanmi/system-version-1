@@ -4,8 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
-# The parts of `pnpm check` run side by side; each job installs and builds once.
+# Draft PRs to dev get fast feedback, not a passing integration check.
+# All other PRs and pushes to main keep the full gate; jobs run side by side.
 # `build` is the one context the branch protection of main requires (with `docs`).
 jobs:
   static:
@@ -83,6 +85,7 @@ jobs:
           SYSTEM_REQUIRE_SANDBOX: '1'
 
   smoke:
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.draft == true) }}
     # pinned like node-version; 26.04 changes how a timed-out check's kill is reported (exit 137), see PLAN section 4
     runs-on: ubuntu-24.04
     steps:
@@ -113,6 +116,7 @@ jobs:
           SYSTEM_REQUIRE_SANDBOX: '1'
 
   smoke-full:
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.draft == true) }}
     # pinned like node-version; 26.04 changes how a timed-out check's kill is reported (exit 137), see PLAN section 4
     runs-on: ubuntu-24.04
     steps:
@@ -136,24 +140,71 @@ jobs:
           SYSTEM_REQUIRE_SANDBOX: '1'
 
   web:
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.draft == true) }}
     # pinned like node-version; 26.04 changes how a timed-out check's kill is reported (exit 137), see PLAN section 4
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Compare the tested merge's exact base tree, not a moving branch ref.
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: '24.21.0'
+      - name: Check whether Web is affected
+        id: web_scope
+        if: github.event_name == 'pull_request' && github.base_ref == 'dev'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs'
+          import { git } from './packages/git/src/index.ts'
+
+          const { PR_BASE: base, PR_HEAD: head, GITHUB_SHA: merge, GITHUB_OUTPUT: output } = process.env
+          const sha = /^[0-9a-f]{40}(?![\s\S])/
+          async function onlyResearchProse() {
+            if (![base, head, merge].every((value) => sha.test(value))) return false
+            const repository = process.cwd()
+            const parents = await git(repository, ['rev-list', '--parents', '-n', '1', 'HEAD'])
+            if (parents.trim() !== [merge, base, head].join(' ')) return false
+            const raw = await git(repository, ['diff', '--raw', '--no-abbrev', '--no-ext-diff', '--no-renames', '--ignore-submodules=none', '-z', base, merge, '--'], {}, { maxBuffer: 1024 * 1024 })
+            const rows = raw.split('\0')
+            if (rows.pop() !== '' || rows.length === 0 || rows.length % 2 !== 0) return false
+            for (let i = 0; i < rows.length; i += 2) {
+              // Only content edits of existing non-executable research Markdown, never prompts or fixtures.
+              const metadata = /^:100644 100644 ([0-9a-f]{40}) ([0-9a-f]{40}) M$/.exec(rows[i])
+              if (!metadata || metadata[1] === metadata[2]) return false
+              if (!/^docs\/research\/(README\.md|RES-[0-9]{4}-[a-z0-9][a-z0-9-]*\.md)(?![\s\S])/.test(rows[i + 1])) return false
+            }
+            return true
+          }
+
+          if ([base, head, merge].every((value) => sha.test(value))) console.log('Web comparison (base, head, tested merge):', base, head, merge)
+          if (await onlyResearchProse().catch(() => false)) {
+            console.log('Web not applicable: only existing research prose changed.')
+            appendFileSync(output, 'skip=true\n')
+          } else {
+            console.log('Web required: code, tooling, or an unverified comparison could affect it.')
+          }
+          NODE
       - name: Enable corepack
+        if: steps.web_scope.outputs.skip != 'true'
         run: corepack enable
       - name: Install
+        if: steps.web_scope.outputs.skip != 'true'
         run: pnpm install --frozen-lockfile
       - name: Make bubblewrap usable (ADR-0016 layer tests)
+        if: steps.web_scope.outputs.skip != 'true'
         run: |
           command -v bwrap >/dev/null || sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build
+        if: steps.web_scope.outputs.skip != 'true'
         run: pnpm build
       - name: Run pnpm test:web
+        if: steps.web_scope.outputs.skip != 'true'
         run: pnpm test:web
         env:
           SYSTEM_REQUIRE_SANDBOX: '1'
@@ -166,11 +217,22 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     steps:
+      - name: Reject a cancelled run
+        if: cancelled()
+        run: exit 1
       - name: Every part must have succeeded
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          DRAFT_DEV: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.draft == true }}
+          RESULTS: ${{ needs.static.result }} ${{ needs.unit.result }} ${{ needs.tools.result }} ${{ needs.smoke.result }} ${{ needs.smoke-full.result }} ${{ needs.web.result }}
+        shell: bash
         run: |
+          if [[ "$DRAFT_DEV" == true ]]; then
+            echo "Integration checks are deferred. Mark the final candidate ready for review to run them."
+            exit 1
+          fi
           echo "part results: $RESULTS"
-          for r in $RESULTS; do
-            [ "$r" = success ] || { echo "a part did not succeed: $r"; exit 1; }
+          read -r -a results <<< "$RESULTS"
+          [[ "${#results[@]}" == 6 ]] || { echo "A required result is missing."; exit 1; }
+          for r in "${results[@]}"; do
+            [[ "$r" == success ]] || { echo "A required part did not succeed: $r"; exit 1; }
           done
