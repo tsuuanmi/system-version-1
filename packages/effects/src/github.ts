@@ -503,9 +503,8 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
           detail: { ...detail(t, undefined, tip), ...(await deleteBranch(t, tip)) },
         }
       let commit = change
-      let checkedOn: string | undefined
+      let mergeCheck: 'reused' | 'rerun' | undefined
       let approvedMerge = false
-      let pushedChecked = false
       let verdicts: string[] = []
       let mergeSubject: string | undefined
       let skippedChecks: string[] | undefined
@@ -525,7 +524,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
           approvedMerge = true
         } else if (pushChecked) {
           commit = pushChecked
-          pushedChecked = true
+          mergeCheck = 'reused'
         } else {
           const merged = await mergeTree(t.tree.repository, tip, change)
           if ('conflicts' in merged) return rejected('conflict', tip, `merge conflict with ${t.base} at ${tip.slice(0, 12)}: ${merged.conflicts.join(', ')}`)
@@ -554,7 +553,7 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
               const refused = await rejected('merge-check', tip, why, checked.failure)
               return { ...refused, detail: { ...refused.detail, ...named(verdicts) } }
             }
-            checkedOn = tip
+            mergeCheck = 'rerun'
           }
         }
       } else if (approved === change) approvedMerge = true
@@ -593,8 +592,8 @@ export function githubPublisher(artifacts: Artifacts, deps: PublishDeps, config:
       }
       return {
         state: 'applied',
-        reason: `merged ${change} into ${t.base} as ${commit}${checkedOn ? `, checked on its merge with ${checkedOn.slice(0, 12)}` : ''}${skippedChecks ? `, re-check skipped: disjoint (${skippedChecks.join(', ')})` : ''}${approvedMerge ? ', approved by the operator' : ''}${pushedChecked ? `, pushed the checked merge with ${tip.slice(0, 12)}` : ''}`,
-        detail: { ...detail(t, pull, commit), ...(await deleteBranch(t, commit)), ...(checkedOn ? { checkedOn } : {}), ...named(verdicts) },
+        reason: `merged ${change} into ${t.base} as ${commit}${mergeCheck === 'rerun' ? `, checked on its merge with ${tip.slice(0, 12)}` : ''}${skippedChecks ? `, re-check skipped: disjoint (${skippedChecks.join(', ')})` : ''}${approvedMerge ? ', approved by the operator' : ''}${mergeCheck === 'reused' ? `, pushed the checked merge with ${tip.slice(0, 12)}` : ''}`,
+        detail: { ...detail(t, pull, commit), ...(await deleteBranch(t, commit)), ...(mergeCheck ? { checkedOn: tip } : {}), ...named(verdicts) },
       }
     }
     // A push of the last round may have landed although git reported an error: read the base once more (a failed read propagates) before concluding it kept moving.

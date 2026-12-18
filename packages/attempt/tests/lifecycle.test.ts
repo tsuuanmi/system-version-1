@@ -458,6 +458,7 @@ test('setup runs after prepare and before the turn, is skipped for a linked work
   const attempt = await setupAttempt()
   const passed = await attempt(async () => ({ ran: ['install'] }))
   assert.deepEqual(passed.order, ['setup', 'turn'])
+  assert.ok(passed.result.outputs.change)
 
   const none = await attempt(undefined)
   assert.deepEqual(none.order, ['turn'], 'no service: nothing runs')
@@ -467,12 +468,16 @@ test('setup runs after prepare and before the turn, is skipped for a linked work
   const linked = await attempt(async () => ({ ran: [] }), { dependencies: { cache, install: async () => {} } })
   assert.deepEqual(linked.order, ['turn'], 'a linked pnpm workspace is already prepared')
 
-  const failed = await attempt(async () => ({ failed: { check: 'install', reason: 'install failed: boom' } }))
+  const failed = await attempt(async (dir) => {
+    writeFileSync(join(dir, 'a.txt'), 'unfinished setup')
+    return { failed: { check: 'install', reason: 'install failed: boom' } }
+  })
   assert.deepEqual(failed.order, ['setup'], 'the Worker is never started')
   assert.equal(failed.result.status, 'failed')
   assert.equal(failed.result.reason, 'setup check install failed before the Worker started: install failed: boom')
   assert.deepEqual(failed.result.failure, { kind: 'toolchain', check: 'install', cause: 'setup' })
   assert.equal(failed.result.usage, undefined)
+  assert.equal(failed.result.partial?.change, undefined, 'setup edits are not a Worker change for the next attempt')
 
   const cancel = new AbortController()
   const stopped = await attempt(
@@ -486,6 +491,7 @@ test('setup runs after prepare and before the turn, is skipped for a linked work
   )
   assert.equal(stopped.result.status, 'cancelled')
   assert.deepEqual(stopped.order, ['setup'])
+  assert.equal(stopped.result.partial?.change, undefined, 'no Worker output when cancelled during setup')
 })
 
 test('a checked Attempt gets preflight from the same pin as setup, even on a linked tree, never from the last Task context', async () => {

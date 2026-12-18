@@ -53,3 +53,10 @@ test('work submit --no-run only admits', async () => {
   )
   assert.deepEqual(result.flows, [])
 })
+
+test('work submit never falls back to a direct Task when --workflow is empty', async () => {
+  const direct = ['--capability', 'code']
+  await assert.rejects(submit(['--workflow', '', ...direct]), /--workflow/)
+  await assert.rejects(submit(['--workflow', '']), /--workflow/)
+  assert.deepEqual((await submit(direct)).calls, [{ method: 'work.submit', params: { capabilities: ['code'], run: true } }])
+})

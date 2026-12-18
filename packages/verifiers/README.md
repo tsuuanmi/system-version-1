@@ -242,7 +242,8 @@ that knows it (Escaped defect 7, `criteria-pins.test.ts`).
 
 (Item chk-reuse-1) A check that is not a setup check and whose inputs are byte-identical to an earlier pass is not run
 again. The key (stored as `key` in the `check-run@2`) is the sha256 of the check's definition (name, `run`,
-`timeoutSeconds`, `paths`), the `checkEnv` names, the SHA-256 of each `checkEnv` value (never the value), whether a Sandbox
+`timeoutSeconds`, `paths`), the preceding setup checks in order (name, `run`, `timeoutSeconds`, `reads`),
+the `checkEnv` names, the SHA-256 of each `checkEnv` value (never the value), whether a Sandbox
 is mounted, the Sandbox binds (path, directory, writable), the toolchain (`node --version` on the checks' `PATH` and
 `packageManager` of the commit's `package.json`) and the git tree entries of the files its `paths` select (all files
 without `paths`), plus every `package.json`, `pnpm-lock.yaml` and `pnpm-workspace.yaml` when the file has a setup check.

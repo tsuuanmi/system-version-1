@@ -379,7 +379,13 @@ export function hostClient(remote: Remote): HostClient {
         after = polled.events.at(-1)?.seq ?? after
         if (TERMINAL.has(polled.status)) {
           await cancelling
-          return (await reread('work.show', { workId }, options.patient, options.signal, options.outage)) as Followed
+          // A terminal event can precede a slow read. The follower must still detach or stop while it waits.
+          const record = await Promise.race([
+            reread('work.show', { workId }, options.patient, options.signal, options.outage) as Promise<WorkRecord>,
+            interrupted,
+            stopped,
+          ])
+          return record === 'interrupted' ? detach() : record
         }
         const slept = await Promise.race([new Promise<'slept'>((done) => setTimeout(() => done('slept'), POLL_MS)), interrupted, stopped])
         if (slept === 'stopped') return 'stopped'

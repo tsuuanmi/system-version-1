@@ -132,8 +132,8 @@ that holds the base's tip goes in as it is. Any other is merged with the tip by 
   `detail.base`, the `git-tree@1` Artifact of the tip (sc-7): a Worker step that lists the publish step in
   `retry.onFail` is reopened on that tip with its previous change and the reason as input
   ([workflow composition](../../docs/architecture/workflow-composition.md)). No other failure sets `rejected`, and an
-  unknown outcome is never retried. The outcome detail adds `merged: "true"`, `mergeCommit` and, after a merge,
-  `checkedOn` (the tip it was checked with).
+  unknown outcome is never retried. The outcome detail adds `merged: "true"`, `mergeCommit` and, for a checked merge,
+  `checkedOn` (the exact base tip used by the checks step or by a re-check at publish).
 - **The branch is deleted after the merge:** once the base holds the change (in `apply`, or in `reconcile` after a
   restart), cleanup deletes `system/<work>` only at the change itself or a pinned merge of it already in the base.
   A lease protects newer pushes to that branch. Cleanup is best effort: `detail.branchDeleted` is

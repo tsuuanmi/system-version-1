@@ -108,16 +108,12 @@ function stepWait(record: WorkRecord): { step: string; text: string } | undefine
 function doing(record: WorkRecord, live: ((workId: string) => LiveAttempt[]) | undefined): string {
   const wait = stepWait(record)
   if (wait) return `${record.id} step ${wait.step} since ${admittedAt(record)}; ${wait.text}`
-  const waiting = live?.(record.id).find((a) => a.waiting)
-  const { step, account } = waiting ? { step: waiting.stepId, account: waiting.worker } : whoHas(record)
+  const attempts = live?.(record.id)
+  const current = attempts?.find((a) => a.waiting) ?? attempts?.at(-1)
+  const { step, account } = current ? { step: current.stepId, account: current.worker } : whoHas(record)
   const idle = workStatus(record) === 'admitted, not running'
   const who = step ? `step ${step} on ${account}` : idle ? 'admitted, not running' : 'no step yet'
-  const tail =
-    record.state.status === 'held'
-      ? `held: ${record.state.reason ?? 'no reason recorded'}`
-      : live && !idle
-        ? progressText(live(record.id).find((a) => a.stepId === step && (!!a.waiting || !waiting)))
-        : ''
+  const tail = record.state.status === 'held' ? `held: ${record.state.reason ?? 'no reason recorded'}` : live && !idle ? progressText(current) : ''
   return `${record.id} ${who} since ${admittedAt(record)}${tail ? `; ${tail}` : ''}`
 }
 

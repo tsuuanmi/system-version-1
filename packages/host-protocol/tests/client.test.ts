@@ -42,6 +42,18 @@ test('a patient follower releases its abort listeners after reconnecting and fin
   assert.equal(getEventListeners(signal, 'abort').length, 0)
 })
 
+test('stopping a follower during its terminal work.show ignores the late answer', async () => {
+  const stop = new AbortController()
+  const open = async () =>
+    client(async (method) => {
+      if (method === 'work.events') return { events: [], status: 'succeeded' }
+      assert.equal(method, 'work.show')
+      stop.abort()
+      return { id: 'work:x', state: { status: 'succeeded' } }
+    })
+  assert.equal(await hostClient({ open, err: () => {} }).wait('work:x', { signal: stop.signal }), 'stopped')
+})
+
 test('interrupting a wait for all Works leaves no deciding Work even after one ended', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const open = async () =>

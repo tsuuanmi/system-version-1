@@ -262,6 +262,32 @@ const settle = async (live?: () => unknown[]) => {
   await new Promise((resolve) => setTimeout(resolve, 20))
 }
 
+test('doing shows the still-running parallel step when the last dispatch finished first', () => {
+  const work = workRecord('work:parallel', { item: { id: 'df-3' } })
+    .dispatch('draft', { account: 'fake/one' })
+    .dispatch('outline', { account: 'fake/two' })
+    .observe('outline')
+    .build()
+  const at = work.events[1]!.at
+  const live: LiveAttempt = {
+    stepId: 'draft',
+    attemptId: 'attempt:1',
+    worker: 'fake/one',
+    startedAt: at,
+    lastActivityAt: at,
+    elapsedSeconds: 2,
+    quietSeconds: 2,
+    stalled: false,
+    progress: { turns: 4 },
+  }
+  const line = (attempts: LiveAttempt[]) => itemLines({ items: ITEMS }, undefined, [work], () => attempts, { item: 'df-3' })[0]!
+  assert.match(line([live]), /step draft on fake\/one since .*; turns 4$/)
+  assert.match(
+    line([live, { ...live, stepId: 'checks', attemptId: '', worker: 'fake/checks', waiting: 'a check slot' }]),
+    /step checks on fake\/checks since .*; waiting for a check slot$/,
+  )
+})
+
 test('each state: done from dev, doing from a running Work with its live progress, todo is nobody', async () => {
   const dir = await repository()
   const { controller, task, admit, hold } = setup()

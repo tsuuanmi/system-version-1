@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import type { Artifacts } from '@system/artifacts/contract'
 import { memoryArtifacts } from '../../testing/support/memory.ts'
 import { checkOutput } from '../../testing/support/check-run.ts'
+import { storeConfig } from '../../testing/support/repo-config.ts'
 import { processSpawner } from '../../testing/support/process.ts'
 import { git } from '../../testing/support/repo.ts'
 import { TASK_KIND, VERDICT_KIND, putVerdict, verdictSchema, taskSchema } from '@system/work'
@@ -333,6 +334,11 @@ test('w1: a check named deps with `setup: true` runs first and once, and is neve
   assert.equal(release.verdict, 'pass', release.reason)
   assert.deepEqual(ranOf(release.reason), ['later'])
   assert.match(release.reason, /skipped: deps/)
+  // A newly approved setup changes what 'later' sees, even at the same commit.
+  storeConfig(repository, yaml.replace('touch "$HOME/deps.done"', '"true"'))
+  const changed = await verifiedAt(artifacts, verifier, repository, b, 's3', 'release', running)
+  assert.equal(changed.verdict, 'fail', changed.reason)
+  assert.deepEqual(changed.failure, { kind: 'check', check: 'later' })
 })
 
 test('w1: a file that declares `setup:` on one check does not read the names install and build as setup', async () => {

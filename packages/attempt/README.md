@@ -45,7 +45,8 @@ is rejected before the turn, not silently reduced to 1 ms.
 
 After `prepare`, the `setup` hook (`AttemptSetupHook`) runs on a
 worktree before the turn, under the same time and stall clocks. A failure stops the Worker before it starts with
-`{ kind: 'toolchain', check, cause: 'setup' }`.
+`{ kind: 'toolchain', check, cause: 'setup' }`. If setup fails or is interrupted before the turn, the lifecycle
+does not capture setup edits as partial Worker outputs for a retry.
 
 For a Work with `code.required-checks`, the hook resolves the admission criteria and returns the source Artifact ID
 for `SYSTEM_CHECKS` (`repo-config@1`, or `checks@1` for a file pin). A linked pnpm workspace skips setup commands,

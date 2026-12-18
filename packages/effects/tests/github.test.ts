@@ -615,6 +615,7 @@ test('merge: a held check leaves main alone and names the merge commit; once tha
   assert.equal(checked.length, 1)
   assert.equal(remoteRef('main'), merge)
   assert.equal(done.detail.mergeCommit, merge)
+  assert.equal(done.detail.checkedOn, undefined, 'operator approval alone is not a check')
 })
 
 test('merge: an approved merge commit that does not contain the change is not pushed', async () => {
@@ -660,6 +661,7 @@ test('merge: a publish whose base tip is unchanged pushes the checked merge and 
   assert.equal(done.state, 'applied', done.reason)
   assert.equal(checked.length, 0)
   assert.equal(w.remoteRef('main'), w.merge)
+  assert.equal(done.detail.checkedOn, parents(w.bare, w.merge)[0])
   assert.match(done.reason, /pushed the checked merge/)
 })
 
@@ -678,6 +680,7 @@ test('merge: a publish whose base tip moved checks a new merge once', async () =
   assert.equal(done.state, 'applied', done.reason)
   assert.equal(checked.length, 1)
   assert.notEqual(w.remoteRef('main'), w.merge)
+  assert.equal(done.detail.checkedOn, git(other, 'rev-parse', 'HEAD'))
   assert.doesNotMatch(done.reason, /pushed the checked merge/)
 })
 
@@ -1132,6 +1135,7 @@ test('ckt-6: a Work changing packages/web-driver while the target changed only p
   const done = await publisher.apply({ ...intent(m.subject, merging), required: m.required })
   assert.equal(done.state, 'applied', done.reason)
   assert.deepEqual(checked, [])
+  assert.equal(done.detail.checkedOn, undefined)
   assert.match(done.reason, /re-check skipped: disjoint \(unit-web-driver\)/)
   assert.equal(parents(m.bare, m.remoteRef('main')).length, 2, 'main is the merge commit')
 })

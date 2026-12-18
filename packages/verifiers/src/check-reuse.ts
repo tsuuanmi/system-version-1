@@ -1,5 +1,5 @@
 /**
- * Item chk-reuse-1: the key of a check on a commit is the hash of its definition, the toolchain (the Node on PATH, the pnpm of `packageManager`) and the tree of the
+ * Item chk-reuse-1: the key of a check on a commit is the hash of its definition, preceding setup definitions, the toolchain (the Node on PATH, the pnpm of `packageManager`) and the tree of the
  * files its `paths` select (every file without `paths`), plus the package manifests and the lockfile when the checks install dependencies. `find` returns the
  * earlier passing run with that key and a `pass` verdict that holds it as evidence (the controller stores verdicts, so a run no verdict names is not reused).
  * Item inst-1: never the commit ID or the event (`on` selects whether a check runs, not what it computes), so a release reuses the integration Work's passes;
@@ -137,6 +137,13 @@ export function reuseIndex(
       .map(({ mode, type, oid, path }) => `${mode} ${type} ${oid}\t${path}`)
       .sort()
     const { name, run, timeoutSeconds, paths } = check
+    // A changed setup can produce different inputs on the very same tree. Include the empty list too:
+    // keys written before setup was tracked cannot tell whether a prerequisite has since been removed.
+    const setup = []
+    for (const prior of checks.checks) {
+      if (prior.name === name) break
+      if (isSetup(prior)) setup.push({ name: prior.name, run: prior.run, timeoutSeconds: prior.timeoutSeconds, reads: prior.reads })
+    }
     const { releaseBranch, remote } = await configOf()
     const readsBase = scansReads ? await reads(check, commit, BASE_VARIABLE) : check.reads?.includes('base') === true
     const readsRelease = scansReads ? await reads(check, commit, `${remote}/${releaseBranch}`) : check.reads?.includes('release') === true
@@ -147,6 +154,7 @@ export function reuseIndex(
       .update(
         JSON.stringify({
           definition: { name, run, timeoutSeconds, paths },
+          setup,
           env: [...extraNames].sort(),
           // Item i-125: a pass is not reused for another value, another Sandbox or other binds; each value enters only as its SHA-256.
           ...(Object.keys(environment).length ? { environment } : {}),

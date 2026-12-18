@@ -232,6 +232,8 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
         }
       }
     }
+    // A failed or interrupted setup may have edited the worktree. Never hand its edits to a retry as Worker output.
+    const captureFiles = outcome === undefined && o.files !== false
     outcome ??= await o.turn(ctx)
     // Only a stop during the turn makes its counts incomplete. A Host stall after it cannot erase reported usage.
     const interrupted = stopper.signal.aborted
@@ -242,7 +244,7 @@ export async function runAttempt(o: AttemptOptions): Promise<WorkerResult> {
     clearTimeout(stallTimer)
     activity()
     let captured = outcome.captured
-    if (!captured && o.files !== false) {
+    if (!captured && captureFiles) {
       const stored: Record<string, string> = {}
       const done = await guard(
         capture(o.artifacts, ws, request, o.ref, (slot, id) => {

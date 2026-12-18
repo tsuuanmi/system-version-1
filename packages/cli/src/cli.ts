@@ -607,7 +607,8 @@ export function buildProgram(
       (options: { workflow?: string; capability?: string[]; input?: string; worker?: string; force?: boolean; run: boolean; cancelOnInterrupt?: boolean }) => {
         select(
           async () => {
-            if (Boolean(options.workflow) === Boolean(options.capability)) throw new Error('give exactly one of --workflow and --capability')
+            if (options.workflow === '') throw new Error('--workflow needs a file or bundled name')
+            if ((options.workflow === undefined) === (options.capability === undefined)) throw new Error('give exactly one of --workflow and --capability')
             const admitted = await host.call(
               'work.submit',
               given({
