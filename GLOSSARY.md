@@ -79,12 +79,17 @@ records and handles requests from clients. It is not the machine itself.
 machine over SSH; that does not imply remote CLI attempts or remote checks.
 See [machines](docs/operations/machines.md).
 
-**Software Development** and **Scientific Research**: the two use cases,
-distinguished by what is accepted. A software behaviour change is development.
-A claim about the world is research, whether it comes from sources
-(`research`) or from a reproducible analysis in a repository (`develop`).
-Adding the check that reruns the analysis is development.
-See [release criteria](docs/requirements/stability.md#the-two-use-cases).
+**Engineering**, **Development** and **Scientific Research**: three
+nonexclusive product priorities, distinguished by *what must be proved*.
+Engineering designs, integrates and operates systems, workflows and
+pipelines under constraints; Development builds applications, tools,
+services and features; Research investigates claims using traceable
+methods and evidence. One Intent can involve all three, and none is a
+new stored Work type or a separate controller. The current stable-release
+gate still qualifies two implemented use cases (Software Development
+and Scientific Research); it is not evidence that a standalone
+Engineering outcome is already supported. See [release criteria](docs/requirements/stability.md#the-two-use-cases)
+and [three-track architecture](docs/architecture/reuse-first-architecture.md#three-priority-outcomes-one-execution-fabric).
 
 **Intent**: The operator's goal and rationale, agreed with a caller and
 stored as an `intent@1` Artifact. A change to that goal creates a new Intent.
