@@ -25,7 +25,8 @@ runs was a stub; no provider was used.
 
 ## Proposed decision
 
-The operator decided these on 2026-12-19, in two rounds (1 to 7, then 8 to 13).
+The operator decided these on 2026-12-19, in two rounds (1 to 7, then 8 to 13). They stay proposed until
+the operator accepts this ADR. Decisions 10 and 12 set an order of work; they are a plan, not evidence.
 
 1. **Behaviour-preserving first.** The first real Engineering work changes a pipeline without changing
    its output (a refactor, an optimisation, a tool replacement). The existing output is the standard.
@@ -41,7 +42,10 @@ The operator decided these on 2026-12-19, in two rounds (1 to 7, then 8 to 13).
    `system repo config set` and an approval. A Worker never changes it. A Work held on an `inconclusive`
    Verdict is not approved when its change is known to miss the requested output.
 5. **A pinned-outcome check needs a failing control.** Such a check counts only after one `verify` Work
-   records it failing on a seeded error.
+   records it failing on a seeded error. The control uses the same pinned input, approved expectation and
+   tool versions as the passing run, and the named output check itself returns `fail`: a setup error or
+   an `inconclusive` Verdict is not a control. The record names the checked commit, the criteria, and the
+   Work, Verdict and check run of both the pass and the control.
 6. **Words.** The canonical name of the priority is Development. "Software Engineering" in older text
    and test names means the same and is replaced when that text is next changed. "Oracle" is not a
    System term: write "a check of the repository config that compares the output with a pinned digest".
@@ -51,16 +55,19 @@ The operator decided these on 2026-12-19, in two rounds (1 to 7, then 8 to 13).
 8. **Environment evidence comes from the check.** The check prints the versions of the tools it runs and
    fails when one differs from the pinned version, so the versions are in the Verdict's evidence. No
    separate environment record is built.
-9. **When an `engineering` Workflow opens.** Only when an Item must observe a target after an Effect
-   other than `git.publish`. Until then `develop` and `verify` carry the work.
+9. **When an `engineering` Workflow is reassessed.** The first trigger is an Item that must observe a
+   target after an Effect other than `git.publish`. It is a trigger to reassess, not the only way in:
+   another real use case with outcome-specific operational verification, as the Charter puts it, is
+   judged when it appears. Until then `develop` and `verify` carry the work.
 10. **Output-changing work waits.** It starts after three behaviour-preserving Items have merged, and then
     in two steps: the operator first moves or narrows the expectation, then the Work runs against it.
 11. **When this first evidence is complete.** One real-Worker Work on the fixture and one DNA Item are
     merged, each with a `pass` Verdict; the failing control of decision 5 is recorded; the operator's
     minutes and the cost are written in the Item's result and in the research record that tracks this
     evidence.
-12. **Worker order.** The first runs use one Worker; the same Task then runs on a second Worker of
-    another provider, to show the evidence does not depend on the provider.
+12. **Worker order.** The first runs use one Worker. Later the same Task is run again on a second Worker
+    of another provider, as a matched rerun. It is not part of decision 11, and it shows only that this
+    Task's evidence can be produced with another provider, not provider independence in general.
 13. **Decision 4 is an operating rule.** The Host does not enforce the last sentence of decision 4; no
     code is added for it.
 
